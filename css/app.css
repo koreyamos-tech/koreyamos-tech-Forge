@@ -185,3 +185,13 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
 .tonal .advice.easy { background: rgba(63,140,255,.13); border: 1px solid rgba(63,140,255,.35); }
 .tonal .advice.go { background: rgba(53,208,127,.12); border: 1px solid rgba(53,208,127,.35); }
 .tonal .err { color: var(--warn); font-size: 13.5px; }
+
+.ready { margin-bottom: 12px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; }
+.ready .ring { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--line) 0); position: relative; grid-row: span 2; }
+.ready .ring::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--card); }
+.ready .ring span { position: relative; }
+.ready .r-title { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--ember2); font-weight: 650; }
+.ready .r-label { font-weight: 650; font-size: 15px; }
+.ready .r-reasons { grid-column: 1 / -1; color: #c9cace; font-size: 13.5px; display: grid; gap: 2px; }
+.ready .r-note { grid-column: 1 / -1; color: var(--mute); font-size: 12.5px; }

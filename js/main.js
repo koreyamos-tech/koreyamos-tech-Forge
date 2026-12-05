@@ -494,7 +494,7 @@ $('#relay-save').onclick = async () => {
   try {
     const d = await tonal.testRelay(settings);
     st.textContent = `Connected ✓ ${d.workouts.length} Tonal workouts in the last 45 days.`;
-    renderTonal();
+    renderTonal(); loadReadiness();
   } catch (e) { st.textContent = `Not connected: ${e.message}`; }
 };
 
@@ -504,6 +504,13 @@ function renderTonal(err) {
   const ins = tonal.insights(tonal.cached());
   card.hidden = false;
   if (!ins) { card.innerHTML = `<div class="t-head"><span class="t-title">Tonal</span></div><div class="${err ? 'err' : 't-last'}">${err ? `Couldn’t reach Tonal: ${err}` : 'Loading your strength work…'}</div>`; return; }
+  // Whole-body readiness outranks Tonal's "legs are fresh".
+  const rs = tonal.cachedReadiness()?.readiness?.status;
+  if (ins.advice?.level === 'go' && (rs === 'red' || rs === 'amber')) {
+    ins.advice = rs === 'red'
+      ? { level: 'easy', text: `Legs are fresh on Tonal (${ins.legReady}%), but your body is run down today — keep it easy.` }
+      : { level: 'easy', text: `Legs are fresh on Tonal (${ins.legReady}%). Readiness is normal — train as planned.` };
+  }
   const vol = ins.week.volume >= 1000 ? `${(ins.week.volume / 1000).toFixed(1)}k` : ins.week.volume;
   card.innerHTML = `
     <div class="t-head"><span class="t-title">Tonal · this week</span><button class="t-refresh" id="tonal-refresh">${err ? '⚠ retry' : `updated ${tonal.ago(ins.fetchedAt)} ↻`}</button></div>
@@ -515,7 +522,30 @@ function renderTonal(err) {
     ${ins.last ? `<div class="t-last">Last: <b>${ins.last.name}</b> · ${tonal.ago(ins.last.start)}${ins.last.durationSec ? ` · ${Math.round(ins.last.durationSec / 60)} min` : ''}${ins.last.volumeLb ? ` · ${ins.last.volumeLb.toLocaleString()} lb` : ''}</div>` : '<div class="t-last">No Tonal workouts in the last 45 days.</div>'}
     ${ins.advice ? `<div class="advice ${ins.advice.level}">${ins.advice.text}</div>` : ''}
     ${err ? `<div class="err">Showing saved data — ${err}</div>` : ''}`;
-  $('#tonal-refresh').onclick = () => loadTonal(true);
+  $('#tonal-refresh').onclick = () => { loadTonal(true); loadReadiness(); };
+}
+
+function renderReady(err) {
+  const card = $('#ready-card');
+  const d = tonal.cachedReadiness();
+  const r = d && d.readiness;
+  if (!settings.relayUrl || (!r && !err)) { card.hidden = true; return; }
+  card.hidden = false;
+  if (!r) { card.innerHTML = `<div class="r-note">Readiness: ${err}</div>`; return; }
+  const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status];
+  card.innerHTML = `
+    <div class="ring" style="--c:${color};--p:${r.score ?? 0}"><span>${r.score ?? '…'}</span></div>
+    <div class="r-title">Readiness · Apple Health${r.stale ? ' · not updated today' : ''}</div>
+    <div class="r-label">${r.label}</div>
+    <div class="r-reasons">${(r.reasons || []).map((x) => `<div>${x}</div>`).join('')}</div>
+    ${err ? `<div class="r-note">Showing saved data — ${err}</div>` : ''}`;
+}
+
+async function loadReadiness() {
+  if (!settings.relayUrl || !settings.relayKey) { renderReady(); return; }
+  renderReady();
+  try { await tonal.fetchReadiness(settings); renderReady(); } catch (e) { renderReady(e.message); }
+  if (tonal.cached()) renderTonal();
 }
 
 async function loadTonal(fresh = false) {
@@ -619,6 +649,7 @@ renderList();
 renderHistory();
 renderBanner();
 renderResume();
+loadReadiness();
 loadTonal();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };

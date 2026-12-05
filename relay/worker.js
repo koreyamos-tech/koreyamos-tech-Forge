@@ -20,8 +20,8 @@ export default {
     const origin = req.headers.get('Origin') || '';
     const cors = {
       'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
-      'Access-Control-Allow-Headers': 'X-Forge-Key',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'X-Forge-Key, Content-Type',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Vary': 'Origin',
     };
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
@@ -45,6 +45,31 @@ export default {
         return json({ error: String(e.message || e) }, 502);
       }
     }
+    // ---- Apple Health readiness (needs a KV namespace bound as HEALTH) ----
+    if (url.pathname === '/ingest' && req.method === 'POST') {
+      if (!env.HEALTH) return json({ error: 'HEALTH storage not bound on the relay' }, 500);
+      let body;
+      try { body = await req.json(); } catch (e) { return json({ error: 'Body must be JSON' }, 400); }
+      const days = Array.isArray(body.days) ? body.days : [body];
+      const saved = [];
+      for (const d of days) {
+        const row = normalizeHealth(d);
+        if (!row) continue;
+        const key = `h:${row.date}`;
+        const prev = JSON.parse((await env.HEALTH.get(key)) || '{}');
+        const merged = { ...prev, ...Object.fromEntries(Object.entries(row).filter(([, v]) => v != null)), updatedAt: new Date().toISOString() };
+        await env.HEALTH.put(key, JSON.stringify(merged));
+        saved.push(merged);
+      }
+      if (!saved.length) return json({ error: 'No usable values (send hrv, rhr and/or sleep)' }, 400);
+      return json({ ok: true, saved: saved.length, today: saved[saved.length - 1], readiness: readiness(await healthRows(env, 45)) });
+    }
+    if (url.pathname === '/readiness') {
+      if (!env.HEALTH) return json({ error: 'HEALTH storage not bound on the relay' }, 500);
+      const rows = await healthRows(env, 45);
+      return json({ readiness: readiness(rows), days: rows.slice(-14) });
+    }
+
     if (url.pathname === '/tonal/library') {
       if (!env.TONAL_EMAIL || !env.TONAL_PASSWORD) return json({ error: 'Tonal login not set on the relay' }, 500);
       try {
@@ -125,4 +150,88 @@ async function tonalSummary(env, ctx) {
     : null;
 
   return { fetchedAt: new Date().toISOString(), firstName: me.firstName || null, workouts, strength, readiness: readiness || null };
+}
+
+// ---------------- Apple Health readiness ----------------
+function chicagoDate(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+
+// Shortcuts sends numbers as "48.5", "48.5 ms", lists separated by newlines/commas, or durations like "7 hr 12 min".
+function nums(v) {
+  if (v == null || v === '') return [];
+  if (typeof v === 'number') return [v];
+  if (Array.isArray(v)) return v.flatMap(nums);
+  const s = String(v);
+  const hm = s.match(/(\d+(?:\.\d+)?)\s*h(?:r|our)?s?\b(?:\D+(\d+(?:\.\d+)?)\s*m)?/i);
+  if (hm && !/ms\b/i.test(s)) return [(+hm[1]) * 3600 + (+(hm[2] || 0)) * 60]; // as seconds
+  return s.split(/[\n,;]+/).map((x) => parseFloat(x.replace(/[^\d.\-]/g, ''))).filter((x) => Number.isFinite(x));
+}
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const sum = (a) => (a.length ? a.reduce((x, y) => x + y, 0) : null);
+
+function sleepHours(v) {
+  const n = nums(v);
+  if (!n.length) return null;
+  let total = sum(n);
+  // Guess the unit: seconds, minutes or hours.
+  if (total > 1000) total /= 3600; else if (total > 24) total /= 60;
+  return total > 0 && total < 20 ? +total.toFixed(2) : null;
+}
+
+function normalizeHealth(d) {
+  if (!d || typeof d !== 'object') return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : chicagoDate();
+  const hrv = mean(nums(d.hrv).filter((x) => x > 5 && x < 300));
+  const rhr = mean(nums(d.rhr).filter((x) => x > 25 && x < 130));
+  const sleep = sleepHours(d.sleepHours ?? d.sleep);
+  const resp = mean(nums(d.respiratory).filter((x) => x > 5 && x < 40));
+  if (hrv == null && rhr == null && sleep == null) return null;
+  return { date, hrv: hrv != null ? +hrv.toFixed(1) : null, rhr: rhr != null ? Math.round(rhr) : null, sleep, resp: resp != null ? +resp.toFixed(1) : null };
+}
+
+async function healthRows(env, days) {
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.HEALTH.list({ prefix: 'h:', cursor });
+    for (const k of page.keys) out.push(k.name);
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  const keep = out.sort().slice(-days);
+  const rows = await Promise.all(keep.map(async (k) => JSON.parse((await env.HEALTH.get(k)) || 'null')));
+  return rows.filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+const sd = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))) || 0; };
+const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
+
+function readiness(rows) {
+  if (!rows.length) return null;
+  const today = rows[rows.length - 1];
+  const ageDays = (Date.parse(chicagoDate()) - Date.parse(today.date)) / 864e5;
+  const base = rows.slice(0, -1).slice(-30);
+  const hrvB = base.map((r) => r.hrv).filter((x) => x != null);
+  const rhrB = base.map((r) => r.rhr).filter((x) => x != null);
+  const parts = [], reasons = [];
+  if (today.hrv != null && hrvB.length >= 5) {
+    const l = hrvB.map(Math.log); const z = clampN((Math.log(today.hrv) - mean(l)) / Math.max(sd(l), 0.08), -2.5, 2.5);
+    const usual = Math.round(Math.exp(mean(l)));
+    parts.push([0.5, z]); reasons.push(`HRV ${Math.round(today.hrv)} ms vs your usual ${usual} (${today.hrv >= usual ? '+' : ''}${Math.round((today.hrv / usual - 1) * 100)}%)`);
+  }
+  if (today.rhr != null && rhrB.length >= 5) {
+    const m = mean(rhrB); const z = clampN(-(today.rhr - m) / Math.max(sd(rhrB), 1.5), -2.5, 2.5);
+    parts.push([0.3, z]); reasons.push(`Resting HR ${today.rhr} vs your usual ${Math.round(m)} (${today.rhr - Math.round(m) >= 0 ? '+' : ''}${today.rhr - Math.round(m)})`);
+  }
+  if (today.sleep != null) {
+    const z = clampN((today.sleep - 7.5) / 1.0, -2.5, 1.5);
+    parts.push([0.2, z]); reasons.push(`Sleep ${today.sleep.toFixed(1)} h`);
+  }
+  if (!parts.length) return { date: today.date, score: null, status: 'building', label: `Building your baseline (${hrvB.length}/5 days)`, reasons, stale: ageDays > 1 };
+  const w = parts.reduce((a, [wt]) => a + wt, 0);
+  const z = parts.reduce((a, [wt, zz]) => a + wt * zz, 0) / w;
+  const score = Math.round(clampN(70 + 15 * z, 0, 100));
+  const status = score >= 75 ? 'green' : score >= 55 ? 'amber' : 'red';
+  const label = { green: 'Primed — a good day for hard intervals', amber: 'Normal — train as planned', red: 'Run down — keep it easy or rest' }[status];
+  return { date: today.date, score, status, label, reasons, today, baselineDays: hrvB.length, stale: ageDays > 1 };
 }

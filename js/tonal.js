@@ -68,3 +68,16 @@ export function ago(iso) {
   const d = Math.round(h / 24);
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
+
+// ---------------- Apple Health readiness (same relay) ----------------
+const RCACHE = 'forge.readiness.v1';
+export const cachedReadiness = () => safe(() => JSON.parse(localStorage.getItem(RCACHE)), null);
+export async function fetchReadiness(settings) {
+  if (!settings.relayUrl || !settings.relayKey) throw new Error('Add your relay in Settings');
+  const r = await fetch(`${settings.relayUrl.replace(/\/+$/, '')}/readiness`, { headers: { 'X-Forge-Key': settings.relayKey } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `Relay error ${r.status}`);
+  body.fetchedAt = new Date().toISOString();
+  safe(() => localStorage.setItem(RCACHE, JSON.stringify(body)));
+  return body;
+}
