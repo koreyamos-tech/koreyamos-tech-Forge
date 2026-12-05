@@ -132,6 +132,14 @@ async function api(env, ctx, path, headers = {}) {
 
 const soft = (p) => p.then((v) => v, () => null);
 
+let moveCache = null, moveCacheAt = 0;
+async function movementCatalog(env, ctx) {
+  if (moveCache && Date.now() - moveCacheAt < 24 * 3600e3) return moveCache;
+  const all = await soft(api(env, ctx, '/movements'));
+  if (Array.isArray(all)) { moveCache = Object.fromEntries(all.map((m) => [m.id, m.muscleGroups || []])); moveCacheAt = Date.now(); }
+  return moveCache || {};
+}
+
 async function tonalSummary(env, ctx) {
   const me = await api(env, ctx, '/users/userinfo');
   const uid = me.id;
@@ -157,11 +165,21 @@ async function tonalSummary(env, ctx) {
   }
   workouts = workouts.filter((w) => Date.parse(w.start) >= since).sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
 
-  // Muscles each recent workout hit (Tonal's own per-muscle utilization).
+  // Muscles each recent workout hit: every movement's volume shared across its muscle groups
+  // (first-listed group = primary mover).
+  const moves = await movementCatalog(env, ctx);
   await Promise.all(workouts.slice(0, 8).map(async (w) => {
     const s = await soft(api(env, ctx, `/users/${uid}/workout-summaries/${w.id}`));
-    const mu = s && (s.muscleUtilization || s.workoutSummaryData?.muscleUtilization);
-    if (Array.isArray(mu)) w.muscles = mu.map((m) => ({ group: m.muscleGroup, value: m.value })).filter((m) => m.group);
+    if (!s || !Array.isArray(s.movementSets)) return;
+    const vol = {};
+    for (const m of s.movementSets) {
+      const groups = moves[m.movementId] || [];
+      const weights = [1, 0.5, 0.3, 0.2];
+      groups.forEach((g, i) => { vol[g] = (vol[g] || 0) + (m.totalVolume || 0) * (weights[i] ?? 0.2); });
+    }
+    const top = Math.max(1, ...Object.values(vol));
+    w.muscles = Object.entries(vol).map(([group, v]) => ({ group, value: Math.round((v / top) * 100) })).sort((a, b) => b.value - a.value);
+    w.movements = s.movementSets.map((m) => ({ name: m.movementName, volumeLb: m.totalVolume, groups: moves[m.movementId] || [] }));
   }));
 
   const strength = Array.isArray(scores)

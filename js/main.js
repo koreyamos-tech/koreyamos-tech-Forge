@@ -591,7 +591,7 @@ const whenLabel = (h) => {
 async function openBody() {
   try {
     bodyMod ||= await import('./body.js');
-    if (!body3d) body3d = bodyMod.createBody($('#body-canvas'), (m) => { bodyPick = m; renderBody(); });
+    if (!body3d) body3d = bodyMod.createBody($('#body-canvas'), (m) => { bodyPick = m; renderBody(); }, (msg) => { ui.bodyStatus = msg; renderBody(); });
     else body3d.resume();
   } catch (e) {
     $('#body-msg').hidden = false; $('#body-msg').textContent = `3D view couldn’t start on this device (${e.message}).`;
@@ -611,7 +611,8 @@ function renderBody() {
   const f = project(now, bodyHours);
   body3d?.setFatigue(f);
   const msg = $('#body-msg');
-  if (!tc) { msg.hidden = false; msg.textContent = 'Connect Tonal in Settings to see strength fatigue. Rides and runs still show.'; }
+  if (ui.bodyStatus) { msg.hidden = false; msg.textContent = ui.bodyStatus; }
+  else if (!tc) { msg.hidden = false; msg.textContent = 'Connect Tonal in Settings to see strength fatigue. Rides and runs still show.'; }
   else msg.hidden = true;
 
   // Picked muscle card

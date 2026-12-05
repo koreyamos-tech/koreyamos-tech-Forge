@@ -26,3 +26,6 @@ Korey's all-in-one training app. Phase 1 is the workout player that replaces Zwi
 
 ## Tonal relay (Phase 3, first piece)
 `relay/worker.js` is a Cloudflare Worker that signs in to Tonal with secrets stored in Cloudflare (never in this repo) and returns a trimmed summary: recent workouts, weekly volume, strength scores and muscle readiness. Forge shows it on the Train tab and warns you to keep the bike/run easy after a Tonal leg day. Set `TONAL_EMAIL`, `TONAL_PASSWORD` and `APP_KEY` as Worker secrets, then put the Worker address and the same `APP_KEY` into Forge → Settings → Tonal connection.
+
+## Body tab
+3D anatomy from **BodyParts3D 4.0** © Database Center for Life Science (DBCLS), licensed CC BY 4.0 — simplified and grouped into Tonal muscle groups for Forge (`models/anatomy.bin.gz`). Muscle coloring comes from Tonal muscle readiness plus Forge's estimate from rides and runs. 3D rendering by three.js (MIT, `js/vendor`).
