@@ -38,6 +38,28 @@
       <div id="list" class="list"></div>
     </section>
 
+    <section id="view-body" class="view">
+      <div class="body-head">
+        <h2 class="h">Body</h2>
+        <div class="seg small when" id="when-seg">
+          <button data-h="0" class="on">Now</button><button data-h="12">+12 h</button><button data-h="24">+24 h</button><button data-h="48">+48 h</button>
+        </div>
+      </div>
+      <div class="card body3d">
+        <canvas id="body-canvas" aria-label="3D body colored by muscle fatigue"></canvas>
+        <div class="body-ctrls">
+          <button class="chip" data-side="front">Front</button><button class="chip" data-side="back">Back</button><button class="chip" id="body-spin">Spin</button>
+        </div>
+        <div class="pick" id="body-pick" hidden></div>
+        <div class="body-msg" id="body-msg" hidden></div>
+      </div>
+      <div class="legend"><span>Fresh</span><i></i><span>Fatigued</span></div>
+      <div class="card"><h3>Recovery by muscle</h3><div id="muscle-list" class="mlist"></div></div>
+      <div class="card"><h3>Ready for</h3><div id="ready-for" class="readyfor"></div></div>
+      <div class="card"><h3>Recent work · last 4 days</h3><div id="recent-work" class="rwork"></div></div>
+      <p class="fine">Strength fatigue comes from Tonal’s muscle readiness. Bike and run fatigue is Forge’s estimate from your ride and run stress. Projections assume normal rest and fade over about two days.</p>
+    </section>
+
     <section id="view-history" class="view">
       <h2 class="h">History</h2>
       <div id="history" class="list"></div>
@@ -83,6 +105,7 @@
 
   <nav class="tabs" id="tabs">
     <button data-view="train" class="on"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>Train</button>
+    <button data-view="body"><svg viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M7 8.5h10M12 8.5v6M12 14.5l-3 6.5M12 14.5l3 6.5M7 8.5l-1.5 6M17 8.5l1.5 6"/></svg>Body</button>
     <button data-view="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"/></svg>History</button>
     <button data-view="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</button>
   </nav>

@@ -147,6 +147,13 @@ async function tonalSummary(env, ctx) {
   }
   workouts = workouts.filter((w) => Date.parse(w.start) >= since).sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
 
+  // Muscles each recent workout hit (Tonal's own per-muscle utilization).
+  await Promise.all(workouts.slice(0, 8).map(async (w) => {
+    const s = await soft(api(env, ctx, `/users/${uid}/workout-summaries/${w.id}`));
+    const mu = s && (s.muscleUtilization || s.workoutSummaryData?.muscleUtilization);
+    if (Array.isArray(mu)) w.muscles = mu.map((m) => ({ group: m.muscleGroup, value: m.value })).filter((m) => m.group);
+  }));
+
   const strength = Array.isArray(scores)
     ? Object.fromEntries(scores.map((s) => [String(s.strengthBodyRegion || s.bodyRegionDisplay || '').toLowerCase(), s.score]))
     : null;

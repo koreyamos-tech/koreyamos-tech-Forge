@@ -577,12 +577,110 @@ $('#import-data').onchange = async (e) => {
   } catch (err) { toast('That file isn’t a Forge backup.'); }
 };
 
+// ---------------------------------------------------------------- Body tab
+let bodyMod = null, body3d = null, bodyHours = 0, bodyPick = null;
+const TH = 30;
+const hoursTo = (v, target) => (v <= target ? 0 : TH * Math.log(v / target));
+const whenLabel = (h) => {
+  if (h <= 0.5) return 'now';
+  const d = new Date(Date.now() + h * 3600e3);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return (sameDay ? 'today ' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: 'numeric' }).replace(':00', '');
+};
+
+async function openBody() {
+  try {
+    bodyMod ||= await import('./body.js');
+    if (!body3d) body3d = bodyMod.createBody($('#body-canvas'), (m) => { bodyPick = m; renderBody(); });
+    else body3d.resume();
+  } catch (e) {
+    $('#body-msg').hidden = false; $('#body-msg').textContent = `3D view couldn’t start on this device (${e.message}).`;
+  }
+  renderBody();
+  if (settings.relayUrl && settings.relayKey) {
+    const c = tonal.cached();
+    if (!c || Date.now() - Date.parse(c.fetchedAt) > 5 * 60e3) { try { await tonal.fetchTonal(settings); renderBody(); renderTonal(); } catch (e) {} }
+  }
+}
+
+function renderBody() {
+  if (!bodyMod) return;
+  const { MUSCLES, fatigueNow, project, fatigueCSS, musclesOf } = bodyMod;
+  const tc = tonal.cached();
+  const { f: now, src } = fatigueNow(tc, history);
+  const f = project(now, bodyHours);
+  body3d?.setFatigue(f);
+  const msg = $('#body-msg');
+  if (!tc) { msg.hidden = false; msg.textContent = 'Connect Tonal in Settings to see strength fatigue. Rides and runs still show.'; }
+  else msg.hidden = true;
+
+  // Picked muscle card
+  const pk = $('#body-pick');
+  if (bodyPick) {
+    const v = Math.round(f[bodyPick]);
+    const who = [...new Set(src[bodyPick] || [])];
+    pk.hidden = false;
+    pk.innerHTML = `<b><span class="sw" style="background:${fatigueCSS(v)}"></span>${bodyPick}</b><br>${v}% fatigued · ${100 - v}% ready<br>
+      <span style="color:var(--mute)">${v > 20 ? `Ready ≈ ${whenLabel(hoursTo(now[bodyPick], 20))}` : 'Ready to train'}${who.length ? `<br>From: ${who.slice(0, 2).join(', ')}` : ''}</span>`;
+  } else pk.hidden = true;
+
+  // Muscle list, most fatigued first
+  $('#muscle-list').innerHTML = MUSCLES.slice().sort((a, b) => f[b] - f[a]).map((m) => {
+    const v = Math.round(f[m]);
+    return `<div class="mrow ${bodyPick === m ? 'sel' : ''}" data-m="${m}"><span>${m}</span><div class="bar"><i style="width:${Math.max(3, v)}%;background:${fatigueCSS(v)}"></i></div>
+      <span class="when2">${v <= 20 ? 'ready' : `ready ${whenLabel(hoursTo(now[m], 20))}`}</span></div>`;
+  }).join('');
+
+  // Ready-for guidance at the selected time
+  const mx = (...ms) => Math.max(...ms.map((m) => f[m]));
+  const mxNow = (...ms) => Math.max(...ms.map((m) => now[m]));
+  const rows = [
+    ['Bike / run intervals', ['Quads', 'Glutes', 'Hamstrings', 'Calves'], 40],
+    ['Easy ride or run', ['Quads', 'Glutes', 'Hamstrings', 'Calves'], 70],
+    ['Tonal legs', ['Quads', 'Glutes', 'Hamstrings'], 25],
+    ['Tonal push (chest · shoulders · triceps)', ['Chest', 'Shoulders', 'Triceps'], 25],
+    ['Tonal pull (back · biceps)', ['Back', 'Biceps'], 25],
+    ['Core', ['Abs', 'Obliques'], 25],
+  ];
+  $('#ready-for').innerHTML = rows.map(([label, ms, th]) => {
+    const ok = mx(...ms) <= th;
+    return `<div><span>${label}</span><span class="${ok ? 'ok' : 'no'}">${ok ? '✓ ready' : `≈ ${whenLabel(hoursTo(mxNow(...ms), th))}`}</span></div>`;
+  }).join('');
+
+  // Recent work
+  const cutoff = Date.now() - 4 * 864e5;
+  const items = [
+    ...(tc?.workouts || []).filter((w) => Date.parse(w.start) >= cutoff).map((w) => ({ t: Date.parse(w.start), name: w.name, meta: `Tonal · ${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, ms: musclesOf(w) })),
+    ...history.filter((h) => h.startedAt >= cutoff).map((h) => ({ t: h.startedAt, name: h.name, meta: `${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(h.summary.secs)} · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}`,
+      ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
+  ].sort((a, b) => b.t - a.t);
+  $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${i.name}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
+    <div style="color:var(--mute);font-size:12.5px">${i.meta}</div>
+    <div class="chips2">${i.ms.slice(0, 5).map((m) => `<em style="border-color:${fatigueCSS(Math.max(35, now[m]))}">${m}</em>`).join('')}</div></div>`).join('')
+    : '<div style="color:var(--mute);font-size:14px">No workouts in the last 4 days.</div>';
+}
+
+$('#when-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-h]'); if (!b) return;
+  bodyHours = +b.dataset.h; $$('#when-seg button').forEach((x) => x.classList.toggle('on', x === b)); renderBody();
+});
+$('.body-ctrls').addEventListener('click', (e) => {
+  const s = e.target.closest('[data-side]')?.dataset.side;
+  if (s) body3d?.view(s);
+  if (e.target.id === 'body-spin') e.target.classList.toggle('on', body3d?.spin());
+});
+$('#muscle-list').addEventListener('click', (e) => {
+  const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
+  bodyPick = bodyPick === m ? null : m; body3d?.highlight(bodyPick); renderBody();
+});
+
 // ---------------------------------------------------------------- nav + banners
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-view]'); if (!b) return;
   $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${b.dataset.view}`));
   window.scrollTo(0, 0);
+  if (b.dataset.view === 'body') openBody(); else body3d?.pause();
 });
 $('#sport-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
