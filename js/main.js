@@ -594,7 +594,11 @@ async function openBody() {
     if (!body3d) body3d = bodyMod.createBody($('#body-canvas'), (m) => { bodyPick = m; renderBody(); }, (msg) => { ui.bodyStatus = msg; renderBody(); });
     else body3d.resume();
   } catch (e) {
-    $('#body-msg').hidden = false; $('#body-msg').textContent = `3D view couldn’t start on this device (${e.message}).`;
+    ui.bodyStatus = null;
+    const m = $('#body-msg'); m.hidden = false;
+    m.innerHTML = `The 3D view didn’t load (${e.message}). <button class="chip" id="body-reload">Reload Forge</button>`;
+    $('#body-reload').onclick = () => { try { sessionStorage.setItem('forge.openBody', '1'); } catch (x) {} location.reload(); };
+    return;
   }
   renderBody();
   if (settings.relayUrl && settings.relayKey) {
@@ -759,5 +763,6 @@ renderBanner();
 renderResume();
 loadReadiness();
 loadTonal();
+try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };

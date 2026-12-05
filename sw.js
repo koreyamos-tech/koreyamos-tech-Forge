@@ -1,11 +1,24 @@
 // Network-first so updates show up right away; cached copy keeps workouts running on weak rig internet.
-const CACHE = 'forge-v5';
-const CORE = ['./', 'index.html', 'css/app.css', 'js/main.js', 'js/ble.js', 'js/sim.js', 'js/workouts.js', 'js/engine.js', 'js/metrics.js', 'js/store.js', 'js/tonal.js', 'js/body.js', 'js/vendor/three.module.min.js', 'js/vendor/OrbitControls.js', 'icons/icon.svg', 'manifest.webmanifest'];
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+// Only page navigations fall back to index.html — scripts never get HTML in their place.
+const CACHE = 'forge-v6';
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; })
-    .catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))));
+  e.respondWith((async () => {
+    try {
+      const r = await fetch(e.request, { cache: 'no-cache' });
+      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; }
+      const hit = await caches.match(e.request);
+      return hit || r;
+    } catch (err) {
+      const hit = await caches.match(e.request);
+      if (hit) return hit;
+      if (e.request.mode === 'navigate') return (await caches.match('index.html')) || Response.error();
+      return Response.error();
+    }
+  })());
 });
