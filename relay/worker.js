@@ -45,6 +45,22 @@ export default {
         return json({ error: String(e.message || e) }, 502);
       }
     }
+    if (url.pathname === '/tonal/library') {
+      if (!env.TONAL_EMAIL || !env.TONAL_PASSWORD) return json({ error: 'Tonal login not set on the relay' }, 500);
+      try {
+        const all = await api(env, ctx, '/workouts');
+        const q = (url.searchParams.get('q') || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+        const maxMin = +url.searchParams.get('max') || 999, minMin = +url.searchParams.get('min') || 0;
+        const list = (Array.isArray(all) ? all : []).filter((w) => !w.live && w.publishState !== 'draft').map((w) => ({
+          id: w.id, title: w.title, desc: w.shortDescription || '', min: Math.round((w.duration || 0) / 60), level: w.level || null,
+          area: w.targetArea || null, regions: w.bodyRegions || [], type: w.trainingType || w.type || null, style: w.style || null,
+          tags: w.tags || [], accessories: w.accessories || [], coachId: w.coachId || null, published: w.publishedAt || null,
+          exclude: w.muscleGroupsForExclusion || [],
+        })).filter((w) => w.min >= minMin && w.min <= maxMin)
+          .filter((w) => !q.length || q.every((term) => JSON.stringify([w.title, w.desc, w.area, w.regions, w.tags, w.type]).toLowerCase().includes(term)));
+        return json({ count: list.length, workouts: list.slice(0, 200) });
+      } catch (e) { return json({ error: String(e.message || e) }, 502); }
+    }
     return json({ error: 'Not found' }, 404);
   },
 };
