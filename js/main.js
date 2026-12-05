@@ -547,6 +547,19 @@ function renderResume() {
 }
 
 // ---------------------------------------------------------------- boot
+// One-tap setup link: ?ftp=190&cp=250&lb=185 fills Settings, then the numbers are removed from the address.
+(function applySetupLink() {
+  const q = new URLSearchParams(location.search);
+  if (!['ftp', 'cp', 'lb'].some((k) => q.has(k))) return;
+  const set = [];
+  if (q.has('ftp')) { settings.ftp = clamp(+q.get('ftp'), 50, 600, settings.ftp); set.push(`FTP ${settings.ftp} W`); }
+  if (q.has('cp')) { settings.cp = clamp(+q.get('cp'), 50, 700, settings.cp); set.push(`CP ${settings.cp} W`); }
+  if (q.has('lb')) { settings.weight = clamp(+q.get('lb') / LB, 36, 180, settings.weight); set.push(`${Math.round(settings.weight * LB)} lb`); }
+  store.saveSettings(settings);
+  ['ftp', 'cp', 'lb'].forEach((k) => q.delete(k));
+  window.history.replaceState(null, '', location.pathname + (q.toString() ? `?${q}` : '') + location.hash);
+  setTimeout(() => toast(`Settings updated: ${set.join(' · ')}`), 300);
+})();
 $$('#loc-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === settings.location));
 fillSettings();
 renderList();
