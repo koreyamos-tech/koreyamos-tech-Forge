@@ -599,7 +599,10 @@ async function openBody() {
   renderBody();
   if (settings.relayUrl && settings.relayKey) {
     const c = tonal.cached();
-    if (!c || Date.now() - Date.parse(c.fetchedAt) > 5 * 60e3) { try { await tonal.fetchTonal(settings); renderBody(); renderTonal(); } catch (e) {} }
+    if (!c || Date.now() - Date.parse(c.fetchedAt) > 5 * 60e3) {
+      try { await tonal.fetchTonal(settings); ui.bodyTonalErr = null; renderTonal(); } catch (e) { ui.bodyTonalErr = e.message; }
+      renderBody();
+    }
   }
 }
 
@@ -612,7 +615,13 @@ function renderBody() {
   body3d?.setFatigue(f);
   const msg = $('#body-msg');
   if (ui.bodyStatus) { msg.hidden = false; msg.textContent = ui.bodyStatus; }
-  else if (!tc) { msg.hidden = false; msg.textContent = 'Connect Tonal in Settings to see strength fatigue. Rides and runs still show.'; }
+  else if (!tc) {
+    msg.hidden = false;
+    msg.innerHTML = !settings.relayUrl || !settings.relayKey
+      ? 'This browser doesn’t have your Tonal connection yet. <button class="chip" id="body-go-settings">Open Settings</button>'
+      : (ui.bodyTonalErr ? `Couldn’t reach Tonal: ${ui.bodyTonalErr}` : 'Loading your Tonal data…');
+    $('#body-go-settings')?.addEventListener('click', () => $('#tabs [data-view=settings]').click());
+  }
   else msg.hidden = true;
 
   // Picked muscle card
