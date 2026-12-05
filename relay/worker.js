@@ -72,6 +72,47 @@ export default {
       return json({ readiness: readiness(rows), days: rows.slice(-14) });
     }
 
+    // ---- Forge sync: rides and settings shared between browsers (Bluefy ↔ Safari) ----
+    if (url.pathname.startsWith('/forge/')) {
+      if (!env.HEALTH) return json({ error: 'Storage not bound on the relay' }, 500);
+      const KV = env.HEALTH;
+      if (url.pathname === '/forge/settings') {
+        if (req.method === 'POST') {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body !== 'object') return json({ error: 'Bad settings' }, 400);
+          const keep = ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice'];
+          const clean = Object.fromEntries(keep.filter((k) => k in body).map((k) => [k, body[k]]));
+          clean.updatedAt = Date.now();
+          await KV.put('forge:settings', JSON.stringify(clean));
+          return json(clean);
+        }
+        return json(JSON.parse((await KV.get('forge:settings')) || '{}'));
+      }
+      if (url.pathname === '/forge/rides') return json(JSON.parse((await KV.get('forge:rides')) || '[]'));
+      if (url.pathname === '/forge/ride' && req.method === 'POST') {
+        const ride = await req.json().catch(() => null);
+        if (!ride || !/^r\d+$/.test(ride.id || '')) return json({ error: 'Bad ride' }, 400);
+        await KV.put(`forge:ride:${ride.id}`, JSON.stringify(ride));
+        const list = JSON.parse((await KV.get('forge:rides')) || '[]').filter((h) => h.id !== ride.id);
+        list.unshift({ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, summary: { ...ride.summary, intervals: undefined } });
+        list.sort((a, b) => b.startedAt - a.startedAt);
+        await KV.put('forge:rides', JSON.stringify(list.slice(0, 500)));
+        return json({ ok: true, count: list.length });
+      }
+      if (url.pathname === '/forge/ride') {
+        const r = await KV.get(`forge:ride:${url.searchParams.get('id')}`);
+        return r ? new Response(r, { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }) : json({ error: 'Not found' }, 404);
+      }
+      if (url.pathname === '/forge/ride-delete' && req.method === 'POST') {
+        const { id } = await req.json().catch(() => ({}));
+        await KV.delete(`forge:ride:${id}`);
+        const list = JSON.parse((await KV.get('forge:rides')) || '[]').filter((h) => h.id !== id);
+        await KV.put('forge:rides', JSON.stringify(list));
+        return json({ ok: true });
+      }
+      return json({ error: 'Not found' }, 404);
+    }
+
     // Read-only passthrough for debugging Tonal data shapes, e.g. /tonal/raw?path=/users/{uid}/workout-summaries/ID
     if (url.pathname === '/tonal/raw') {
       try {

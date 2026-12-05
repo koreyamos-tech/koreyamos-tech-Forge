@@ -5,6 +5,7 @@ import { Session } from './engine.js';
 import { summarize, toTCX } from './metrics.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
+import * as sync from './sync.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -334,6 +335,7 @@ async function finishRide() {
   const ride = { id: s.id, name: s.workout.name, workoutId: s.workout.id, sport: s.sport, test: s.workout.test || null,
     startedAt: s.startedAt, ref: s.ref, device: s.primary?.kind || null, summary, samples: s.samples, steps: s.compiled.steps };
   await store.putRide(ride);
+  sync.pushRide(settings, ride);
   history = [{ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, summary: { ...summary, intervals: undefined } },
     ...history.filter((h) => h.id !== ride.id)];
   store.saveHistory(history);
@@ -422,11 +424,11 @@ function showSummary(ride) {
   $('#sum-done').onclick = () => { $('#summary').hidden = true; };
   $('#sum-del').onclick = async () => {
     if ($('#sum-del').dataset.armed !== '1') { $('#sum-del').dataset.armed = '1'; $('#sum-del').textContent = 'Tap again to delete'; return; }
-    await store.deleteRide(ride.id);
+    await store.deleteRide(ride.id); sync.deleteRide(settings, ride.id);
     history = history.filter((h) => h.id !== ride.id); store.saveHistory(history); renderHistory();
     $('#summary').hidden = true;
   };
-  $('#set-ftp')?.addEventListener('click', () => { settings.ftp = Math.round(s.best1 * 0.75); store.saveSettings(settings); fillSettings(); renderList(); toast(`FTP set to ${settings.ftp} W`); });
+  $('#set-ftp')?.addEventListener('click', () => { settings.ftp = Math.round(s.best1 * 0.75); settings.localEditAt = Date.now(); store.saveSettings(settings); sync.pushSettings(settings); fillSettings(); renderList(); toast(`FTP set to ${settings.ftp} W`); });
 }
 $('#sum-close').onclick = () => { $('#summary').hidden = true; };
 
@@ -454,7 +456,7 @@ function renderHistory() {
 }
 $('#history').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-rid]'); if (!b) return;
-  const ride = await store.getRide(b.dataset.rid);
+  const ride = (await store.getRide(b.dataset.rid)) || (await sync.getRemoteRide(settings, b.dataset.rid));
   if (ride) showSummary(ride); else toast('Ride details not found on this device.');
 });
 
@@ -472,7 +474,9 @@ function saveSettingsForm() {
   settings.cp = clamp(+f.cp.value, 50, 700, settings.cp);
   settings.weight = clamp(+f.weightLb.value / LB, 36, 180, settings.weight);
   Object.assign(settings, { autoPause: f.autoPause.checked, sounds: f.sounds.checked, voice: f.voice.checked, simulate: f.simulate.checked });
+  settings.localEditAt = Date.now();
   store.saveSettings(settings);
+  sync.pushSettings(settings);
   if (wasSim !== settings.simulate) disconnectAll();
   renderList(); renderBanner();
 }
@@ -494,7 +498,7 @@ $('#relay-save').onclick = async () => {
   try {
     const d = await tonal.testRelay(settings);
     st.textContent = `Connected ✓ ${d.workouts.length} Tonal workouts in the last 45 days.`;
-    renderTonal(); loadReadiness();
+    renderTonal(); loadReadiness(); pullSync();
   } catch (e) { st.textContent = `Not connected: ${e.message}`; }
 };
 
@@ -763,6 +767,14 @@ renderBanner();
 renderResume();
 loadReadiness();
 loadTonal();
+async function pullSync() {
+  const r = await sync.pull(settings, history);
+  history = r.history; renderHistory();
+  if (r.settingsChanged) { fillSettings(); renderList(); }
+  if (bodyMod) renderBody();
+}
+pullSync();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !session) pullSync(); });
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };
