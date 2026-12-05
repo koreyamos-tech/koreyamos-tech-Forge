@@ -52,17 +52,19 @@ export default {
       try { body = await req.json(); } catch (e) { return json({ error: 'Body must be JSON' }, 400); }
       const days = Array.isArray(body.days) ? body.days : [body];
       const saved = [];
+      // One small JSON document holds every day; KV lists are eventually consistent, single keys read back reliably.
+      const all = JSON.parse((await env.HEALTH.get('health:v1')) || '{}');
       for (const d of days) {
         const row = normalizeHealth(d);
         if (!row) continue;
-        const key = `h:${row.date}`;
-        const prev = JSON.parse((await env.HEALTH.get(key)) || '{}');
-        const merged = { ...prev, ...Object.fromEntries(Object.entries(row).filter(([, v]) => v != null)), updatedAt: new Date().toISOString() };
-        await env.HEALTH.put(key, JSON.stringify(merged));
-        saved.push(merged);
+        all[row.date] = { ...(all[row.date] || {}), ...Object.fromEntries(Object.entries(row).filter(([, v]) => v != null)), updatedAt: new Date().toISOString() };
+        saved.push(all[row.date]);
       }
+      const keepDates = Object.keys(all).sort().slice(-120);
+      const trimmed = Object.fromEntries(keepDates.map((k) => [k, all[k]]));
+      if (saved.length) await env.HEALTH.put('health:v1', JSON.stringify(trimmed));
       if (!saved.length) return json({ error: 'No usable values (send hrv, rhr and/or sleep)' }, 400);
-      return json({ ok: true, saved: saved.length, today: saved[saved.length - 1], readiness: readiness(await healthRows(env, 45)) });
+      return json({ ok: true, saved: saved.length, today: saved[saved.length - 1], readiness: readiness(rowsFrom(trimmed, 45)) });
     }
     if (url.pathname === '/readiness') {
       if (!env.HEALTH) return json({ error: 'HEALTH storage not bound on the relay' }, 500);
@@ -190,17 +192,11 @@ function normalizeHealth(d) {
   return { date, hrv: hrv != null ? +hrv.toFixed(1) : null, rhr: rhr != null ? Math.round(rhr) : null, sleep, resp: resp != null ? +resp.toFixed(1) : null };
 }
 
+function rowsFrom(all, days) {
+  return Object.keys(all).sort().slice(-days).map((k) => ({ date: k, ...all[k] }));
+}
 async function healthRows(env, days) {
-  const out = [];
-  let cursor;
-  do {
-    const page = await env.HEALTH.list({ prefix: 'h:', cursor });
-    for (const k of page.keys) out.push(k.name);
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
-  const keep = out.sort().slice(-days);
-  const rows = await Promise.all(keep.map(async (k) => JSON.parse((await env.HEALTH.get(k)) || 'null')));
-  return rows.filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
+  return rowsFrom(JSON.parse((await env.HEALTH.get('health:v1')) || '{}'), days);
 }
 
 const sd = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))) || 0; };
