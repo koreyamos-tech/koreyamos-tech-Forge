@@ -1,0 +1,197 @@
+// Workout engine: runs the clock, drives ERG targets, merges live device data and records 1 Hz samples.
+import { Emitter } from './ble.js';
+import { compile, targetAt } from './workouts.js';
+import { virtualSpeed } from './metrics.js';
+import { saveLive } from './store.js';
+
+// ?speed=N fast-forwards the clock (testing only).
+const SPEED = Math.max(1, +new URLSearchParams(globalThis.location?.search || '').get('speed') || 1);
+
+export class Session extends Emitter {
+  constructor({ workout, settings, trainer, stryd, hr }) {
+    super();
+    this.workout = workout;
+    this.settings = settings;
+    this.sport = workout.sport;
+    this.ref = this.sport === 'run' ? settings.cp : settings.ftp;
+    this.compiled = compile(workout, this.ref);
+    this.trainer = trainer; this.stryd = stryd; this.hr = hr;
+    this.state = 'ready';          // ready | running | paused | done
+    this.pauseReason = null;
+    this.elapsed = 0;              // active seconds
+    this.samples = [];
+    this.bias = 100;               // intensity %
+    this.erg = true;
+    this.live = { power: 0, cadence: 0, hr: null, speed: 0 };
+    this.p3 = [];                  // last 3 s power for display smoothing
+    this.dist = 0;
+    this._zeroSince = null;
+    this._lastTarget = null;
+    this._lastStep = -1;
+    this.startedAt = null;
+    this.id = null;
+  }
+
+  get primary() { return this.sport === 'run' ? this.stryd : this.trainer; }
+  get canErg() { return this.sport === 'bike' && !!this.trainer?.canErg; }
+
+  attach() {
+    this._bind();
+    this._timer = setInterval(() => this._loop(), 250);
+    this._last = performance.now();
+    this._applyTarget(true);
+  }
+
+  // Swap in devices connected after the workout opened (or after a resume).
+  rebind({ trainer, stryd, hr }) {
+    (this._offs || []).forEach((f) => f());
+    this.trainer = trainer; this.stryd = stryd; this.hr = hr;
+    this._bind();
+    this._applyTarget(true);
+  }
+
+  _bind() {
+    const src = this.primary;
+    this._offs = [];
+    if (src) this._offs.push(src.on('data', (d) => {
+      if (d.power != null) this.live.power = d.power;
+      if (d.cadence != null) this.live.cadence = d.cadence;
+      if (d.speed != null) this.live.speed = d.speed;
+      if (d.distance != null) this.live.deviceDist = d.distance;
+      if (d.hr != null && !(this.hr && this.hr.state === 'connected')) this.live.hr = d.hr;
+    }));
+    if (this.hr) this._offs.push(this.hr.on('data', (d) => { if (d.hr != null) this.live.hr = d.hr; }));
+  }
+
+  detach() { clearInterval(this._timer); (this._offs || []).forEach((f) => f()); }
+
+  targetNow() {
+    const { step, watts } = targetAt(this.compiled, Math.min(this.elapsed, this.compiled.total - 0.001));
+    const scaled = this.workout.test ? watts : Math.round(watts * this.bias / 100);
+    return { step, watts: scaled };
+  }
+
+  start() {
+    if (this.state !== 'ready') return;
+    this.state = 'running';
+    this.startedAt = Date.now();
+    this.id = 'r' + this.startedAt;
+    this.emit('state', this.state);
+    this._applyTarget(true);
+  }
+
+  pause(reason = 'manual') {
+    if (this.state !== 'running') return;
+    this.state = 'paused'; this.pauseReason = reason;
+    if (this.canErg && this.erg) this.trainer.setErg(Math.round(this.ref * 0.5)).catch(() => {});
+    if (this.primary?.kind === 'sim') this.primary.paused = reason === 'manual';
+    this.emit('state', this.state);
+  }
+
+  resume() {
+    if (this.state !== 'paused') return;
+    this.state = 'running'; this.pauseReason = null; this._zeroSince = null;
+    if (this.primary?.kind === 'sim') this.primary.paused = false;
+    this._applyTarget(true);
+    this.emit('state', this.state);
+  }
+
+  skip() {
+    const { step } = this.targetNow();
+    const next = this.compiled.steps[step.i + 1];
+    if (!next) return this.finish();
+    // Skipped time is not counted as ridden; jump the clock to the next step.
+    this.elapsed = next.start;
+    this._applyTarget(true);
+    this.emit('tick');
+  }
+
+  setBias(delta) { this.bias = Math.max(50, Math.min(130, this.bias + delta)); this._applyTarget(true); this.emit('tick'); }
+
+  toggleErg() {
+    if (!this.canErg) return;
+    this.erg = !this.erg;
+    if (this.erg) this._applyTarget(true); else this.trainer.setSim().catch(() => {});
+    this.emit('tick');
+  }
+
+  finish() {
+    if (this.state === 'done') return;
+    this.state = 'done';
+    if (this.canErg) this.trainer.setErg(Math.round(this.ref * 0.45)).catch(() => {});
+    this.detach();
+    this.emit('state', this.state);
+  }
+
+  power3() { return this.p3.length ? Math.round(this.p3.reduce((a, b) => a + b, 0) / this.p3.length) : 0; }
+
+  _applyTarget(force) {
+    const { watts } = this.targetNow();
+    if (this.primary?.setRiderTarget) this.primary.setRiderTarget(watts);
+    if (!this.canErg || !this.erg) return;
+    if (this.state === 'paused') return;
+    if (force || watts !== this._lastTarget) {
+      this._lastTarget = watts;
+      this.trainer.setErg(watts).catch((e) => console.warn('ERG write failed', e));
+    }
+  }
+
+  _loop() {
+    const now = performance.now();
+    const dt = (now - this._last) / 1000;
+    this._last = now;
+    const moving = (this.live.power || 0) > 0 || (this.live.cadence || 0) > 0;
+
+    if (this.state === 'ready' && (this.live.power || 0) > 20) this.start();
+
+    if (this.state === 'running' && this.settings.autoPause) {
+      if (!moving) { this._zeroSince ??= now; if (now - this._zeroSince > 4000) this.pause('auto'); }
+      else this._zeroSince = null;
+    }
+    if (this.state === 'paused' && this.pauseReason === 'auto' && (this.live.power || 0) > 20) this.resume();
+
+    if (this.state !== 'running') { this.emit('tick'); return; }
+
+    const before = Math.floor(this.elapsed);
+    this.elapsed += Math.min(dt, 2) * SPEED;
+    const after = Math.floor(this.elapsed);
+    for (let s = before; s < after && s < this.compiled.total; s++) this._record(s);
+
+    if (this.elapsed >= this.compiled.total) { this.finish(); return; }
+
+    const { step } = this.targetNow();
+    if (step.i !== this._lastStep) { this._lastStep = step.i; this.emit('step', step); }
+    const remain = step.start + step.d - this.elapsed;
+    this.emit('remain', remain, step);
+    this._applyTarget(false);
+    this.emit('tick');
+  }
+
+  _record(sec) {
+    const { step, watts } = targetAt(this.compiled, Math.min(sec, this.compiled.total - 0.001));
+    const target = this.workout.test ? watts : Math.round(watts * this.bias / 100);
+    const power = Math.max(0, Math.round(this.live.power || 0));
+    this.p3.push(power); if (this.p3.length > 3) this.p3.shift();
+    let speed;
+    if (this.sport === 'bike') {
+      speed = this.trainer?.kind === 'pm5' && this.live.speed ? this.live.speed : virtualSpeed(power, this.settings.weight);
+    } else speed = this.live.speed || 0;
+    if (this.trainer?.kind === 'pm5' && this.sport === 'bike' && this.live.deviceDist != null) {
+      this._pmStart ??= this.live.deviceDist;
+      this.dist = Math.max(this.dist, this.live.deviceDist - this._pmStart);
+    } else this.dist += speed;
+    this.samples.push({ t: this.samples.length, power, target, hr: this.live.hr || null, cadence: Math.round(this.live.cadence || 0), speed, dist: this.dist, step: step.i });
+    if (this.samples.length % 10 === 0) this.persist();
+  }
+
+  persist() {
+    saveLive({ workoutId: this.workout.id, startedAt: this.startedAt, elapsed: this.elapsed, samples: this.samples,
+      bias: this.bias, dist: this.dist, savedAt: Date.now() });
+  }
+
+  restore(live) {
+    this.startedAt = live.startedAt; this.id = 'r' + live.startedAt;
+    this.elapsed = live.elapsed; this.samples = live.samples || []; this.bias = live.bias || 100; this.dist = live.dist || 0;
+    this.state = 'paused'; this.pauseReason = 'manual';
+  }
+}

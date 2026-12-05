@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121316">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Forge">
+<title>Forge</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><img src="icons/icon.svg" alt="" width="26" height="26"><span>Forge</span></div>
+    <div class="pills" id="pills"></div>
+  </header>
+
+  <main>
+    <section id="view-train" class="view active">
+      <div id="bt-banner" class="banner" hidden></div>
+      <div id="resume-banner" class="banner warn" hidden></div>
+      <div class="seg" id="sport-seg">
+        <button data-v="bike" class="on">Bike</button>
+        <button data-v="run">Run</button>
+      </div>
+      <div class="seg small" id="loc-seg">
+        <button data-v="home" class="on">Home · KICKR</button>
+        <button data-v="hitch">Hitch · BikeErg</button>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div id="list" class="list"></div>
+    </section>
+
+    <section id="view-history" class="view">
+      <h2 class="h">History</h2>
+      <div id="history" class="list"></div>
+    </section>
+
+    <section id="view-settings" class="view">
+      <h2 class="h">Settings</h2>
+      <form id="settings" class="form" onsubmit="return false">
+        <label>Bike FTP <span class="unit">watts</span><input name="ftp" type="number" inputmode="numeric" min="50" max="600"></label>
+        <label>Run Critical Power <span class="unit">watts · from Stryd</span><input name="cp" type="number" inputmode="numeric" min="50" max="700"></label>
+        <label>Weight <span class="unit">lb</span><input name="weightLb" type="number" inputmode="decimal" min="80" max="400"></label>
+        <label class="row">Auto-pause when you stop pedaling<input name="autoPause" type="checkbox"></label>
+        <label class="row">Interval beeps<input name="sounds" type="checkbox"></label>
+        <label class="row">Spoken interval cues<input name="voice" type="checkbox"></label>
+        <label class="row">Simulate devices <span class="unit">try the app without Bluetooth</span><input name="simulate" type="checkbox"></label>
+      </form>
+      <div class="card help">
+        <h3>Connecting on iPhone</h3>
+        <p>Safari can’t talk to Bluetooth trainers. Install the free <b>Bluefy</b> browser from the App Store and open this page in it for workouts. Settings and history are kept per browser, so set your FTP in Bluefy too.</p>
+        <p><b>KICKR:</b> close Zwift/TrainerRoad first — the trainer only accepts one controller. <b>BikeErg:</b> wake the PM5, then tap Connect. <b>Stryd:</b> if your watch is paired to it over Bluetooth, the pod may not show up; pause the watch connection for treadmill runs.</p>
+      </div>
+      <div class="card">
+        <h3>Your data</h3>
+        <div class="btnrow">
+          <button class="btn ghost" id="export-data">Export backup</button>
+          <label class="btn ghost">Import backup<input type="file" id="import-data" accept="application/json" hidden></label>
+        </div>
+      </div>
+      <p class="fine">Forge · Phase 1 workout player</p>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs">
+    <button data-view="train" class="on"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>Train</button>
+    <button data-view="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"/></svg>History</button>
+    <button data-view="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</button>
+  </nav>
+</div>
+
+<!-- Workout detail sheet -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-body" id="sheet-body"></div>
+</div>
+
+<!-- Ride screen -->
+<section id="ride" class="ride" hidden>
+  <div class="ride-top">
+    <button class="icon" id="ride-end" aria-label="End workout">✕</button>
+    <div class="ride-title"><div id="ride-name"></div><div class="sub"><span id="ride-elapsed">0:00</span> / <span id="ride-total"></span></div></div>
+    <div class="ride-dev" id="ride-dev"></div>
+  </div>
+  <div class="ride-grid">
+    <div class="interval card">
+      <div class="int-label" id="int-label">Warm-up</div>
+      <div class="int-remain" id="int-remain">0:00</div>
+      <div class="int-next" id="int-next"></div>
+      <div class="int-bar"><i id="int-bar"></i></div>
+    </div>
+    <div class="metrics">
+      <div class="metric big"><div class="k">Power <span class="k2">3s</span></div><div class="v" id="m-power">0</div></div>
+      <div class="metric big"><div class="k">Target</div><div class="v" id="m-target">0</div></div>
+      <div class="metric"><div class="k">Heart rate</div><div class="v" id="m-hr">–</div></div>
+      <div class="metric"><div class="k" id="m-cad-k">Cadence</div><div class="v" id="m-cad">–</div></div>
+      <div class="metric"><div class="k" id="m-x-k">Distance</div><div class="v" id="m-x">–</div></div>
+      <div class="metric"><div class="k">On target</div><div class="v" id="m-comp">–</div></div>
+    </div>
+    <div class="graph card"><canvas id="graph"></canvas></div>
+    <div class="ctrls">
+      <div class="bias"><button class="btn round" id="bias-down" aria-label="Easier">−</button><div><div class="k">Intensity</div><div id="bias">100%</div></div><button class="btn round" id="bias-up" aria-label="Harder">+</button></div>
+      <button class="btn ghost" id="erg-btn">ERG on</button>
+      <button class="btn ghost" id="skip-btn">Skip ›</button>
+      <button class="btn primary wide" id="pause-btn">Start</button>
+    </div>
+  </div>
+  <div class="ride-msg" id="ride-msg" hidden></div>
+</section>
+
+<!-- Summary -->
+<section id="summary" class="ride summary" hidden>
+  <div class="ride-top">
+    <button class="icon" id="sum-close" aria-label="Close">✕</button>
+    <div class="ride-title"><div id="sum-name"></div><div class="sub" id="sum-date"></div></div>
+    <div></div>
+  </div>
+  <div class="sum-body" id="sum-body"></div>
+</section>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

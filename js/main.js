@@ -1,0 +1,557 @@
+import { BleDevice, hasBluetooth } from './ble.js';
+import { SimDevice } from './sim.js';
+import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
+import { Session } from './engine.js';
+import { summarize, toTCX } from './metrics.js';
+import * as store from './store.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const LB = 2.20462;
+
+let settings = store.loadSettings();
+let history = store.loadHistory();
+const ui = { sport: 'bike', cat: 'All' };
+const devices = { trainer: null, stryd: null, hr: null };
+let session = null;
+let wakeLock = null;
+let audio = null;
+
+// ---------------------------------------------------------------- devices
+const ROLE_LABEL = () => ({ trainer: settings.location === 'hitch' ? 'BikeErg' : 'KICKR', stryd: 'Stryd', hr: 'HR' });
+
+function makeDevice(role) {
+  if (settings.simulate) {
+    const flavor = role === 'trainer' ? (settings.location === 'hitch' ? 'pm5' : 'kickr') : role === 'stryd' ? 'stryd' : 'hr';
+    return new SimDevice(role, flavor, settings);
+  }
+  return new BleDevice(role === 'stryd' ? 'run' : role);
+}
+
+async function connect(role) {
+  if (!settings.simulate && !hasBluetooth()) { toast('Bluetooth isn’t available in this browser. On iPhone, open Forge in Bluefy.'); return; }
+  let dev = devices[role];
+  if (!dev || dev.state === 'disconnected') {
+    dev = devices[role] = makeDevice(role);
+    dev.on('status', (st, msg) => {
+      renderPills();
+      if (st === 'reconnecting') toast(`${ROLE_LABEL()[role]} dropped — reconnecting…`);
+      if (st === 'disconnected' && msg) toast(`${ROLE_LABEL()[role]}: ${msg}`);
+      if (st === 'connected' && session) session.rebind(devices);
+    });
+  }
+  try { await dev.request(); }
+  catch (e) {
+    if (e && e.name !== 'NotFoundError') toast(`Couldn’t connect: ${e.message || e}`);
+    devices[role] = null;
+  }
+  renderPills();
+  if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout);
+}
+
+function disconnectAll() { Object.keys(devices).forEach((k) => { devices[k]?.disconnect(); devices[k] = null; }); renderPills(); }
+
+function pill(role, compact) {
+  const d = devices[role];
+  const st = d?.state || 'disconnected';
+  const label = st === 'connected' ? shortName(d) : ROLE_LABEL()[role];
+  return `<button class="pill ${st}" data-role="${role}"><i></i>${compact && st !== 'connected' ? ROLE_LABEL()[role] : label}</button>`;
+}
+const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
+
+function renderPills() {
+  const roles = ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
+  $('#pills').innerHTML = roles.map((r) => pill(r)).join('');
+  if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', 'hr'].map((r) => pill(r, true)).join('');
+}
+
+document.addEventListener('click', (e) => {
+  const p = e.target.closest('.pill[data-role]');
+  if (!p) return;
+  const role = p.dataset.role;
+  const d = devices[role];
+  if (d && d.state === 'connected') {
+    sheet(`<h2>${d.name}</h2><p class="desc">${kindText(d)}</p>
+      <div class="btnrow"><button class="btn" data-act="disc">Disconnect</button><button class="btn ghost" data-close>Close</button></div>`,
+      (body) => $('[data-act=disc]', body).onclick = () => { d.disconnect(); devices[role] = null; renderPills(); closeSheet(); });
+  } else connect(role);
+});
+
+function kindText(d) {
+  return ({ ftms: 'Smart trainer · ERG control (FTMS)', wahoo: 'Wahoo trainer · ERG control', cps: 'Power meter · no ERG control',
+    pm5: 'Concept2 PM5 · you hold the target (no ERG)', stryd: 'Stryd · run power, pace and cadence', hr: 'Heart-rate monitor',
+    sim: d.canErg ? 'Simulated trainer · ERG' : 'Simulated device' })[d.kind] || '';
+}
+
+// ---------------------------------------------------------------- library
+function refFor(sport) { return sport === 'run' ? settings.cp : settings.ftp; }
+
+function profileSVG(w, cls = 'profile') {
+  const ref = refFor(w.sport);
+  const c = compile(w, ref);
+  const maxP = Math.max(1.35, ...c.steps.map((s) => Math.max(s.pct, s.pct2))) * 1.05;
+  const y = (p) => (100 - (p / maxP) * 100).toFixed(1);
+  const x = (t) => ((t / c.total) * 1000).toFixed(1);
+  const polys = c.steps.map((s) =>
+    `<polygon fill="${zoneColor((s.pct + s.pct2) / 2, w.sport)}" points="${x(s.start)},100 ${x(s.start)},${y(s.pct)} ${x(s.start + s.d)},${y(s.pct2)} ${x(s.start + s.d)},100"/>`).join('');
+  const ftpLine = `<line x1="0" x2="1000" y1="${y(1)}" y2="${y(1)}" stroke="rgba(255,255,255,.25)" stroke-dasharray="6 6" vector-effect="non-scaling-stroke"/>`;
+  return `<svg class="${cls}" viewBox="0 0 1000 100" preserveAspectRatio="none">${polys}${ftpLine}</svg>`;
+}
+
+function renderList() {
+  const items = LIBRARY.filter((w) => w.sport === ui.sport)
+    .filter((w) => ui.cat === 'All' || (ui.cat === '≤45 min' ? compile(w, 1).total <= 45 * 60 : w.cat === ui.cat));
+  const cats = ['All', ...CATEGORIES.filter((c) => LIBRARY.some((w) => w.sport === ui.sport && w.cat === c)), '≤45 min'];
+  if (!cats.includes(ui.cat)) ui.cat = 'All';
+  $('#chips').innerHTML = cats.map((c) => `<button class="chip ${c === ui.cat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('');
+  $('#list').innerHTML = items.length ? items.map((w) => {
+    const ref = refFor(w.sport);
+    const { total } = compile(w, ref);
+    const L = plannedLoad(w, ref);
+    const short = total <= 45 * 60 && w.sport === 'bike' && !w.test;
+    return `<button class="card wcard" data-id="${w.id}">
+      <div class="row1"><span class="tag">${w.cat}${short ? ' · fits a hitch day' : ''}</span><span class="meta">${fmtDur(total)} · ${L.TSS} TSS</span></div>
+      <div class="name">${w.name}</div>${profileSVG(w)}</button>`;
+  }).join('') : '<div class="empty">No workouts in this filter yet.</div>';
+  $('#loc-seg').hidden = ui.sport !== 'bike';
+  renderPills();
+}
+
+function groupSteps(steps) {
+  const eq = (a, b) => a.d === b.d && a.from === b.from && a.to === b.to;
+  const out = [];
+  let i = 0;
+  while (i < steps.length) {
+    let done = false;
+    for (let L = 1; L <= 4 && !done; L++) {
+      let k = 1;
+      while (i + (k + 1) * L <= steps.length && steps.slice(i, i + L).every((s, j) => eq(s, steps[i + k * L + j]))) k++;
+      if (k >= 2) { out.push({ n: k, block: steps.slice(i, i + L) }); i += k * L; done = true; }
+    }
+    if (!done) { out.push({ n: 1, block: [steps[i]] }); i++; }
+  }
+  return out;
+}
+const stepTxt = (s) => `${fmtDur(s.d)} @ ${s.from === s.to ? s.from : `${s.from}→${s.to}`} W`;
+
+function openWorkout(w) {
+  ui.openWorkout = w;
+  const ref = refFor(w.sport);
+  const c = compile(w, ref);
+  const L = plannedLoad(w, ref);
+  const role = w.sport === 'run' ? 'stryd' : 'trainer';
+  const dev = devices[role];
+  const ready = dev && dev.state === 'connected';
+  const groups = groupSteps(c.steps);
+  const stepsHtml = groups.map((g) => {
+    const color = zoneColor(Math.max(...g.block.map((s) => s.pct2)), w.sport);
+    const txt = g.block.map(stepTxt).join(' / ');
+    return `<div style="border-left-color:${color}"><span>${g.n > 1 ? `${g.n} × ` : ''}${g.block[0].label || ''}</span><span class="num">${g.n > 1 ? `(${txt})` : txt}</span></div>`;
+  }).join('');
+  const needLbl = w.sport === 'run' ? 'Stryd' : ROLE_LABEL().trainer;
+  sheet(`
+    <div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${w.cat} · ${w.sport === 'run' ? 'Run · % of CP' : 'Bike · % of FTP'}</div>
+    <h2>${w.name}</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Time</div><div class="v">${fmtDur(c.total)}</div></div>
+      <div class="stat"><div class="k">TSS</div><div class="v">${L.TSS}</div></div>
+      <div class="stat"><div class="k">IF</div><div class="v">${L.IF.toFixed(2)}</div></div>
+      <div class="stat"><div class="k">${w.sport === 'run' ? 'CP' : 'FTP'}</div><div class="v">${ref}</div></div>
+    </div>
+    ${profileSVG(w, 'profile lg')}
+    <p class="desc">${w.desc}</p>
+    <div class="steps">${stepsHtml}</div>
+    <div class="dev-need">
+      ${ready ? `<div class="pill connected"><i></i>${dev.name}</div>` : `<button class="btn" data-act="conn">Connect ${needLbl}</button>`}
+      ${devices.hr?.state === 'connected' ? '' : `<button class="btn ghost" data-act="hr">Add heart-rate strap (optional)</button>`}
+    </div>
+    <button class="btn primary" style="width:100%;padding:15px;font-size:17px" data-act="go" ${ready ? '' : 'disabled'}>${ready ? 'Start workout' : `Connect ${needLbl} to start`}</button>
+  `, (body) => {
+    $('[data-act=conn]', body)?.addEventListener('click', () => connect(role));
+    $('[data-act=hr]', body)?.addEventListener('click', () => connect('hr'));
+    $('[data-act=go]', body).addEventListener('click', () => { closeSheet(); startRide(w); });
+  });
+}
+
+// ---------------------------------------------------------------- sheet / toast
+function sheet(html, bind) {
+  $('#sheet-body').innerHTML = html;
+  $('#sheet').hidden = false;
+  bind?.($('#sheet-body'));
+}
+function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; }
+$('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+
+let toastT;
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.style.cssText = 'position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#2a2d33;border:1px solid #3a3d44;color:#f2f1ee;padding:10px 14px;border-radius:12px;z-index:60;max-width:90vw;font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.4)'; document.body.appendChild(t); }
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3500);
+}
+
+// ---------------------------------------------------------------- sound / wake lock
+function beep(freq = 880, dur = 0.12, vol = 0.18) {
+  if (!settings.sounds) return;
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.type = 'sine';
+    g.gain.setValueAtTime(vol, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + dur);
+  } catch (e) {}
+}
+function say(text) {
+  if (!settings.voice || !window.speechSynthesis) return;
+  try { const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+}
+async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (session && document.visibilityState === 'visible') keepAwake(); });
+
+// ---------------------------------------------------------------- ride
+function startRide(w, live) {
+  session = new Session({ workout: w, settings, trainer: devices.trainer, stryd: devices.stryd, hr: devices.hr });
+  if (live) session.restore(live);
+  session.attach();
+  ui.comp = { n: 0, ok: 0, seen: 0 };
+  ui.lastBeep = null; ui.spoken = -1;
+  $('#ride').hidden = false;
+  $('#ride-name').textContent = w.name;
+  $('#ride-total').textContent = fmtDur(session.compiled.total);
+  $('#m-cad-k').textContent = w.sport === 'run' ? 'Cadence spm' : 'Cadence';
+  $('#m-x-k').textContent = w.sport === 'run' ? 'Pace /mi' : 'Distance mi';
+  $('#erg-btn').hidden = !session.canErg;
+  $('.bias').hidden = !!w.test;
+  renderPills();
+  keepAwake();
+  beep(660, 0.05, 0.01); // unlock audio on iOS with this tap
+
+  let raf = 0;
+  session.on('tick', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderRide(); }); });
+  session.on('step', (step) => {
+    if (session.elapsed > 1) { beep(1175, 0.35); $('.interval').classList.remove('flash'); void $('.interval').offsetWidth; $('.interval').classList.add('flash'); }
+  });
+  session.on('remain', (r, step) => {
+    const s = Math.ceil(r);
+    const next = session.compiled.steps[step.i + 1];
+    if (next && s <= 3 && s >= 1 && ui.lastBeep !== `${step.i}-${s}`) { ui.lastBeep = `${step.i}-${s}`; beep(880, 0.12); }
+    if (next && s === 10 && ui.spoken !== step.i) {
+      ui.spoken = step.i;
+      const wts = Math.round(next.to * session.bias / 100);
+      say(`Next, ${next.d >= 60 ? `${Math.round(next.d / 60)} minute${next.d >= 120 ? 's' : ''}` : `${next.d} seconds`} at ${wts} watts`);
+    }
+  });
+  session.on('state', (st) => { if (st === 'done') finishRide(); renderRide(); });
+  renderRide();
+}
+
+const fmtPace = (mps) => { if (!mps || mps < 0.5) return '–'; const s = Math.round(1609.34 / mps); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+function renderRide() {
+  if (!session) return;
+  const s = session;
+  const { step, watts } = s.targetNow();
+  const remain = step.start + step.d - s.elapsed;
+  const next = s.compiled.steps[step.i + 1];
+  $('#ride-elapsed').textContent = fmtDur(s.elapsed);
+  $('#int-label').textContent = step.label || 'Interval';
+  $('#int-remain').textContent = fmtDur(Math.ceil(Math.max(0, remain)));
+  $('#int-next').textContent = next ? `Next · ${next.label || ''} ${fmtDur(next.d)} @ ${Math.round((next.from === next.to ? next.from : next.from) * (s.workout.test ? 1 : s.bias / 100))} W` : 'Last interval';
+  $('#int-bar').style.width = `${Math.min(100, ((s.elapsed - step.start) / step.d) * 100)}%`;
+  const p = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
+  const pe = $('#m-power');
+  pe.textContent = p;
+  const err = watts ? Math.abs(p - watts) / watts : 0;
+  // Only grade colour on real work; recoveries stay neutral.
+  pe.className = 'v ' + (s.state !== 'running' || watts < s.ref * 0.6 ? '' : err <= 0.05 ? 'ok' : err <= 0.1 ? 'near' : 'off');
+  $('#m-target').textContent = watts;
+  $('#m-hr').textContent = s.live.hr || '–';
+  $('#m-cad').textContent = s.live.cadence ? Math.round(s.live.cadence) : '–';
+  $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.live.speed) : (s.dist / 1609.34).toFixed(2);
+  // live compliance on work intervals
+  for (; ui.comp.seen < s.samples.length; ui.comp.seen++) {
+    const x = s.samples[ui.comp.seen];
+    if (x.target >= s.ref * 0.75) { ui.comp.n++; const e = Math.abs(x.power - x.target) / x.target; ui.comp.ok += e <= 0.05 ? 1 : e <= 0.08 ? 0.5 : 0; }
+  }
+  $('#m-comp').textContent = ui.comp.n ? `${Math.round((ui.comp.ok / ui.comp.n) * 100)}%` : '–';
+  $('#bias').textContent = `${s.bias}%`;
+  $('#erg-btn').textContent = s.erg ? 'ERG on' : 'ERG off';
+  $('#erg-btn').hidden = !s.canErg;
+  const pb = $('#pause-btn');
+  pb.textContent = s.state === 'ready' ? 'Start' : s.state === 'running' ? 'Pause' : 'Resume';
+  const msg = $('#ride-msg');
+  if (s.state === 'ready') { msg.hidden = false; msg.innerHTML = `${s.sport === 'run' ? 'Start running' : 'Start pedaling'} to begin<div class="sub">or tap Start</div>`; }
+  else if (s.state === 'paused') { msg.hidden = false; msg.innerHTML = s.pauseReason === 'auto' ? `Paused<div class="sub">${s.sport === 'run' ? 'Start moving' : 'Pedal'} to resume</div>` : 'Paused'; }
+  else if (!ui.confirmEnd) msg.hidden = true;
+  const now = performance.now();
+  if (!ui.lastDraw || now - ui.lastDraw > 900) { ui.lastDraw = now; drawGraph($('#graph'), s.compiled, s.samples, s.elapsed, s.sport, s.ref); }
+}
+
+$('#pause-btn').onclick = () => {
+  if (!session) return;
+  if (session.state === 'ready') session.start();
+  else if (session.state === 'running') session.pause('manual');
+  else if (session.state === 'paused') session.resume();
+  renderRide();
+};
+$('#skip-btn').onclick = () => session?.skip();
+$('#bias-up').onclick = () => session?.setBias(+1);
+$('#bias-down').onclick = () => session?.setBias(-1);
+$('#erg-btn').onclick = () => session?.toggleErg();
+$('#ride-end').onclick = () => {
+  if (!session) return;
+  if (session.state === 'done') return;
+  ui.confirmEnd = true;
+  const msg = $('#ride-msg');
+  msg.hidden = false;
+  msg.innerHTML = `End workout?<div class="sub">${fmtDur(session.elapsed)} ridden</div>
+    <div class="btnrow" style="justify-content:center;margin-top:12px">
+      <button class="btn primary" data-a="save">End &amp; save</button><button class="btn" data-a="keep">Keep going</button><button class="btn ghost" data-a="drop">Discard</button></div>`;
+  msg.onclick = (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (!a) return;
+    ui.confirmEnd = false; msg.onclick = null; msg.hidden = true;
+    if (a === 'save') session.finish();
+    if (a === 'drop') { session.detach(); store.clearLive(); closeRide(); }
+  };
+};
+
+function closeRide() {
+  $('#ride').hidden = true;
+  session = null;
+  try { wakeLock?.release(); } catch (e) {}
+  wakeLock = null;
+  renderPills();
+}
+
+async function finishRide() {
+  const s = session;
+  const summary = summarize(s.samples, s.ref, s.compiled.steps);
+  closeRide();
+  store.clearLive();
+  if (s.samples.length < 60) { toast('Less than a minute recorded — not saved.'); return; }
+  const ride = { id: s.id, name: s.workout.name, workoutId: s.workout.id, sport: s.sport, test: s.workout.test || null,
+    startedAt: s.startedAt, ref: s.ref, device: s.primary?.kind || null, summary, samples: s.samples, steps: s.compiled.steps };
+  await store.putRide(ride);
+  history = [{ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, summary: { ...summary, intervals: undefined } },
+    ...history.filter((h) => h.id !== ride.id)];
+  store.saveHistory(history);
+  renderHistory();
+  showSummary(ride);
+}
+
+// ---------------------------------------------------------------- graph
+const cssVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v.replace(/var\((.*)\)/, '$1')).trim();
+function drawGraph(cv, compiled, samples, cursor, sport, ref) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (!W || !H) return;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const total = compiled.total;
+  const maxW = Math.max(ref * 1.4, ...compiled.steps.map((s) => Math.max(s.from, s.to)), ...samples.map((s) => s.power || 0)) * 1.05;
+  const x = (t) => (t / total) * W;
+  const y = (w) => H - (w / maxW) * H;
+  for (const s of compiled.steps) {
+    g.fillStyle = cssVar(zoneColor((s.pct + s.pct2) / 2, sport));
+    g.globalAlpha = 0.55;
+    g.beginPath(); g.moveTo(x(s.start), H); g.lineTo(x(s.start), y(s.from)); g.lineTo(x(s.start + s.d), y(s.to)); g.lineTo(x(s.start + s.d), H); g.closePath(); g.fill();
+  }
+  g.globalAlpha = 1;
+  g.strokeStyle = 'rgba(255,255,255,.25)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, y(ref)); g.lineTo(W, y(ref)); g.stroke(); g.setLineDash([]);
+  if (samples.length) {
+    g.strokeStyle = '#ffffff'; g.lineWidth = 1.6; g.beginPath();
+    const stride = Math.max(1, Math.floor(samples.length / (W * 1.5)));
+    for (let i = 0; i < samples.length; i += stride) {
+      // light 5 s smoothing for readability
+      let a = 0, n = 0; for (let k = Math.max(0, i - 2); k <= Math.min(samples.length - 1, i + 2); k++) { a += samples[k].power; n++; }
+      const px = x(samples[i].t), py = y(a / n);
+      i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+    }
+    g.stroke();
+    const hrs = samples.filter((s) => s.hr);
+    if (hrs.length > 10) {
+      g.strokeStyle = 'rgba(255,90,82,.75)'; g.lineWidth = 1.2; g.beginPath();
+      hrs.forEach((s, i) => { const px = x(s.t), py = H - (Math.min(200, s.hr) / 200) * H; i ? g.lineTo(px, py) : g.moveTo(px, py); });
+      g.stroke();
+    }
+  }
+  if (cursor != null) { g.fillStyle = cssVar('--ember'); g.fillRect(x(cursor) - 1, 0, 2, H); }
+}
+
+// ---------------------------------------------------------------- summary
+function showSummary(ride) {
+  const s = ride.summary;
+  const isRun = ride.sport === 'run';
+  $('#summary').hidden = false;
+  $('#sum-name').textContent = ride.name;
+  $('#sum-date').textContent = new Date(ride.startedAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const miles = (s.distance / 1609.34).toFixed(2);
+  const stat = (k, v) => `<div class="stat"><div class="k">${k}</div><div class="v">${v ?? '–'}</div></div>`;
+  let ramp = '';
+  if (ride.test === 'ramp' && s.best1) {
+    const nf = Math.round(s.best1 * 0.75);
+    ramp = `<div class="callout">Best 1-minute power: <b>${s.best1} W</b><br>New FTP estimate: <b>${nf} W</b> <span style="color:var(--mute)">(was ${ride.ref})</span>
+      <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="set-ftp">Set FTP to ${nf} W</button></div></div>`;
+  }
+  const work = (s.intervals || []).filter((i) => i.secs >= 20);
+  $('#sum-body').innerHTML = `
+    ${ramp}
+    <div class="stats">
+      ${stat('Time', fmtDur(s.secs))}${stat('Avg W', s.avgPower)}${stat(isRun ? 'Norm. W' : 'NP', s.np)}${stat('IF', s.IF.toFixed(2))}
+      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat('On target', s.compliance != null ? s.compliance + '%' : '–')}
+      ${isRun ? stat('Avg pace', s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : stat('kJ', s.kj)}${stat('Best 5 min', s.best5)}
+    </div>
+    <div class="graph card"><canvas id="sum-graph"></canvas></div>
+    ${work.length ? `<table class="tbl"><thead><tr><th>Interval</th><th>Time</th><th>Target</th><th>Avg</th><th>HR</th></tr></thead><tbody>
+      ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${Math.abs(i.avg - i.target) / i.target <= 0.05 ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.1 ? 'var(--warn)' : 'var(--bad)'}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
+    </tbody></table>` : ''}
+    <div class="card" style="margin-top:14px">
+      <h3>Send to Strava</h3>
+      <p style="color:#c9cace;margin:0 0 10px;font-size:14px">Save the ride file, then upload it on Strava. Automatic upload arrives with the Strava connection in Phase 3.</p>
+      <div class="btnrow"><button class="btn primary" id="tcx">Save ride file (.tcx)</button><a class="btn ghost" href="https://www.strava.com/upload/select" target="_blank" rel="noopener">Open Strava upload</a></div>
+    </div>
+    <div class="btnrow" style="margin-top:14px"><button class="btn" id="sum-done">Done</button><button class="btn ghost" id="sum-del" style="color:var(--bad)">Delete ride</button></div>
+    ${isRun ? '<p class="fine">*Run stress uses your Critical Power as the threshold.</p>' : ''}
+  `;
+  requestAnimationFrame(() => drawGraph($('#sum-graph'), { steps: ride.steps, total: Math.max(ride.steps.at(-1).start + ride.steps.at(-1).d, ride.samples.length) }, ride.samples, null, ride.sport, ride.ref));
+  $('#tcx').onclick = () => shareFile(ride);
+  $('#sum-done').onclick = () => { $('#summary').hidden = true; };
+  $('#sum-del').onclick = async () => {
+    if ($('#sum-del').dataset.armed !== '1') { $('#sum-del').dataset.armed = '1'; $('#sum-del').textContent = 'Tap again to delete'; return; }
+    await store.deleteRide(ride.id);
+    history = history.filter((h) => h.id !== ride.id); store.saveHistory(history); renderHistory();
+    $('#summary').hidden = true;
+  };
+  $('#set-ftp')?.addEventListener('click', () => { settings.ftp = Math.round(s.best1 * 0.75); store.saveSettings(settings); fillSettings(); renderList(); toast(`FTP set to ${settings.ftp} W`); });
+}
+$('#sum-close').onclick = () => { $('#summary').hidden = true; };
+
+async function shareFile(ride) {
+  const xml = toTCX(ride);
+  const d = new Date(ride.startedAt);
+  const fname = `${d.toISOString().slice(0, 10)} ${ride.name.replace(/[^\w\s-]/g, '')}.tcx`;
+  const file = new File([xml], fname, { type: 'application/vnd.garmin.tcx+xml' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: ride.name }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = fname; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+// ---------------------------------------------------------------- history
+function renderHistory() {
+  $('#history').innerHTML = history.length ? history.map((h) => {
+    const s = h.summary;
+    return `<button class="card hcard" data-rid="${h.id}">
+      <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
+      <div class="meta">${h.sport === 'run' ? 'Run' : 'Bike'} · ${fmtDur(s.secs)} · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'} · NP ${s.np} W${s.compliance != null ? ` · ${s.compliance}% on target` : ''}</div></button>`;
+  }).join('') : '<div class="empty">Finished workouts show up here.</div>';
+}
+$('#history').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-rid]'); if (!b) return;
+  const ride = await store.getRide(b.dataset.rid);
+  if (ride) showSummary(ride); else toast('Ride details not found on this device.');
+});
+
+// ---------------------------------------------------------------- settings
+function fillSettings() {
+  const f = $('#settings');
+  f.ftp.value = settings.ftp; f.cp.value = settings.cp; f.weightLb.value = Math.round(settings.weight * LB);
+  f.autoPause.checked = settings.autoPause; f.sounds.checked = settings.sounds; f.voice.checked = settings.voice; f.simulate.checked = settings.simulate;
+}
+$('#settings').addEventListener('change', () => {
+  const f = $('#settings');
+  const wasSim = settings.simulate;
+  settings.ftp = clamp(+f.ftp.value, 50, 600, settings.ftp);
+  settings.cp = clamp(+f.cp.value, 50, 700, settings.cp);
+  settings.weight = clamp(+f.weightLb.value / LB, 36, 180, settings.weight);
+  Object.assign(settings, { autoPause: f.autoPause.checked, sounds: f.sounds.checked, voice: f.voice.checked, simulate: f.simulate.checked });
+  store.saveSettings(settings);
+  if (wasSim !== settings.simulate) disconnectAll();
+  renderList(); renderBanner();
+});
+const clamp = (v, a, b, d) => (Number.isFinite(v) && v >= a && v <= b ? v : d);
+
+$('#export-data').onclick = async () => {
+  const rides = [];
+  for (const h of history) { const r = await store.getRide(h.id); if (r) rides.push(r); }
+  const blob = new Blob([JSON.stringify({ version: 1, settings, history, rides })], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `forge-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+};
+$('#import-data').onchange = async (e) => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (data.settings) { settings = { ...settings, ...data.settings }; store.saveSettings(settings); }
+    for (const r of data.rides || []) await store.putRide(r);
+    const ids = new Set(history.map((h) => h.id));
+    history = [...history, ...(data.history || []).filter((h) => !ids.has(h.id))].sort((a, b) => b.startedAt - a.startedAt);
+    store.saveHistory(history);
+    fillSettings(); renderList(); renderHistory(); toast('Backup imported');
+  } catch (err) { toast('That file isn’t a Forge backup.'); }
+};
+
+// ---------------------------------------------------------------- nav + banners
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view]'); if (!b) return;
+  $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${b.dataset.view}`));
+  window.scrollTo(0, 0);
+});
+$('#sport-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-v]'); if (!b) return;
+  ui.sport = b.dataset.v; $$('#sport-seg button').forEach((x) => x.classList.toggle('on', x === b)); renderList();
+});
+$('#loc-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-v]'); if (!b) return;
+  settings.location = b.dataset.v; store.saveSettings(settings);
+  $$('#loc-seg button').forEach((x) => x.classList.toggle('on', x === b));
+  if (devices.trainer && devices.trainer.state !== 'connected') devices.trainer = null;
+  if (settings.simulate && devices.trainer) { devices.trainer.disconnect(); devices.trainer = null; }
+  renderList();
+});
+$('#chips').addEventListener('click', (e) => { const c = e.target.closest('[data-cat]'); if (c) { ui.cat = c.dataset.cat; renderList(); } });
+$('#list').addEventListener('click', (e) => { const c = e.target.closest('[data-id]'); if (c) openWorkout(LIBRARY.find((w) => w.id === c.dataset.id)); });
+
+function renderBanner() {
+  const b = $('#bt-banner');
+  if (!hasBluetooth() && !settings.simulate) {
+    b.hidden = false;
+    b.innerHTML = `<b>This browser can’t reach Bluetooth.</b> On iPhone, open Forge in the free <b>Bluefy</b> browser to connect your KICKR, BikeErg and Stryd.
+      <div class="btnrow"><button class="btn" id="try-sim">Try it with simulated devices</button></div>`;
+    $('#try-sim').onclick = () => { settings.simulate = true; store.saveSettings(settings); fillSettings(); renderBanner(); toast('Simulated devices on — turn off in Settings'); };
+  } else if (settings.simulate) {
+    b.hidden = false;
+    b.innerHTML = `Simulated devices are on. Turn them off in Settings to use your real trainer.`;
+  } else b.hidden = true;
+}
+
+function renderResume() {
+  const live = store.loadLive();
+  const b = $('#resume-banner');
+  const w = live && LIBRARY.find((x) => x.id === live.workoutId);
+  if (!w || Date.now() - live.savedAt > 12 * 3600e3 || !live.samples?.length) { b.hidden = true; return; }
+  b.hidden = false;
+  b.innerHTML = `<b>Unfinished workout:</b> ${w.name} · ${fmtDur(live.elapsed)} done.
+    <div class="btnrow"><button class="btn primary" data-r="resume">Resume</button><button class="btn" data-r="save">Save as is</button><button class="btn ghost" data-r="drop">Discard</button></div>`;
+  b.onclick = (e) => {
+    const a = e.target.closest('[data-r]')?.dataset.r; if (!a) return;
+    b.hidden = true;
+    if (a === 'drop') store.clearLive();
+    if (a === 'resume') { toast(`Connect your ${w.sport === 'run' ? 'Stryd' : 'trainer'}, then tap Resume`); startRide(w, live); }
+    if (a === 'save') { session = new Session({ workout: w, settings }); session.restore(live); finishRide(); }
+  };
+}
+
+// ---------------------------------------------------------------- boot
+$$('#loc-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === settings.location));
+fillSettings();
+renderList();
+renderHistory();
+renderBanner();
+renderResume();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__forge = { get session() { return session; }, devices, settings };

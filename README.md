@@ -1,2 +1,25 @@
-# koreyamos-tech-Forge
-All in one fitness app 
+# Forge
+
+Korey's all-in-one training app. Phase 1 is the workout player that replaces Zwift and TrainerRoad.
+
+**Open it:** https://koreyamos-tech.github.io/koreyamos-tech-Forge/ — on iPhone, open it in the free **Bluefy** browser so it can reach Bluetooth.
+
+## What works now (Phase 1)
+- **KICKR at home** — true ERG mode (FTMS, with fallback to Wahoo's older control), intensity ±1%, ERG on/off.
+- **BikeErg on hitch** — reads watts, cadence, HR and distance from the PM5; shows the target and how well you're holding it (the damper is manual, so no ERG).
+- **Stryd on the treadmill** — run power, pace and cadence, with workouts targeted as % of Critical Power.
+- **Heart-rate strap** (optional) — any standard Bluetooth HR monitor.
+- 14 bike workouts (endurance, tempo, sweet spot, threshold, VO2, race openers, short "rig" sessions, Ramp FTP test) and 6 run workouts.
+- Interval beeps, optional spoken cues, auto-pause, screen kept awake, auto-reconnect if a device drops.
+- Ride summary: NP, IF, TSS, kJ, best 5 min, % on target, per-interval table. Ramp test sets your new FTP in one tap.
+- Ride file (.tcx with power, HR, cadence, laps per interval) to upload to Strava.
+- Unfinished workouts survive a reload or crash.
+- **Simulate devices** (Settings) to try everything in Safari without hardware.
+
+## Coming next
+- Phase 2 — the plan: FTP/CP tracking, home vs hitch weeks, workouts that adapt.
+- Phase 3 — connections: private relay, automatic Strava upload, Tonal history, Stryd calendar, Apple Health/Bevel readiness.
+- Phase 4 — readiness scoring, combined run/bike/Tonal load, Tonal suggestions, Hyrox phase.
+
+## Files
+`index.html` · `css/app.css` · `js/ble.js` (Bluetooth drivers) · `js/engine.js` (workout clock/ERG) · `js/workouts.js` (library) · `js/metrics.js` (NP/TSS/TCX) · `js/store.js` · `js/sim.js` · `sw.js` (offline cache)

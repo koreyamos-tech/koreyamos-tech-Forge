@@ -1,0 +1,110 @@
+// Ride/run math: NP, IF, TSS, compliance, virtual speed, TCX export.
+
+export function normalizedPower(powers) {
+  if (powers.length < 30) return avg(powers);
+  let sum = 0, roll = 0, n = 0;
+  for (let i = 0; i < powers.length; i++) {
+    roll += powers[i];
+    if (i >= 30) roll -= powers[i - 30];
+    if (i >= 29) { sum += (roll / 30) ** 4; n++; }
+  }
+  return (sum / n) ** 0.25;
+}
+
+export const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+
+export function bestAvg(powers, win) {
+  if (powers.length < win) return 0;
+  let s = 0, best = 0;
+  for (let i = 0; i < powers.length; i++) {
+    s += powers[i];
+    if (i >= win) s -= powers[i - win];
+    if (i >= win - 1) best = Math.max(best, s / win);
+  }
+  return best;
+}
+
+// samples: [{ t, power, target, hr, cadence, speed, dist, step }]
+export function summarize(samples, ref, steps) {
+  const p = samples.map((s) => s.power || 0);
+  const secs = samples.length;
+  const np = normalizedPower(p);
+  const IF = ref ? np / ref : 0;
+  const tss = ref ? (secs * np * IF) / (ref * 3600) * 100 : 0;
+  const hrs = samples.map((s) => s.hr).filter(Boolean);
+  const cads = samples.map((s) => s.cadence).filter((c) => c > 0);
+  // Compliance: share of work-interval seconds within ±5% of target (±8% counts half).
+  let inBand = 0, work = 0;
+  for (const s of samples) {
+    if (!s.target || s.target < ref * 0.75) continue;
+    work++;
+    const e = Math.abs((s.power || 0) - s.target) / s.target;
+    if (e <= 0.05) inBand += 1; else if (e <= 0.08) inBand += 0.5;
+  }
+  const intervals = (steps || []).map((st) => {
+    const ss = samples.filter((s) => s.step === st.i);
+    if (!ss.length) return null;
+    const pw = ss.map((s) => s.power || 0);
+    return { i: st.i, label: st.label, secs: ss.length, target: Math.round(avg(ss.map((s) => s.target))), avg: Math.round(avg(pw)),
+      hr: Math.round(avg(ss.map((s) => s.hr).filter(Boolean))) || null };
+  }).filter(Boolean);
+  return {
+    secs, avgPower: Math.round(avg(p)), np: Math.round(np), IF: +IF.toFixed(2), tss: Math.round(tss),
+    kj: Math.round(p.reduce((a, b) => a + b, 0) / 1000),
+    avgHr: hrs.length ? Math.round(avg(hrs)) : null, maxHr: hrs.length ? Math.max(...hrs) : null,
+    avgCad: cads.length ? Math.round(avg(cads)) : null,
+    best1: Math.round(bestAvg(p, 60)), best5: Math.round(bestAvg(p, 300)), best20: Math.round(bestAvg(p, 1200)),
+    compliance: work ? Math.round((inBand / work) * 100) : null,
+    distance: samples.length ? Math.round(samples[samples.length - 1].dist || 0) : 0,
+    intervals,
+  };
+}
+
+// Flat-road virtual speed from power (m/s), like Zwift's flat. Solves P = Crr*m*g*v + 0.5*rho*CdA*v^3.
+export function virtualSpeed(power, kg = 82) {
+  if (!power || power <= 0) return 0;
+  const m = kg + 9, g = 9.81, crr = 0.004, rho = 1.2, cda = 0.32;
+  let v = 8;
+  for (let i = 0; i < 20; i++) {
+    const f = crr * m * g * v + 0.5 * rho * cda * v ** 3 - power;
+    const df = crr * m * g + 1.5 * rho * cda * v * v;
+    v -= f / df;
+  }
+  return Math.max(0, v);
+}
+
+const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+
+export function toTCX(ride) {
+  const sport = ride.sport === 'run' ? 'Running' : 'Biking';
+  const start = new Date(ride.startedAt);
+  const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  // One lap per workout step that was actually ridden.
+  const byStep = new Map();
+  for (const s of ride.samples) { if (!byStep.has(s.step)) byStep.set(s.step, []); byStep.get(s.step).push(s); }
+  let laps = '';
+  for (const [, ss] of byStep) {
+    const lapStart = new Date(start.getTime() + ss[0].t * 1000);
+    const dist = (ss[ss.length - 1].dist || 0) - (ss[0].dist || 0);
+    const hrs = ss.map((s) => s.hr).filter(Boolean);
+    let pts = '';
+    for (const s of ss) {
+      const t = new Date(start.getTime() + s.t * 1000);
+      pts += `<Trackpoint><Time>${iso(t)}</Time>` +
+        (s.dist != null ? `<DistanceMeters>${s.dist.toFixed(1)}</DistanceMeters>` : '') +
+        (s.hr ? `<HeartRateBpm><Value>${s.hr}</Value></HeartRateBpm>` : '') +
+        (sport === 'Biking' && s.cadence != null ? `<Cadence>${Math.round(s.cadence)}</Cadence>` : '') +
+        `<Extensions><ns3:TPX><ns3:Speed>${(s.speed || 0).toFixed(2)}</ns3:Speed>` +
+        (sport === 'Running' && s.cadence ? `<ns3:RunCadence>${Math.round(s.cadence / 2)}</ns3:RunCadence>` : '') +
+        `<ns3:Watts>${Math.round(s.power || 0)}</ns3:Watts></ns3:TPX></Extensions></Trackpoint>`;
+    }
+    laps += `<Lap StartTime="${iso(lapStart)}"><TotalTimeSeconds>${ss.length}</TotalTimeSeconds><DistanceMeters>${Math.max(0, dist).toFixed(1)}</DistanceMeters>` +
+      (hrs.length ? `<AverageHeartRateBpm><Value>${Math.round(avg(hrs))}</Value></AverageHeartRateBpm><MaximumHeartRateBpm><Value>${Math.max(...hrs)}</Value></MaximumHeartRateBpm>` : '') +
+      `<Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod><Track>${pts}</Track></Lap>`;
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2">
+<Activities><Activity Sport="${sport}"><Id>${iso(start)}</Id>${laps}<Notes>${esc(ride.name)} — Forge</Notes>
+<Creator xsi:type="Device_t" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Name>Forge</Name><UnitId>0</UnitId><ProductID>0</ProductID></Creator>
+</Activity></Activities></TrainingCenterDatabase>`;
+}
