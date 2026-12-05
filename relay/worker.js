@@ -72,6 +72,16 @@ export default {
       return json({ readiness: readiness(rows), days: rows.slice(-14) });
     }
 
+    // Read-only passthrough for debugging Tonal data shapes, e.g. /tonal/raw?path=/users/{uid}/workout-summaries/ID
+    if (url.pathname === '/tonal/raw') {
+      try {
+        const me = await api(env, ctx, '/users/userinfo');
+        const path = (url.searchParams.get('path') || '').replace('{uid}', me.id);
+        if (!path.startsWith('/') || path.includes('..')) return json({ error: 'Bad path' }, 400);
+        return json(await api(env, ctx, path));
+      } catch (e) { return json({ error: String(e.message || e) }, 502); }
+    }
+
     if (url.pathname === '/tonal/library') {
       if (!env.TONAL_EMAIL || !env.TONAL_PASSWORD) return json({ error: 'Tonal login not set on the relay' }, 500);
       try {
