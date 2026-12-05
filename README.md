@@ -23,3 +23,6 @@ Korey's all-in-one training app. Phase 1 is the workout player that replaces Zwi
 
 ## Files
 `index.html` · `css/app.css` · `js/ble.js` (Bluetooth drivers) · `js/engine.js` (workout clock/ERG) · `js/workouts.js` (library) · `js/metrics.js` (NP/TSS/TCX) · `js/store.js` · `js/sim.js` · `sw.js` (offline cache)
+
+## Tonal relay (Phase 3, first piece)
+`relay/worker.js` is a Cloudflare Worker that signs in to Tonal with secrets stored in Cloudflare (never in this repo) and returns a trimmed summary: recent workouts, weekly volume, strength scores and muscle readiness. Forge shows it on the Train tab and warns you to keep the bike/run easy after a Tonal leg day. Set `TONAL_EMAIL`, `TONAL_PASSWORD` and `APP_KEY` as Worker secrets, then put the Worker address and the same `APP_KEY` into Forge → Settings → Tonal connection.

@@ -4,6 +4,7 @@ import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './
 import { Session } from './engine.js';
 import { summarize, toTCX } from './metrics.js';
 import * as store from './store.js';
+import * as tonal from './tonal.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -461,9 +462,10 @@ $('#history').addEventListener('click', async (e) => {
 function fillSettings() {
   const f = $('#settings');
   f.ftp.value = settings.ftp; f.cp.value = settings.cp; f.weightLb.value = Math.round(settings.weight * LB);
+  const rf = $('#relay-form'); rf.relayUrl.value = settings.relayUrl || ''; rf.relayKey.value = settings.relayKey || '';
   f.autoPause.checked = settings.autoPause; f.sounds.checked = settings.sounds; f.voice.checked = settings.voice; f.simulate.checked = settings.simulate;
 }
-$('#settings').addEventListener('change', () => {
+function saveSettingsForm() {
   const f = $('#settings');
   const wasSim = settings.simulate;
   settings.ftp = clamp(+f.ftp.value, 50, 600, settings.ftp);
@@ -473,7 +475,58 @@ $('#settings').addEventListener('change', () => {
   store.saveSettings(settings);
   if (wasSim !== settings.simulate) disconnectAll();
   renderList(); renderBanner();
-});
+}
+$('#settings').addEventListener('change', saveSettingsForm);
+$('#save-settings').onclick = () => {
+  saveSettingsForm();
+  const b = $('#save-settings'); b.textContent = 'Saved ✓';
+  toast(`Saved · FTP ${settings.ftp} W · CP ${settings.cp} W · ${Math.round(settings.weight * LB)} lb`);
+  setTimeout(() => (b.textContent = 'Save settings'), 2000);
+};
+
+// ---------------------------------------------------------------- Tonal
+$('#relay-save').onclick = async () => {
+  const f = $('#relay-form');
+  settings.relayUrl = f.relayUrl.value.trim(); settings.relayKey = f.relayKey.value.trim();
+  store.saveSettings(settings);
+  const st = $('#relay-status');
+  st.textContent = 'Testing…';
+  try {
+    const d = await tonal.testRelay(settings);
+    st.textContent = `Connected ✓ ${d.workouts.length} Tonal workouts in the last 45 days.`;
+    renderTonal();
+  } catch (e) { st.textContent = `Not connected: ${e.message}`; }
+};
+
+function renderTonal(err) {
+  const card = $('#tonal-card');
+  if (!settings.relayUrl) { card.hidden = true; return; }
+  const ins = tonal.insights(tonal.cached());
+  card.hidden = false;
+  if (!ins) { card.innerHTML = `<div class="t-head"><span class="t-title">Tonal</span></div><div class="${err ? 'err' : 't-last'}">${err ? `Couldn’t reach Tonal: ${err}` : 'Loading your strength work…'}</div>`; return; }
+  const vol = ins.week.volume >= 1000 ? `${(ins.week.volume / 1000).toFixed(1)}k` : ins.week.volume;
+  card.innerHTML = `
+    <div class="t-head"><span class="t-title">Tonal · this week</span><button class="t-refresh" id="tonal-refresh">${err ? '⚠ retry' : `updated ${tonal.ago(ins.fetchedAt)} ↻`}</button></div>
+    <div class="t-row">
+      <div class="t-stat"><div class="k">Sessions</div><div class="v">${ins.week.count}</div></div>
+      <div class="t-stat"><div class="k">Volume lb</div><div class="v">${vol}</div></div>
+      <div class="t-stat"><div class="k">Leg readiness</div><div class="v">${ins.legReady != null ? ins.legReady + '%' : '–'}</div></div>
+    </div>
+    ${ins.last ? `<div class="t-last">Last: <b>${ins.last.name}</b> · ${tonal.ago(ins.last.start)}${ins.last.durationSec ? ` · ${Math.round(ins.last.durationSec / 60)} min` : ''}${ins.last.volumeLb ? ` · ${ins.last.volumeLb.toLocaleString()} lb` : ''}</div>` : '<div class="t-last">No Tonal workouts in the last 45 days.</div>'}
+    ${ins.advice ? `<div class="advice ${ins.advice.level}">${ins.advice.text}</div>` : ''}
+    ${err ? `<div class="err">Showing saved data — ${err}</div>` : ''}`;
+  $('#tonal-refresh').onclick = () => loadTonal(true);
+}
+
+async function loadTonal(fresh = false) {
+  if (!settings.relayUrl || !settings.relayKey) { renderTonal(); return; }
+  const c = tonal.cached();
+  if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); return; }
+  renderTonal();
+  try { await tonal.fetchTonal(settings, { fresh }); renderTonal(); }
+  catch (e) { renderTonal(e.message); }
+}
+
 const clamp = (v, a, b, d) => (Number.isFinite(v) && v >= a && v <= b ? v : d);
 
 $('#export-data').onclick = async () => {
@@ -566,5 +619,6 @@ renderList();
 renderHistory();
 renderBanner();
 renderResume();
+loadTonal();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };

@@ -167,3 +167,21 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
 .hcard { text-align: left; width: 100%; display: grid; gap: 4px; }
 .hcard .row1 { display: flex; justify-content: space-between; gap: 8px; }
 .hcard .meta { color: var(--mute); font-size: 13px; }
+
+.savebtn { width: 100%; padding: 14px; font-size: 16px; margin: -4px 0 14px; }
+.help-p { color: #c9cace; font-size: 14px; margin: 0 0 10px; }
+.form.inner { background: var(--bg2); margin: 0 0 10px; }
+.form label.stack { grid-template-columns: 1fr; }
+.form label.stack input { grid-column: 1; grid-row: 2; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px; font: inherit; width: 100%; }
+.tonal { margin-bottom: 12px; display: grid; gap: 8px; }
+.tonal .t-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.tonal .t-title { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--ember2); font-weight: 650; }
+.tonal .t-refresh { color: var(--mute); font-size: 12.5px; }
+.tonal .t-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tonal .t-stat .k { color: var(--mute); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.tonal .t-stat .v { font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+.tonal .t-last { font-size: 14px; color: #d6d7da; }
+.tonal .advice { border-radius: 10px; padding: 9px 11px; font-size: 14px; }
+.tonal .advice.easy { background: rgba(63,140,255,.13); border: 1px solid rgba(63,140,255,.35); }
+.tonal .advice.go { background: rgba(53,208,127,.12); border: 1px solid rgba(53,208,127,.35); }
+.tonal .err { color: var(--warn); font-size: 13.5px; }

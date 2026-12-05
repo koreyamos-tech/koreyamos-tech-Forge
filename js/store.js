@@ -7,6 +7,7 @@ export const DEFAULTS = {
   location: 'home',          // 'home' (KICKR) | 'hitch' (BikeErg)
   autoPause: true, sounds: true, voice: false,
   simulate: false,
+  relayUrl: '', relayKey: '',
 };
 
 const safe = (fn, fallback) => { try { return fn(); } catch (e) { return fallback; } };

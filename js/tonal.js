@@ -1,0 +1,70 @@
+// Tonal strength data via the private relay, plus the simple rules that let it shape bike/run choices.
+const CACHE = 'forge.tonal.v1';
+
+const safe = (fn, d) => { try { return fn(); } catch (e) { return d; } };
+export const cached = () => safe(() => JSON.parse(localStorage.getItem(CACHE)), null);
+
+export async function fetchTonal(settings, { fresh = false } = {}) {
+  if (!settings.relayUrl || !settings.relayKey) throw new Error('Add your relay address and key in Settings');
+  const base = settings.relayUrl.replace(/\/+$/, '');
+  const r = await fetch(`${base}/tonal${fresh ? '?fresh=1' : ''}`, { headers: { 'X-Forge-Key': settings.relayKey } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `Relay error ${r.status}`);
+  safe(() => localStorage.setItem(CACHE, JSON.stringify(body)));
+  return body;
+}
+
+export async function testRelay(settings) {
+  const base = (settings.relayUrl || '').replace(/\/+$/, '');
+  const h = await fetch(`${base}/health`).then((r) => r.json());
+  if (!h.ok) throw new Error('That address isn’t a Forge relay');
+  if (!h.tonalConfigured) throw new Error('Relay is up, but the Tonal login secrets aren’t set yet');
+  return fetchTonal(settings, { fresh: true });
+}
+
+const LEGS = /lower|leg|glute|quad|hamstring|full/i;
+const READY_LEGS = ['Quads', 'Glutes', 'Hamstrings'];
+
+function weekStart(d = new Date()) {
+  const x = new Date(d); x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); // Monday
+  return x.getTime();
+}
+
+export function insights(data) {
+  if (!data) return null;
+  const now = Date.now();
+  const ws = weekStart();
+  const workouts = data.workouts || [];
+  const week = workouts.filter((w) => Date.parse(w.start) >= ws);
+  const last = workouts[0] || null;
+  const recentLegs = workouts.find((w) => now - Date.parse(w.start) < 36 * 3600e3 && LEGS.test(`${w.targetArea || ''} ${w.name || ''}`));
+  let legReady = null;
+  if (data.readiness && READY_LEGS.every((k) => typeof data.readiness[k] === 'number')) {
+    legReady = Math.round(READY_LEGS.reduce((a, k) => a + data.readiness[k], 0) / READY_LEGS.length);
+  }
+  let advice = null;
+  if ((legReady != null && legReady < 60) || recentLegs) {
+    advice = {
+      level: 'easy',
+      text: recentLegs
+        ? `Legs worked on Tonal ${ago(recentLegs.start)} — keep the bike or run easy today (Endurance or Recovery).`
+        : `Tonal leg readiness is ${legReady}% — keep it easy today (Endurance or Recovery).`,
+    };
+  } else if (legReady != null && legReady >= 85) {
+    advice = { level: 'go', text: `Legs are fresh (${legReady}% ready) — a good day for intervals.` };
+  }
+  return {
+    last, week: { count: week.length, volume: week.reduce((a, w) => a + (w.volumeLb || 0), 0), minutes: Math.round(week.reduce((a, w) => a + (w.durationSec || 0), 0) / 60) },
+    legReady, advice, strength: data.strength, fetchedAt: data.fetchedAt,
+  };
+}
+
+export function ago(iso) {
+  const h = (Date.now() - Date.parse(iso)) / 3600e3;
+  if (h < 1 / 60) return 'just now';
+  if (h < 1) return `${Math.round(h * 60)} min ago`;
+  if (h < 24) return `${Math.round(h)} h ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'yesterday' : `${d} days ago`;
+}

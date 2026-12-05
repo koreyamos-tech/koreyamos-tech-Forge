@@ -1,6 +1,6 @@
 // Network-first so updates show up right away; cached copy keeps workouts running on weak rig internet.
-const CACHE = 'forge-v1';
-const CORE = ['./', 'index.html', 'css/app.css', 'js/main.js', 'js/ble.js', 'js/sim.js', 'js/workouts.js', 'js/engine.js', 'js/metrics.js', 'js/store.js', 'icons/icon.svg', 'manifest.webmanifest'];
+const CACHE = 'forge-v2';
+const CORE = ['./', 'index.html', 'css/app.css', 'js/main.js', 'js/ble.js', 'js/sim.js', 'js/workouts.js', 'js/engine.js', 'js/metrics.js', 'js/store.js', 'js/tonal.js', 'icons/icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {

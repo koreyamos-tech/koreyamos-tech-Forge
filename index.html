@@ -24,6 +24,7 @@
     <section id="view-train" class="view active">
       <div id="bt-banner" class="banner" hidden></div>
       <div id="resume-banner" class="banner warn" hidden></div>
+      <div id="tonal-card" class="card tonal" hidden></div>
       <div class="seg" id="sport-seg">
         <button data-v="bike" class="on">Bike</button>
         <button data-v="run">Run</button>
@@ -52,6 +53,17 @@
         <label class="row">Spoken interval cues<input name="voice" type="checkbox"></label>
         <label class="row">Simulate devices <span class="unit">try the app without Bluetooth</span><input name="simulate" type="checkbox"></label>
       </form>
+      <button class="btn primary savebtn" id="save-settings">Save settings</button>
+      <div class="card">
+        <h3>Tonal connection</h3>
+        <p class="help-p">Forge reads Tonal through your private relay, which keeps your Tonal login off this public site.</p>
+        <form id="relay-form" class="form inner" onsubmit="return false">
+          <label class="stack">Relay address<input name="relayUrl" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://forge-relay.yourname.workers.dev"></label>
+          <label class="stack">Relay key<input name="relayKey" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="the APP_KEY phrase"></label>
+        </form>
+        <div class="btnrow"><button class="btn primary" id="relay-save">Save &amp; test</button></div>
+        <p class="help-p" id="relay-status"></p>
+      </div>
       <div class="card help">
         <h3>Connecting on iPhone</h3>
         <p>Safari can’t talk to Bluetooth trainers. Install the free <b>Bluefy</b> browser from the App Store and open this page in it for workouts. Settings and history are kept per browser, so set your FTP in Bluefy too.</p>
