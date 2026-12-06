@@ -1,0 +1,19 @@
+{
+  "appId": "com.koreyamos.forge",
+  "appName": "Forge",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#121316"
+  },
+  "plugins": {
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "Looking for your KICKR, BikeErg, Stryd or HR strap…",
+        "cancel": "Cancel",
+        "availableDevices": "Nearby devices",
+        "noDeviceFound": "Nothing found — wake the device and try again"
+      }
+    }
+  }
+}

@@ -1,4 +1,6 @@
 import { BleDevice, hasBluetooth } from './ble.js';
+import { installNativeBluetooth } from './native-ble.js';
+const NATIVE = installNativeBluetooth();
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
@@ -832,5 +834,5 @@ document.addEventListener('visibilitychange', () => {
   pullSync(); loadReadiness(); loadTonal(true).then(() => { if (bodyMod) renderBody(); });
 });
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };
