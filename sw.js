@@ -1,6 +1,6 @@
 // Network-first so updates show up right away; cached copy keeps workouts running on weak rig internet.
 // Only page navigations fall back to index.html — scripts never get HTML in their place.
-const CACHE = 'forge-v7';
+const CACHE = 'forge-v8';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

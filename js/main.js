@@ -6,6 +6,8 @@ import { summarize, toTCX } from './metrics.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
 import * as sync from './sync.js';
+import * as fatigueMod from './fatigue.js';
+import { buildPlan, loadLibrary } from './today.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -503,6 +505,7 @@ $('#relay-save').onclick = async () => {
 };
 
 function renderTonal(err) {
+  try { renderToday(); } catch (e) { console.warn(e); }
   const card = $('#tonal-card');
   if (!settings.relayUrl) { card.hidden = true; return; }
   const ins = tonal.insights(tonal.cached());
@@ -530,6 +533,7 @@ function renderTonal(err) {
 }
 
 function renderReady(err) {
+  try { renderToday(); } catch (e) { console.warn(e); }
   const card = $('#ready-card');
   const d = tonal.cachedReadiness();
   const r = d && d.readiness;
@@ -580,6 +584,54 @@ $('#import-data').onchange = async (e) => {
     fillSettings(); renderList(); renderHistory(); toast('Backup imported');
   } catch (err) { toast('That file isn’t a Forge backup.'); }
 };
+
+// ---------------------------------------------------------------- Today's plan
+function renderToday() {
+  const el = $('#today');
+  const tc = tonal.cached();
+  const rd = tonal.cachedReadiness()?.readiness || null;
+  if (!tc && !rd && !history.length) { el.hidden = true; return; }
+  const hist = history.map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat }));
+  const { f } = fatigueMod.fatigueNow(tc, history);
+  const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: tc?.workouts || [], history: hist, location: settings.location, library: ui.lib, musclesOf: fatigueMod.musclesOf });
+  const cw = LIBRARY.find((w) => w.id === plan.cardio.id);
+  const L = plannedLoad(cw, refFor(cw.sport));
+  const st = plan.strength, pk = st.pick;
+  const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
+  const legDay = st.group === 'Legs';
+  const order = legDay ? 'Lift first, then ride easy — or ride later in the day.' : st.light ? '' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  const tonalSlot = `<div class="slot"><div class="num">${legDay ? 1 : 2}</div><div>
+      <div class="kind">Tonal · ${st.light ? 'light ' : ''}${st.group.toLowerCase()}</div>
+      <div class="name">${pk ? pk.title : `${st.group} session`}</div>
+      <div class="meta">${pk ? `${pk.min} min · ${pk.level ? pk.level[0] + pk.level.slice(1).toLowerCase() : ''} · ${pk.regions.slice(0, 4).join(', ')}` : (ui.libLoading ? 'Finding a Tonal workout…' : 'Pick any ' + st.group.toLowerCase() + ' workout on Tonal')}</div>
+      <div class="why">${st.reason}</div>
+      ${pk ? '<div class="meta" style="margin-top:6px">Search this name in the Tonal library to start it.</div>' : ''}
+    </div></div>`;
+  const rideSlot = `<div class="slot"><div class="num">${legDay ? 2 : 1}</div><div>
+      <div class="kind">${settings.location === 'hitch' ? 'BikeErg' : 'KICKR'} · ${cw.cat}</div>
+      <div class="name">${cw.name}</div>
+      <div class="meta">${fmtDur(compile(cw, 1).total)} · ${L.TSS} TSS</div>
+      <div class="why">${plan.cardio.reason}</div>
+      ${profileSVG(cw)}
+      <div class="actions"><button class="btn primary" data-today-start="${cw.id}">Start ride</button><button class="btn ghost" data-today-swap>Something else</button></div>
+    </div></div>`;
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="td-head"><span class="td-title">Today</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
+    <div class="td-ready"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — run your Readiness Shortcut)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'}</div>
+    ${legDay ? tonalSlot + rideSlot : rideSlot + tonalSlot}
+    <div class="note">${order ? order + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
+  el.querySelector('[data-today-start]').onclick = () => openWorkout(cw);
+  el.querySelector('[data-today-swap]').onclick = () => { $('.lib-h').scrollIntoView({ behavior: 'smooth' }); };
+}
+
+async function loadToday() {
+  renderToday();
+  if (!settings.relayUrl || !settings.relayKey || ui.lib) return;
+  ui.libLoading = true; renderToday();
+  try { ui.lib = await loadLibrary(settings); } catch (e) {}
+  ui.libLoading = false; renderToday();
+}
 
 // ---------------------------------------------------------------- Body tab
 let bodyMod = null, body3d = null, bodyHours = 0, bodyPick = null;
@@ -719,8 +771,7 @@ function renderBanner() {
   const b = $('#bt-banner');
   if (!hasBluetooth() && !settings.simulate) {
     b.hidden = false;
-    b.innerHTML = `<b>This browser can’t reach Bluetooth.</b> On iPhone, open Forge in the free <b>Bluefy</b> browser to connect your KICKR, BikeErg and Stryd.
-      <div class="btnrow"><button class="btn" id="try-sim">Try it with simulated devices</button></div>`;
+    b.innerHTML = `Viewing mode — to ride, open Forge in <b>Bluefy</b> (Safari can’t reach Bluetooth). <button class="chip" id="try-sim">Try simulated devices</button>`;
     $('#try-sim').onclick = () => { settings.simulate = true; store.saveSettings(settings); fillSettings(); renderBanner(); toast('Simulated devices on — turn off in Settings'); };
   } else if (settings.simulate) {
     b.hidden = false;
@@ -767,9 +818,10 @@ renderBanner();
 renderResume();
 loadReadiness();
 loadTonal();
+loadToday();
 async function pullSync() {
   const r = await sync.pull(settings, history);
-  history = r.history; renderHistory();
+  history = r.history; renderHistory(); renderToday();
   if (r.settingsChanged) { fillSettings(); renderList(); }
   if (bodyMod) renderBody();
 }
