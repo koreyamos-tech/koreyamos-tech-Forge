@@ -76,7 +76,7 @@ function pickTonal(list, done, light) {
 
 // Library candidates per group, cached for a day.
 export async function loadLibrary(settings) {
-  const KEY = 'forge.tonallib.v1';
+  const KEY = 'forge.tonallib.v2';
   try {
     const c = JSON.parse(localStorage.getItem(KEY));
     if (c && Date.now() - c.at < 864e5) return c.lib;
@@ -86,7 +86,7 @@ export async function loadLibrary(settings) {
   await Promise.all(Object.entries(LIB_QUERY).map(async ([g, q]) => {
     const r = await fetch(`${base}/tonal/library?q=${encodeURIComponent(q)}&min=10&max=50`, { headers: { 'X-Forge-Key': settings.relayKey } });
     const j = await r.json();
-    lib[g] = (j.workouts || []).filter((w) => !/yoga|mobility|stretch|warm/i.test(`${w.type} ${w.title}`))
+    lib[g] = (j.workouts || []).filter((w) => !/yoga|mobility|stretch|warm|pilates|barre|recover|boxing|cardio|meditat|flow/i.test(`${w.type} ${w.title}`))
       .filter((w) => w.regions.length && w.regions.every((m) => LIB_OK[g].includes(m)));
   }));
   try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), lib })); } catch (e) {}
