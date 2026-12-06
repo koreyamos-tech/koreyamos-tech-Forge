@@ -774,7 +774,11 @@ async function pullSync() {
   if (bodyMod) renderBody();
 }
 pullSync();
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !session) pullSync(); });
+// Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || session) return;
+  pullSync(); loadReadiness(); loadTonal(true).then(() => { if (bodyMod) renderBody(); });
+});
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };
