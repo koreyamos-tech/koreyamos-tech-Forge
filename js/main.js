@@ -601,7 +601,7 @@ function renderToday() {
   const st = plan.strength, pk = st.pick;
   const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
   const legDay = st.group === 'Legs';
-  const order = legDay ? 'Lift first, then ride easy — or ride later in the day.' : st.light ? '' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  const order = st.light ? '' : legDay ? 'Leg day and a ride: do the ride first, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   const tonalSlot = `<div class="slot"><div class="num">${legDay ? 1 : 2}</div><div>
       <div class="kind">Tonal · ${st.light ? 'light ' : ''}${st.group.toLowerCase()}</div>
       <div class="name">${pk ? pk.title : `${st.group} session`}</div>

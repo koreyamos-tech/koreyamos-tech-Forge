@@ -15,6 +15,8 @@ const LIB_OK = {
 };
 
 const daysSince = (t) => (t ? (Date.now() - t) / 864e5 : Infinity);
+// Korey's rule: leg strength is non-negotiable, and it will sometimes share a day or sit next to
+// cycling and running. Leg days are never skipped or pushed back just because of nearby cardio.
 
 export function buildPlan({ fatigue, readiness, tonalWorkouts, history, location, library, musclesOf }) {
   const status = readiness?.status || 'unknown';
@@ -53,8 +55,6 @@ export function buildPlan({ fatigue, readiness, tonalWorkouts, history, location
   let cardio;
   if (status === 'red' || legsReady < 40) {
     cardio = { id: 'b-recovery-40', reason: status === 'red' ? 'Your body is run down today — an easy spin helps recovery more than intervals.' : 'Legs are still heavy — keep the ride easy.' };
-  } else if (strength.group === 'Legs') {
-    cardio = { id: hitch ? 'b-recovery-40' : 'b-end-60', reason: 'Leg day on Tonal, so the ride stays easy. Keeping hard bike work and heavy legs on different days lets both pay off.' };
   } else if (status === 'amber' || status === 'unknown' || legsReady < 60) {
     cardio = { id: hitch ? 'b-ss-hitch-30' : 'b-end-60', reason: status === 'amber' ? 'Readiness is normal — steady aerobic work builds distance without digging a hole.' : 'Steady aerobic work for distance.' };
   } else {
