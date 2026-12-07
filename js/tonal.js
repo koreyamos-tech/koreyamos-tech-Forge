@@ -16,7 +16,9 @@ export async function fetchTonal(settings, { fresh = false } = {}) {
 
 export async function testRelay(settings) {
   const base = (settings.relayUrl || '').replace(/\/+$/, '');
-  const h = await fetch(`${base}/health`).then((r) => r.json());
+  if (!base) throw new Error('fill in the Relay address first');
+  if (!settings.relayKey) throw new Error('fill in the Relay key');
+  const h = await fetch(`${base}/health`).then((r) => r.json()).catch(() => { throw new Error('that address isn’t your relay — check the Relay address'); });
   if (!h.ok) throw new Error('That address isn’t a Forge relay');
   if (!h.tonalConfigured) throw new Error('Relay is up, but the Tonal login secrets aren’t set yet');
   return fetchTonal(settings, { fresh: true });
