@@ -55,13 +55,20 @@ export function sameWorkout(a, b) {
   return shorter > 0 && overlap / shorter >= 0.6;
 }
 // Keep the copy with the best data: power beats heart rate beats nothing, then the longer one.
-const richness = (a) => (a.summary?.np || a.summary?.avgPower ? 4 : 0) + (a.summary?.avgHr ? 2 : 0) + (a.summary?.secs || 0) / 1e6;
+const richness = (a) => (a.sport === 'run' && /stryd/i.test(a.summary?.device || '') ? 8 : 0) + (a.summary?.np || a.summary?.avgPower ? 4 : 0) + (a.summary?.avgHr ? 2 : 0) + (a.summary?.secs || 0) / 1e6;
 
+const GENERIC = /^(morning|lunch|afternoon|evening|night) (run|ride|walk)$/i;
 export function dedupe(list) {
+  list = list.map((a) => ({ ...a }));
   const kept = [];
   for (const a of [...list].sort((x, y) => richness(y) - richness(x))) {
     const twin = kept.find((k) => sameWorkout(k, a));
-    if (twin) { (twin.alsoOn ||= []).push(a.deviceLabel || a.summary?.device || 'Strava'); continue; }
+    if (twin) {
+      (twin.alsoOn ||= []).push(a.summary?.device || 'Strava');
+      // Keep Stryd's numbers but the more descriptive title ("Peloton - 52 min…" beats "Night Run").
+      if (GENERIC.test(twin.name) && !GENERIC.test(a.name)) twin.name = a.name;
+      continue;
+    }
     kept.push(a);
   }
   return kept.sort((a, b) => b.startedAt - a.startedAt);
