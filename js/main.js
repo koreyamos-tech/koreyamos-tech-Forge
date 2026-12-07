@@ -531,15 +531,18 @@ $('#save-settings').onclick = () => {
 // ---------------------------------------------------------------- Tonal
 $('#relay-save').onclick = async () => {
   const f = $('#relay-form');
-  settings.relayUrl = f.relayUrl.value.trim(); settings.relayKey = f.relayKey.value.trim();
+  let u = f.relayUrl.value.trim().replace(/\s+/g, '');
+  if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+  settings.relayUrl = u.replace(/\/+$/, ''); f.relayUrl.value = settings.relayUrl;
+  settings.relayKey = f.relayKey.value.trim();
   store.saveSettings(settings);
   const st = $('#relay-status');
   st.textContent = 'Testing…';
   try {
     const d = await tonal.testRelay(settings);
     st.textContent = `Connected ✓ ${d.workouts.length} Tonal workouts in the last 45 days.`;
-    renderTonal(); loadReadiness(); pullSync();
-  } catch (e) { st.textContent = `Not connected: ${e.message}`; }
+    renderTonal(); loadReadiness(); pullSync(); ui.stravaConnected = undefined; renderStrava().then(() => loadStrava());
+  } catch (e) { st.textContent = `Not connected: ${/Failed to fetch|Load failed|NetworkError/i.test(e.message) ? 'can’t reach that address — check the relay address' : e.message}`; }
 };
 
 function renderTonal(err) {
