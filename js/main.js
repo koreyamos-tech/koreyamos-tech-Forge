@@ -353,6 +353,14 @@ async function uploadToStrava(ride, auto) {
   const el = $('#strava-state');
   if (el) el.innerHTML = 'Uploading to Strava…';
   try {
+    await strava.refresh(settings, { force: true }).catch(() => {});
+    const twin = strava.alreadyOnStrava(ride);
+    if (twin) {
+      ride.strava = { activityId: twin.stravaId, duplicate: true, at: Date.now() };
+      await store.putRide(ride); sync.pushRide(settings, ride);
+      toast('Already on Strava — skipped a duplicate'); if (!$('#summary').hidden) showSummary(ride);
+      return;
+    }
     const r = await strava.upload(settings, ride, toTCX(ride));
     if (!r.ok) throw new Error(r.error || 'Upload failed');
     ride.strava = { activityId: r.activityId, duplicate: !!r.duplicate, at: Date.now() };
@@ -485,7 +493,7 @@ function renderHistory() {
       const pw = s.np || s.avgPower;
       return `<button class="card hcard" data-sid="${h.stravaId}">
       <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
-      <div class="meta"><span class="strava-tag">Strava</span> ${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(s.secs)}${mi}${s.tss ? ` · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}${pw ? ` · ${pw} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}</div></button>`;
+      <div class="meta"><span class="strava-tag">Strava</span>${h.alsoOn ? ` <span class="dup-tag" title="Duplicate copies merged">+${h.alsoOn.length} merged</span>` : ''} ${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(s.secs)}${mi}${s.tss ? ` · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}${pw ? ` · ${pw} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}</div></button>`;
     }
     return `<button class="card hcard" data-rid="${h.id}">
       <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>

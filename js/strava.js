@@ -42,10 +42,42 @@ export async function upload(s, ride, tcx) {
     description: `${ride.sport === 'run' ? 'Run' : 'Ride'} from Forge · ${ride.summary.tss} ${ride.sport === 'run' ? 'RSS' : 'TSS'} · NP ${ride.summary.np} W` });
 }
 
-// Strava activities that aren't copies of rides already recorded in Forge.
+// ---- one workout, one entry ----
+// The same session often reaches Strava twice (Peloton + Apple Watch, Stryd + watch, Zwift + Forge).
+// Two activities of the same sport whose times overlap for most of the shorter one are the same workout.
+const span = (a) => [a.startedAt, a.startedAt + (a.summary?.secs || 0) * 1000];
+export function sameWorkout(a, b) {
+  if ((a.sport || 'bike') !== (b.sport || 'bike')) return false;
+  const [s1, e1] = span(a), [s2, e2] = span(b);
+  if (Math.abs(s1 - s2) < 3 * 60e3) return true;
+  const overlap = Math.min(e1, e2) - Math.max(s1, s2);
+  const shorter = Math.min(e1 - s1, e2 - s2);
+  return shorter > 0 && overlap / shorter >= 0.6;
+}
+// Keep the copy with the best data: power beats heart rate beats nothing, then the longer one.
+const richness = (a) => (a.summary?.np || a.summary?.avgPower ? 4 : 0) + (a.summary?.avgHr ? 2 : 0) + (a.summary?.secs || 0) / 1e6;
+
+export function dedupe(list) {
+  const kept = [];
+  for (const a of [...list].sort((x, y) => richness(y) - richness(x))) {
+    const twin = kept.find((k) => sameWorkout(k, a));
+    if (twin) { (twin.alsoOn ||= []).push(a.deviceLabel || a.summary?.device || 'Strava'); continue; }
+    kept.push(a);
+  }
+  return kept.sort((a, b) => b.startedAt - a.startedAt);
+}
+
+// Strava activities that aren't copies of rides already recorded in Forge, with Strava's own duplicates merged.
 export function extras(history) {
   const c = cached();
   if (!c) return [];
   const mine = history.filter((h) => h.source !== 'strava');
-  return c.activities.filter((a) => !(a.external && /^forge-/.test(a.external)) && !mine.some((h) => Math.abs(h.startedAt - a.startedAt) < 3 * 60e3));
+  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-/.test(a.external)) && !mine.some((h) => sameWorkout(h, a)));
+  return dedupe(fromStrava);
+}
+
+// Is this Forge ride already on Strava (e.g. your watch uploaded it)? Then don't upload a second copy.
+export function alreadyOnStrava(ride) {
+  const c = cached();
+  return c?.activities.find((a) => (a.external === `forge-${ride.id}`) || sameWorkout(a, ride)) || null;
 }
