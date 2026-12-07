@@ -17,6 +17,7 @@ const DATA_KEY = 'https://forge-relay.internal/tonal-summary-v1';
 
 export default {
   async fetch(req, env, ctx) {
+    env = stravaKeys(env);
     const origin = req.headers.get('Origin') || '';
     const cors = {
       'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
@@ -28,7 +29,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET) });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -348,6 +349,12 @@ function readiness(rows) {
 }
 
 // ---------------- Strava ----------------
+// Strava's Client ID is a short number and the secret is 40 hex characters — accept them even if entered in swapped fields.
+function stravaKeys(env) {
+  const a = (env.STRAVA_CLIENT_ID || '').trim(), b = (env.STRAVA_CLIENT_SECRET || '').trim();
+  if (!/^\d+$/.test(a) && /^\d+$/.test(b)) return { ...env, STRAVA_CLIENT_ID: b, STRAVA_CLIENT_SECRET: a };
+  return { ...env, STRAVA_CLIENT_ID: a, STRAVA_CLIENT_SECRET: b };
+}
 async function stravaCallback(url, env) {
   const page = (msg, back) => new Response(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:16px -apple-system,sans-serif;background:#121316;color:#eee;padding:32px">${msg}${back ? `<p><a style="color:#ff8a3d" href="${back}">Back to Forge</a></p><script>setTimeout(()=>location.href=${JSON.stringify(back)},1500)</script>` : ''}</body>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   const state = url.searchParams.get('state') || '';
