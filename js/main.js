@@ -8,6 +8,7 @@ import { summarize, toTCX } from './metrics.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
 import * as sync from './sync.js';
+import * as strava from './strava.js';
 import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary } from './today.js';
 
@@ -345,6 +346,24 @@ async function finishRide() {
   store.saveHistory(history);
   renderHistory();
   showSummary(ride);
+  if (ui.stravaConnected && settings.stravaAuto !== false) uploadToStrava(ride, true);
+}
+
+async function uploadToStrava(ride, auto) {
+  const el = $('#strava-state');
+  if (el) el.innerHTML = 'Uploading to Strava…';
+  try {
+    const r = await strava.upload(settings, ride, toTCX(ride));
+    if (!r.ok) throw new Error(r.error || 'Upload failed');
+    ride.strava = { activityId: r.activityId, duplicate: !!r.duplicate, at: Date.now() };
+    await store.putRide(ride); sync.pushRide(settings, ride);
+    toast(r.duplicate ? 'Already on Strava' : 'Uploaded to Strava ✓');
+    if (!$('#summary').hidden) showSummary(ride);
+  } catch (e) {
+    if (el) el.innerHTML = `Strava upload didn’t go through: ${e.message}. <button class="chip" id="strava-retry">Try again</button>`;
+    $('#strava-retry')?.addEventListener('click', () => uploadToStrava(ride));
+    if (auto) toast('Strava upload failed — try again from the summary');
+  }
 }
 
 // ---------------------------------------------------------------- graph
@@ -416,15 +435,20 @@ function showSummary(ride) {
       ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${Math.abs(i.avg - i.target) / i.target <= 0.05 ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.1 ? 'var(--warn)' : 'var(--bad)'}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
     </tbody></table>` : ''}
     <div class="card" style="margin-top:14px">
-      <h3>Send to Strava</h3>
-      <p style="color:#c9cace;margin:0 0 10px;font-size:14px">Save the ride file, then upload it on Strava. Automatic upload arrives with the Strava connection in Phase 3.</p>
-      <div class="btnrow"><button class="btn primary" id="tcx">Save ride file (.tcx)</button><a class="btn ghost" href="https://www.strava.com/upload/select" target="_blank" rel="noopener">Open Strava upload</a></div>
+      <h3>Strava</h3>
+      <div id="strava-state" style="color:#c9cace;margin:0 0 10px;font-size:14px">${ride.strava?.activityId
+        ? `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${ride.strava.activityId}" target="_blank" rel="noopener">View on Strava</a>`
+        : ride.strava?.duplicate ? 'Already on Strava ✓'
+        : ui.stravaConnected ? '<button class="btn primary" id="strava-up">Upload to Strava</button>'
+        : 'Connect Strava in Settings to upload rides automatically.'}</div>
+      <div class="btnrow"><button class="btn ghost" id="tcx">Save ride file (.tcx)</button></div>
     </div>
     <div class="btnrow" style="margin-top:14px"><button class="btn" id="sum-done">Done</button><button class="btn ghost" id="sum-del" style="color:var(--bad)">Delete ride</button></div>
     ${isRun ? '<p class="fine">*Run stress uses your Critical Power as the threshold.</p>' : ''}
   `;
   requestAnimationFrame(() => drawGraph($('#sum-graph'), { steps: ride.steps, total: Math.max(ride.steps.at(-1).start + ride.steps.at(-1).d, ride.samples.length) }, ride.samples, null, ride.sport, ride.ref));
   $('#tcx').onclick = () => shareFile(ride);
+  $('#strava-up')?.addEventListener('click', () => uploadToStrava(ride));
   $('#sum-done').onclick = () => { $('#summary').hidden = true; };
   $('#sum-del').onclick = async () => {
     if ($('#sum-del').dataset.armed !== '1') { $('#sum-del').dataset.armed = '1'; $('#sum-del').textContent = 'Tap again to delete'; return; }
@@ -450,15 +474,27 @@ async function shareFile(ride) {
 }
 
 // ---------------------------------------------------------------- history
+// Everything you did: rides recorded in Forge plus Strava rides/runs (Stryd runs, outdoor rides).
+const allActivities = () => [...history, ...strava.extras(history)].sort((a, b) => b.startedAt - a.startedAt);
 function renderHistory() {
-  $('#history').innerHTML = history.length ? history.map((h) => {
+  const list = allActivities();
+  $('#history').innerHTML = list.length ? list.map((h) => {
     const s = h.summary;
+    if (h.source === 'strava') {
+      const mi = s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : '';
+      const pw = s.np || s.avgPower;
+      return `<button class="card hcard" data-sid="${h.stravaId}">
+      <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
+      <div class="meta"><span class="strava-tag">Strava</span> ${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(s.secs)}${mi}${s.tss ? ` · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}${pw ? ` · ${pw} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}</div></button>`;
+    }
     return `<button class="card hcard" data-rid="${h.id}">
       <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
       <div class="meta">${h.sport === 'run' ? 'Run' : 'Bike'} · ${fmtDur(s.secs)} · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'} · NP ${s.np} W${s.compliance != null ? ` · ${s.compliance}% on target` : ''}</div></button>`;
   }).join('') : '<div class="empty">Finished workouts show up here.</div>';
 }
 $('#history').addEventListener('click', async (e) => {
+  const sv = e.target.closest('[data-sid]');
+  if (sv) { window.open(`https://www.strava.com/activities/${sv.dataset.sid}`, '_blank', 'noopener'); return; }
   const b = e.target.closest('[data-rid]'); if (!b) return;
   const ride = (await store.getRide(b.dataset.rid)) || (await sync.getRemoteRide(settings, b.dataset.rid));
   if (ride) showSummary(ride); else toast('Ride details not found on this device.');
@@ -587,14 +623,46 @@ $('#import-data').onchange = async (e) => {
   } catch (err) { toast('That file isn’t a Forge backup.'); }
 };
 
+// ---------------------------------------------------------------- Strava settings
+async function renderStrava() {
+  const box = $('#strava-box'); if (!box) return;
+  if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
+  let st;
+  try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
+  ui.stravaConnected = !!st.connected;
+  box.innerHTML = st.connected
+    ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
+       <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides to Strava automatically</label>
+       <div class="btnrow"><button class="btn ghost" id="strava-sync">Sync now</button><button class="btn ghost" id="strava-off" style="color:var(--bad)">Disconnect</button></div>`
+    : `<p class="help-p">Pull in your Stryd runs and outdoor rides, and send Forge rides to Strava without saving files.</p>
+       <div class="btnrow"><button class="btn primary" id="strava-on">Connect Strava</button></div>`;
+  $('#strava-on')?.addEventListener('click', () => strava.connect(settings).catch((e) => toast(e.message)));
+  $('#strava-off')?.addEventListener('click', async (e) => {
+    if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to disconnect'; return; }
+    await strava.disconnect(settings).catch(() => {}); ui.stravaConnected = false; renderStrava(); renderHistory(); renderToday();
+  });
+  $('#strava-auto')?.addEventListener('change', (e) => { settings.stravaAuto = e.target.checked; store.saveSettings(settings); });
+  $('#strava-sync')?.addEventListener('click', () => loadStrava(true).then(() => toast('Strava synced')));
+}
+
+async function loadStrava(force) {
+  if (!settings.relayUrl || !settings.relayKey) return;
+  try {
+    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; }
+    if (!ui.stravaConnected) return;
+    await strava.refresh(settings, { force });
+    renderHistory(); renderToday(); if (bodyMod) renderBody();
+  } catch (e) { console.warn('strava', e); }
+}
+
 // ---------------------------------------------------------------- Today's plan
 function renderToday() {
   const el = $('#today');
   const tc = tonal.cached();
   const rd = tonal.cachedReadiness()?.readiness || null;
   if (!tc && !rd && !history.length) { el.hidden = true; return; }
-  const hist = history.map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat }));
-  const { f } = fatigueMod.fatigueNow(tc, history);
+  const hist = allActivities().map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat }));
+  const { f } = fatigueMod.fatigueNow(tc, allActivities());
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: tc?.workouts || [], history: hist, location: settings.location, library: ui.lib, musclesOf: fatigueMod.musclesOf });
   const cw = LIBRARY.find((w) => w.id === plan.cardio.id);
   const L = plannedLoad(cw, refFor(cw.sport));
@@ -672,7 +740,7 @@ function renderBody() {
   if (!bodyMod) return;
   const { MUSCLES, fatigueNow, project, fatigueCSS, musclesOf } = bodyMod;
   const tc = tonal.cached();
-  const { f: now, src } = fatigueNow(tc, history);
+  const { f: now, src } = fatigueNow(tc, allActivities());
   const f = project(now, bodyHours);
   body3d?.setFatigue(f);
   const msg = $('#body-msg');
@@ -723,7 +791,7 @@ function renderBody() {
   const cutoff = Date.now() - 4 * 864e5;
   const items = [
     ...(tc?.workouts || []).filter((w) => Date.parse(w.start) >= cutoff).map((w) => ({ t: Date.parse(w.start), name: w.name, meta: `Tonal · ${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, ms: musclesOf(w) })),
-    ...history.filter((h) => h.startedAt >= cutoff).map((h) => ({ t: h.startedAt, name: h.name, meta: `${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(h.summary.secs)} · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}`,
+    ...allActivities().filter((h) => h.startedAt >= cutoff).map((h) => ({ t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : ''}${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(h.summary.secs)} · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}`,
       ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
   ].sort((a, b) => b.t - a.t);
   $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${i.name}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
@@ -821,6 +889,11 @@ renderResume();
 loadReadiness();
 loadTonal();
 loadToday();
+renderStrava().then(() => loadStrava());
+if (/strava=connected/.test(location.search) || location.hash === '#settings') {
+  if (/strava=connected/.test(location.search)) { toast('Strava connected ✓'); window.history.replaceState(null, '', location.pathname); }
+  $('#tabs [data-view=settings]').click();
+}
 async function pullSync() {
   const r = await sync.pull(settings, history);
   history = r.history; renderHistory(); renderToday();
@@ -831,7 +904,7 @@ pullSync();
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
-  pullSync(); loadReadiness(); loadTonal(true).then(() => { if (bodyMod) renderBody(); });
+  pullSync(); loadReadiness(); loadStrava(); loadTonal(true).then(() => { if (bodyMod) renderBody(); });
 });
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

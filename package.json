@@ -2,7 +2,7 @@
   "name": "forge",
   "private": true,
   "version": "1.0.0",
-  "description": "Forge training app — web app plus native iPhone shell (Capacitor) for direct Bluetooth",
+  "description": "Forge training app \u2014 web app plus native iPhone shell (Capacitor) for direct Bluetooth",
   "scripts": {
     "build": "node scripts/build-www.mjs",
     "ios:setup": "bash scripts/setup-ios.sh",
@@ -16,5 +16,6 @@
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.2"
-  }
+  },
+  "type": "module"
 }

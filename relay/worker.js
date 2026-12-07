@@ -28,7 +28,10 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD) });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET) });
+
+    // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
+    if (url.pathname === '/strava/callback') return stravaCallback(url, env);
 
     if (!env.APP_KEY || req.headers.get('X-Forge-Key') !== env.APP_KEY) return json({ error: 'Wrong or missing relay key' }, 401);
 
@@ -70,6 +73,42 @@ export default {
       if (!env.HEALTH) return json({ error: 'HEALTH storage not bound on the relay' }, 500);
       const rows = await healthRows(env, 45);
       return json({ readiness: readiness(rows), days: rows.slice(-14) });
+    }
+
+    // ---- Strava ----
+    if (url.pathname.startsWith('/strava/')) {
+      if (!env.HEALTH) return json({ error: 'Storage not bound on the relay' }, 500);
+      if (!env.STRAVA_CLIENT_ID || !env.STRAVA_CLIENT_SECRET) return json({ error: 'Strava app keys not set on the relay yet' }, 500);
+      try {
+        if (url.pathname === '/strava/start') {
+          const state = crypto.randomUUID();
+          const back = url.searchParams.get('return') || 'https://koreyamos-tech.github.io/koreyamos-tech-Forge/';
+          await env.HEALTH.put(`strava:state:${state}`, back, { expirationTtl: 900 });
+          const auth = new URL('https://www.strava.com/oauth/authorize');
+          auth.search = new URLSearchParams({ client_id: env.STRAVA_CLIENT_ID, response_type: 'code', approval_prompt: 'auto',
+            scope: 'read,activity:read_all,activity:write', redirect_uri: `${url.origin}/strava/callback`, state }).toString();
+          return json({ url: auth.toString() });
+        }
+        if (url.pathname === '/strava/status') {
+          const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
+          return json({ connected: !!t, athlete: t?.athlete || null });
+        }
+        if (url.pathname === '/strava/disconnect' && req.method === 'POST') {
+          const tk = await stravaToken(env).catch(() => null);
+          if (tk) await fetch('https://www.strava.com/oauth/deauthorize', { method: 'POST', headers: { Authorization: `Bearer ${tk}` } }).catch(() => {});
+          await env.HEALTH.delete('strava:tokens');
+          return json({ ok: true });
+        }
+        if (url.pathname === '/strava/activities') {
+          const days = Math.min(120, +url.searchParams.get('days') || 42);
+          return json(await stravaActivities(env, days));
+        }
+        if (url.pathname === '/strava/upload' && req.method === 'POST') {
+          const body = await req.json();
+          return json(await stravaUpload(env, body));
+        }
+        return json({ error: 'Not found' }, 404);
+      } catch (e) { return json({ error: String(e.message || e) }, 502); }
     }
 
     // ---- Forge sync: rides and settings shared between browsers (Bluefy ↔ Safari) ----
@@ -306,4 +345,99 @@ function readiness(rows) {
   const status = score >= 75 ? 'green' : score >= 55 ? 'amber' : 'red';
   const label = { green: 'Primed — a good day for hard intervals', amber: 'Normal — train as planned', red: 'Run down — keep it easy or rest' }[status];
   return { date: today.date, score, status, label, reasons, today, baselineDays: hrvB.length, stale: ageDays > 1 };
+}
+
+// ---------------- Strava ----------------
+async function stravaCallback(url, env) {
+  const page = (msg, back) => new Response(`<!doctype html><meta name=viewport content="width=device-width"><body style="font:16px -apple-system,sans-serif;background:#121316;color:#eee;padding:32px">${msg}${back ? `<p><a style="color:#ff8a3d" href="${back}">Back to Forge</a></p><script>setTimeout(()=>location.href=${JSON.stringify(back)},1500)</script>` : ''}</body>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  const state = url.searchParams.get('state') || '';
+  const back = await env.HEALTH.get(`strava:state:${state}`);
+  if (!back) return page('This Strava link expired. Start again from Forge → Settings → Strava.');
+  await env.HEALTH.delete(`strava:state:${state}`);
+  if (url.searchParams.get('error')) return page('Strava connection was cancelled.', back);
+  const scope = url.searchParams.get('scope') || '';
+  const r = await fetch('https://www.strava.com/oauth/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: env.STRAVA_CLIENT_ID, client_secret: env.STRAVA_CLIENT_SECRET, code: url.searchParams.get('code'), grant_type: 'authorization_code' }),
+  });
+  const t = await r.json();
+  if (!r.ok) return page(`Strava didn’t accept the connection (${t.message || r.status}).`, back);
+  await env.HEALTH.put('strava:tokens', JSON.stringify({ access_token: t.access_token, refresh_token: t.refresh_token, expires_at: t.expires_at, scope,
+    athlete: t.athlete ? { id: t.athlete.id, name: `${t.athlete.firstname || ''} ${t.athlete.lastname || ''}`.trim() } : null }));
+  const u = new URL(back); u.searchParams.set('strava', 'connected');
+  return page('✓ Strava connected to Forge.', u.toString());
+}
+
+async function stravaToken(env) {
+  const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
+  if (!t) throw new Error('Strava not connected');
+  if (t.expires_at - 120 > Date.now() / 1000) return t.access_token;
+  const r = await fetch('https://www.strava.com/oauth/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: env.STRAVA_CLIENT_ID, client_secret: env.STRAVA_CLIENT_SECRET, grant_type: 'refresh_token', refresh_token: t.refresh_token }),
+  });
+  const n = await r.json();
+  if (!r.ok) throw new Error(`Strava token refresh failed (${n.message || r.status}) — reconnect in Settings`);
+  await env.HEALTH.put('strava:tokens', JSON.stringify({ ...t, access_token: n.access_token, refresh_token: n.refresh_token, expires_at: n.expires_at }));
+  return n.access_token;
+}
+
+const SPORT = { Ride: 'bike', VirtualRide: 'bike', EBikeRide: null, GravelRide: 'bike', MountainBikeRide: 'bike', Run: 'run', VirtualRun: 'run', TrailRun: 'run' };
+
+async function stravaActivities(env, days) {
+  const tk = await stravaToken(env);
+  const after = Math.floor(Date.now() / 1000 - days * 86400);
+  const s = JSON.parse((await env.HEALTH.get('forge:settings')) || '{}');
+  const ftp = s.ftp || 190, cp = s.cp || 212;
+  const out = [];
+  for (let page = 1; page <= 3; page++) {
+    const r = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${after}&per_page=100&page=${page}`, { headers: { Authorization: `Bearer ${tk}` } });
+    if (!r.ok) throw new Error(`Strava activities failed (${r.status})`);
+    const list = await r.json();
+    for (const a of list) {
+      const sport = SPORT[a.sport_type || a.type];
+      if (!sport) continue;
+      const secs = a.moving_time || 0;
+      const watts = a.weighted_average_watts || a.average_watts || null;
+      const ref = sport === 'run' ? cp : ftp;
+      let tss = null, IF = null, how = null;
+      if (watts && secs) { IF = watts / ref; tss = Math.round((secs * IF * IF) / 36); how = 'power'; }
+      else if (a.suffer_score) { tss = Math.round(a.suffer_score); how = 'relative effort'; }
+      out.push({
+        id: `s${a.id}`, stravaId: a.id, source: 'strava', name: a.name, sport, startedAt: Date.parse(a.start_date),
+        external: a.external_id || null, ref,
+        summary: { secs, tss: tss ?? 0, IF: IF ? +IF.toFixed(2) : null, np: a.weighted_average_watts ? Math.round(a.weighted_average_watts) : null,
+          avgPower: a.average_watts ? Math.round(a.average_watts) : null, avgHr: a.average_heartrate ? Math.round(a.average_heartrate) : null,
+          distance: Math.round(a.distance || 0), tssFrom: how, device: a.device_name || null },
+      });
+    }
+    if (list.length < 100) break;
+  }
+  return { athlete: (JSON.parse((await env.HEALTH.get('strava:tokens')) || '{}')).athlete || null, activities: out.sort((a, b) => b.startedAt - a.startedAt) };
+}
+
+async function stravaUpload(env, { tcx, name, externalId, description }) {
+  if (!tcx) throw new Error('No ride file');
+  const tk = await stravaToken(env);
+  const fd = new FormData();
+  fd.append('file', new Blob([tcx], { type: 'application/xml' }), `${externalId || 'forge'}.tcx`);
+  fd.append('data_type', 'tcx');
+  if (name) fd.append('name', name);
+  if (description) fd.append('description', description);
+  if (externalId) fd.append('external_id', externalId);
+  fd.append('trainer', '1');
+  const r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
+  // Strava processes uploads for a few seconds; poll briefly for the activity id.
+  for (let i = 0; i < 6 && !j.activity_id && !j.error; i++) {
+    await new Promise((res) => setTimeout(res, 1500));
+    const p = await fetch(`https://www.strava.com/api/v3/uploads/${j.id}`, { headers: { Authorization: `Bearer ${tk}` } }).then((x) => x.json());
+    Object.assign(j, p);
+  }
+  if (j.error) {
+    const dup = /duplicate/i.test(j.error);
+    return { ok: dup, duplicate: dup, error: dup ? null : j.error, activityId: j.activity_id || null };
+  }
+  return { ok: true, activityId: j.activity_id || null, status: j.status };
 }
