@@ -70,7 +70,9 @@ function pickTonal(list, done, light) {
   const doneNames = new Set((done || []).map((w) => w.name));
   const lvl = { BEGINNER: 1, INTERMEDIATE: 2, ADVANCED: 3 };
   const pool = list.filter((w) => !doneNames.has(w.title) && w.min >= (light ? 10 : 22) && w.min <= (light ? 25 : 45));
-  pool.sort((a, b) => (light ? (lvl[a.level] || 2) - (lvl[b.level] || 2) : 0) || String(b.published).localeCompare(String(a.published)));
+  // Korey prefers coach-led classes over custom (no-coach) workouts.
+  const isClass = (w) => (w.type !== 'Custom' && !/^0{8}-/.test(w.coachId || '')) ? 0 : 1;
+  pool.sort((a, b) => isClass(a) - isClass(b) || (light ? (lvl[a.level] || 2) - (lvl[b.level] || 2) : 0) || String(b.published).localeCompare(String(a.published)));
   return pool[0] || null;
 }
 
