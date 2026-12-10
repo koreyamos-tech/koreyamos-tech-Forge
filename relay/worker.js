@@ -176,6 +176,8 @@ export default {
           exclude: w.muscleGroupsForExclusion || [],
         })).filter((w) => w.min >= minMin && w.min <= maxMin)
           .filter((w) => !q.length || q.every((term) => JSON.stringify([w.title, w.desc, w.area, w.regions, w.tags, w.type]).toLowerCase().includes(term)));
+        // Newest first: older classes get retired from the Tonal app, so recent ones are the ones you can actually find.
+        list.sort((a, b) => String(b.published).localeCompare(String(a.published)));
         return json({ count: list.length, workouts: list.slice(0, 200) });
       } catch (e) { return json({ error: String(e.message || e) }, 502); }
     }
