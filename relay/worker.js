@@ -11,7 +11,8 @@
 const AUTH_URL = 'https://tonal.auth0.com/oauth/token';
 const CLIENT_ID = 'ERCyexW-xoVG_Yy3RDe-eV4xsOnRHP6L'; // Tonal app's public Auth0 client
 const API = 'https://api.tonal.com/v6';
-const ALLOWED_ORIGINS = ['https://koreyamos-tech.github.io', 'http://localhost:8765'];
+// capacitor://localhost = the native Forge iPhone app (Capacitor's page origin).
+const ALLOWED_ORIGINS = ['https://koreyamos-tech.github.io', 'capacitor://localhost', 'http://localhost:8765'];
 
 export default {
   async fetch(req, env, ctx) {
@@ -27,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'gym-1', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-1', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
