@@ -5,7 +5,9 @@ Korey's all-in-one training app. Phase 1 is the workout player that replaces Zwi
 **Open it:** https://koreyamos-tech.github.io/koreyamos-tech-Forge/ — on iPhone, open it in the free **Bluefy** browser so it can reach Bluetooth.
 
 ## What works now (Phase 1)
-- **KICKR at home** — true ERG mode (FTMS, with fallback to Wahoo's older control), intensity ±1%, ERG on/off.
+- **KICKR / KICKR Bike at home** — true ERG mode (FTMS, with fallback to Wahoo's older control), intensity ±1%, and **Slope** mode with incline −10…+20% in 0.5% steps (the KICKR Bike tilts to match).
+- **Ride screen** — a target-centred gauge: the ±15 W "in the zone" band sits at 12 o'clock, the needle swings left (push) or right (ease off); interval countdown, up-next, cadence, HR, distance, in-zone %, and the workout profile with the band drawn on.
+- **Adaptive cycling** (`js/cycling.js`) — every ride has a 1–10 level in its zone; your level per zone moves after each ride from "How did that feel?"; "Build me a workout" makes Achievable / Productive / Stretch workouts for any zone and length; FTP is checked from your rides (ramp test, 20-min and 5/20 critical-power floors, how threshold/VO2 work felt) and suggested, never changed without a tap; the calendar's quality days follow Base → Build → Specialty phases toward an event, with an easy week every 4th week.
 - **BikeErg on hitch** — reads watts, cadence, HR and distance from the PM5; shows the target and how well you're holding it (the damper is manual, so no ERG).
 - **Stryd on the treadmill** — run power, pace and cadence, with workouts targeted as % of Critical Power.
 - **Heart-rate strap** (optional) — any standard Bluetooth HR monitor.
@@ -22,7 +24,7 @@ Korey's all-in-one training app. Phase 1 is the workout player that replaces Zwi
 - Phase 4 — readiness scoring, combined run/bike/Tonal load, Tonal suggestions, Hyrox phase.
 
 ## Files
-`index.html` · `css/app.css` · `js/ble.js` (Bluetooth drivers) · `js/engine.js` (workout clock/ERG) · `js/workouts.js` (library) · `js/metrics.js` (NP/TSS/TCX) · `js/store.js` · `js/sim.js` · `sw.js` (offline cache)
+`index.html` · `css/app.css` · `js/ble.js` (Bluetooth drivers) · `js/engine.js` (workout clock/ERG) · `js/workouts.js` (library) · `js/metrics.js` (NP/TSS/TCX, ±15 W in-zone) · `js/cycling.js` (levels, generator, FTP detection, phases; tests in `tests/cycling.test.mjs`) · `js/store.js` · `js/sim.js` · `sw.js` (offline cache)
 
 ## Tonal relay (Phase 3, first piece)
 `relay/worker.js` is a Cloudflare Worker that signs in to Tonal with secrets stored in Cloudflare (never in this repo) and returns a trimmed summary: recent workouts, weekly volume, strength scores and muscle readiness. Forge shows it on the Train tab and warns you to keep the bike/run easy after a Tonal leg day. Set `TONAL_EMAIL`, `TONAL_PASSWORD` and `APP_KEY` as Worker secrets, then put the Worker address and the same `APP_KEY` into Forge → Settings → Tonal connection.

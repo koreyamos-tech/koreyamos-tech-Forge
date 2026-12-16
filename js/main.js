@@ -6,7 +6,8 @@ const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Co
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
-import { summarize, toTCX } from './metrics.js';
+import { summarize, toTCX, zoneState, IN_ZONE_W } from './metrics.js';
+import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
 import * as sync from './sync.js';
@@ -149,6 +150,167 @@ function kindText(d) {
     sim: d.canErg ? 'Simulated trainer · ERG' : 'Simulated device' })[d.kind] || '';
 }
 
+// ---------------------------------------------------------------- adaptive cycling (js/cycling.js)
+// settings.cyc = { levels: {zone: {v, at}}, plan: { event, eventName, volume }, ftpDismiss: {ftp, at}, ftpLog: [] }
+const cyc = () => {
+  settings.cyc ||= {};
+  settings.cyc.levels ||= C.initLevels();
+  settings.cyc.plan ||= { volume: 'mid' };
+  return settings.cyc;
+};
+function saveCyc() { settings.localEditAt = Date.now(); store.saveSettings(settings); sync.pushSettings(settings); }
+// Library workouts plus generated ones ("gen:<zone>:<level|auto>:<minutes>").
+function workoutById(id) {
+  if (!id) return null;
+  return LIBRARY.find((w) => w.id === id) || (String(id).startsWith('gen:') ? C.resolveGenerated(id, cyc().levels) : null);
+}
+// Ride history in the shape detectFtp wants.
+function cycRides() {
+  // Rides abandoned before halfway say little about fitness.
+  return history.filter((h) => h.sport === 'bike' && h.summary && !((h.summary.cyc?.done ?? 1) < 0.5)).map((h) => ({ sport: 'bike', startedAt: h.startedAt, ref: h.ref, name: h.name,
+    test: h.summary.cyc?.test || (/ramp/i.test(h.name) ? 'ramp' : null), zone: h.summary.cyc?.zone, level: h.summary.cyc?.level,
+    rating: h.summary.cyc?.rating, summary: h.summary }));
+}
+function ftpCheck() {
+  const f = C.detectFtp(cycRides(), settings.ftp);
+  if (!f) return null;
+  const d = cyc().ftpDismiss;
+  f.dismissed = !!(f.ready && d && d.ftp === f.ftp && Date.now() - d.at < 7 * 864e5);
+  return f;
+}
+function applyFtp(next, basis) {
+  const old = settings.ftp;
+  if (!next || next === old) return;
+  settings.ftp = next;
+  cyc().levels = C.adjustForFtp(cyc().levels, old, next);
+  (cyc().ftpLog ||= []).unshift({ at: Date.now(), from: old, to: next, basis });
+  cyc().ftpLog = cyc().ftpLog.slice(0, 20);
+  saveCyc(); fillSettings(); renderList();
+  toast(`FTP set to ${next} W — workout levels re-based to match`);
+}
+function ftpCard(f, id = 'ftp-ai') {
+  if (!f?.ready || f.dismissed) return '';
+  const up = f.change > 0;
+  return `<div class="callout ftp-ai" id="${id}">
+    <div class="ftp-ai-h">${up ? '▲' : '▼'} Forge thinks your FTP is now <b>${f.ftp} W</b> <span class="mute">(${up ? '+' : ''}${f.change} from ${settings.ftp})</span></div>
+    <div class="sub">From ${f.basis}. ${up ? 'Your workouts will get harder to match.' : 'Workouts will ease so you can finish them.'}</div>
+    ${f.evidence?.length ? `<details class="ev"><summary>Why</summary>${f.evidence.map((e) => `<div>${new Date(e.date).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${e.name} · ${e.rating.replace('-', ' ')} · held ${e.held}% → ~${e.implied} W</div>`).join('')}</details>` : ''}
+    <div class="btnrow" style="margin-top:10px"><button class="btn primary" data-ftp-ok="${f.ftp}">Update FTP to ${f.ftp} W</button><button class="btn ghost" data-ftp-no="${f.ftp}">Not now</button></div></div>`;
+}
+function bindFtpCard(root, f, after) {
+  $('[data-ftp-ok]', root)?.addEventListener('click', () => { applyFtp(f.ftp, f.basis); after?.(); });
+  $('[data-ftp-no]', root)?.addEventListener('click', () => { cyc().ftpDismiss = { ftp: f.ftp, at: Date.now() }; saveCyc(); after?.(); });
+}
+
+const levelBadge = (w) => {
+  if (w.sport !== 'bike' || w.test) return '';
+  const d = C.difficultyFor(cyc().levels, w);
+  return d ? `<span class="lvl lvl-${d.label.split(' ')[0].toLowerCase()}" title="Your ${d.zone} level is ${d.mine}">Lvl ${d.level.toFixed(1)} · ${d.label}</span>` : '';
+};
+
+// Train tab: levels, phase, FTP check and "build me a workout".
+function renderCycCard() {
+  const el = $('#cyc-card');
+  if (!el) return;
+  if (ui.sport !== 'bike') { el.hidden = true; return; }
+  const lv = C.currentLevels(cyc().levels);
+  const ph = C.phaseOn(P.iso(), cyc().plan);
+  const f = ftpCheck();
+  const ev = cyc().plan.event;
+  const phaseTxt = ph.phase === 'Race week' ? `Race week — ${cyc().plan.eventName || 'event'}` :
+    `${ph.phase}${ph.week ? ` · week ${ph.week}` : ''}${ph.recovery ? ' · recovery week' : ''}${ev ? ` · ${ph.weeksToGo} wk to ${cyc().plan.eventName || 'your event'}` : ''}`;
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="cyc-h"><h3>Your cycling</h3><button class="chip" id="cyc-plan">${ev ? 'Event' : 'Set event'}</button></div>
+    <div class="cyc-phase"><span class="ph ph-${ph.phase.split(' ')[0].toLowerCase()}">${phaseTxt}</span><span class="mute">FTP ${settings.ftp} W</span></div>
+    <div class="cyc-levels">${C.ZONES.map((z) => `<div class="lv"><div class="lv-bar"><i style="height:${(lv[z] / 10) * 100}%;background:${zoneColor(z === 'Endurance' ? 0.65 : z === 'Tempo' ? 0.82 : z === 'Sweet Spot' ? 0.9 : z === 'Threshold' ? 1 : z === 'VO2 Max' ? 1.15 : 1.4, 'bike')}"></i></div><b>${lv[z].toFixed(1)}</b><span>${z === 'Sweet Spot' ? 'Sweet Sp.' : z === 'VO2 Max' ? 'VO2' : z === 'Anaerobic' ? 'Anaer.' : z}</span></div>`).join('')}</div>
+    <div class="fine" style="margin:2px 0 8px">Levels (1–10) are your fitness in each zone. They move after every ride when you answer “How did that feel?”.</div>
+    ${f?.ready && !f.dismissed ? ftpCard(f, 'cyc-ftp') : `<div class="fine">${f?.ready ? `FTP check: you dismissed ${f.ftp} W — it’ll ask again if the evidence grows.` : `FTP check: ${f?.need || 'no change — your rides match your FTP.'}`}</div>`}
+    <div class="cyc-build">
+      <div class="k">Build me a workout</div>
+      <div class="chips" id="gen-zone">${C.ZONES.map((z) => `<button class="chip ${z === (ui.genZone || 'Sweet Spot') ? 'on' : ''}" data-z="${z}">${z}</button>`).join('')}</div>
+      <div class="chips" id="gen-min">${[30, 45, 60, 75, 90, 120].map((m) => `<button class="chip ${m === (ui.genMin || 60) ? 'on' : ''}" data-m="${m}">${m} min</button>`).join('')}</div>
+      <div id="gen-out"></div>
+    </div>`;
+  const out = () => {
+    const z = ui.genZone || 'Sweet Spot', m = ui.genMin || 60;
+    const opts = [['achievable', 'Achievable'], ['productive', 'Productive'], ['stretch', 'Stretch']].map(([k, label]) => ({ label, w: C.generate(z, C.recommendLevel(cyc().levels, z, k), m) }))
+      .filter((o, i, all) => all.findIndex((x) => x.w.name === o.w.name) === i);
+    $('#gen-out').innerHTML = opts.map(({ label, w }) => `<button class="card wcard gen" data-gen="${w.id}">
+      <div class="row1"><span class="tag">${label}</span><span class="meta">Lvl ${w.level.toFixed(1)} · ${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, settings.ftp).TSS} TSS</span></div>
+      <div class="name">${w.name}</div>${profileSVG(w)}</button>`).join('') +
+      (opts.length < 3 ? `<div class="fine">Only ${opts.length === 1 ? 'one shape fits' : 'a couple of shapes fit'} in ${m} minutes — pick a longer ride for a stretch option.</div>` : '');
+  };
+  out();
+  $('#gen-zone').onclick = (e) => { const b = e.target.closest('[data-z]'); if (b) { ui.genZone = b.dataset.z; renderCycCard(); } };
+  $('#gen-min').onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) { ui.genMin = +b.dataset.m; renderCycCard(); } };
+  $('#gen-out').onclick = (e) => { const b = e.target.closest('[data-gen]'); if (b) openWorkout(workoutById(b.dataset.gen)); };
+  $('#cyc-plan').onclick = planSheet;
+  if (f?.ready && !f.dismissed) bindFtpCard(el, f, renderCycCard);
+}
+
+function planSheet() {
+  const p = cyc().plan;
+  sheet(`<h2>Your cycling plan</h2>
+    <p class="desc">Forge builds training in phases: <b>Base</b> (aerobic engine, sweet spot), <b>Build</b> (threshold and VO2), then <b>Specialty</b> (race-specific, sharper and shorter), with an easier week every 4th week. Give it an event and it counts back from race day; without one it repeats a 12-week cycle.</p>
+    <label class="field"><span>Event name</span><input id="ev-name" value="${(p.eventName || '').replace(/"/g, '&quot;')}" placeholder="e.g. Duathlon"></label>
+    <label class="field"><span>Event date</span><input id="ev-date" type="date" value="${p.event || ''}"></label>
+    <label class="field"><span>Ride length on quality days</span><select id="ev-vol">
+      ${[['low', 'Shorter (about 60 min)'], ['mid', 'Middle (about 75 min)'], ['high', 'Longer (about 90 min)']].map(([v, t]) => `<option value="${v}" ${p.volume === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <p class="fine">Offshore (hitch) days keep their short BikeErg length.</p>
+    <div class="btnrow"><button class="btn primary" id="ev-save">Save</button>${p.event ? '<button class="btn ghost" id="ev-clear">Remove event</button>' : ''}<button class="btn ghost" data-close>Cancel</button></div>`,
+  (body) => {
+    $('#ev-save', body).onclick = () => {
+      p.eventName = $('#ev-name', body).value.trim(); p.event = $('#ev-date', body).value || null; p.volume = $('#ev-vol', body).value;
+      saveCyc(); closeSheet(); renderCycCard(); renderToday(); toast('Plan updated');
+    };
+    $('#ev-clear', body)?.addEventListener('click', () => { p.event = null; p.eventName = ''; saveCyc(); closeSheet(); renderCycCard(); renderToday(); });
+  });
+}
+
+// Quality days on the calendar: the phase picks the zone, your level picks the difficulty, the plan keeps the length.
+function adaptiveRide(item, status) {
+  const base = workoutById(item.ref);
+  const hitch = P.locationOn(gym.planState(), item.date, settings.location) === 'hitch';
+  const mins = hitch ? Math.round(compile(base || LIBRARY[0], 1).total / 60) : C.VOLUME_MIN[cyc().plan.volume || 'mid'].Q;
+  const wd = new Date(item.date + 'T12:00:00').getDay();
+  const zone = C.qualityZone(item.date, cyc().plan, wd >= 4 || wd === 0 ? 1 : 0);
+  const ph = C.phaseOn(item.date, cyc().plan);
+  if (status === 'red') return { id: 'b-recovery-40', reason: 'Your body is run down today — the quality ride becomes an easy spin. Levels don’t drop for this.' };
+  const kind = status === 'amber' || ph.recovery || ph.taper ? 'achievable' : 'productive';
+  const lvl = C.recommendLevel(cyc().levels, zone, kind);
+  const why = `${ph.phase}${ph.recovery ? ' recovery week' : ' phase'}: ${zone} at level ${lvl.toFixed(1)} — ${kind === 'achievable' ? (status === 'amber' ? 'readiness is middling, so one you can finish' : 'an easier week to absorb the training') : `one step past your level (${C.currentLevels(cyc().levels)[zone].toFixed(1)}) to keep you improving`}.`;
+  return { id: `gen:${zone}:${lvl}:${mins}`, reason: why };
+}
+
+// Post-ride: "How did that feel?" moves the zone level; then check FTP.
+function surveyHtml(ride) {
+  const c = ride.summary.cyc;
+  if (!c?.zone || c.test || ride.sport !== 'bike') return '';
+  if ((c.done ?? 1) < 0.5) return `<div class="card survey done"><h3>Ended early</h3><div class="fine">Levels only move on rides you get at least halfway through, so this one doesn’t count against you.</div></div>`;
+  if (c.rating) {
+    const ch = c.change;
+    return `<div class="card survey done"><h3>Felt ${C.RATINGS.find((r) => r[0] === c.rating)?.[1].toLowerCase() || c.rating}</h3>
+      <div class="lvl-move">${c.zone} level <b>${ch ? ch.from.toFixed(1) : '–'}</b> → <b class="${ch && ch.to > ch.from ? 'up' : ch && ch.to < ch.from ? 'down' : ''}">${ch ? ch.to.toFixed(1) : '–'}</b></div>
+      <div class="fine">${!c.completed ? 'Counted as not completed (held under 70% in the zone, ended early or lowered the intensity) — the next one will be a touch easier.' : ch && ch.to > ch.from ? 'Nice — the next workouts in this zone will step up.' : 'Level holds — repeat work at this level before stepping up.'}</div></div>`;
+  }
+  return `<div class="card survey" id="survey"><h3>How did that feel?</h3>
+    <p class="fine" style="margin-top:0">This workout was <b>${c.zone} level ${c.level.toFixed(1)}</b>. Your answer moves your level (now ${C.currentLevels(cyc().levels)[c.zone].toFixed(1)}) — it’s how Forge picks what’s next.</p>
+    <div class="cyc-rate">${C.RATINGS.map(([k, t, sub], i) => `<button class="cyc-rb r${i}" data-rate="${k}"><b>${t}</b><span>${sub}</span></button>`).join('')}</div></div>`;
+}
+async function rateRide(ride, rating) {
+  const s = ride.summary, c = s.cyc;
+  const completed = (c.done ?? 1) >= 0.9 && (s.compliance == null || s.compliance >= 70) && (c.bias ?? 100) >= 97;
+  const u = C.updateLevels(cyc().levels, { zone: c.zone, level: c.level, rating, completed });
+  cyc().levels = u.levels; saveCyc();
+  Object.assign(c, { rating, completed, change: u.change });
+  await store.putRide(ride); sync.pushRide(settings, ride);
+  history = history.map((h) => (h.id === ride.id ? { ...h, summary: { ...h.summary, cyc: c } } : h));
+  store.saveHistory(history);
+  showSummary(ride);
+  renderList();
+}
+
 // ---------------------------------------------------------------- library
 function refFor(sport) { return sport === 'run' ? settings.cp : settings.ftp; }
 
@@ -168,7 +330,7 @@ function renderList() {
   const strength = ui.sport === 'strength';
   $('#gym-panel').hidden = !strength;
   $('#chips').hidden = strength; $('#list').hidden = strength;
-  if (strength) { $('#loc-seg').hidden = true; gym.renderBuilder($('#gym-panel')); renderPills(); return; }
+  if (strength) { $('#loc-seg').hidden = true; renderCycCard(); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
   const items = LIBRARY.filter((w) => w.sport === ui.sport)
     .filter((w) => ui.cat === 'All' || (ui.cat === '≤45 min' ? compile(w, 1).total <= 45 * 60 : w.cat === ui.cat));
   const cats = ['All', ...CATEGORIES.filter((c) => LIBRARY.some((w) => w.sport === ui.sport && w.cat === c)), '≤45 min'];
@@ -181,9 +343,10 @@ function renderList() {
     const short = total <= 45 * 60 && w.sport === 'bike' && !w.test;
     return `<button class="card wcard" data-id="${w.id}">
       <div class="row1"><span class="tag">${w.cat}${short ? ' · fits a hitch day' : ''}</span><span class="meta">${fmtDur(total)} · ${L.TSS} TSS</span></div>
-      <div class="name">${w.name}</div>${profileSVG(w)}</button>`;
+      <div class="name">${w.name} ${levelBadge(w)}</div>${profileSVG(w)}</button>`;
   }).join('') : '<div class="empty">No workouts in this filter yet.</div>';
   $('#loc-seg').hidden = ui.sport !== 'bike';
+  renderCycCard();
   renderPills();
 }
 
@@ -222,6 +385,7 @@ function openWorkout(w) {
   sheet(`
     <div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${w.cat} · ${w.sport === 'run' ? 'Run · % of CP' : 'Bike · % of FTP'}</div>
     <h2>${w.name}</h2>
+    ${(() => { const d = w.sport === 'bike' && !w.test && C.difficultyFor(cyc().levels, w); return d ? `<div class="lvl-line">${levelBadge(w)} <span class="mute">your ${d.zone} level is ${d.mine.toFixed(1)}</span></div>` : ''; })()}
     <div class="stats">
       <div class="stat"><div class="k">Time</div><div class="v">${fmtDur(c.total)}</div></div>
       <div class="stat"><div class="k">TSS</div><div class="v">${L.TSS}</div></div>
@@ -288,9 +452,10 @@ function startRide(w, live) {
   $('#ride').hidden = false;
   $('#ride-name').textContent = w.name;
   $('#ride-total').textContent = fmtDur(session.compiled.total);
-  $('#m-cad-k').textContent = w.sport === 'run' ? 'Cadence spm' : 'Cadence';
-  $('#m-x-k').textContent = w.sport === 'run' ? 'Pace /mi' : 'Distance mi';
-  $('#erg-btn').hidden = !session.canErg;
+  $('#m-cad-u').textContent = w.sport === 'run' ? 'spm' : 'rpm';
+  $('#m-x-k').textContent = w.sport === 'run' ? 'Pace' : 'Distance';
+  $('#m-x-u').textContent = w.sport === 'run' ? '/mi' : 'mi';
+  ui.gaugeKey = null;
   $('.bias').hidden = !!w.test;
   renderPills();
   keepAwake();
@@ -317,36 +482,92 @@ function startRide(w, live) {
 
 const fmtPace = (mps) => { if (!mps || mps < 0.5) return '–'; const s = Math.round(1609.34 / mps); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
+// Target-centred gauge: 0° = target (12 o'clock), ±120° = ±range watts.
+const G = { cx: 120, cy: 118, r: 92, sweep: 120 };
+const polar = (deg, r = G.r) => { const a = (deg - 90) * Math.PI / 180; return [G.cx + r * Math.cos(a), G.cy + r * Math.sin(a)]; };
+const arc = (d0, d1, r = G.r) => {
+  if (Math.abs(d1 - d0) < 0.01) return '';
+  const [x0, y0] = polar(d0, r), [x1, y1] = polar(d1, r);
+  return `M${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${Math.abs(d1 - d0) > 180 ? 1 : 0} ${d1 > d0 ? 1 : 0} ${x1.toFixed(2)},${y1.toFixed(2)}`;
+};
+const gaugeRange = (target, ref) => Math.max(45, Math.round(Math.max(target, ref * 0.5) * 0.3 / 5) * 5);
+function drawGauge(power, target, ref, judged) {
+  const range = gaugeRange(target, ref);
+  const deg = (w) => Math.max(-G.sweep, Math.min(G.sweep, (w / range) * G.sweep));
+  if (ui.gaugeKey !== range) {
+    ui.gaugeKey = range;
+    $('#g-track-u').setAttribute('d', arc(-G.sweep, 0));
+    $('#g-track-o').setAttribute('d', arc(0, G.sweep));
+    $('#g-band').setAttribute('d', arc(deg(-IN_ZONE_W), deg(IN_ZONE_W)));
+    $('#g-ticks').innerHTML = [-1, -0.5, 0.5, 1].map((f) => {
+      const d = f * G.sweep, [x0, y0] = polar(d, G.r - 12), [x1, y1] = polar(d, G.r - 21);
+      return `<line class="${Math.abs(f) === 1 ? 'major' : ''}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
+    }).join('');
+    const [lx, ly] = polar(-G.sweep, G.r), [hx, hy] = polar(G.sweep, G.r);
+    const lo = $('#g-lo'), hi = $('#g-hi');
+    lo.setAttribute('x', lx); lo.setAttribute('y', ly + 20); lo.textContent = `−${range} W`;
+    hi.setAttribute('x', hx); hi.setAttribute('y', hy + 20); hi.textContent = `+${range} W`;
+  }
+  const d = deg(power - target);
+  $('#g-dev').setAttribute('d', judged ? arc(Math.min(0, d), Math.max(0, d), G.r - 17) : '');
+  $('#g-needle').setAttribute('transform', `translate(${G.cx} ${G.cy}) rotate(${d.toFixed(1)})`);
+}
+
 function renderRide() {
   if (!session) return;
   const s = session;
   const { step, watts } = s.targetNow();
   const remain = step.start + step.d - s.elapsed;
   const next = s.compiled.steps[step.i + 1];
+  const scale = s.workout.test ? 1 : s.bias / 100;
   $('#ride-elapsed').textContent = fmtDur(s.elapsed);
   $('#int-label').textContent = step.label || 'Interval';
+  const iz = $('#int-zone');
+  iz.textContent = s.workout.test ? '' : `${Math.round(((step.pct + step.pct2) / 2) * 100)}% ${s.sport === 'run' ? 'CP' : 'FTP'}`;
+  iz.style.background = zoneColor((step.pct + step.pct2) / 2, s.sport);
   $('#int-remain').textContent = fmtDur(Math.ceil(Math.max(0, remain)));
-  $('#int-next').textContent = next ? `Next · ${next.label || ''} ${fmtDur(next.d)} @ ${Math.round((next.from === next.to ? next.from : next.from) * (s.workout.test ? 1 : s.bias / 100))} W` : 'Last interval';
+  $('#int-next').innerHTML = next
+    ? `Up next · ${next.label || ''} <b>${fmtDur(next.d)}</b> at <b>${Math.round(next.from * scale)}${next.to !== next.from ? `→${Math.round(next.to * scale)}` : ''} W</b>`
+    : 'Last interval — finish strong';
   $('#int-bar').style.width = `${Math.min(100, ((s.elapsed - step.start) / step.d) * 100)}%`;
   const p = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
-  const pe = $('#m-power');
-  pe.textContent = p;
-  const err = watts ? Math.abs(p - watts) / watts : 0;
-  // Only grade colour on real work; recoveries stay neutral.
-  pe.className = 'v ' + (s.state !== 'running' || watts < s.ref * 0.6 ? '' : err <= 0.05 ? 'ok' : err <= 0.1 ? 'near' : 'off');
+  $('#m-power').textContent = p;
   $('#m-target').textContent = watts;
+  // Korey's rule: within ±15 W of the target is "in the zone". Warm-ups and recoveries (< 60% FTP) aren't judged.
+  const judged = s.sport === 'bike' && s.state === 'running' && watts >= s.ref * 0.6;
+  const z = judged ? zoneState(p, watts) : 'free';
+  $('#hero').dataset.z = z;
+  const diff = p - watts;
+  $('#g-status').textContent = z === 'in' ? 'In the zone' : z === 'under' ? `Push +${-diff} W` : z === 'over' ? `Ease off ${diff} W`
+    : s.state === 'running' ? (s.sport === 'run' ? 'Run power' : 'Easy spin') : s.state === 'paused' ? 'Paused' : 'Ready';
+  drawGauge(p, watts, s.ref, judged);
   $('#m-hr').textContent = s.live.hr || '–';
   $('#m-cad').textContent = s.live.cadence ? Math.round(s.live.cadence) : '–';
   $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.live.speed) : (s.dist / 1609.34).toFixed(2);
-  // live compliance on work intervals
+  // Live "in zone" share of work seconds (bike: 3 s power within ±15 W; run: ±5% of target).
   for (; ui.comp.seen < s.samples.length; ui.comp.seen++) {
-    const x = s.samples[ui.comp.seen];
-    if (x.target >= s.ref * 0.75) { ui.comp.n++; const e = Math.abs(x.power - x.target) / x.target; ui.comp.ok += e <= 0.05 ? 1 : e <= 0.08 ? 0.5 : 0; }
+    const i = ui.comp.seen, x = s.samples[i];
+    if (x.target < s.ref * 0.75) continue;
+    ui.comp.n++;
+    if (s.sport === 'bike') {
+      const w3 = s.samples.slice(Math.max(0, i - 2), i + 1);
+      ui.comp.ok += zoneState(w3.reduce((a, y) => a + y.power, 0) / w3.length, x.target) === 'in' ? 1 : 0;
+    } else { const e = Math.abs(x.power - x.target) / x.target; ui.comp.ok += e <= 0.05 ? 1 : e <= 0.08 ? 0.5 : 0; }
   }
   $('#m-comp').textContent = ui.comp.n ? `${Math.round((ui.comp.ok / ui.comp.n) * 100)}%` : '–';
   $('#bias').textContent = `${s.bias}%`;
-  $('#erg-btn').textContent = s.erg ? 'ERG on' : 'ERG off';
-  $('#erg-btn').hidden = !s.canErg;
+  // ERG / Slope: only trainers Forge can control (KICKR, KICKR Bike). The PM5 has no resistance control.
+  $('#mode-seg').hidden = !s.canGrade;
+  $$('#mode-seg button').forEach((b) => b.classList.toggle('on', b.dataset.m === s.mode));
+  $('#grade-ctl').hidden = !s.canGrade || s.mode !== 'slope';
+  $('#grade').textContent = `${s.grade > 0 ? '+' : ''}${s.grade.toFixed(1)}%`;
+  const ang = Math.atan((s.grade / 100) * 2.5), hx = 17 * Math.cos(ang), hy = 17 * Math.sin(ang);
+  $('#hill').setAttribute('d', `M${(20 - hx).toFixed(1)},${(10 + hy).toFixed(1)} L${(20 + hx).toFixed(1)},${(10 - hy).toFixed(1)}`);
+  const tip = $('#mode-tip');
+  const tipTxt = s.sport !== 'bike' ? ''
+    : s.trainer?.kind === 'pm5' || s.trainer?.flavor === 'pm5' ? 'BikeErg: set your damper, then hold the target with cadence and effort.'
+    : s.mode === 'slope' ? `Slope: ${/bike/i.test(s.trainer?.name || '') ? 'the KICKR Bike tilts and ' : ''}it rides like a ${s.grade.toFixed(1)}% hill — shift gears to hold the target.` : '';
+  tip.hidden = !tipTxt; tip.textContent = tipTxt;
   const pb = $('#pause-btn');
   pb.textContent = s.state === 'ready' ? 'Start' : s.state === 'running' ? 'Pause' : 'Resume';
   const msg = $('#ride-msg');
@@ -354,7 +575,7 @@ function renderRide() {
   else if (s.state === 'paused') { msg.hidden = false; msg.innerHTML = s.pauseReason === 'auto' ? `Paused<div class="sub">${s.sport === 'run' ? 'Start moving' : 'Pedal'} to resume</div>` : 'Paused'; }
   else if (!ui.confirmEnd) msg.hidden = true;
   const now = performance.now();
-  if (!ui.lastDraw || now - ui.lastDraw > 900) { ui.lastDraw = now; drawGraph($('#graph'), s.compiled, s.samples, s.elapsed, s.sport, s.ref); }
+  if (!ui.lastDraw || now - ui.lastDraw > 900) { ui.lastDraw = now; drawGraph($('#graph'), s.compiled, s.samples, s.elapsed, s.sport, s.ref, s.sport === 'bike' && !s.workout.test ? scale : 0); }
 }
 
 $('#pause-btn').onclick = () => {
@@ -367,7 +588,9 @@ $('#pause-btn').onclick = () => {
 $('#skip-btn').onclick = () => session?.skip();
 $('#bias-up').onclick = () => session?.setBias(+1);
 $('#bias-down').onclick = () => session?.setBias(-1);
-$('#erg-btn').onclick = () => session?.toggleErg();
+$('#mode-seg').onclick = (e) => { const m = e.target.closest('[data-m]')?.dataset.m; if (m) session?.setMode(m); };
+$('#grade-up').onclick = () => session && session.setGrade(session.grade + 0.5);
+$('#grade-down').onclick = () => session && session.setGrade(session.grade - 0.5);
 $('#ride-end').onclick = () => {
   if (!session) return;
   if (session.state === 'done') return;
@@ -396,7 +619,12 @@ function closeRide() {
 
 async function finishRide() {
   const s = session;
-  const summary = summarize(s.samples, s.ref, s.compiled.steps);
+  const summary = summarize(s.samples, s.ref, s.compiled.steps, s.sport === 'bike' ? IN_ZONE_W : undefined);
+  if (s.sport === 'bike') {
+    const zone = C.zoneOf(s.workout);
+    summary.cyc = { zone, level: zone ? (s.workout.level ?? C.levelOf(s.workout, zone)) : null, test: s.workout.test || null,
+      done: +Math.min(1, s.elapsed / s.compiled.total).toFixed(2), bias: s.bias, mode: s.mode };
+  }
   closeRide();
   store.clearLive();
   if (s.samples.length < 60) { toast('Less than a minute recorded — not saved.'); return; }
@@ -439,7 +667,8 @@ async function uploadToStrava(ride, auto) {
 
 // ---------------------------------------------------------------- graph
 const cssVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v.replace(/var\((.*)\)/, '$1')).trim();
-function drawGraph(cv, compiled, samples, cursor, sport, ref) {
+// band > 0: draw the ±15 W "in zone" band around the (intensity-scaled) target on work steps.
+function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = cv.clientHeight;
   if (!W || !H) return;
@@ -457,6 +686,14 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref) {
     g.beginPath(); g.moveTo(x(s.start), H); g.lineTo(x(s.start), y(s.from)); g.lineTo(x(s.start + s.d), y(s.to)); g.lineTo(x(s.start + s.d), H); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
+  if (band) {
+    g.fillStyle = 'rgba(53,208,127,.28)';
+    for (const s of compiled.steps) {
+      if (s.from < ref * 0.6 && s.to < ref * 0.6) continue;
+      const a = s.from * band, b = s.to * band;
+      g.beginPath(); g.moveTo(x(s.start), y(a + IN_ZONE_W)); g.lineTo(x(s.start + s.d), y(b + IN_ZONE_W)); g.lineTo(x(s.start + s.d), y(b - IN_ZONE_W)); g.lineTo(x(s.start), y(a - IN_ZONE_W)); g.closePath(); g.fill();
+    }
+  }
   g.strokeStyle = 'rgba(255,255,255,.25)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, y(ref)); g.lineTo(W, y(ref)); g.stroke(); g.setLineDash([]);
   if (samples.length) {
     g.strokeStyle = '#ffffff'; g.lineWidth = 1.6; g.beginPath();
@@ -494,16 +731,19 @@ function showSummary(ride) {
       <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="set-ftp">Set FTP to ${nf} W</button></div></div>`;
   }
   const work = (s.intervals || []).filter((i) => i.secs >= 20);
+  const fc = ride.sport === 'bike' && !ride.test && s.cyc?.rating ? ftpCheck() : null;
   $('#sum-body').innerHTML = `
     ${ramp}
+    ${surveyHtml(ride)}
+    ${ftpCard(fc, 'sum-ftp')}
     <div class="stats">
       ${stat('Time', fmtDur(s.secs))}${stat('Avg W', s.avgPower)}${stat(isRun ? 'Norm. W' : 'NP', s.np)}${stat('IF', s.IF.toFixed(2))}
-      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat('On target', s.compliance != null ? s.compliance + '%' : '–')}
+      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat(isRun ? 'On target' : 'In zone ±15', s.compliance != null ? s.compliance + '%' : '–')}
       ${isRun ? stat('Avg pace', s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : stat('kJ', s.kj)}${stat('Best 5 min', s.best5)}
     </div>
     <div class="graph card"><canvas id="sum-graph"></canvas></div>
     ${work.length ? `<table class="tbl"><thead><tr><th>Interval</th><th>Time</th><th>Target</th><th>Avg</th><th>HR</th></tr></thead><tbody>
-      ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${Math.abs(i.avg - i.target) / i.target <= 0.05 ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.1 ? 'var(--warn)' : 'var(--bad)'}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
+      ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${isRun ? (Math.abs(i.avg - i.target) / i.target <= 0.05 ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.1 ? 'var(--warn)' : 'var(--bad)') : (Math.abs(i.avg - i.target) <= IN_ZONE_W ? 'var(--good)' : Math.abs(i.avg - i.target) <= 2 * IN_ZONE_W ? 'var(--warn)' : 'var(--bad)')}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
     </tbody></table>` : ''}
     <div class="card" style="margin-top:14px">
       <h3>Strava</h3>
@@ -527,7 +767,9 @@ function showSummary(ride) {
     history = history.filter((h) => h.id !== ride.id); store.saveHistory(history); renderHistory();
     $('#summary').hidden = true;
   };
-  $('#set-ftp')?.addEventListener('click', () => { settings.ftp = Math.round(s.best1 * 0.75); settings.localEditAt = Date.now(); store.saveSettings(settings); sync.pushSettings(settings); fillSettings(); renderList(); toast(`FTP set to ${settings.ftp} W`); });
+  $('#set-ftp')?.addEventListener('click', () => applyFtp(Math.round(s.best1 * 0.75), 'ramp test'));
+  $$('[data-rate]', $('#sum-body')).forEach((b) => (b.onclick = () => rateRide(ride, b.dataset.rate)));
+  if (fc) bindFtpCard($('#sum-body'), fc, () => showSummary(ride));
 }
 $('#sum-close').onclick = () => { $('#summary').hidden = true; };
 
@@ -829,7 +1071,7 @@ async function loadStrava(force) {
 // the details — which ride, which Tonal class, which gym focus — still adapt to readiness and muscle recovery.
 function rideFor(item, plan, status) {
   if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${status === 'red' ? ' Readiness is low — an easy spin may serve you better today.' : ''}` };
-  if (item.quality) return plan.cardio;
+  if (item.quality) return adaptiveRide(item, status);
   if (status === 'red' && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: 'Your body is run down today — the planned ride becomes an easy spin.' };
   return { id: item.ref, reason: item.role === 'R' ? 'Easy spin — loosens the legs and adds aerobic time without stress.' : item.role === 'L' ? 'Long steady ride — the bread and butter of endurance.' : 'Steady aerobic ride for distance.' };
 }
@@ -840,7 +1082,7 @@ function todayContext() {
   const today = P.iso();
   const pl = gym.planState();
   const loc = P.locationOn(pl, today, settings.location);
-  const hist = allActivities().map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat }));
+  const hist = allActivities().map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat || h.summary?.cyc?.zone }));
   const { f } = fatigueMod.fatigueNow(tc, allActivities());
   const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
@@ -851,7 +1093,7 @@ function todayContext() {
   for (const { item } of planned) {
     if (item.kind === 'bike' || item.kind === 'run') {
       const r = item.kind === 'bike' ? rideFor(item, plan, rd?.status) : { id: item.ref, reason: 'From your calendar.' };
-      ui.todayRes[item.id] = { ref: LIBRARY.some((w) => w.id === r.id) ? r.id : item.ref, why: r.reason };
+      ui.todayRes[item.id] = { ref: workoutById(r.id) ? r.id : item.ref, why: r.reason };
     } else if (item.kind === 'gym') {
       const sg = gym.suggestion(item.profile);
       ui.todayRes[item.id] = item.auto ? { focus: sg.split, why: sg.reason, minutes: sg.minutes, profileName: sg.profile.name } : { focus: item.focus, why: 'You picked this focus in the calendar.', minutes: sg.minutes, profileName: sg.profile.name };
@@ -873,7 +1115,7 @@ function renderToday() {
     const r = ui.todayRes[item.id] || {};
     if (act) return { legs: false, html: `<div class="kind">${P.KIND_LABEL[item.kind]} · done</div><div class="name">✓ ${act.name}</div>` };
     if (item.kind === 'bike' || item.kind === 'run') {
-      const cw = LIBRARY.find((w) => w.id === r.ref);
+      const cw = workoutById(r.ref);
       if (!cw) return null;
       const L = plannedLoad(cw, refFor(cw.sport));
       return { legs: false, html: `<div class="kind">${cw.sport === 'run' ? 'Run' : trainer} · ${cw.cat}</div>
@@ -914,7 +1156,7 @@ function renderToday() {
     <div class="td-ready"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'}</div>
     ${slots.map((x, i) => `<div class="slot"><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
     <div class="note">${note ? note + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
-  el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => openWorkout(LIBRARY.find((w) => w.id === b.dataset.todayStart))));
+  el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => openWorkout(workoutById(b.dataset.todayStart))));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
   el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
 }
@@ -924,7 +1166,7 @@ function setSport(v) { ui.sport = v; $$('#sport-seg button').forEach((x) => x.cl
 // Start (or open) a calendar item.
 function startPlanned(item) {
   const r = ui.todayRes[item.id] || {};
-  if (item.kind === 'bike' || item.kind === 'run') { const w = LIBRARY.find((x) => x.id === (r.ref || item.ref)); if (w) openWorkout(w); return; }
+  if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
     gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus });
     openTab('train'); setSport('strength');
@@ -953,7 +1195,7 @@ function describe(item) {
   const r = item.date === today ? ui.todayRes[item.id] || {} : {};
   const loc = P.locationOn(gym.planState(), item.date, settings.location);
   if (item.kind === 'bike' || item.kind === 'run') {
-    const w = LIBRARY.find((x) => x.id === (r.ref || item.ref));
+    const w = workoutById(r.ref || (item.auto && item.quality && item.kind === 'bike' ? adaptiveRide(item, null).id : item.ref));
     if (!w) return { kind: P.KIND_LABEL[item.kind], name: 'Workout', meta: '' };
     const L = plannedLoad(w, refFor(w.sport));
     return { kind: `${w.sport === 'run' ? 'Run' : loc === 'hitch' ? 'BikeErg' : 'KICKR'} · ${w.cat}`, name: w.name, meta: `${fmtDur(compile(w, 1).total)} · ${L.TSS} ${w.sport === 'run' ? 'RSS' : 'TSS'}`, why: r.why };
@@ -970,7 +1212,9 @@ function planOptions(kind, loc, date) {
   if (kind === 'bike' || kind === 'run') {
     let list = LIBRARY.filter((w) => w.sport === kind);
     if (kind === 'bike' && loc === 'hitch') list = list.slice().sort((a, b) => compile(a, 1).total - compile(b, 1).total);
-    return list.map((w) => ({ name: w.name, meta: `${w.cat} · ${fmtDur(compile(w, 1).total)}`, patch: { kind, ref: w.id } }));
+    const mins = kind === 'bike' && loc === 'hitch' ? 30 : C.VOLUME_MIN[cyc().plan.volume || 'mid'].Q;
+    const made = kind !== 'bike' ? [] : C.ZONES.map((z) => ({ name: `${z} · made for you`, meta: `${mins} min · at your level on the day`, patch: { kind, ref: `gen:${z}:auto:${mins}` } }));
+    return [...made, ...list.map((w) => ({ name: w.name, meta: `${w.cat} · ${fmtDur(compile(w, 1).total)}`, patch: { kind, ref: w.id } }))];
   }
   if (kind === 'gym') {
     const prof = P.hitchOn(gym.planState(), date || P.iso())?.shift === 'nights' ? 'nights' : 'days';
@@ -1184,7 +1428,7 @@ $('#loc-seg').addEventListener('click', (e) => {
   renderList();
 });
 $('#chips').addEventListener('click', (e) => { const c = e.target.closest('[data-cat]'); if (c) { ui.cat = c.dataset.cat; renderList(); } });
-$('#list').addEventListener('click', (e) => { const c = e.target.closest('[data-id]'); if (c) openWorkout(LIBRARY.find((w) => w.id === c.dataset.id)); });
+$('#list').addEventListener('click', (e) => { const c = e.target.closest('[data-id]'); if (c) openWorkout(workoutById(c.dataset.id)); });
 
 function renderBanner() {
   const b = $('#bt-banner');
@@ -1208,7 +1452,7 @@ function renderResume() {
     b.onclick = (e) => { if (e.target.closest('[data-r=gym]')) { b.hidden = true; gym.openLive(); } };
     return;
   }
-  const w = live && LIBRARY.find((x) => x.id === live.workoutId);
+  const w = live && workoutById(live.workoutId);
   if (!w || Date.now() - live.savedAt > 12 * 3600e3 || !live.samples?.length) { b.hidden = true; return; }
   b.hidden = false;
   b.innerHTML = `<b>Unfinished workout:</b> ${w.name} · ${fmtDur(live.elapsed)} done.

@@ -25,7 +25,17 @@ export function bestAvg(powers, win) {
 }
 
 // samples: [{ t, power, target, hr, cadence, speed, dist, step }]
-export function summarize(samples, ref, steps) {
+// "In the zone": within ±15 W of the target (Korey's rule), judged on 3-second power so single-pedal-stroke spikes don't count.
+export const IN_ZONE_W = 15;
+export function zoneState(power, target, tol = IN_ZONE_W) {
+  if (!target) return 'free';
+  const d = (power || 0) - target;
+  return d > tol ? 'over' : d < -tol ? 'under' : 'in';
+}
+
+// tol (watts): compliance = share of work seconds whose 3 s power is within ±tol of target. Without it (runs):
+// ±5% of target (±8% counts half).
+export function summarize(samples, ref, steps, tol) {
   const p = samples.map((s) => s.power || 0);
   const secs = samples.length;
   const np = normalizedPower(p);
@@ -33,13 +43,18 @@ export function summarize(samples, ref, steps) {
   const tss = ref ? (secs * np * IF) / (ref * 3600) * 100 : 0;
   const hrs = samples.map((s) => s.hr).filter(Boolean);
   const cads = samples.map((s) => s.cadence).filter((c) => c > 0);
-  // Compliance: share of work-interval seconds within ±5% of target (±8% counts half).
   let inBand = 0, work = 0;
-  for (const s of samples) {
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
     if (!s.target || s.target < ref * 0.75) continue;
     work++;
-    const e = Math.abs((s.power || 0) - s.target) / s.target;
-    if (e <= 0.05) inBand += 1; else if (e <= 0.08) inBand += 0.5;
+    if (tol) {
+      const w = samples.slice(Math.max(0, i - 2), i + 1).map((x) => x.power || 0);
+      if (Math.abs(avg(w) - s.target) <= tol) inBand += 1;
+    } else {
+      const e = Math.abs((s.power || 0) - s.target) / s.target;
+      if (e <= 0.05) inBand += 1; else if (e <= 0.08) inBand += 0.5;
+    }
   }
   const intervals = (steps || []).map((st) => {
     const ss = samples.filter((s) => s.step === st.i);
@@ -60,17 +75,14 @@ export function summarize(samples, ref, steps) {
   };
 }
 
-// Flat-road virtual speed from power (m/s), like Zwift's flat. Solves P = Crr*m*g*v + 0.5*rho*CdA*v^3.
-export function virtualSpeed(power, kg = 82) {
+// Virtual road speed from power (m/s), like Zwift. Solves P = (Crr + grade)*m*g*v + 0.5*rho*CdA*v^3 (grade in %).
+export function virtualSpeed(power, kg = 82, grade = 0) {
   if (!power || power <= 0) return 0;
-  const m = kg + 9, g = 9.81, crr = 0.004, rho = 1.2, cda = 0.32;
-  let v = 8;
-  for (let i = 0; i < 20; i++) {
-    const f = crr * m * g * v + 0.5 * rho * cda * v ** 3 - power;
-    const df = crr * m * g + 1.5 * rho * cda * v * v;
-    v -= f / df;
-  }
-  return Math.max(0, v);
+  const m = kg + 9, g = 9.81, crr = 0.004, rho = 1.2, cda = 0.32, th = Math.atan(grade / 100);
+  const f = (v) => (crr * Math.cos(th) + Math.sin(th)) * m * g * v + 0.5 * rho * cda * v ** 3 - power;
+  let lo = 0, hi = 40;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (f(mid) > 0) hi = mid; else lo = mid; }
+  return (lo + hi) / 2;
 }
 
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));

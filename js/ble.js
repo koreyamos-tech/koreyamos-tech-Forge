@@ -51,6 +51,7 @@ export class BleDevice extends Emitter {
     this.canErg = false;
     this.q = new WriteQueue();
     this.target = null;        // last ERG watts, re-applied after reconnect
+    this.grade = null;         // last slope (%) in Slope mode, re-applied after reconnect
     this._crank = null; this._lastCrankChange = 0;
     this._wantConnected = false;
     this.data = {};
@@ -75,6 +76,7 @@ export class BleDevice extends Emitter {
 
   async _connect() {
     this._set('connecting');
+    this._wahooSim = false;
     const server = await this.device.gatt.connect();
     this.server = server;
     if (this.role === 'hr') await this._setupHR(server);
@@ -82,6 +84,7 @@ export class BleDevice extends Emitter {
     else await this._setupTrainer(server);
     this._set('connected', this.name);
     if (this.target != null && this.canErg) this.setErg(this.target).catch(() => {});
+    else if (this.grade != null && this.canErg) this.setGrade(this.grade).catch(() => {});
   }
 
   async _onDrop() {
@@ -191,16 +194,38 @@ export class BleDevice extends Emitter {
   // ---------- Control ----------
   async setErg(watts) {
     watts = Math.max(0, Math.round(watts));
-    this.target = watts;
+    this.target = watts; this.grade = null;
     if (!this.canErg || this.state !== 'connected') return;
     if (this.kind === 'ftms') return this._write(this.cp, [0x05, watts & 255, (watts >> 8) & 255]);
+    this._wahooSim = false;
     if (this.kind === 'wahoo') return this._write(this.wahoo, [0x42, watts & 255, (watts >> 8) & 255]);
   }
 
-  // Flat-road "free ride" (ERG off). FTMS only.
-  async setSim() {
-    this.target = null;
-    if (this.kind === 'ftms' && this.canErg) return this._write(this.cp, [0x11, 0, 0, 0, 0, 40, 51]);
+  // Flat-road "free ride" (ERG off).
+  async setSim() { return this.setGrade(0); }
+
+  // Slope mode: the trainer adds resistance like a hill of `pct` % (−10…+20). The KICKR Bike also tilts to match,
+  // the same way it does in Zwift (it follows the FTMS simulation grade).
+  //   FTMS 0x11 Indoor Bike Simulation: wind sint16 (0.001 m/s), grade sint16 (0.01 %), Crr uint8 (0.0001), Cw uint8 (0.01 kg/m).
+  //   Wahoo legacy: 0x43 sim mode (weight kg×100, Crr×10000, Cw×1000) once, then 0x46 grade as (g+1)×32768 with g a
+  //   fraction — from public reverse engineering of the Wahoo protocol; only used on old firmware without FTMS.
+  async setGrade(pct) {
+    pct = Math.max(-10, Math.min(20, Math.round(pct * 10) / 10));
+    this.target = null; this.grade = pct;
+    if (!this.canErg || this.state !== 'connected') return;
+    if (this.kind === 'ftms') {
+      const g = Math.round(pct * 100) & 0xffff;
+      return this._write(this.cp, [0x11, 0, 0, g & 255, g >> 8, 40, 51]);
+    }
+    if (this.kind === 'wahoo') {
+      if (!this._wahooSim) {
+        const kg = Math.round((this.riderKg || 82) + 9) * 100;
+        await this._write(this.wahoo, [0x43, kg & 255, kg >> 8, 40, 0, 0x02, 0x02]); // Crr 0.004, Cw 0.514
+        this._wahooSim = true;
+      }
+      const v = Math.max(0, Math.min(65535, Math.round((pct / 100 + 1) * 32768)));
+      return this._write(this.wahoo, [0x46, v & 255, v >> 8]);
+    }
   }
 
   _parseCPS(dv) {

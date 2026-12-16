@@ -45,7 +45,7 @@ export async function pull(s, history) {
   try {
     const remote = await call(s, '/forge/settings');
     if (remote.updatedAt && remote.updatedAt > (s.syncedAt || 0) && !(s.localEditAt > remote.updatedAt)) {
-      for (const k of ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice']) if (k in remote) s[k] = remote[k];
+      for (const k of ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice', 'cyc']) if (k in remote) s[k] = remote[k];
       s.syncedAt = remote.updatedAt; store.saveSettings(s); settingsChanged = true;
     } else if (!remote.updatedAt || (s.localEditAt && s.localEditAt > remote.updatedAt)) {
       await pushSettings(s);

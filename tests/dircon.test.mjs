@@ -29,6 +29,15 @@ for (const ftms of [true, false]) {
   } else {
     ok(w.some((v) => v[0] === 0x20) && w.some((v) => v[0] === 0x42 && (v[1] | (v[2] << 8)) === 235), 'legacy: unlock + Wahoo ERG 235 W written');
   }
+  // Slope mode: 4.5 % hill (KICKR Bike tilts to the FTMS simulation grade)
+  await dev.setGrade(4.5); await wait(300);
+  const last = k.st.writes.slice(-2).map((x) => x.v);
+  if (ftms) ok(JSON.stringify(last[1]) === JSON.stringify([0x11, 0, 0, 0xc2, 0x01, 40, 51]), `FTMS: grade 4.5 % sent as simulation params ${JSON.stringify(last[1])}`);
+  else ok(last[0][0] === 0x43 && last[1][0] === 0x46 && (last[1][1] | (last[1][2] << 8)) === Math.round(1.045 * 32768), `legacy: sim mode + grade 4.5 % ${JSON.stringify(last)}`);
+  await dev.setGrade(-2); await wait(200);
+  if (ftms) { const v = k.st.writes.at(-1).v; ok(((v[3] | (v[4] << 8)) << 16 >> 16) === -200, 'FTMS: downhill −2 % encodes as signed −200'); }
+  await dev.setErg(200); await wait(200);
+  ok(k.st.writes.at(-1).v[0] === (ftms ? 5 : 0x42), 'back to ERG after Slope');
   dev.disconnect(); await wait(100);
   ok(k.st.sockets.size === 0, 'disconnect closes the socket');
   k.srv.close();

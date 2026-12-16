@@ -26,8 +26,9 @@ export class SimDevice extends Emitter {
 
   disconnect() { clearInterval(this._timer); this.state = 'disconnected'; this.emit('status', 'disconnected'); }
 
-  async setErg(w) { this.target = w; this.riderTarget = w; }
-  async setSim() { this.target = null; }
+  async setErg(w) { this.target = w; this.grade = null; this.riderTarget = w; }
+  async setSim() { return this.setGrade(0); }
+  async setGrade(g) { this.target = null; this.grade = g; }
   setRiderTarget(w) { this.riderTarget = w; }
 
   _tick() {
@@ -35,7 +36,7 @@ export class SimDevice extends Emitter {
     if (this.paused) { this._p = 0; this._emit(0); return; }
     const goal = this.riderTarget || 0;
     const noise = (a) => (Math.random() * 2 - 1) * a;
-    if (this.flavor === 'kickr') {
+    if (this.flavor === 'kickr' && this.target != null) {
       this._p += (goal - this._p) * 0.45;
       this._emit(Math.max(0, Math.round(this._p * (1 + noise(0.025)))));
     } else {

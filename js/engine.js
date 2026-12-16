@@ -21,7 +21,8 @@ export class Session extends Emitter {
     this.elapsed = 0;              // active seconds
     this.samples = [];
     this.bias = 100;               // intensity %
-    this.erg = true;
+    this.mode = 'erg';             // 'erg' (trainer holds the target) | 'slope' (you ride a hill; grade %)
+    this.grade = 0;
     this.live = { power: 0, cadence: 0, hr: null, speed: 0 };
     this.p3 = [];                  // last 3 s power for display smoothing
     this.dist = 0;
@@ -34,6 +35,8 @@ export class Session extends Emitter {
 
   get primary() { return this.sport === 'run' ? this.stryd : this.trainer; }
   get canErg() { return this.sport === 'bike' && !!this.trainer?.canErg; }
+  get canGrade() { return this.canErg && typeof this.trainer.setGrade === 'function'; }
+  get erg() { return this.mode === 'erg'; }
 
   attach() {
     this._bind();
@@ -108,10 +111,19 @@ export class Session extends Emitter {
 
   setBias(delta) { this.bias = Math.max(50, Math.min(130, this.bias + delta)); this._applyTarget(true); this.emit('tick'); }
 
-  toggleErg() {
+  // ERG ⇄ Slope. In Slope the target still shows; you hold it with gears/cadence against the hill.
+  setMode(mode) {
     if (!this.canErg) return;
-    this.erg = !this.erg;
-    if (this.erg) this._applyTarget(true); else this.trainer.setSim().catch(() => {});
+    this.mode = mode === 'slope' && this.canGrade ? 'slope' : 'erg';
+    this._applyTarget(true);
+    this.emit('tick');
+  }
+  toggleErg() { this.setMode(this.erg ? 'slope' : 'erg'); }
+
+  setGrade(pct) {
+    this.grade = Math.max(-10, Math.min(20, Math.round(pct * 2) / 2));
+    if (this.mode !== 'slope') return this.setMode('slope');
+    this._applyTarget(true);
     this.emit('tick');
   }
 
@@ -128,7 +140,12 @@ export class Session extends Emitter {
   _applyTarget(force) {
     const { watts } = this.targetNow();
     if (this.primary?.setRiderTarget) this.primary.setRiderTarget(watts);
-    if (!this.canErg || !this.erg) return;
+    if (!this.canErg) return;
+    if (this.mode === 'slope') {
+      if (force || this.grade !== this._lastGrade) { this._lastGrade = this.grade; this._lastTarget = null; this.trainer.setGrade(this.grade).catch((e) => console.warn('grade write failed', e)); }
+      return;
+    }
+    this._lastGrade = null;
     if (this.state === 'paused') return;
     if (force || watts !== this._lastTarget) {
       this._lastTarget = watts;
@@ -174,24 +191,25 @@ export class Session extends Emitter {
     this.p3.push(power); if (this.p3.length > 3) this.p3.shift();
     let speed;
     if (this.sport === 'bike') {
-      speed = this.trainer?.kind === 'pm5' && this.live.speed ? this.live.speed : virtualSpeed(power, this.settings.weight);
+      speed = this.trainer?.kind === 'pm5' && this.live.speed ? this.live.speed : virtualSpeed(power, this.settings.weight, this.mode === 'slope' ? this.grade : 0);
     } else speed = this.live.speed || 0;
     if (this.trainer?.kind === 'pm5' && this.sport === 'bike' && this.live.deviceDist != null) {
       this._pmStart ??= this.live.deviceDist;
       this.dist = Math.max(this.dist, this.live.deviceDist - this._pmStart);
     } else this.dist += speed;
-    this.samples.push({ t: this.samples.length, power, target, hr: this.live.hr || null, cadence: Math.round(this.live.cadence || 0), speed, dist: this.dist, step: step.i });
+    this.samples.push({ t: this.samples.length, power, target, hr: this.live.hr || null, cadence: Math.round(this.live.cadence || 0), speed, dist: this.dist, step: step.i, ...(this.mode === 'slope' ? { grade: this.grade } : {}) });
     if (this.samples.length % 10 === 0) this.persist();
   }
 
   persist() {
     saveLive({ workoutId: this.workout.id, startedAt: this.startedAt, elapsed: this.elapsed, samples: this.samples,
-      bias: this.bias, dist: this.dist, savedAt: Date.now() });
+      bias: this.bias, dist: this.dist, mode: this.mode, grade: this.grade, savedAt: Date.now() });
   }
 
   restore(live) {
     this.startedAt = live.startedAt; this.id = 'r' + live.startedAt;
     this.elapsed = live.elapsed; this.samples = live.samples || []; this.bias = live.bias || 100; this.dist = live.dist || 0;
+    this.mode = live.mode || 'erg'; this.grade = live.grade || 0;
     this.state = 'paused'; this.pauseReason = 'manual';
   }
 }

@@ -27,6 +27,7 @@
       <div id="bt-banner" class="banner" hidden></div>
       <div id="ready-card" class="card ready" hidden></div>
       <div id="tonal-card" class="card tonal" hidden></div>
+      <div id="cyc-card" class="card cyc-card" hidden></div>
       <h3 class="lib-h">All workouts</h3>
       <div class="seg" id="sport-seg">
         <button data-v="bike" class="on">Bike</button>
@@ -199,27 +200,55 @@
     <div class="ride-dev" id="ride-dev"></div>
   </div>
   <div class="ride-grid">
-    <div class="interval card">
-      <div class="int-label" id="int-label">Warm-up</div>
-      <div class="int-remain" id="int-remain">0:00</div>
-      <div class="int-next" id="int-next"></div>
-      <div class="int-bar"><i id="int-bar"></i></div>
+    <div class="hero" id="hero" data-z="free">
+      <div class="gauge-wrap">
+        <svg class="gauge" id="gauge" viewBox="0 0 240 200" aria-hidden="true">
+          <defs>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+            <linearGradient id="g-under" x1="0" x2="1"><stop offset="0" stop-color="#f5c542" stop-opacity=".55"/><stop offset="1" stop-color="#f5c542" stop-opacity=".08"/></linearGradient>
+            <linearGradient id="g-over" x1="0" x2="1"><stop offset="0" stop-color="#ff5a52" stop-opacity=".08"/><stop offset="1" stop-color="#ff5a52" stop-opacity=".6"/></linearGradient>
+          </defs>
+          <path id="g-track-u" fill="none" stroke="url(#g-under)" stroke-width="12" stroke-linecap="round"/>
+          <path id="g-track-o" fill="none" stroke="url(#g-over)" stroke-width="12" stroke-linecap="round"/>
+          <g id="g-ticks"></g>
+          <path id="g-band" fill="none" stroke="#35d07f" stroke-width="20" filter="url(#glow)"/>
+          <path id="g-dev" fill="none" stroke-width="5" stroke-linecap="round"/>
+          <g id="g-needle"><path d="M0,-102 L-7,-82 L7,-82 Z"/><circle r="4.5" cy="-72"/></g>
+          <text id="g-lo" class="g-end" text-anchor="middle"></text><text id="g-hi" class="g-end" text-anchor="middle"></text>
+        </svg>
+        <div class="g-center">
+          <div class="g-k">Watts <span>3 s</span></div>
+          <div class="g-power" id="m-power">0</div>
+          <div class="g-status" id="g-status">–</div>
+          <div class="g-target">Target <b id="m-target">0</b> W <span class="g-tol">±15</span></div>
+        </div>
+      </div>
+      <div class="interval" id="interval">
+        <div class="int-top"><span class="int-label" id="int-label">Warm-up</span><span class="int-zone" id="int-zone"></span></div>
+        <div class="int-remain" id="int-remain">0:00</div>
+        <div class="int-next" id="int-next"></div>
+        <div class="int-bar"><i id="int-bar"></i></div>
+      </div>
     </div>
     <div class="metrics">
-      <div class="metric big"><div class="k">Power <span class="k2">3s</span></div><div class="v" id="m-power">0</div></div>
-      <div class="metric big"><div class="k">Target</div><div class="v" id="m-target">0</div></div>
-      <div class="metric"><div class="k">Heart rate</div><div class="v" id="m-hr">–</div></div>
-      <div class="metric"><div class="k" id="m-cad-k">Cadence</div><div class="v" id="m-cad">–</div></div>
-      <div class="metric"><div class="k" id="m-x-k">Distance</div><div class="v" id="m-x">–</div></div>
-      <div class="metric"><div class="k">On target</div><div class="v" id="m-comp">–</div></div>
+      <div class="metric"><div class="k" id="m-cad-k">Cadence</div><div class="v" id="m-cad">–</div><div class="u" id="m-cad-u">rpm</div></div>
+      <div class="metric"><div class="k">Heart rate</div><div class="v" id="m-hr">–</div><div class="u">bpm</div></div>
+      <div class="metric"><div class="k" id="m-x-k">Distance</div><div class="v" id="m-x">–</div><div class="u" id="m-x-u">mi</div></div>
+      <div class="metric"><div class="k">In zone</div><div class="v" id="m-comp">–</div><div class="u">of work</div></div>
     </div>
     <div class="graph card"><canvas id="graph"></canvas></div>
     <div class="ctrls">
+      <div class="seg mode" id="mode-seg" hidden><button data-m="erg" class="on">ERG</button><button data-m="slope">Slope</button></div>
+      <div class="grade" id="grade-ctl" hidden>
+        <button class="btn round" id="grade-down" aria-label="Less incline">−</button>
+        <div class="grade-v"><svg viewBox="0 0 40 20" class="hill"><path id="hill" d="M2,18 L38,18"/></svg><b id="grade">0.0%</b></div>
+        <button class="btn round" id="grade-up" aria-label="More incline">+</button>
+      </div>
       <div class="bias"><button class="btn round" id="bias-down" aria-label="Easier">−</button><div><div class="k">Intensity</div><div id="bias">100%</div></div><button class="btn round" id="bias-up" aria-label="Harder">+</button></div>
-      <button class="btn ghost" id="erg-btn">ERG on</button>
       <button class="btn ghost" id="skip-btn">Skip ›</button>
       <button class="btn primary wide" id="pause-btn">Start</button>
     </div>
+    <div class="mode-tip" id="mode-tip" hidden></div>
   </div>
   <div class="ride-msg" id="ride-msg" hidden></div>
 </section>
