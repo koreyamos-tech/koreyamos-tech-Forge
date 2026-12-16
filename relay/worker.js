@@ -12,8 +12,6 @@ const AUTH_URL = 'https://tonal.auth0.com/oauth/token';
 const CLIENT_ID = 'ERCyexW-xoVG_Yy3RDe-eV4xsOnRHP6L'; // Tonal app's public Auth0 client
 const API = 'https://api.tonal.com/v6';
 const ALLOWED_ORIGINS = ['https://koreyamos-tech.github.io', 'http://localhost:8765'];
-const TOKEN_KEY = 'https://forge-relay.internal/tonal-token';
-const DATA_KEY = 'https://forge-relay.internal/tonal-summary-v1';
 
 export default {
   async fetch(req, env, ctx) {
@@ -29,7 +27,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'health-2', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'gym-1', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -39,13 +37,17 @@ export default {
     if (url.pathname === '/tonal') {
       if (!env.TONAL_EMAIL || !env.TONAL_PASSWORD) return json({ error: 'Tonal login not set on the relay' }, 500);
       const fresh = url.searchParams.get('fresh') === '1';
-      const cache = caches.default;
-      if (!fresh) { const hit = await cache.match(DATA_KEY); if (hit) return json(await hit.json()); }
+      const KV = env.HEALTH;
+      const last = KV ? JSON.parse((await KV.get('tonal:last')) || 'null') : null;
+      // Within 10 minutes, answer from the last good copy instead of asking Tonal again.
+      if (!fresh && last && Date.now() - Date.parse(last.fetchedAt) < 10 * 60e3) return json(last);
       try {
-        const data = await tonalSummary(env, ctx);
-        ctx.waitUntil(cache.put(DATA_KEY, new Response(JSON.stringify(data), { headers: { 'Cache-Control': 'max-age=900' } })));
+        const data = await tonalSummary(env, ctx, last);
+        if (KV) ctx.waitUntil(KV.put('tonal:last', JSON.stringify(data)));
         return json(data);
       } catch (e) {
+        // Tonal unreachable: hand back the last good data (muscle readiness included) instead of nothing.
+        if (last) return json({ ...last, stale: true, error: String(e.message || e) });
         return json({ error: String(e.message || e) }, 502);
       }
     }
@@ -133,6 +135,18 @@ export default {
         }
         return json(JSON.parse((await KV.get('forge:settings')) || '{}'));
       }
+      // Gym + calendar: equipment profiles, preferences, the training calendar and every logged strength session (merged, so Safari and Bluefy can both write).
+      if (url.pathname === '/forge/gym') {
+        const cur = JSON.parse((await KV.get('forge:gym')) || 'null');
+        if (req.method === 'POST') {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body !== 'object' || !Array.isArray(body.sessions)) return json({ error: 'Bad gym data' }, 400);
+          const merged = mergeGym(cur, body);
+          await KV.put('forge:gym', JSON.stringify(merged));
+          return json(merged);
+        }
+        return json(cur || {});
+      }
       if (url.pathname === '/forge/rides') return json(JSON.parse((await KV.get('forge:rides')) || '[]'));
       if (url.pathname === '/forge/ride' && req.method === 'POST') {
         const ride = await req.json().catch(() => null);
@@ -158,6 +172,12 @@ export default {
       return json({ error: 'Not found' }, 404);
     }
 
+    if (url.pathname === '/tonal/status' && env.HEALTH) {
+      const tok = JSON.parse((await env.HEALTH.get('tonal:token')) || 'null');
+      const last = JSON.parse((await env.HEALTH.get('tonal:last')) || 'null');
+      return json({ auth: JSON.parse((await env.HEALTH.get('tonal:authLog')) || 'null'), tokenExpires: tok ? new Date(tok.exp).toISOString() : null, hasRefresh: !!tok?.refresh_token,
+        lastData: last ? { fetchedAt: last.fetchedAt, readinessAt: last.readinessAt, workouts: last.workouts?.length, partial: last.partial } : null });
+    }
     // Read-only passthrough for debugging Tonal data shapes, e.g. /tonal/raw?path=/users/{uid}/workout-summaries/ID
     if (url.pathname === '/tonal/raw') {
       try {
@@ -190,25 +210,49 @@ export default {
   },
 };
 
-// workers.dev ignores the Cache API, so also keep the token in memory while the Worker stays warm.
-let memToken = null, memExp = 0;
+// Tonal sign-in. workers.dev ignores the Cache API, so the token used to live only in memory — and every time
+// Cloudflare started a fresh copy of the Worker (often, many times a day) the relay logged in with the password
+// again. Tonal's login service throttles or blocks repeated password logins, which is what made the Tonal
+// connection drop. Now: token kept in KV until it really expires, renewed with the refresh token, and the
+// password is only used when there is no refresh token at all. One sign-in at a time.
+let memTok = null;        // { id_token, exp }
+let signingIn = null;
+const jwtExp = (t) => { try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch (e) { return Date.now() + 8 * 3600e3; } };
 
 async function token(env, ctx, force = false) {
-  const cache = caches.default;
-  if (!force && memToken && Date.now() < memExp) return memToken;
-  if (!force) { const hit = await cache.match(TOKEN_KEY); if (hit) return (await hit.json()).id_token; }
-  const r = await fetch(AUTH_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: env.TONAL_EMAIL, password: env.TONAL_PASSWORD, client_id: CLIENT_ID, grant_type: 'password', scope: 'offline_access' }),
-  });
-  if (!r.ok) throw new Error(`Tonal sign-in failed (${r.status}). Check TONAL_EMAIL / TONAL_PASSWORD.`);
-  const t = await r.json();
-  memToken = t.id_token; memExp = Date.now() + 8 * 3600e3;
-  // ID tokens last ~10 h; keep 8 h.
-  ctx.waitUntil(cache.put(TOKEN_KEY, new Response(JSON.stringify({ id_token: t.id_token }), { headers: { 'Cache-Control': 'max-age=28800' } })));
-  return t.id_token;
+  const fresh = (t) => t && t.id_token && t.exp - 5 * 60e3 > Date.now();
+  if (!force && fresh(memTok)) return memTok.id_token;
+  const KV = env.HEALTH;
+  if (!force && KV) { const t = JSON.parse((await KV.get('tonal:token')) || 'null'); if (fresh(t)) { memTok = t; return t.id_token; } }
+  signingIn ||= signIn(env).finally(() => { signingIn = null; });
+  return (await signingIn).id_token;
 }
+
+async function signIn(env) {
+  const KV = env.HEALTH;
+  const saved = KV ? JSON.parse((await KV.get('tonal:token')) || 'null') : null;
+  const post = (body) => fetch(AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: CLIENT_ID, ...body }) });
+  let r = null, how = 'refresh';
+  if (saved?.refresh_token) r = await post({ grant_type: 'refresh_token', refresh_token: saved.refresh_token });
+  // Only fall back to the password when the refresh token is refused — not when Tonal is throttling (429).
+  if (!r || (!r.ok && r.status !== 429)) {
+    how = 'password';
+    r = await post({ username: env.TONAL_EMAIL, password: env.TONAL_PASSWORD, grant_type: 'password', scope: 'openid offline_access' });
+  }
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    const why = r.status === 429 || /too many|blocked/i.test(e.error_description || '') ? 'Tonal is limiting sign-ins right now — Forge keeps your last data and retries later'
+      : r.status === 403 || r.status === 401 ? 'Tonal rejected the login — check TONAL_EMAIL / TONAL_PASSWORD in Cloudflare' : `Tonal sign-in failed (${r.status})`;
+    if (KV) ctx_put(KV, 'tonal:authLog', { at: new Date().toISOString(), ok: false, how, status: r.status, error: e.error || null, description: (e.error_description || '').slice(0, 160) });
+    throw new Error(why);
+  }
+  const t = await r.json();
+  const tok = { id_token: t.id_token, exp: jwtExp(t.id_token), refresh_token: t.refresh_token || saved?.refresh_token || null, at: new Date().toISOString(), how };
+  memTok = tok;
+  if (KV) { await KV.put('tonal:token', JSON.stringify(tok)); ctx_put(KV, 'tonal:authLog', { at: tok.at, ok: true, how, exp: new Date(tok.exp).toISOString(), hasRefresh: !!tok.refresh_token }); }
+  return tok;
+}
+const ctx_put = (KV, k, v) => KV.put(k, JSON.stringify(v)).catch(() => {});
 
 async function api(env, ctx, path, headers = {}) {
   let tk = await token(env, ctx);
@@ -228,7 +272,7 @@ async function movementCatalog(env, ctx) {
   return moveCache || {};
 }
 
-async function tonalSummary(env, ctx) {
+async function tonalSummary(env, ctx, last) {
   const me = await api(env, ctx, '/users/userinfo');
   const uid = me.id;
   const [summaries, acts, scores, readiness] = await Promise.all([
@@ -252,6 +296,9 @@ async function tonalSummary(env, ctx) {
     }));
   }
   workouts = workouts.filter((w) => Date.parse(w.start) >= since).sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
+  // Both workout lists failed this time: keep the last good list rather than reporting no workouts.
+  const workoutsFailed = !Array.isArray(summaries) && !Array.isArray(acts);
+  if (workoutsFailed && last?.workouts) workouts = last.workouts;
 
   // Muscles each recent workout hit: every movement's volume shared across its muscle groups
   // (first-listed group = primary mover).
@@ -274,7 +321,15 @@ async function tonalSummary(env, ctx) {
     ? Object.fromEntries(scores.map((s) => [String(s.strengthBodyRegion || s.bodyRegionDisplay || '').toLowerCase(), s.score]))
     : null;
 
-  return { fetchedAt: new Date().toISOString(), firstName: me.firstName || null, workouts, strength, readiness: readiness || null };
+  // Muscle readiness is what drives fatigue: if Tonal didn't send it this time, keep the last reading and say how old it is.
+  const now = new Date().toISOString();
+  const gotReady = readiness && typeof readiness === 'object' && Object.keys(readiness).length > 0;
+  return {
+    fetchedAt: now, firstName: me.firstName || null, workouts, strength: strength || last?.strength || null,
+    readiness: gotReady ? readiness : last?.readiness || null,
+    readinessAt: gotReady ? now : last?.readinessAt || last?.fetchedAt || null,
+    partial: [!gotReady && 'muscle readiness', workoutsFailed && 'workouts'].filter(Boolean),
+  };
 }
 
 // ---------------- Apple Health readiness ----------------
@@ -738,4 +793,22 @@ async function stravaUpload(env, { tcx, name, externalId, description }) {
     return { ok: dup, duplicate: dup, error: dup ? null : j.error, activityId: j.activity_id || null };
   }
   return { ok: true, activityId: j.activity_id || null, status: j.status };
+}
+
+// ---------------- Gym sync ----------------
+// Same rules as mergeState in js/gym/engine.js: sessions are unioned by id (newest edit wins),
+// profiles and preferences go to whichever side changed them last.
+function mergeGym(a, b) {
+  if (!a || !Array.isArray(a.sessions)) return b;
+  const seen = new Map();
+  for (const s of [...a.sessions, ...(b.sessions || [])]) {
+    if (!s || typeof s.id !== 'string') continue;
+    const o = seen.get(s.id);
+    if (!o || (s.endedAt || 0) > (o.endedAt || 0) || (s.deleted && !o.deleted)) seen.set(s.id, s);
+  }
+  const sessions = [...seen.values()].sort((x, y) => y.startedAt - x.startedAt).slice(0, 400);
+  const pa = (a.profilesAt || 0) >= (b.profilesAt || 0) ? a : b;
+  const pr = (a.prefsAt || 0) >= (b.prefsAt || 0) ? a : b;
+  const pl = (a.planAt || 0) >= (b.planAt || 0) ? a : b;   // training calendar: newest edit wins
+  return { v: 1, profiles: pa.profiles, profilesAt: pa.profilesAt || 0, activeProfile: pa.activeProfile, prefs: pr.prefs, prefsAt: pr.prefsAt || 0, plan: pl.plan, planAt: pl.planAt || 0, sessions };
 }

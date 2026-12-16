@@ -10,7 +10,7 @@ export function fatigueNow(tonal, rides) {
   const f = Object.fromEntries(MUSCLES.map((m) => [m, 0]));
   const src = Object.fromEntries(MUSCLES.map((m) => [m, []]));
   if (tonal?.readiness) {
-    const hrs = Math.max(0, (now - Date.parse(tonal.fetchedAt || now)) / 3600e3);
+    const hrs = Math.max(0, (now - Date.parse(tonal.readinessAt || tonal.fetchedAt || now)) / 3600e3);
     for (const m of MUSCLES) {
       const r = tonal.readiness[m];
       if (typeof r === 'number') f[m] = (100 - r) * Math.exp(-hrs / TAU_H);
@@ -27,6 +27,18 @@ export function fatigueNow(tonal, rides) {
       f[m] = 100 * (1 - (1 - f[m] / 100) * (1 - add / 100));
     }
   }
+  // Gym sessions logged in Forge: hard sets per muscle → fatigue (8 hard sets ≈ 50%, fading like Tonal's).
+  for (const r of rides || []) {
+    if (r.sport !== 'strength' || !r.muscleSets) continue;
+    const h = (now - r.startedAt) / 3600e3;
+    if (h < 0 || h > 120) continue;
+    for (const [m, sets] of Object.entries(r.muscleSets)) {
+      if (!(m in f)) continue;
+      const add = (1 - 0.91 ** sets) * 100 * Math.exp(-h / TAU_H);
+      if (add < 2) continue;
+      f[m] = 100 * (1 - (1 - f[m] / 100) * (1 - add / 100));
+    }
+  }
   // Which recent workouts touched each muscle (for the tap card and the list).
   for (const w of (tonal?.workouts || []).slice(0, 8)) {
     if ((now - Date.parse(w.start)) / 3600e3 > 96) continue;
@@ -34,7 +46,7 @@ export function fatigueNow(tonal, rides) {
   }
   for (const r of rides || []) {
     if ((now - r.startedAt) / 3600e3 > 96) continue;
-    for (const m of Object.keys(W[r.sport] || {})) src[m].push(r.name);
+    for (const m of Object.keys(r.sport === 'strength' ? (r.muscleSets || {}) : (W[r.sport] || {}))) src[m]?.push(r.name);
   }
   return { f, src };
 }

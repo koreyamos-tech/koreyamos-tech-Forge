@@ -1,0 +1,465 @@
+// Gym strength engine: picks the day's focus, builds a timed workout for the chosen equipment profile,
+// suggests weights from what you've logged, and adjusts the next set from how hard the last one felt.
+// Pure functions — no page code — so the same rules run in the app and in tests.
+//
+// The evidence it follows (summarised in WHY below):
+//  • Volume: ~10–20 hard sets per muscle per week; gains keep rising with volume but with diminishing returns
+//    (Schoenfeld, Ogborn & Krieger 2017; Pelland et al. 2024/25 meta-regressions). Per-session sets per muscle capped.
+//  • Effort: sets ending 0–3 reps short of failure grow muscle about equally; closer to failure costs more fatigue
+//    (Refalo et al. 2023; Robinson et al. 2024). Ratings map to reps-in-reserve (Zourdos et al. 2016 RIR scale).
+//  • Load: anything from ~5 to 30 reps builds muscle when taken close to failure (Schoenfeld et al. 2017, 2021).
+//  • Rest: ~2–3 min on big lifts beats short rest (Schoenfeld et al. 2016; Singer et al. 2024).
+//  • Long muscle lengths: exercises that load the stretched muscle tend to grow more (Maeo et al. 2021, 2023; Wolf et al. 2023).
+//  • Endurance athletes: heavy 4–6-rep lower-body strength 2×/week improves cycling/running economy
+//    (Rønnestad & Mujika 2014; Llanos-Lagos et al. 2024); concurrent training barely blunts size/strength but hurts
+//    explosive strength, so plyometrics come first and volume stays modest (Schumann et al. 2022).
+//  • Short sessions: pairing non-competing exercises saves time without hurting the work (Robbins et al. 2010).
+import { EXERCISES, byId, canDo } from './exercises.js';
+
+export const MUSCLES = ['Chest', 'Shoulders', 'Back', 'Biceps', 'Triceps', 'Forearms', 'Abs', 'Obliques', 'Glutes', 'Quads', 'Hamstrings', 'Calves'];
+
+export const GOALS = {
+  muscle: { label: 'Build muscle', big: { rep: [6, 10], rir: 2, sets: 3, rest: 150 }, compound: { rep: [8, 12], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 1, sets: 3, rest: 75 }, weekly: 14, weeklyMax: 20, perSession: 8 },
+  strength: { label: 'Strength', big: { rep: [3, 6], rir: 2, sets: 4, rest: 210 }, compound: { rep: [5, 8], rir: 2, sets: 3, rest: 150 }, iso: { rep: [8, 12], rir: 2, sets: 2, rest: 75 }, weekly: 10, weeklyMax: 16, perSession: 8 },
+  endurance: { label: 'Endurance & Hyrox', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 2, sets: 2, rest: 60 }, weekly: 8, weeklyMax: 14, perSession: 6, finisher: true },
+};
+
+export const SPLITS = {
+  full: { label: 'Full body', muscles: ['Quads', 'Glutes', 'Hamstrings', 'Chest', 'Back', 'Shoulders'],
+    slots: ['squat', 'hpush', 'vpull|hpull', 'hinge', 'vpush', 'hpull|vpull', 'lunge', 'lateral', 'biceps', 'triceps', 'core', 'calf'] },
+  upper: { label: 'Upper body', muscles: ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps'],
+    slots: ['hpush', 'vpull', 'vpush|hpush', 'hpull', 'lateral', 'biceps', 'triceps', 'fly', 'reardelt', 'core'] },
+  lower: { label: 'Lower body', muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
+    slots: ['squat', 'hinge', 'lunge', 'hamcurl', 'quadiso|squat', 'calf', 'hinge', 'core'] },
+  push: { label: 'Push', muscles: ['Chest', 'Shoulders', 'Triceps'],
+    slots: ['hpush', 'vpush', 'hpush', 'lateral', 'triceps', 'fly', 'triceps', 'core'] },
+  pull: { label: 'Pull', muscles: ['Back', 'Biceps'],
+    slots: ['vpull', 'hpull', 'vpull|hpull', 'reardelt', 'biceps', 'biceps', 'core', 'carry'] },
+};
+
+export const WHY = [
+  ['Sets per week', '10–20 hard sets per muscle per week. More keeps helping, with diminishing returns — Forge aims for the middle and stops adding once a muscle has had its week (Schoenfeld 2017; Pelland 2024/25).'],
+  ['How hard', 'Finish most sets with 1–3 reps left. Going all the way to failure grows about the same muscle but costs more recovery (Refalo 2023; Robinson 2024). Your rating after each set is how Forge knows.'],
+  ['Reps', 'Anything from about 5 to 30 reps builds muscle when it’s close to failure. Big lifts sit at 6–10, isolation at 10–20 so joints stay happy (Schoenfeld 2017, 2021).'],
+  ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). Short sessions pair small exercises back-to-back instead (Robbins 2010).'],
+  ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
+  ['Endurance & Hyrox', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh, volume stays modest, and a Hyrox-style finisher is added when time allows (Schumann 2022).'],
+  ['Weights', 'Each set’s weight and reps, plus your rating, give an estimated max for that exercise. The next suggestion comes from that — so changing the weight or reps yourself teaches Forge too.'],
+];
+
+export const RATINGS = [
+  ['easy', 'Easy', '4+ more reps'],
+  ['good', 'Good', '2–3 left'],
+  ['hard', 'Hard', '0–1 left'],
+  ['fail', 'Failed', 'couldn’t finish'],
+];
+const RIR = { easy: 4, good: 2.5, hard: 0.5, fail: 0 };
+
+export const DEFAULT_EQUIP = ['dumbbells', 'bench', 'incline', 'barbell', 'rack', 'ghd', 'cable', 'pullup'];
+export function defaultState() {
+  const p = (id, name) => ({ id, name, equipment: [...DEFAULT_EQUIP], minutes: 45, dbMin: 5, dbMax: 100, dbStep: 5, cableStep: 10, barStep: 5, kb: [18, 26, 35, 44, 53, 62, 70] });
+  return { v: 1, profiles: [p('days', 'Offshore · days'), p('nights', 'Offshore · nights')], profilesAt: 0, activeProfile: 'days',
+    prefs: { goal: 'muscle', exclude: [], favorite: [] }, prefsAt: 0, sessions: [] };
+}
+
+// ---------------------------------------------------------------- history → stats
+const DAY = 864e5;
+export const share = (s) => (s >= 0.9 ? 1 : s >= 0.5 ? 0.5 : 0);   // fractional set counting
+export function workingSets(session) {
+  const out = [];
+  for (const b of session.blocks || []) for (const it of b.items) for (const s of it.done || []) if (!s.warmup && s.reps > 0) out.push([it.ex, s]);
+  return out;
+}
+export function muscleSets(session) {
+  const m = {};
+  for (const [id, s] of workingSets(session)) {
+    const ex = byId[id]; if (!ex) continue;
+    for (const [k, v] of Object.entries(ex.muscles)) if (share(v)) m[k] = (m[k] || 0) + share(v);
+  }
+  return m;
+}
+export function weekSets(sessions, now = Date.now()) {
+  const m = Object.fromEntries(MUSCLES.map((k) => [k, 0]));
+  for (const s of sessions) if (now - s.startedAt < 7 * DAY) for (const [k, v] of Object.entries(muscleSets(s))) m[k] += v;
+  return m;
+}
+
+// Load actually moved, for the estimate (per hand for dumbbells, bodyweight share for bodyweight lifts).
+export function effLoad(ex, w, bodyLb) {
+  if (ex.load === 'bw') return (ex.bw || 0.6) * bodyLb;
+  if (ex.load === 'bwplus') return (ex.bw || 0.9) * bodyLb + (w || 0);
+  return w || 0;
+}
+const e1rm = (load, reps, rir) => load * (1 + (reps + rir) / 30);   // Epley with reps in reserve
+const loadFor = (est, reps, rir) => est / (1 + (reps + rir) / 30);
+const repsFor = (est, load, rir) => Math.floor(30 * (est / load - 1) - rir);
+
+export function exerciseStats(sessions, bodyLb) {
+  const st = {};
+  const sorted = [...sessions].sort((a, b) => a.startedAt - b.startedAt);
+  for (const s of sorted) {
+    const per = {};
+    for (const [id, set] of workingSets(s)) {
+      const ex = byId[id]; if (!ex) continue;
+      const rir = RIR[set.rating] ?? 2;
+      const e = ex.timed ? null : e1rm(effLoad(ex, set.w, bodyLb), set.reps, rir);
+      (per[id] ||= { t: s.startedAt, best: 0, sets: [] }).sets.push(set);
+      if (e && e > per[id].best) per[id].best = e;
+    }
+    for (const [id, p] of Object.entries(per)) (st[id] ||= { hist: [] }).hist.push(p);
+  }
+  for (const [id, x] of Object.entries(st)) {
+    const h = x.hist.filter((p) => p.best > 0);
+    const last = x.hist[x.hist.length - 1];
+    x.lastT = last.t; x.lastSets = last.sets; x.count = x.hist.length;
+    if (h.length) {
+      const latest = h[h.length - 1].best, prev = h.slice(-3, -1).map((p) => p.best);
+      x.est = prev.length ? 0.65 * latest + 0.35 * (prev.reduce((a, b) => a + b, 0) / prev.length) : latest;
+      if (Date.now() - h[h.length - 1].t > 21 * DAY) x.est *= 0.95;   // a few weeks off: start a little lighter
+      x.best = Math.max(...h.map((p) => p.best));
+      x.prevBest = h.length > 1 ? Math.max(...h.slice(0, -1).map((p) => p.best)) : null;
+    }
+  }
+  return st;
+}
+
+// ---------------------------------------------------------------- weights
+export function stepOf(ex, profile) {
+  if (ex.load === 'bb') return profile.barStep || 5;
+  if (ex.load === 'cable' || ex.load === 'machine') return profile.cableStep || 10;
+  if (ex.load === 'kb') return 9;
+  return profile.dbStep || 5;
+}
+export function roundW(ex, w, profile, dir = 0) {
+  if (ex.load === 'bw') return 0;
+  if (ex.load === 'kb') {
+    const list = profile.kb?.length ? profile.kb : [18, 26, 35, 44, 53, 62, 70];
+    return list.reduce((a, b) => (Math.abs(b - w) < Math.abs(a - w) ? b : a));
+  }
+  const step = stepOf(ex, profile);
+  let r = (dir < 0 ? Math.floor : dir > 0 ? Math.ceil : Math.round)(w / step) * step;
+  if (ex.load === 'bb') r = Math.max(45, r);
+  else if (ex.load === 'db' || ex.load === 'db1') r = Math.min(profile.dbMax || 100, Math.max(profile.dbMin || 5, r));
+  else if (ex.load === 'bwplus') r = Math.max(0, Math.min(profile.dbMax || 100, r));
+  else r = Math.max(step, r);
+  return r;
+}
+export function bump(ex, w, profile, steps) {
+  if (ex.load === 'kb') {
+    const list = profile.kb?.length ? profile.kb : [18, 26, 35, 44, 53, 62, 70];
+    const i = list.indexOf(roundW(ex, w, profile));
+    return list[Math.max(0, Math.min(list.length - 1, i + steps))];
+  }
+  return roundW(ex, (w || 0) + steps * stepOf(ex, profile), profile);
+}
+
+// Weight and reps for a set aiming at `rir` reps in reserve within [lo, hi].
+export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
+  const s = stats[ex.id];
+  if (ex.timed) {
+    const last = s?.lastSets?.[0];
+    const secs = last ? Math.min(hi + 15, last.reps + (last.rating === 'easy' ? 10 : last.rating === 'fail' ? -10 : 0)) : Math.round((lo + hi) / 2);
+    const w = ex.load === 'bw' ? 0 : last ? bump(ex, last.w, profile, last.rating === 'easy' ? 1 : last.rating === 'fail' ? -1 : 0) : roundW(ex, (ex.start || 0.2) * bodyLb, profile, -1);
+    return { w, reps: Math.max(10, secs), fresh: !s };
+  }
+  const mid = Math.round((lo + hi) / 2);
+  if (!s?.est) {
+    if (ex.load === 'bw' || ex.load === 'bwplus') return { w: 0, reps: mid, fresh: true };
+    return { w: roundW(ex, (ex.start || 0.2) * bodyLb * 0.9, profile, -1), reps: mid, fresh: true };
+  }
+  // Double progression from last time: same weight with one more rep until the top of the range, then more weight.
+  const all = s.lastSets?.filter((x) => x.reps > 0) || [];
+  const lw = all.length ? Math.max(...all.map((x) => x.w || 0)) : 0;
+  const last = all.filter((x) => (x.w || 0) === lw);          // judge progress on the working weight
+  const recentEnough = Date.now() - s.lastT < 21 * DAY;
+  if (last.length && recentEnough && ex.load !== 'bw') {
+    const implied = loadFor(s.est, Math.round((lo + hi) / 2), rir) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0);
+    const sameRange = last[0].reps >= lo - 2 && last[0].reps <= hi + 3;
+    if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / lw < 0.2)) {
+      const ok = last.every((x) => x.rating !== 'hard' && x.rating !== 'fail');
+      const easy = last.some((x) => x.rating === 'easy');
+      const topped = last.every((x) => x.reps >= hi);
+      const r0 = Math.min(...last.map((x) => x.reps));
+      if (ok && (topped || (easy && r0 >= hi - 1))) {
+        const w = bump(ex, lw, profile, 1);
+        return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir), hi - 2)), why: 'up' };
+      }
+      if (ok) return { w: lw, reps: Math.max(lo, Math.min(hi, r0 + 1)), why: 'rep' };
+      if (last.some((x) => x.rating === 'fail') && r0 < lo) return { w: bump(ex, lw, profile, -1), reps: lo, why: 'down' };
+      return { w: lw, reps: Math.max(lo, Math.min(hi, r0)), why: 'hold' };
+    }
+  }
+  if (ex.load === 'bw' || ex.load === 'bwplus') {
+    const base = effLoad(ex, 0, bodyLb);
+    const r0 = repsFor(s.est, base, rir);
+    if (ex.load === 'bwplus' && r0 > hi + 2) {
+      const w = roundW(ex, loadFor(s.est, mid, rir) - base, profile, -1);
+      return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, base + w, rir))) };
+    }
+    const lastR = last.length && recentEnough ? Math.min(...last.map((x) => x.reps)) : null;
+    if (lastR != null && ex.load === 'bw') {
+      const ok = last.every((x) => x.rating !== 'hard' && x.rating !== 'fail');
+      return { w: 0, reps: Math.max(1, ok ? lastR + 1 : last.some((x) => x.rating === 'fail') ? lastR - 1 : lastR), why: ok ? 'rep' : 'hold' };
+    }
+    return { w: 0, reps: Math.max(Math.max(1, lo - 3), Math.min(hi + 5, r0)) };
+  }
+  const w = roundW(ex, loadFor(s.est, mid, rir), profile, -1);
+  const reps = Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir)));
+  return { w, reps };
+}
+
+// After a logged set: weight and reps for the remaining sets of that exercise.
+export function adjustAfter(ex, item, set, profile, bodyLb) {
+  const { lo, hi } = item;
+  let w = set.w, reps = item.plan?.[0]?.reps ?? Math.round((lo + hi) / 2);
+  const r = set.rating || 'good';
+  if (ex.timed) {
+    if (r === 'easy') { if (ex.load === 'bw') reps = set.reps + 10; else w = bump(ex, set.w, profile, 1); }
+    else if (r === 'fail') { if (ex.load === 'bw') reps = Math.max(10, set.reps - 10); else w = bump(ex, set.w, profile, -1); }
+    else reps = set.reps;
+    return { w, reps, note: r === 'easy' ? 'Up a notch' : r === 'fail' ? 'Backed off' : '' };
+  }
+  if (ex.load === 'bw') {
+    reps = r === 'easy' ? set.reps + 2 : r === 'good' ? set.reps : r === 'hard' ? Math.max(1, set.reps - 1) : Math.max(1, set.reps - 2);
+    return { w: 0, reps, note: r === 'easy' ? `+2 reps` : '' };
+  }
+  let note = '';
+  if (r === 'easy') {
+    const steps = set.reps >= hi ? 2 : 1;
+    w = bump(ex, set.w, profile, steps);
+    if (item.fresh) w = Math.max(w, roundW(ex, loadFor(e1rm(effLoad(ex, set.w, bodyLb), set.reps, 5), Math.round((lo + hi) / 2), 2) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0), profile, -1));
+    note = `+${w - set.w} lb — that looked easy`;
+    reps = Math.max(lo, Math.min(hi, set.reps));
+  } else if (r === 'good') {
+    if (set.reps >= hi + 2) { w = bump(ex, set.w, profile, 1); note = `+${w - set.w} lb — you’re above the rep range`; reps = Math.max(lo, hi - 2); }
+    else reps = Math.max(lo, Math.min(hi, set.reps));
+  } else if (r === 'hard') {
+    reps = Math.max(lo, set.reps - (set.reps <= lo ? 0 : 1));
+    if (set.reps < lo) { w = bump(ex, set.w, profile, -1); note = 'Lighter so you stay in the rep range'; reps = lo; }
+  } else {
+    w = bump(ex, set.w, profile, set.reps < lo - 2 ? -2 : -1); note = `${w - set.w} lb so the next set lands`; reps = Math.max(lo, Math.min(hi, set.reps + 1));
+  }
+  if (ex.load === 'bwplus' && w < 0) w = 0;
+  return { w, reps, note };
+}
+
+// ---------------------------------------------------------------- choosing the focus
+export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minutes = 45, status, legDaysAgo }) {
+  const cfg = GOALS[goal];
+  const wk = weekSets(sessions);
+  const ready = (m) => Math.max(0, 100 - (fatigue[m] || 0));
+  const need = (m) => Math.max(0.08, Math.min(1, (cfg.weekly - (wk[m] || 0)) / cfg.weekly));
+  const last = [...sessions].sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (status === 'red') return { split: 'full', easy: true, reason: 'Readiness is low, so this is a lighter full-body session — fewer sets, more reps left in the tank.' };
+  const legsReady = Math.min(ready('Quads'), ready('Glutes'), ready('Hamstrings'));
+  if (legsReady >= 85 && (legDaysAgo ?? 99) >= 5) {
+    return { split: minutes <= 25 ? 'full' : 'lower', reason: `Legs are ${Math.round(legsReady)}% recovered and haven’t been trained in ${legDaysAgo >= 99 ? 'a while' : Math.round(legDaysAgo) + ' days'} — leg day comes first.` };
+  }
+  const scored = Object.entries(SPLITS).map(([k, sp]) => {
+    const per = sp.muscles.map((m) => (ready(m) / 100) ** 2 * need(m));
+    let sc = per.reduce((a, b) => a + b, 0) / per.length;
+    if (Math.min(...sp.muscles.map(ready)) < 50) sc *= 0.35;
+    if (last && last.split === k && Date.now() - last.startedAt < 2 * DAY) sc *= 0.6;
+    if (k === 'full' && minutes <= 30) sc *= 1.15;
+    return { k, sc, sp };
+  }).sort((a, b) => b.sc - a.sc);
+  const best = scored[0];
+  const weakest = best.sp.muscles.map((m) => [m, wk[m] || 0]).sort((a, b) => a[1] - b[1])[0];
+  return { split: best.k, reason: `${best.sp.label}: those muscles are ${Math.round(Math.min(...best.sp.muscles.map(ready)))}%+ recovered, and ${weakest[0].toLowerCase()} has ${fmtSets(weakest[1])} of ~${cfg.weekly} sets this week.` };
+}
+const fmtSets = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+// ---------------------------------------------------------------- building the workout
+const hash = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) / 4294967295; };
+
+export function setSeconds(ex, reps, rest) {
+  const work = ex.timed ? reps : reps * 3.5;
+  return work * (ex.uni ? 2 : 1) + rest + 15;
+}
+
+export function buildWorkout({ profile, goal = 'muscle', split, minutes, fatigue = {}, sessions = [], prefs = {}, bodyLb = 180, easy = false, seed = '' }) {
+  const cfg = GOALS[goal];
+  const sp = SPLITS[split];
+  const eq = profile.equipment || [];
+  const stats = exerciseStats(sessions, bodyLb);
+  const wk = weekSets(sessions);
+  const used = new Set(), perSession = {};
+  const budget = minutes * 60 - 120;            // ~2 min to get set up
+  const short = minutes <= 45;
+  let spent = 0;
+  const items = [];
+  const recent = [...sessions].sort((a, b) => b.startedAt - a.startedAt).slice(0, 8);
+  const usedRecently = (id) => recent.filter((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id))).length;
+
+  let slots = [...sp.slots];
+  if (goal === 'endurance' && (split === 'lower' || split === 'full')) slots = ['power', ...slots];
+
+  for (const slot of slots) {
+    const pats = slot.split('|');
+    const cands = EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !used.has(ex.id)
+      && !(prefs.exclude || []).includes(ex.id) && (!ex.goals || ex.goals.includes(goal))
+      && (ex.pattern !== 'power' || goal === 'endurance'));
+    if (!cands.length) continue;
+    const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
+    const scored = cands.map((ex) => {
+      let s = 1 + hash(seed + ex.id) * 0.35;
+      if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
+      const main = items.length < 3;
+      if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
+      if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load
+      if (stats[ex.id] && Date.now() - stats[ex.id].lastT < 28 * DAY) s += 0.5;      // stick with lifts you're progressing
+      if (usedRecently(ex.id) >= 6) s -= 0.5;                                      // …but rotate after a block
+      if ((prefs.favorite || []).includes(ex.id)) s += 1;
+      for (const m of prim(ex)) { if ((fatigue[m] || 0) > 60) s -= 1; if ((wk[m] || 0) >= cfg.weeklyMax) s -= 2; }
+      if (ex.uni && short) s -= 0.2;
+      return { ex, s };
+    }).sort((a, b) => b.s - a.s);
+    const ex = scored[0].ex;
+    if (scored[0].s < 0) continue;
+    const tier = ex.kind === 'big' ? cfg.big : ex.kind === 'compound' ? cfg.compound : cfg.iso;
+    const [lo, hi] = ex.rep && ex.kind === 'iso' ? ex.rep : ex.rep && (ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
+    let sets = tier.sets + (items.length === 0 && goal === 'muscle' && ex.kind !== 'iso' ? 1 : 0);
+    if (easy) sets = Math.max(2, sets - 1);
+    // Per-session ceiling per muscle (direct sets).
+    const room = Math.min(...prim(ex).map((m) => cfg.perSession - (perSession[m] || 0)), 99);
+    sets = Math.min(sets, room);
+    if (sets < 2) continue;
+    const rir = Math.min(3, tier.rir + (easy ? 1 : 0));
+    const rest = ex.pattern === 'power' ? 120 : tier.rest;
+    const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb);
+    const pairable = short && (ex.kind === 'iso' || (minutes <= 35 && ex.kind === 'compound'));
+    const warm = items.length === 0 && ex.kind !== 'iso' && !ex.timed && ex.load !== 'bw' ? 150 : 0;
+    let cost = warm + 60 + sets * setSeconds(ex, sug.reps, rest) * (pairable ? 0.65 : 1);
+    if (spent + cost > budget) {
+      // Squeeze in a shorter version if there's room for two sets.
+      const two = warm + 60 + 2 * setSeconds(ex, sug.reps, rest) * (pairable ? 0.65 : 1);
+      if (items.length >= 2 && spent + two <= budget) { sets = 2; cost = two; } else if (items.length >= 2) continue; else { sets = Math.max(2, sets - 1); cost = two; }
+    }
+    spent += cost;
+    used.add(ex.id);
+    for (const m of prim(ex)) perSession[m] = (perSession[m] || 0) + sets;
+    items.push({ ex: ex.id, sets, lo, hi, rir, rest, warmup: !!warm, fresh: !!sug.fresh, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] });
+  }
+
+  // Blocks: pair small exercises back-to-back in short sessions.
+  const blocks = [];
+  const pool = [...items];
+  while (pool.length) {
+    const it = pool.shift();
+    const ex = byId[it.ex];
+    const pairOK = (e) => e.kind === 'iso' || (minutes <= 35 && e.kind === 'compound');
+    if (short && pairOK(ex)) {
+      const j = pool.findIndex((o) => pairOK(byId[o.ex]) && !Object.keys(byId[o.ex].muscles).some((m) => (ex.muscles[m] || 0) >= 0.5 && byId[o.ex].muscles[m] >= 0.5));
+      if (j >= 0) { const o = pool.splice(j, 1)[0]; blocks.push({ kind: 'pair', items: [it, o], rest: Math.max(it.rest, o.rest), between: 20 }); continue; }
+    }
+    blocks.push({ kind: 'single', items: [it], rest: it.rest });
+  }
+
+  // Trim to the time you have: drop sets from the end first (never below 2), then whole exercises.
+  const over = () => estimate({ blocks }) > minutes * 60 + 90;
+  for (let guard = 0; guard < 30 && over(); guard++) {
+    const its = blocks.flatMap((b) => b.items).reverse();
+    const most = Math.max(...its.map((i) => i.sets));
+    const cut = most > 2 ? (its.find((i) => i.sets === most && byId[i.ex].kind === 'iso') || its.find((i) => i.sets === most)) : null;
+    if (cut) { cut.sets -= 1; cut.plan.length = cut.sets; continue; }
+    if (blocks.length > 2) { const b = blocks[blocks.length - 1]; if (b.items.length > 1) b.items.pop(); else blocks.pop(); continue; }
+    break;
+  }
+  for (const b of blocks) if (b.items.length === 1) b.kind = 'single';
+
+  // Endurance & Hyrox finisher when there's time left.
+  const left = minutes * 60 - estimate({ blocks });
+  if (cfg.finisher && left >= 6 * 60 && !easy) {
+    const fin = ['hyrox', 'lunge', 'carry', 'core'].map((p) => EXERCISES.find((ex) => ex.pattern === p && canDo(ex, eq) && !used.has(ex.id) && !(prefs.exclude || []).includes(ex.id))).filter(Boolean).slice(0, 3);
+    if (fin.length >= 2) {
+      const rounds = left >= 10 * 60 ? 3 : 2;
+      blocks.push({ kind: 'circuit', rest: 90, between: 15, items: fin.map((ex) => {
+        const [lo, hi] = ex.timed ? ex.rep : ex.rep || [10, 15];
+        const sug = suggest(ex, lo, hi, 3, stats, profile, bodyLb);
+        return { ex: ex.id, sets: rounds, lo, hi, rir: 3, rest: 90, plan: Array.from({ length: rounds }, () => ({ w: sug.w, reps: sug.reps })), done: [], fresh: !!sug.fresh };
+      }) });
+    }
+  }
+  const fin = blocks[blocks.length - 1];
+  if (fin?.kind === 'circuit') {
+    while (over() && fin.items[0].sets > 2) for (const it of fin.items) { it.sets -= 1; it.plan.length = it.sets; }
+    if (over()) blocks.pop();
+  }
+  return { goal, split, minutes, easy, blocks, estMin: Math.round(estimate({ blocks }) / 60) };
+}
+
+export function estimate(w) {
+  let t = 120;
+  for (const b of w.blocks) {
+    const rounds = Math.max(...b.items.map((i) => i.sets));
+    for (let r = 0; r < rounds; r++) {
+      for (const it of b.items) {
+        if (r >= it.sets) continue;
+        const ex = byId[it.ex];
+        const p = it.plan[r] || it.plan[0];
+        t += (ex.timed ? p.reps : p.reps * 3.5) * (ex.uni ? 2 : 1) + 15 + (b.items.length > 1 ? b.between : 0);
+      }
+      t += b.rest;
+    }
+    t += 60 + (b.items[0].warmup ? 150 : 0);
+  }
+  return t;
+}
+
+// Swap one exercise for another that does the same job with this equipment.
+export function alternatives(id, profile, prefs = {}, usedIds = []) {
+  const ex = byId[id];
+  const main = Object.entries(ex.muscles).sort((a, b) => b[1] - a[1])[0][0];
+  return EXERCISES.filter((o) => o.id !== id && canDo(o, profile.equipment || []) && !usedIds.includes(o.id) && !(prefs.exclude || []).includes(o.id)
+    && (o.pattern === ex.pattern || (o.muscles[main] || 0) >= 0.9))
+    .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
+}
+export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle') {
+  const ex = byId[id], cfg = GOALS[goal];
+  const tier = ex.kind === 'big' ? cfg.big : ex.kind === 'compound' ? cfg.compound : cfg.iso;
+  const [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
+  const sets = like?.sets || tier.sets, rir = like?.rir ?? tier.rir;
+  const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb);
+  return { ex: id, sets, lo, hi, rir, rest: like?.rest || tier.rest, warmup: !!like?.warmup && ex.kind !== 'iso' && ex.load !== 'bw', fresh: !!sug.fresh, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] };
+}
+export function warmups(ex, w) {
+  if (!w || ex.load === 'bw' || ex.timed) return [];
+  if (ex.load === 'bb') return [{ w: Math.max(45, Math.round((w * 0.5) / 5) * 5), reps: 8 }, { w: Math.max(45, Math.round((w * 0.75) / 5) * 5), reps: 3 }];
+  return [{ w: Math.round((w * 0.6) / 5) * 5 || 5, reps: 8 }];
+}
+
+// ---------------------------------------------------------------- summaries
+export function summarize(session, bodyLb, priorSessions) {
+  const sets = workingSets(session);
+  let volume = 0;
+  for (const [id, s] of sets) {
+    const ex = byId[id]; if (!ex || ex.timed) continue;
+    const hands = ex.load === 'db' ? 2 : 1;
+    volume += (ex.load === 'bw' ? 0 : (s.w || 0) * hands) * s.reps;
+  }
+  const before = exerciseStats(priorSessions, bodyLb), after = exerciseStats([...priorSessions, session], bodyLb);
+  const prs = [];
+  for (const b of session.blocks) for (const it of b.items) {
+    const a = after[it.ex], p = before[it.ex];
+    if (a?.best && p?.best && a.best > p.best * 1.005) prs.push({ ex: it.ex, gain: Math.round((a.best / p.best - 1) * 100) });
+  }
+  return { secs: Math.round(((session.endedAt || Date.now()) - session.startedAt) / 1000), sets: sets.length, volume: Math.round(volume), muscles: muscleSets(session), prs };
+}
+
+// History entry (shared shape with rides) and the shape Today's plan/fatigue understand.
+export function historyEntry(session, bodyLb) {
+  const sum = session.summary || summarize(session, bodyLb, []);
+  return { id: session.id, source: 'gym', sport: 'strength', name: session.name, startedAt: session.startedAt, summary: { secs: sum.secs, tss: 0, sets: sum.sets, volume: sum.volume }, muscleSets: sum.muscles };
+}
+
+// ---------------------------------------------------------------- sync merge
+export function mergeState(a, b) {
+  if (!b) return a; if (!a) return b;
+  const seen = new Map();
+  for (const s of [...(a.sessions || []), ...(b.sessions || [])]) { const o = seen.get(s.id); if (!o || (s.endedAt || 0) > (o.endedAt || 0) || (s.deleted && !o.deleted)) seen.set(s.id, s); }
+  const sessions = [...seen.values()].sort((x, y) => y.startedAt - x.startedAt).slice(0, 400);
+  const pa = (a.profilesAt || 0) >= (b.profilesAt || 0) ? a : b;
+  const pr = (a.prefsAt || 0) >= (b.prefsAt || 0) ? a : b;
+  const pl = (a.planAt || 0) >= (b.planAt || 0) ? a : b;
+  return { v: 1, profiles: pa.profiles, profilesAt: pa.profilesAt || 0, activeProfile: pa.activeProfile, prefs: pr.prefs, prefsAt: pr.prefsAt || 0, plan: pl.plan, planAt: pl.planAt || 0, sessions };
+}

@@ -1,0 +1,200 @@
+// Calendar tab: last week plus the coming weeks, offshore days shaded, every planned and finished workout.
+// Tap a workout to start, move, change or remove it; "+" adds one to a day.
+import * as P from './plan.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmtDay = (s, o) => P.parse(s).toLocaleDateString([], o);
+const ui = { weeks: 5 };
+let C;   // context from main.js
+
+// ctx: { plan(), setPlan(p), fallback(), acts(from,to) → {date:[act]}, describe(item) → {kind,name,meta},
+//        options(kind, loc) → [{ref|focus, name, meta}], onStart(item), onOpenAct(act), sheet, closeSheet, toast, onChange }
+export function renderCalendar(root, ctx) {
+  C = ctx;
+  const plan = C.plan();
+  const today = P.iso();
+  const from = P.mondayOf(P.addDays(today, -7));
+  const to = P.addDays(from, ui.weeks * 7 - 1);
+  const items = P.itemsIn(plan, from, to, C.fallback());
+  const acts = C.acts(from, today);
+  const byDate = {};
+  for (const it of items) (byDate[it.date] ||= []).push(it);
+  const weeks = [];
+  for (let w = 0; w < ui.weeks; w++) {
+    const mon = P.addDays(from, w * 7);
+    const days = [];
+    for (let d = 0; d < 7; d++) days.push(dayHTML(P.addDays(mon, d), today, byDate, acts, plan));
+    const sun = P.addDays(mon, 6);
+    const off = [mon, P.addDays(mon, 3), sun].some((d) => P.locationOn(plan, d, C.fallback()) === 'hitch');
+    weeks.push(`<div class="cal-week"><div class="cal-wh"><b>${fmtDay(mon, { month: 'short', day: 'numeric' })} – ${fmtDay(sun, { month: P.parse(sun).getMonth() === P.parse(mon).getMonth() ? undefined : 'short', day: 'numeric' })}</b>${weekNote(plan, mon, sun, off)}</div>${days.join('')}</div>`);
+  }
+  const loc = P.locationOn(plan, today, C.fallback());
+  const opts = P.strengthOptions(plan, loc);
+  root.innerHTML = `
+    <div class="card cal-top">
+      <div><b>${loc === 'hitch' ? 'Offshore' : 'Home'}</b> today · strength: ${opts.length ? opts.map((k) => P.KIND_LABEL[k]).join(' + ') : 'off'}
+        <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
+      <button class="btn ghost small" data-c="setup">Offshore dates &amp; equipment</button>
+    </div>
+    ${weeks.join('')}
+    <div class="btnrow cal-foot"><button class="btn ghost" data-c="more">Show ${ui.weeks < 13 ? '4 more weeks' : 'fewer weeks'}</button><button class="btn ghost" data-c="reset">Undo my changes from today on</button></div>
+    <p class="fine">Strength days follow your switches: ${['home', 'hitch'].map((l) => `${l === 'home' ? 'home' : 'offshore'} → ${P.strengthOptions(plan, l).map((k) => P.KIND_LABEL[k]).join(' + ') || 'none'}`).join(', ')}. Today’s ride adjusts to your readiness; Stryd still plans your runs.</p>`;
+  root.onclick = (e) => {
+    const t = e.target.closest('[data-c]'); if (!t) return;
+    const c = t.dataset.c;
+    if (c === 'setup') setupSheet();
+    else if (c === 'more') { ui.weeks = ui.weeks < 13 ? ui.weeks + 4 : 5; renderCalendar(root, C); }
+    else if (c === 'reset') {
+      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again — puts the plan back as generated'; return; }
+      save(P.resetFrom(C.plan(), today)); C.toast('Plan reset from today on');
+    } else if (c === 'item') itemSheet(items.find((x) => x.id === t.dataset.id));
+    else if (c === 'add') addSheet(t.dataset.date);
+    else if (c === 'act') { const a = (acts[t.dataset.date] || [])[+t.dataset.i]; if (a) C.onOpenAct(a); }
+  };
+}
+
+function save(p) { C.setPlan(p); C.onChange(); }
+
+function weekNote(plan, mon, sun, off) {
+  const h = plan.hitches.find((x) => x.start <= sun && x.end >= mon);
+  return off && h ? `<span class="cal-off">Offshore · ${h.shift === 'nights' ? 'nights' : 'days'}</span>` : '';
+}
+function nextHitchText(plan, today) {
+  const cur = P.hitchOn(plan, today);
+  if (cur) return `On hitch until ${fmtDay(cur.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${cur.shift === 'nights' ? 'night' : 'day'} shift`;
+  const nx = plan.hitches.find((h) => h.start > today);
+  return nx ? `Next hitch ${fmtDay(nx.start, { weekday: 'short', month: 'short', day: 'numeric' })} – ${fmtDay(nx.end, { month: 'short', day: 'numeric' })}` : 'No upcoming hitch entered.';
+}
+
+function dayHTML(date, today, byDate, acts, plan) {
+  const past = date < today, isToday = date === today;
+  const off = P.locationOn(plan, date, C.fallback()) === 'hitch';
+  const its = byDate[date] || [];
+  const done = past || isToday ? (acts[date] || []) : [];
+  const m = P.matchDay(its, done);
+  // Before the plan started, past days show only what you actually did.
+  const planned = past && date < (plan.since || '') ? m.planned.filter((x) => x.act) : m.planned;
+  const extra = m.extra;
+  const rows = planned.map(({ item, act }) => {
+    const d = C.describe(item);
+    const state = act ? 'done' : past ? 'missed' : '';
+    return `<button class="cal-it k-${item.kind} ${state}" data-c="item" data-id="${esc(item.id)}">
+      <span class="ci-k">${esc(d.kind)}</span><span class="ci-n">${esc(d.name)}</span>
+      <span class="ci-m">${act ? `✓ ${esc(act.name)}` : past ? 'missed' : esc(d.meta)}${item.added ? ' · added' : item.moved ? ' · moved' : ''}</span></button>`;
+  });
+  const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
+      <span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-n">✓ ${esc(a.name)}</span><span class="ci-m">${esc(a.meta || '')}</span></button>`);
+  const empty = !rows.length && !extras.length ? `<div class="cal-rest">${past ? '—' : 'Rest'}</div>` : '';
+  return `<div class="cal-day ${off ? 'off' : ''} ${isToday ? 'today' : ''} ${past ? 'past' : ''}">
+    <div class="cal-d"><span>${fmtDay(date, { weekday: 'short' })}</span><b>${P.parse(date).getDate()}</b>${isToday ? '<em>Today</em>' : ''}</div>
+    <div class="cal-its">${rows.join('')}${extras.join('')}${empty}</div>
+    ${past ? '' : `<button class="cal-add" data-c="add" data-date="${date}" aria-label="Add a workout on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}">+</button>`}
+  </div>`;
+}
+
+function dayChoices(fromDate) {
+  const today = P.iso();
+  const out = [];
+  for (let i = 0; i < 35; i++) {
+    const d = P.addDays(today, i);
+    out.push(`<button class="chip ${d === fromDate ? 'on' : ''}" data-move="${d}">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay(d, { weekday: 'short', month: 'short', day: 'numeric' })}</button>`);
+  }
+  return out.join('');
+}
+
+function itemSheet(item) {
+  if (!item) return;
+  const d = C.describe(item);
+  const today = P.iso();
+  const loc = P.locationOn(C.plan(), item.date, C.fallback());
+  const opts = C.options(item.kind, loc, item.date);
+  const canStart = item.date <= P.addDays(today, 0) && item.date >= P.addDays(today, -1);
+  C.sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${esc(d.kind)} · ${fmtDay(item.date, { weekday: 'long', month: 'short', day: 'numeric' })}${loc === 'hitch' ? ' · offshore' : ''}</div>
+    <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}</div>
+    ${item.date >= today ? `<div class="btnrow">${canStart || item.date === today ? `<button class="btn primary" data-s="start">${item.kind === 'tonal' ? 'Show on Today' : 'Start'}</button>` : ''}<button class="btn" data-s="today" ${item.date === today ? 'hidden' : ''}>Do it today</button></div>
+    <div class="gym-l">Move to</div><div class="chips wrap cal-days">${dayChoices(item.date)}</div>
+    ${opts.length ? `<div class="gym-l">Change to</div><div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>` : ''}
+    <div class="btnrow" style="margin-top:14px"><button class="btn ghost" data-s="remove" style="color:var(--bad)">Remove from plan</button><button class="btn" data-close>Close</button></div>`
+    : `<div class="btnrow"><button class="btn" data-close>Close</button></div>`}`, (root) => {
+    root.onclick = (e) => {
+      const mv = e.target.closest('[data-move]');
+      if (mv) { save(P.moveItem(C.plan(), item, mv.dataset.move)); C.closeSheet(); C.toast(`Moved to ${fmtDay(mv.dataset.move, { weekday: 'long' })}`); return; }
+      const op = e.target.closest('[data-opt]');
+      if (op) { const o = opts[+op.dataset.opt]; save(P.changeItem(C.plan(), item, o.patch)); C.closeSheet(); C.toast(`Changed to ${o.name}`); return; }
+      const s = e.target.closest('[data-s]')?.dataset.s;
+      if (s === 'start') { C.closeSheet(); C.onStart(item); }
+      if (s === 'today') { save(P.moveItem(C.plan(), item, today)); C.closeSheet(); C.toast('Moved to today'); }
+      if (s === 'remove') { save(P.removeItem(C.plan(), item)); C.closeSheet(); C.toast('Removed from the plan'); }
+    };
+  });
+}
+
+function addSheet(date) {
+  const loc = P.locationOn(C.plan(), date, C.fallback());
+  const kinds = [...P.strengthOptions(C.plan(), loc), 'bike', 'run'];
+  const render = (kind) => {
+    const opts = C.options(kind, loc, date);
+    return `<h2>Add on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
+      <div class="seg small" id="cal-kind">${kinds.map((k) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${P.KIND_LABEL[k]}</button>`).join('')}</div>
+      ${P.strengthOptions(C.plan(), loc).length ? '' : `<div class="desc">Strength is switched off ${loc === 'hitch' ? 'offshore' : 'at home'} — turn it on under Offshore dates &amp; equipment.</div>`}
+      <div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>
+      <div class="btnrow" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`;
+  };
+  let kind = kinds[0];
+  C.sheet(render(kind), (root) => {
+    root.onclick = (e) => {
+      const k = e.target.closest('[data-k]');
+      if (k) { kind = k.dataset.k; root.innerHTML = render(kind); return; }
+      const op = e.target.closest('[data-opt]');
+      if (op) { const o = C.options(kind, loc, date)[+op.dataset.opt]; save(P.addItem(C.plan(), { date, kind, ...o.patch })); C.closeSheet(); C.toast(`Added ${o.name}`); }
+    };
+  });
+}
+
+// Offshore dates and which strength options the plan uses where.
+export function setupSheet(ctx) {
+  if (ctx) C = ctx;
+  const draw = () => {
+    const plan = C.plan();
+    const today = P.iso();
+    const sw = (loc, k) => `<label class="row inline"><input type="checkbox" data-mode="${loc}.${k}" ${plan.modes[loc][k] ? 'checked' : ''}> ${P.KIND_LABEL[k]}</label>`;
+    return `<h2>Offshore dates &amp; equipment</h2>
+      <div class="gym-l">Strength the plan can use</div>
+      <div class="cal-modes"><div><b>At home</b>${sw('home', 'tonal')}${sw('home', 'gym')}</div><div><b>Offshore</b>${sw('hitch', 'tonal')}${sw('hitch', 'gym')}</div></div>
+      <div class="desc">Switch one off and the calendar stops planning it there. Both on: they alternate.</div>
+      <div class="gym-l">Hitches</div>
+      <div class="cal-hitches">${plan.hitches.filter((h) => h.end >= P.addDays(today, -30)).map((h) => `<div class="cal-h"><span>${fmtDay(h.start, { weekday: 'short', month: 'short', day: 'numeric' })} → ${fmtDay(h.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${h.shift === 'nights' ? 'nights' : 'days'}</span><button class="chip" data-delh="${h.id}" aria-label="Delete this hitch">✕</button></div>`).join('') || '<div class="desc">None yet.</div>'}</div>
+      <form class="form inner cal-hform" onsubmit="return false">
+        <label class="stack">First day offshore<input type="date" name="start" value="${P.addDays(today, 1)}"></label>
+        <div class="gym-l">Length</div>
+        <div class="chips wrap" id="cal-len">${[7, 14, 21, 28].map((n) => `<button type="button" class="chip ${n === 14 ? 'on' : ''}" data-len="${n}">${n} days</button>`).join('')}</div>
+        <div class="gym-l">Shift</div>
+        <div class="seg small" id="cal-shift"><button type="button" data-shift="days" class="on">Days</button><button type="button" data-shift="nights">Nights</button></div>
+      </form>
+      <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-addh>Add hitch</button><button class="btn" data-close>Done</button></div>
+      <p class="fine">Offshore days use your gym (“Offshore · days” or “· nights”, set up on Train → Strength) and the BikeErg. Days outside a hitch are home days.</p>`;
+  };
+  let len = 14, shift = 'days';
+  C.sheet(draw(), (root) => {
+    root.onchange = (e) => {
+      const m = e.target.dataset.mode; if (!m) return;
+      const [loc, k] = m.split('.');
+      const p = structuredClone(C.plan()); p.modes[loc][k] = e.target.checked; save(p);
+    };
+    root.onclick = (e) => {
+      const l = e.target.closest('[data-len]');
+      if (l) { len = +l.dataset.len; root.querySelectorAll('[data-len]').forEach((x) => x.classList.toggle('on', x === l)); return; }
+      const s = e.target.closest('[data-shift]');
+      if (s) { shift = s.dataset.shift; root.querySelectorAll('[data-shift]').forEach((x) => x.classList.toggle('on', x === s)); return; }
+      const dh = e.target.closest('[data-delh]');
+      if (dh) { save(P.removeHitch(C.plan(), dh.dataset.delh)); root.innerHTML = draw(); len = 14; shift = 'days'; return; }
+      if (e.target.closest('[data-addh]')) {
+        const start = root.querySelector('[name=start]').value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) { C.toast('Pick the first day offshore'); return; }
+        save(P.addHitch(C.plan(), { start, end: P.addDays(start, len - 1), shift }));
+        C.toast(`Hitch added: ${fmtDay(start, { month: 'short', day: 'numeric' })} – ${fmtDay(P.addDays(start, len - 1), { month: 'short', day: 'numeric' })}`);
+        root.innerHTML = draw(); len = 14; shift = 'days';
+      }
+    };
+  });
+}

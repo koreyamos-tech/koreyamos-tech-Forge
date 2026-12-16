@@ -10,7 +10,13 @@ export async function fetchTonal(settings, { fresh = false } = {}) {
   const r = await fetch(`${base}/tonal${fresh ? '?fresh=1' : ''}`, { headers: { 'X-Forge-Key': settings.relayKey } });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || `Relay error ${r.status}`);
+  // Never let a partial answer wipe what we already know: keep the last muscle readiness and workouts.
+  const prev = cached();
+  if (!body.readiness && prev?.readiness) { body.readiness = prev.readiness; body.readinessAt = prev.readinessAt || prev.fetchedAt; }
+  if (!body.readinessAt && body.readiness) body.readinessAt = body.fetchedAt;
+  if (!body.workouts?.length && prev?.workouts?.length && body.partial?.includes('workouts')) body.workouts = prev.workouts;
   safe(() => localStorage.setItem(CACHE, JSON.stringify(body)));
+  if (body.stale) throw Object.assign(new Error(body.error || 'Tonal didn’t answer — showing your last data'), { soft: true });
   return body;
 }
 

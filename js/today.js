@@ -65,7 +65,7 @@ export function buildPlan({ fatigue, readiness, tonalWorkouts, history, location
   return { status, readiness, strength, cardio, why };
 }
 
-function pickTonal(list, done, light) {
+export function pickTonal(list, done, light) {
   if (!Array.isArray(list) || !list.length) return null;
   const doneNames = new Set((done || []).map((w) => w.name));
   const lvl = { BEGINNER: 1, INTERMEDIATE: 2, ADVANCED: 3 };

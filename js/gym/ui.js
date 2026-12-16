@@ -1,0 +1,508 @@
+// Gym strength sessions: equipment profiles, workout builder, live session with rest timer and set ratings.
+import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo } from './exercises.js';
+import * as G from './engine.js';
+import * as P from '../plan.js';
+
+const KEY = 'forge.gym.v1', LIVE = 'forge.gym.live.v1';
+const safe = (fn, d) => { try { return fn(); } catch (e) { return d; } };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const restTxt = (s) => (s >= 60 ? `${Math.floor(s / 60)}${s % 60 ? ':' + String(s % 60).padStart(2, '0') : ''} min` : `${s} s`);
+const DUR = [20, 30, 45, 60, 75, 90];
+
+let H;                 // helpers from main.js
+let state = load();
+const ui = { split: 'auto', minutes: null, seed: 0, plan: null, planKey: '' };
+let live = safe(() => JSON.parse(localStorage.getItem(LIVE)), null);
+let tick = null;
+
+function load() {
+  const s = safe(() => JSON.parse(localStorage.getItem(KEY)), null);
+  return s && s.profiles?.length ? s : G.defaultState();
+}
+function save({ sync = true } = {}) {
+  safe(() => localStorage.setItem(KEY, JSON.stringify(state)));
+  if (sync) pushSoon();
+}
+const profile = () => state.profiles.find((p) => p.id === state.activeProfile) || state.profiles[0];
+const sessions = () => state.sessions.filter((s) => !s.deleted && s.endedAt);
+const bodyLb = () => Math.round((H.settings().weight || 82) * 2.20462);
+const wDisp = (ex, w) => (ex.load === 'bw' ? 'bodyweight' : ex.load === 'bwplus' ? (w ? `+${w} lb` : 'bodyweight') : `${w} lb${ex.load === 'db' ? ' each' : ''}`);
+const repsDisp = (ex, r) => (ex.timed ? `${r} s` : `${r}${ex.uni ? '/side' : ''}`);
+
+// ---------------------------------------------------------------- sync through the relay
+let pushT;
+function pushSoon() { clearTimeout(pushT); pushT = setTimeout(push, 1500); }
+async function relay(path, body) {
+  const s = H.settings();
+  if (!s.relayUrl || !s.relayKey) return null;
+  const r = await fetch(s.relayUrl.replace(/\/+$/, '') + path, { method: body ? 'POST' : 'GET', headers: { 'X-Forge-Key': s.relayKey, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error(`relay ${r.status}`);
+  return r.json();
+}
+async function push() { try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: false }); } } catch (e) {} }
+export async function pull() {
+  try {
+    const remote = await relay('/forge/gym');
+    if (!remote?.sessions) { if (state.sessions.length || state.profilesAt) push(); return false; }
+    const before = JSON.stringify(state);
+    state = G.mergeState(state, remote);
+    save({ sync: false });
+    if (JSON.stringify(state) !== before) { H.onChange?.(); return true; }
+  } catch (e) {}
+  return false;
+}
+
+// ---------------------------------------------------------------- for the rest of Forge
+export function historyEntries() { return sessions().map((s) => G.historyEntry(s, bodyLb())); }
+// Gym sessions in the shape Today's plan understands ({ name, start, muscles:[{group,value}] }).
+export function asTonalLike() {
+  return sessions().map((s) => ({ name: s.name, start: new Date(s.startedAt).toISOString(), muscles: Object.entries(G.muscleSets(s)).map(([group, value]) => ({ group, value })) }));
+}
+function legDaysAgo() {
+  const t = Math.max(0, ...sessions().filter((s) => { const m = G.muscleSets(s); return (m.Quads || 0) + (m.Glutes || 0) + (m.Hamstrings || 0) >= 4; }).map((s) => s.startedAt),
+    ...(H.tonalWorkouts?.() || []).filter((w) => /leg|lower|glute|squat/i.test(`${w.targetArea} ${w.name}`)).map((w) => Date.parse(w.start) || 0));
+  return t ? (Date.now() - t) / 864e5 : 99;
+}
+export function suggestion(pid) {
+  const p = state.profiles.find((x) => x.id === pid) || profile();
+  const minutes = ui.minutes || p.minutes || 45;
+  const c = G.chooseSplit({ fatigue: H.fatigue(), sessions: sessions(), goal: state.prefs.goal, minutes, status: H.readiness()?.status, legDaysAgo: legDaysAgo() });
+  return { ...c, minutes, profile: p, label: G.SPLITS[c.split].label, goal: G.GOALS[state.prefs.goal].label };
+}
+
+// ---------------------------------------------------------------- builder (Train tab → Strength)
+export function init(helpers) { H = helpers; }
+
+// Training calendar state lives with the gym data so it syncs through the same relay route.
+export function planState() {
+  if (!state.plan) { state.plan = P.defaultPlan(); safe(() => localStorage.setItem(KEY, JSON.stringify(state))); }
+  return P.normalize(state.plan);
+}
+export function setPlan(p) { state.plan = P.prune(p); state.planAt = Date.now(); save(); }
+export const profiles = () => state.profiles.map((p) => ({ id: p.id, name: p.name, minutes: p.minutes }));
+// Point the builder at a calendar day: its gym (days/nights), focus and length.
+export function prepare({ profile: pid, split, minutes } = {}) {
+  if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { state.activeProfile = pid; save({ sync: false }); }
+  ui.split = split && G.SPLITS[split] ? split : 'auto';
+  ui.minutes = minutes || null;
+}
+export const splitLabel = (k) => G.SPLITS[k]?.label || k;
+export const SPLIT_KEYS = Object.keys(G.SPLITS);
+
+function currentPlan(force) {
+  const p = profile();
+  const minutes = ui.minutes || p.minutes || 45;
+  const sug = suggestion();
+  const split = ui.split === 'auto' ? sug.split : ui.split;
+  const key = [p.id, p.equipment.join(','), state.prefs.goal, split, minutes, ui.seed, state.prefs.exclude.join(','), sessions().length].join('|');
+  if (!force && ui.plan && ui.planKey === key) return { plan: ui.plan, sug };
+  ui.plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split, minutes, fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
+    bodyLb: bodyLb(), easy: ui.split === 'auto' && sug.easy, seed: new Date().toDateString() + ui.seed });
+  ui.planKey = key;
+  return { plan: ui.plan, sug };
+}
+
+export function renderBuilder(el) {
+  if (!el) return;
+  const p = profile();
+  const minutes = ui.minutes || p.minutes || 45;
+  const { plan, sug } = currentPlan();
+  const stats = G.exerciseStats(sessions(), bodyLb());
+  const chip = (on, attrs, label) => `<button class="chip ${on ? 'on' : ''}" ${attrs}>${label}</button>`;
+  const ready = H.readiness();
+  el.innerHTML = `
+    ${live ? `<div class="banner warn"><b>Workout in progress:</b> ${esc(live.name)} · ${G.workingSets(live).length} sets logged.<div class="btnrow"><button class="btn primary" data-g="resume">Resume</button></div></div>` : ''}
+    ${ready?.ill ? '<div class="banner warn">Your readiness shows several warning signs (possible illness). A walk or easy spin may be the better call today.</div>' : ''}
+    <div class="card gym-opts">
+      <div class="gym-l">Gym <button class="linkbtn" data-g="edit-profile">Edit equipment</button></div>
+      <div class="chips wrap">${state.profiles.map((x) => chip(x.id === p.id, `data-profile="${esc(x.id)}"`, esc(x.name))).join('')}${chip(false, 'data-g="new-profile"', '+ New')}</div>
+      <div class="gym-l">Goal</div>
+      <div class="seg small" id="gym-goal">${Object.entries(G.GOALS).map(([k, g]) => `<button data-goal="${k}" class="${k === state.prefs.goal ? 'on' : ''}">${g.label}</button>`).join('')}</div>
+      <div class="gym-l">Time</div>
+      <div class="chips wrap">${DUR.map((d) => chip(d === minutes, `data-min="${d}"`, `${d} min`)).join('')}</div>
+      <div class="gym-l">Focus</div>
+      <div class="chips wrap">${chip(ui.split === 'auto', 'data-split="auto"', `Auto · ${G.SPLITS[sug.split].label}`)}${Object.entries(G.SPLITS).map(([k, s]) => chip(ui.split === k, `data-split="${k}"`, s.label)).join('')}</div>
+      ${ui.split === 'auto' ? `<div class="gym-why">${esc(sug.reason)}</div>` : ''}
+    </div>
+    <div class="card gym-plan">
+      <div class="gp-head"><div><b>${G.SPLITS[plan.split].label}</b> · ${G.GOALS[plan.goal].label}${plan.easy ? ' · lighter' : ''}<div class="meta">${plan.blocks.reduce((a, b) => a + b.items.length, 0)} exercises · about ${plan.estMin} min</div></div>
+        <button class="chip" data-g="reshuffle">↻ New mix</button></div>
+      ${plan.blocks.length ? plan.blocks.map((b, bi) => blockHTML(b, bi, stats)).join('') : '<div class="empty">Nothing fits this equipment and focus. Add equipment or pick another focus.</div>'}
+      <div class="btnrow"><button class="btn ghost" data-g="add">+ Add exercise</button></div>
+      <button class="btn primary wide gym-start" data-g="start" ${plan.blocks.length ? '' : 'disabled'}>Start workout</button>
+    </div>
+    <details class="card gym-science"><summary>Why these sets, reps and rest?</summary>${G.WHY.map(([h, t]) => `<p><b>${h}.</b> ${t}</p>`).join('')}</details>`;
+
+  el.onclick = (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.profile) { state.activeProfile = t.dataset.profile; state.profilesAt = Date.now(); ui.minutes = null; save(); renderBuilder(el); return; }
+    if (t.dataset.goal) { state.prefs.goal = t.dataset.goal; state.prefsAt = Date.now(); save(); renderBuilder(el); return; }
+    if (t.dataset.min) { ui.minutes = +t.dataset.min; renderBuilder(el); return; }
+    if (t.dataset.split) { ui.split = t.dataset.split; renderBuilder(el); return; }
+    const g = t.dataset.g;
+    if (g === 'reshuffle') { ui.seed++; renderBuilder(el); }
+    else if (g === 'edit-profile') editProfile(p, el);
+    else if (g === 'new-profile') { const np = { ...structuredClone(p), id: 'p' + Date.now(), name: 'New gym' }; editProfile(np, el, true); }
+    else if (g === 'start') start(plan);
+    else if (g === 'resume') openLive();
+    else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal)], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
+    else if (g === 'swap') swapSheet(plan, +t.dataset.b, +t.dataset.i, () => renderBuilder(el));
+    else if (g === 'remove') {
+      const b = plan.blocks[+t.dataset.b]; b.items.splice(+t.dataset.i, 1);
+      if (!b.items.length) plan.blocks.splice(+t.dataset.b, 1); else if (b.items.length === 1) b.kind = 'single';
+      plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el);
+    }
+  };
+}
+
+function blockHTML(b, bi, stats) {
+  const head = b.kind === 'pair' ? `<div class="gp-block-h">Superset — alternate the two, rest ${restTxt(b.rest)} after each round</div>`
+    : b.kind === 'circuit' ? `<div class="gp-block-h">Finisher circuit · ${b.items[0].sets} rounds · ${restTxt(b.rest)} rest between rounds</div>` : '';
+  return `<div class="gp-block ${b.kind}">${head}${b.items.map((it, ii) => {
+    const ex = byId[it.ex], p0 = it.plan[0], st = stats[it.ex];
+    const tag = it.fresh ? '<span class="gtag new">first time · first set calibrates</span>'
+      : st?.lastSets?.length ? `<span class="gtag">last: ${esc(st.lastSets.filter((x) => !x.warmup).slice(0, 1).map((x) => `${ex.load === 'bw' ? '' : x.w + ' lb × '}${x.reps}`).join(''))}</span>` : '';
+    return `<div class="gp-item">
+      <div class="gp-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${esc(ex.name)}</div>
+      <div class="gp-meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi}`} · ${wDisp(ex, p0.w)} × ${repsDisp(ex, p0.reps)}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}${it.warmup ? ' · warm-up sets included' : ''}</div>
+      ${tag}
+      <div class="gp-acts"><button class="chip" data-g="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button><button class="chip" data-g="remove" data-b="${bi}" data-i="${ii}" aria-label="Remove ${esc(ex.name)}">✕</button></div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function swapSheet(plan, bi, ii, done) {
+  const it = plan.blocks[bi].items[ii];
+  const used = plan.blocks.flatMap((b) => b.items.map((x) => x.ex));
+  const alts = G.alternatives(it.ex, profile(), state.prefs, used).slice(0, 12);
+  H.sheet(`<h2>Swap ${esc(byId[it.ex].name)}</h2>
+    <div class="desc">Same job, with your ${esc(profile().name)} equipment.</div>
+    <div class="list">${alts.map((a) => `<button class="card wcard" data-alt="${a.id}"><div class="name">${esc(a.name)}</div><div class="meta">${PATTERNS[a.pattern]} · ${Object.entries(a.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(', ')}${a.stretch ? ' · long-length' : ''}</div></button>`).join('') || '<div class="empty">No other option with this equipment.</div>'}</div>
+    <div class="btnrow" style="margin-top:12px"><button class="btn ghost" data-never>Don’t suggest ${esc(byId[it.ex].name)} again</button><button class="btn" data-close>Cancel</button></div>`, (root) => {
+    root.onclick = (e) => {
+      const a = e.target.closest('[data-alt]');
+      if (a) { plan.blocks[bi].items[ii] = G.makeItem(a.dataset.alt, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal); H.closeSheet(); done(); return; }
+      if (e.target.closest('[data-never]')) {
+        state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save();
+        if (alts[0]) plan.blocks[bi].items[ii] = G.makeItem(alts[0].id, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal);
+        H.closeSheet(); H.toast(`${byId[it.ex].name} won’t be suggested again (undo in Edit equipment)`); done();
+      }
+    };
+  });
+}
+
+function addSheet(pick, usedIds = []) {
+  const eq = profile().equipment;
+  const groups = {};
+  for (const ex of EXERCISES) if (canDo(ex, eq) && !usedIds.includes(ex.id)) (groups[ex.pattern] ||= []).push(ex);
+  H.sheet(`<h2>Add an exercise</h2><div class="desc">Everything your ${esc(profile().name)} equipment allows.</div>
+    ${Object.entries(groups).map(([pat, list]) => `<h3 class="gs-h">${PATTERNS[pat]}</h3><div class="chips wrap">${list.map((ex) => `<button class="chip" data-add="${ex.id}">${esc(ex.name)}</button>`).join('')}</div>`).join('')}
+    <div class="btnrow" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`, (root) => {
+    root.onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { H.closeSheet(); pick(a.dataset.add); } };
+  });
+}
+
+function editProfile(p, el, isNew) {
+  const has = (k) => p.equipment.includes(k);
+  H.sheet(`<h2>${isNew ? 'New gym' : 'Edit gym'}</h2>
+    <form class="form gym-prof" onsubmit="return false">
+      <label class="stack">Name<input name="name" value="${esc(p.name)}" maxlength="40"></label>
+      <div class="gym-l">Equipment</div>
+      <div class="gym-eq">${EQUIPMENT.map(([k, lab]) => `<label class="row inline"><input type="checkbox" name="eq" value="${k}" ${has(k) ? 'checked' : ''}> ${lab}</label>`).join('')}</div>
+      <label>Usual session length <span class="unit">minutes</span><input name="minutes" type="number" inputmode="numeric" min="15" max="120" value="${p.minutes}"></label>
+      <label>Lightest dumbbell <span class="unit">lb</span><input name="dbMin" type="number" inputmode="numeric" min="1" max="50" value="${p.dbMin}"></label>
+      <label>Heaviest dumbbell <span class="unit">lb</span><input name="dbMax" type="number" inputmode="numeric" min="10" max="200" value="${p.dbMax}"></label>
+      <label>Dumbbell jumps <span class="unit">lb between sizes</span><input name="dbStep" type="number" inputmode="decimal" min="1" max="10" step="0.5" value="${p.dbStep}"></label>
+      <label>Cable stack jumps <span class="unit">lb per pin</span><input name="cableStep" type="number" inputmode="decimal" min="1" max="25" step="0.5" value="${p.cableStep}"></label>
+      <label>Smallest barbell jump <span class="unit">lb (2.5 plates = 5)</span><input name="barStep" type="number" inputmode="decimal" min="1" max="20" step="0.5" value="${p.barStep}"></label>
+    </form>
+    ${state.prefs.exclude.length ? `<div class="gym-l">Never suggest</div><div class="chips wrap">${state.prefs.exclude.map((id) => `<button class="chip" data-unexclude="${id}">${esc(byId[id]?.name || id)} ✕</button>`).join('')}</div>` : ''}
+    <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-save>Save</button><button class="btn" data-close>Cancel</button>${!isNew && state.profiles.length > 1 ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete gym</button>' : ''}</div>`, (root) => {
+    root.onclick = (e) => {
+      const un = e.target.closest('[data-unexclude]');
+      if (un) { state.prefs.exclude = state.prefs.exclude.filter((x) => x !== un.dataset.unexclude); state.prefsAt = Date.now(); save(); un.remove(); return; }
+      if (e.target.closest('[data-del]')) {
+        if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to delete'; return; }
+        state.profiles = state.profiles.filter((x) => x.id !== p.id); state.activeProfile = state.profiles[0].id; state.profilesAt = Date.now(); save(); H.closeSheet(); renderBuilder(el); return;
+      }
+      if (!e.target.closest('[data-save]')) return;
+      const f = root.querySelector('form');
+      const num = (n, a, b, d) => { const v = +f[n].value; return Number.isFinite(v) && v >= a && v <= b ? v : d; };
+      const np = { ...p, name: f.name.value.trim() || p.name, equipment: [...f.querySelectorAll('[name=eq]:checked')].map((x) => x.value),
+        minutes: num('minutes', 15, 120, p.minutes), dbMin: num('dbMin', 1, 50, p.dbMin), dbMax: num('dbMax', 10, 200, p.dbMax), dbStep: num('dbStep', 1, 10, p.dbStep),
+        cableStep: num('cableStep', 1, 25, p.cableStep), barStep: num('barStep', 1, 20, p.barStep) };
+      state.profiles = isNew ? [...state.profiles, np] : state.profiles.map((x) => (x.id === p.id ? np : x));
+      state.activeProfile = np.id; state.profilesAt = Date.now(); ui.minutes = null; save();
+      H.closeSheet(); renderBuilder(el); H.toast(`${np.name} saved · ${np.equipment.length} pieces of equipment`);
+    };
+  });
+}
+
+// ---------------------------------------------------------------- live session
+function start(plan) {
+  const p = profile();
+  const blocks = structuredClone(plan.blocks);
+  // Warm-up sets for the first loaded lift.
+  for (const b of blocks) for (const it of b.items) if (it.warmup) it.warm = G.warmups(byId[it.ex], it.plan[0].w).map((x) => ({ ...x, warmup: true }));
+  live = { id: 'g' + Date.now(), name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes,
+    startedAt: Date.now(), blocks, restEnd: null, restFor: null, focus: 0, notes: {} };
+  saveLive(); openLive();
+}
+function saveLive() { safe(() => (live ? localStorage.setItem(LIVE, JSON.stringify(live)) : localStorage.removeItem(LIVE))); }
+export const hasLive = () => !!live;
+
+// The next thing to do in a block: warm-ups first, then rounds across the block's exercises.
+function nextIn(b) {
+  for (const it of b.items) if (it.warm && (it.warmDone || 0) < it.warm.length) return { it, warm: true, k: it.warmDone || 0 };
+  const rounds = Math.max(...b.items.map((i) => i.sets));
+  for (let r = 0; r < rounds; r++) for (const it of b.items) if (r < it.sets && it.done.length <= r) return { it, k: r };
+  return null;
+}
+
+export function openLive() {
+  if (!live) return;
+  const el = document.getElementById('lift');
+  el.hidden = false;
+  H.keepAwake();
+  renderLive();
+  clearInterval(tick);
+  tick = setInterval(tickLive, 250);
+}
+function closeLive() { clearInterval(tick); tick = null; document.getElementById('lift').hidden = true; H.releaseWake?.(); }
+
+function tickLive() {
+  if (!live) return;
+  const el = document.getElementById('lift-elapsed');
+  if (el) el.textContent = mmss((Date.now() - live.startedAt) / 1000);
+  const r = document.getElementById('lift-rest');
+  if (!r) return;
+  if (!live.restEnd) { r.hidden = true; return; }
+  const left = (live.restEnd - Date.now()) / 1000;
+  r.hidden = false;
+  r.querySelector('.rt-time').textContent = mmss(left);
+  r.querySelector('.rt-bar i').style.width = `${Math.max(0, Math.min(100, (1 - left / live.restFor) * 100))}%`;
+  if (left <= 3.2 && left > 0 && !live._cd?.[Math.ceil(left)]) { (live._cd ||= {})[Math.ceil(left)] = 1; H.beep(660, 0.08); }
+  if (left <= 0) {
+    live.restEnd = null; live._cd = null; saveLive();
+    H.beep(988, 0.25, 0.25); setTimeout(() => H.beep(1318, 0.3, 0.25), 260);
+    try { navigator.vibrate?.([200, 100, 200]); } catch (e) {}
+    H.say('Rest over. Next set.');
+    r.hidden = true;
+  }
+}
+
+function renderLive() {
+  const el = document.getElementById('lift');
+  const total = live.blocks.reduce((a, b) => a + b.items.reduce((x, i) => x + i.sets, 0), 0);
+  const done = live.blocks.reduce((a, b) => a + b.items.reduce((x, i) => x + i.done.length, 0), 0);
+  // Focus the first unfinished block unless the user opened another.
+  if (live.focus == null || !live.blocks[live.focus]) live.focus = 0;
+  if (!nextIn(live.blocks[live.focus]) && live.auto !== false) { const n = live.blocks.findIndex((b) => nextIn(b)); if (n >= 0) live.focus = n; }
+  el.innerHTML = `
+    <div class="ride-top">
+      <button class="icon" data-l="close" aria-label="Minimise">⌄</button>
+      <div class="ride-title"><div>${esc(live.name)}</div><div class="sub"><span id="lift-elapsed">${mmss((Date.now() - live.startedAt) / 1000)}</span> · ${done}/${total} sets</div></div>
+      <button class="btn ghost small" data-l="finish">Finish</button>
+    </div>
+    <div class="lift-body">${live.blocks.map((b, bi) => liveBlock(b, bi)).join('')}
+      <div class="btnrow lift-foot"><button class="btn ghost" data-l="add">+ Add exercise</button><button class="btn primary" data-l="finish">Finish workout</button></div>
+    </div>
+    <div class="lift-rest" id="lift-rest" hidden>
+      <div class="rt-top"><span>Rest</span><span class="rt-time">0:00</span></div>
+      <div class="rt-bar"><i></i></div>
+      <div class="rt-next" id="rt-next"></div>
+      <div class="btnrow"><button class="btn ghost" data-l="rest-15">−15 s</button><button class="btn ghost" data-l="rest+30">+30 s</button><button class="btn" data-l="rest-skip">Skip rest</button></div>
+    </div>`;
+  const nx = document.getElementById('rt-next');
+  if (nx && live.restEnd) nx.innerHTML = nextLabel();
+  tickLive();
+  el.onclick = onLiveClick;
+  el.onchange = onLiveChange;
+  const cur = el.querySelector('.lb.focus');
+  if (cur && live._scroll) { cur.scrollIntoView({ block: 'start', behavior: 'smooth' }); live._scroll = false; }
+}
+
+function nextLabel() {
+  for (let bi = live.focus; bi < live.blocks.length; bi++) {
+    const n = nextIn(live.blocks[bi]); if (!n) continue;
+    const ex = byId[n.it.ex], p = n.warm ? n.it.warm[n.k] : n.it.plan[n.k] || n.it.plan[n.it.plan.length - 1];
+    return `Next: <b>${esc(ex.name)}</b> · ${n.warm ? 'warm-up' : `set ${n.k + 1}`} · ${ex.load === 'bw' ? '' : wDisp(ex, p.w) + ' × '}${repsDisp(ex, p.reps)}`;
+  }
+  return 'Last set done — tap Finish when you’re ready.';
+}
+
+function liveBlock(b, bi) {
+  const n = nextIn(b);
+  const focus = bi === live.focus;
+  const setsDone = b.items.reduce((a, i) => a + i.done.length, 0), setsAll = b.items.reduce((a, i) => a + i.sets, 0);
+  const title = b.items.map((i) => byId[i.ex].name).join(' + ');
+  if (!focus) {
+    return `<button class="card lb ${n ? '' : 'complete'}" data-l="focus" data-b="${bi}"><div class="lb-h"><span>${b.kind === 'pair' ? 'Superset · ' : b.kind === 'circuit' ? 'Circuit · ' : ''}${esc(title)}</span><span class="meta">${n ? `${setsDone}/${setsAll}` : '✓'}</span></div></button>`;
+  }
+  return `<div class="card lb focus">
+    ${b.kind !== 'single' ? `<div class="gp-block-h">${b.kind === 'pair' ? `Superset — do one set of each, then rest ${restTxt(b.rest)}` : `Circuit — move straight through, rest ${restTxt(b.rest)} after each round`}</div>` : ''}
+    ${b.items.map((it, ii) => liveItem(b, bi, it, ii, n)).join('')}
+  </div>`;
+}
+
+function liveItem(b, bi, it, ii, n) {
+  const ex = byId[it.ex];
+  const isCur = (k, warm) => n && n.it === it && n.k === k && !!n.warm === !!warm;
+  const row = (k, p, warm) => {
+    const d = warm ? (k < (it.warmDone || 0) ? p : null) : it.done[k];
+    const lab = warm ? `W${k + 1}` : String(k + 1);
+    if (d) {
+      return `<div class="sr done ${warm ? 'warm' : ''}"><span class="sn">${lab}</span><span class="sv">${ex.load === 'bw' ? '' : `${wDisp(ex, d.w)} × `}${repsDisp(ex, d.reps)}</span>
+        ${warm ? '<span class="rate">warm-up</span>' : `<button class="rate r-${d.rating || 'good'}" data-l="rerate" data-b="${bi}" data-i="${ii}" data-k="${k}">${(G.RATINGS.find((x) => x[0] === d.rating) || G.RATINGS[1])[1]}</button>`}</div>`;
+    }
+    if (isCur(k, warm)) {
+      const step = G.stepOf(ex, profile());
+      const showW = ex.load !== 'bw';
+      return `<div class="sr cur ${warm ? 'warm' : ''}"><span class="sn">${lab}</span>
+        ${showW ? `<div class="stp"><button data-l="w-" data-b="${bi}" data-i="${ii}" data-k="${k}" data-w="${warm ? 1 : 0}" aria-label="Lighter">−</button><input inputmode="decimal" data-f="w" data-b="${bi}" data-i="${ii}" data-k="${k}" data-w="${warm ? 1 : 0}" value="${p.w}" aria-label="Weight in pounds"><span class="u">${ex.load === 'bwplus' ? '+lb' : 'lb'}</span><button data-l="w+" data-b="${bi}" data-i="${ii}" data-k="${k}" data-w="${warm ? 1 : 0}" aria-label="Heavier ${step} lb">+</button></div>` : '<span class="bwtag">bodyweight</span>'}
+        <div class="stp"><button data-l="r-" data-b="${bi}" data-i="${ii}" data-k="${k}" data-w="${warm ? 1 : 0}" aria-label="Fewer">−</button><input inputmode="numeric" data-f="reps" data-b="${bi}" data-i="${ii}" data-k="${k}" data-w="${warm ? 1 : 0}" value="${p.reps}" aria-label="${ex.timed ? 'Seconds' : 'Reps'}"><span class="u">${ex.timed ? 's' : 'reps'}</span><button data-l="r+" data-b="${bi}" data-i="${ii}" data-k="${k}" data-w="${warm ? 1 : 0}" aria-label="More">+</button></div>
+        <button class="btn primary sdone" data-l="${warm ? 'warmdone' : 'done'}" data-b="${bi}" data-i="${ii}" data-k="${k}">✓</button></div>`;
+    }
+    return `<div class="sr todo ${warm ? 'warm' : ''}"><span class="sn">${lab}</span><span class="sv">${ex.load === 'bw' ? '' : `${wDisp(ex, p.w)} × `}${repsDisp(ex, p.reps)}</span></div>`;
+  };
+  const note = live.notes[`${bi}.${ii}`];
+  return `<div class="li">
+    <div class="li-h"><div><div class="li-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${esc(ex.name)}</div>
+      <div class="meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi} reps`} · aim for ${it.rir === 0 ? 'failure' : `${it.rir} rep${it.rir === 1 ? '' : 's'} left`}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}</div></div>
+      ${it.done.length < it.sets ? `<button class="chip" data-l="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button>` : ''}</div>
+    ${ex.cue ? `<div class="li-cue">${esc(ex.cue)}</div>` : ''}
+    ${it.fresh && !it.done.length ? '<div class="li-note">First time with this one — pick a weight you could do for a few more reps than shown, then rate the set honestly. Forge calibrates from there.</div>' : ''}
+    ${note ? `<div class="li-note">${esc(note)}</div>` : ''}
+    <div class="sets">${(it.warm || []).map((p, k) => row(k, p, true)).join('')}${it.plan.slice(0, it.sets).map((p, k) => row(k, p, false)).join('')}</div>
+    <div class="li-acts"><button class="linkbtn" data-l="addset" data-b="${bi}" data-i="${ii}">+ Set</button>${it.sets > it.done.length ? `<button class="linkbtn" data-l="dropset" data-b="${bi}" data-i="${ii}">− Set</button>` : ''}</div>
+  </div>`;
+}
+
+function target(t) { const b = live.blocks[+t.dataset.b]; const it = b.items[+t.dataset.i]; return { b, it, ex: byId[it.ex], k: +t.dataset.k, warm: t.dataset.w === '1' }; }
+function onLiveChange(e) {
+  const f = e.target.dataset.f; if (!f) return;
+  const { it, k, warm } = target(e.target);
+  const p = warm ? it.warm[k] : it.plan[k];
+  const v = parseFloat(String(e.target.value).replace(',', '.'));
+  if (Number.isFinite(v) && v >= 0) p[f] = f === 'reps' ? Math.round(v) : Math.round(v * 2) / 2;
+  saveLive();
+}
+function onLiveClick(e) {
+  const t = e.target.closest('[data-l]'); if (!t) return;
+  const a = t.dataset.l;
+  if (a === 'close') { closeLive(); H.onChange?.(); return; }
+  if (a === 'finish') { finish(); return; }
+  if (a === 'focus') { live.focus = +t.dataset.b; live.auto = false; live._scroll = true; renderLive(); return; }
+  if (a === 'rest-15') { live.restEnd -= 15000; saveLive(); return; }
+  if (a === 'rest+30') { live.restEnd += 30000; live.restFor += 30; saveLive(); return; }
+  if (a === 'rest-skip') { live.restEnd = null; saveLive(); tickLive(); return; }
+  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal)] }); live.focus = live.blocks.length - 1; saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
+  const { b, it, ex, k, warm } = target(t);
+  if (a === 'w-' || a === 'w+' || a === 'r-' || a === 'r+') {
+    const p = warm ? it.warm[k] : it.plan[k];
+    if (a[0] === 'w') p.w = Math.max(0, G.bump(ex, p.w, profile(), a === 'w+' ? 1 : -1));
+    else p.reps = Math.max(1, p.reps + (a === 'r+' ? (ex.timed ? 5 : 1) : (ex.timed ? -5 : -1)));
+    saveLive(); renderLive(); return;
+  }
+  if (a === 'warmdone') { it.warmDone = (it.warmDone || 0) + 1; startRest(b, it, true); saveLive(); renderLive(); return; }
+  if (a === 'done') { rateSheet((rating) => logSet(b, it, ex, k, rating)); return; }
+  if (a === 'rerate') { rateSheet((rating) => { it.done[k].rating = rating; reAdjust(it, ex, +t.dataset.b, +t.dataset.i); saveLive(); renderLive(); }, it.done[k].rating); return; }
+  if (a === 'addset') { it.sets += 1; it.plan[it.sets - 1] = { ...(it.plan[it.sets - 2] || it.plan[0]) }; saveLive(); renderLive(); return; }
+  if (a === 'dropset') { if (it.sets > it.done.length) { it.sets -= 1; it.plan.length = it.sets; } saveLive(); renderLive(); return; }
+  if (a === 'swap') {
+    const used = live.blocks.flatMap((x) => x.items.map((i) => i.ex));
+    const alts = G.alternatives(it.ex, profile(), state.prefs, used).slice(0, 12);
+    H.sheet(`<h2>Swap ${esc(ex.name)}</h2><div class="desc">Machine taken, something hurts, or just not feeling it? These do the same job${it.done.length ? ` — your ${it.done.length} finished set${it.done.length > 1 ? 's stay' : ' stays'} logged` : ''}:</div>
+      <div class="list">${alts.map((x) => `<button class="card wcard" data-alt="${x.id}"><div class="name">${esc(x.name)}</div><div class="meta">${PATTERNS[x.pattern]} · ${Object.entries(x.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(', ')}</div></button>`).join('') || '<div class="empty">No other option with this equipment.</div>'}</div>
+      <label class="row inline" style="margin-top:12px"><input type="checkbox" id="swap-never"> Don’t suggest ${esc(ex.name)} again</label>
+      <div class="btnrow" style="margin-top:12px"><button class="btn ghost" data-skip>Skip it today</button><button class="btn" data-close>Cancel</button></div>`, (root) => {
+      root.onclick = (ev) => {
+        const x = ev.target.closest('[data-alt]'), skip = ev.target.closest('[data-skip]');
+        if (!x && !skip) return;
+        if (root.querySelector('#swap-never')?.checked) { state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save(); }
+        const idx = b.items.indexOf(it);
+        const left = it.sets - it.done.length;
+        const repl = x ? G.makeItem(x.dataset.alt, { ...it, sets: left, warmup: false }, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal) : null;
+        if (it.done.length) { it.sets = it.done.length; it.plan.length = it.sets; if (repl) b.items.splice(idx + 1, 0, repl); }
+        else if (repl) b.items[idx] = repl; else b.items.splice(idx, 1);
+        if (!b.items.length) live.blocks.splice(live.blocks.indexOf(b), 1);
+        live.notes[`${live.blocks.indexOf(b)}.${idx}`] = '';
+        H.closeSheet(); saveLive(); renderLive();
+      };
+    });
+  }
+}
+
+function rateSheet(cb, current) {
+  H.sheet(`<h2>How hard was that set?</h2><div class="desc">Be honest — this is how Forge picks your next weight.</div>
+    <div class="rate-grid">${G.RATINGS.map(([k, lab, sub]) => `<button class="rate-b r-${k} ${k === current ? 'on' : ''}" data-rate="${k}"><b>${lab}</b><span>${sub}</span></button>`).join('')}</div>`, (root) => {
+    root.onclick = (e) => { const r = e.target.closest('[data-rate]'); if (r) { H.closeSheet(); cb(r.dataset.rate); } };
+  });
+}
+
+function logSet(b, it, ex, k, rating) {
+  const p = it.plan[k];
+  const set = { w: ex.load === 'bw' ? 0 : p.w, reps: p.reps, rating, t: Date.now() };
+  it.done[k] = set;
+  reAdjust(it, ex, live.blocks.indexOf(b), b.items.indexOf(it));
+  startRest(b, it, false);
+  saveLive(); renderLive();
+}
+// Remaining sets follow the last rated set (and anything you changed by hand).
+function reAdjust(it, ex, bi, ii) {
+  const last = it.done[it.done.length - 1]; if (!last) return;
+  const nx = G.adjustAfter(ex, it, last, profile(), bodyLb());
+  for (let j = it.done.length; j < it.sets; j++) it.plan[j] = { w: nx.w, reps: nx.reps };
+  live.notes[`${bi}.${ii}`] = it.done.length < it.sets && nx.note ? `Next set: ${nx.note}.` : '';
+}
+function startRest(b, it, warm) {
+  const idx = b.items.indexOf(it);
+  const endOfRound = idx === b.items.length - 1 || b.items.slice(idx + 1).every((o) => o.done.length >= o.sets);
+  const secs = warm ? 60 : b.kind === 'single' ? it.rest : endOfRound ? b.rest : b.between;
+  const blockDone = !nextIn(b);
+  const allDone = !live.blocks.some((x) => nextIn(x));
+  if (allDone) { live.restEnd = null; return; }
+  if (blockDone) { live.focus = live.blocks.findIndex((x) => nextIn(x)); live.auto = true; live._scroll = true; }
+  live.restFor = secs; live.restEnd = Date.now() + secs * 1000; live._cd = null;
+}
+
+function finish() {
+  const n = G.workingSets(live).length;
+  if (!n) {
+    H.sheet(`<h2>No sets logged</h2><div class="desc">Discard this workout?</div><div class="btnrow"><button class="btn primary" data-discard>Discard</button><button class="btn" data-close>Keep going</button></div>`, (root) => {
+      root.onclick = (e) => { if (e.target.closest('[data-discard]')) { live = null; saveLive(); H.closeSheet(); closeLive(); H.onChange?.(); } };
+    });
+    return;
+  }
+  const s = { ...live, endedAt: Date.now() };
+  delete s.restEnd; delete s.restFor; delete s.focus; delete s.notes; delete s._cd; delete s.auto; delete s._scroll;
+  for (const b of s.blocks) for (const it of b.items) { it.done = it.done.filter(Boolean); delete it.warm; delete it.warmDone; }
+  s.summary = G.summarize(s, bodyLb(), sessions());
+  state.sessions = [s, ...state.sessions];
+  live = null; saveLive(); save();
+  closeLive();
+  showSummary(s);
+  H.onChange?.();
+}
+
+export function showSummary(s, opts = {}) {
+  const sum = s.summary || G.summarize(s, bodyLb(), sessions().filter((x) => x.startedAt < s.startedAt));
+  const musc = Object.entries(sum.muscles).sort((a, b) => b[1] - a[1]);
+  H.sheet(`<h2>${esc(s.name)}</h2>
+    <div class="desc">${new Date(s.startedAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
+    <div class="t-row gs-sum"><div class="t-stat"><div class="k">Time</div><div class="v">${Math.round(sum.secs / 60)} min</div></div><div class="t-stat"><div class="k">Sets</div><div class="v">${sum.sets}</div></div><div class="t-stat"><div class="k">Lifted</div><div class="v">${sum.volume >= 1000 ? (sum.volume / 1000).toFixed(1) + 'k' : sum.volume} lb</div></div></div>
+    ${sum.prs?.length ? `<div class="advice go">New bests (estimated max): ${sum.prs.map((p) => `${esc(byId[p.ex]?.name)} +${p.gain}%`).join(' · ')}</div>` : ''}
+    <div class="gym-l">Muscles worked (hard sets)</div><div class="chips wrap">${musc.map(([m, v]) => `<span class="chip">${m} ${Number.isInteger(v) ? v : v.toFixed(1)}</span>`).join('')}</div>
+    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex]; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${d.rating}">${d.rating}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
+    <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-close>Done</button>${opts.canDelete ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete workout</button>' : ''}</div>`, (root) => {
+    root.onclick = (e) => {
+      const d = e.target.closest('[data-del]'); if (!d) return;
+      if (d.dataset.armed !== '1') { d.dataset.armed = '1'; d.textContent = 'Tap again to delete'; return; }
+      const x = state.sessions.find((y) => y.id === s.id); if (x) { x.deleted = true; x.endedAt = Date.now(); }
+      save(); H.closeSheet(); H.onChange?.(); H.toast('Workout deleted');
+    };
+  });
+}
+export function openSessionById(id) { const s = sessions().find((x) => x.id === id); if (s) showSummary(s, { canDelete: true }); }
+export function focusAuto() { ui.split = 'auto'; }

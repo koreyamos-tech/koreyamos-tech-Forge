@@ -10,8 +10,11 @@ import * as tonal from './tonal.js';
 import * as sync from './sync.js';
 import * as strava from './strava.js';
 import * as fatigueMod from './fatigue.js';
-import { buildPlan, loadLibrary } from './today.js';
+import { buildPlan, loadLibrary, pickTonal } from './today.js';
 import { renderHealth } from './health.js';
+import * as gym from './gym/ui.js';
+import * as P from './plan.js';
+import { renderCalendar, setupSheet } from './calendar.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -19,7 +22,7 @@ const LB = 2.20462;
 
 let settings = store.loadSettings();
 let history = store.loadHistory();
-const ui = { sport: 'bike', cat: 'All', healthRange: 30 };
+const ui = { sport: 'bike', cat: 'All', healthRange: 30, calView: 'plan', todayRes: {} };
 const devices = { trainer: null, stryd: null, hr: null };
 let session = null;
 let wakeLock = null;
@@ -68,7 +71,7 @@ function pill(role, compact) {
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
 function renderPills() {
-  const roles = ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
+  const roles = ui.sport === 'strength' ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
   $('#pills').innerHTML = roles.map((r) => pill(r)).join('');
   if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', 'hr'].map((r) => pill(r, true)).join('');
 }
@@ -107,6 +110,10 @@ function profileSVG(w, cls = 'profile') {
 }
 
 function renderList() {
+  const strength = ui.sport === 'strength';
+  $('#gym-panel').hidden = !strength;
+  $('#chips').hidden = strength; $('#list').hidden = strength;
+  if (strength) { $('#loc-seg').hidden = true; gym.renderBuilder($('#gym-panel')); renderPills(); return; }
   const items = LIBRARY.filter((w) => w.sport === ui.sport)
     .filter((w) => ui.cat === 'All' || (ui.cat === '≤45 min' ? compile(w, 1).total <= 45 * 60 : w.cat === ui.cat));
   const cats = ['All', ...CATEGORIES.filter((c) => LIBRARY.some((w) => w.sport === ui.sport && w.cat === c)), '≤45 min'];
@@ -484,11 +491,19 @@ async function shareFile(ride) {
 
 // ---------------------------------------------------------------- history
 // Everything you did: rides recorded in Forge plus Strava rides/runs (Stryd runs, outdoor rides).
-const allActivities = () => [...history, ...strava.extras(history)].sort((a, b) => b.startedAt - a.startedAt);
+const allActivities = () => {
+  const mine = [...history, ...gym.historyEntries()];
+  return [...mine, ...strava.extras(mine)].sort((a, b) => b.startedAt - a.startedAt);
+};
 function renderHistory() {
   const list = allActivities();
   $('#history').innerHTML = list.length ? list.map((h) => {
     const s = h.summary;
+    if (h.source === 'gym') {
+      return `<button class="card hcard" data-gid="${h.id}">
+      <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
+      <div class="meta"><span class="gym-tag">Gym</span> ${fmtDur(s.secs)} · ${s.sets} sets · ${s.volume >= 1000 ? (s.volume / 1000).toFixed(1) + 'k' : s.volume} lb lifted</div></button>`;
+    }
     if (h.source === 'strava') {
       const mi = s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : '';
       const pw = s.np || s.avgPower;
@@ -502,6 +517,8 @@ function renderHistory() {
   }).join('') : '<div class="empty">Finished workouts show up here.</div>';
 }
 $('#history').addEventListener('click', async (e) => {
+  const gv = e.target.closest('[data-gid]');
+  if (gv) { gym.openSessionById(gv.dataset.gid); return; }
   const sv = e.target.closest('[data-sid]');
   if (sv) { window.open(`https://www.strava.com/activities/${sv.dataset.sid}`, '_blank', 'noopener'); return; }
   const b = e.target.closest('[data-rid]'); if (!b) return;
@@ -578,6 +595,7 @@ function renderTonal(err) {
     </div>
     ${ins.last ? `<div class="t-last">Last: <b>${ins.last.name}</b> · ${tonal.ago(ins.last.start)}${ins.last.durationSec ? ` · ${Math.round(ins.last.durationSec / 60)} min` : ''}${ins.last.volumeLb ? ` · ${ins.last.volumeLb.toLocaleString()} lb` : ''}</div>` : '<div class="t-last">No Tonal workouts in the last 45 days.</div>'}
     ${ins.advice ? `<div class="advice ${ins.advice.level}">${ins.advice.text}</div>` : ''}
+    ${(() => { const c = tonal.cached(); const age = c?.readinessAt ? (Date.now() - Date.parse(c.readinessAt)) / 3600e3 : 0; return age > 6 ? `<div class="t-last" style="color:var(--warn)">Muscle readiness is from ${tonal.ago(c.readinessAt)} — Tonal didn’t send a new reading. Forge fades the old one as you recover.</div>` : ''; })()}
     ${err ? `<div class="err">Showing saved data — ${err}</div>` : ''}`;
   $('#tonal-refresh').onclick = () => { loadTonal(true); loadReadiness(); };
 }
@@ -708,44 +726,218 @@ async function loadStrava(force) {
 }
 
 // ---------------------------------------------------------------- Today's plan
-function renderToday() {
-  const el = $('#today');
+// Today follows the calendar (what's planned, where you are, which strength options are switched on);
+// the details — which ride, which Tonal class, which gym focus — still adapt to readiness and muscle recovery.
+function rideFor(item, plan, status) {
+  if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${status === 'red' ? ' Readiness is low — an easy spin may serve you better today.' : ''}` };
+  if (item.quality) return plan.cardio;
+  if (status === 'red' && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: 'Your body is run down today — the planned ride becomes an easy spin.' };
+  return { id: item.ref, reason: item.role === 'R' ? 'Easy spin — loosens the legs and adds aerobic time without stress.' : item.role === 'L' ? 'Long steady ride — the bread and butter of endurance.' : 'Steady aerobic ride for distance.' };
+}
+
+function todayContext() {
   const tc = tonal.cached();
   const rd = tonal.cachedReadiness()?.readiness || null;
-  if (!tc && !rd && !history.length) { el.hidden = true; return; }
+  const today = P.iso();
+  const pl = gym.planState();
+  const loc = P.locationOn(pl, today, settings.location);
   const hist = allActivities().map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat }));
   const { f } = fatigueMod.fatigueNow(tc, allActivities());
-  const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: tc?.workouts || [], history: hist, location: settings.location, library: ui.lib, musclesOf: fatigueMod.musclesOf });
-  const cw = LIBRARY.find((w) => w.id === plan.cardio.id);
-  const L = plannedLoad(cw, refFor(cw.sport));
-  const st = plan.strength, pk = st.pick;
+  const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
+  const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
+  const items = P.itemsOn(pl, today, settings.location);
+  const { planned } = P.matchDay(items, actsByDate(today, today)[today] || []);
+  // What each of today's items resolves to (shared with the calendar).
+  ui.todayRes = {};
+  for (const { item } of planned) {
+    if (item.kind === 'bike' || item.kind === 'run') {
+      const r = item.kind === 'bike' ? rideFor(item, plan, rd?.status) : { id: item.ref, reason: 'From your calendar.' };
+      ui.todayRes[item.id] = { ref: LIBRARY.some((w) => w.id === r.id) ? r.id : item.ref, why: r.reason };
+    } else if (item.kind === 'gym') {
+      const sg = gym.suggestion(item.profile);
+      ui.todayRes[item.id] = item.auto ? { focus: sg.split, why: sg.reason, minutes: sg.minutes, profileName: sg.profile.name } : { focus: item.focus, why: 'You picked this focus in the calendar.', minutes: sg.minutes, profileName: sg.profile.name };
+    } else if (item.kind === 'tonal') {
+      const group = item.auto ? plan.strength.group : item.focus;
+      const pick = item.auto ? plan.strength.pick : pickTonal(ui.lib?.[group], strengthDone, false);
+      ui.todayRes[item.id] = { focus: group, pick, light: item.auto && plan.strength.light, why: item.auto ? plan.strength.reason : 'You picked this focus in the calendar.' };
+    }
+  }
+  return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
+}
+
+function renderToday() {
+  const el = $('#today');
+  const { rd, loc, plan, planned, legsDue, pl } = todayContext();
   const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
-  const legDay = st.group === 'Legs';
-  const order = st.light ? '' : legDay ? 'Leg day and a ride: do the ride first, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
-  const tonalSlot = `<div class="slot"><div class="num">${legDay ? 1 : 2}</div><div>
-      <div class="kind">Tonal · ${st.light ? 'light ' : ''}${st.group.toLowerCase()}</div>
-      <div class="name">${pk ? pk.title : `${st.group} session`}</div>
-      <div class="meta">${pk ? `${pk.min} min · ${pk.level ? pk.level[0] + pk.level.slice(1).toLowerCase() : ''} · ${pk.regions.slice(0, 4).join(', ')}` : (ui.libLoading ? 'Finding a Tonal workout…' : 'Pick any ' + st.group.toLowerCase() + ' workout on Tonal')}</div>
-      <div class="why">${st.reason}</div>
-      ${pk ? '<div class="meta" style="margin-top:6px">Search this name in the Tonal library to start it.</div>' : ''}
-    </div></div>`;
-  const rideSlot = `<div class="slot"><div class="num">${legDay ? 2 : 1}</div><div>
-      <div class="kind">${settings.location === 'hitch' ? 'BikeErg' : 'KICKR'} · ${cw.cat}</div>
-      <div class="name">${cw.name}</div>
-      <div class="meta">${fmtDur(compile(cw, 1).total)} · ${L.TSS} TSS</div>
-      <div class="why">${plan.cardio.reason}</div>
-      ${profileSVG(cw)}
-      <div class="actions"><button class="btn primary" data-today-start="${cw.id}">Start ride</button><button class="btn ghost" data-today-swap>Something else</button></div>
-    </div></div>`;
+  const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
+  const slots = planned.map(({ item, act }) => {
+    const r = ui.todayRes[item.id] || {};
+    if (act) return { legs: false, html: `<div class="kind">${P.KIND_LABEL[item.kind]} · done</div><div class="name">✓ ${act.name}</div>` };
+    if (item.kind === 'bike' || item.kind === 'run') {
+      const cw = LIBRARY.find((w) => w.id === r.ref);
+      if (!cw) return null;
+      const L = plannedLoad(cw, refFor(cw.sport));
+      return { legs: false, html: `<div class="kind">${cw.sport === 'run' ? 'Run' : trainer} · ${cw.cat}</div>
+        <div class="name">${cw.name}</div>
+        <div class="meta">${fmtDur(compile(cw, 1).total)} · ${L.TSS} ${cw.sport === 'run' ? 'RSS' : 'TSS'}</div>
+        <div class="why">${r.why}</div>
+        ${profileSVG(cw)}
+        <div class="actions"><button class="btn primary" data-today-start="${cw.id}">Start ${cw.sport === 'run' ? 'run' : 'ride'}</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
+    }
+    if (item.kind === 'gym') {
+      return { legs: r.focus === 'lower', html: `<div class="kind">Gym · ${r.profileName}</div>
+        <div class="name">${gym.splitLabel(r.focus)}</div>
+        <div class="meta">${r.minutes} min · built from your equipment and last weights</div>
+        <div class="why">${r.why}</div>
+        <div class="actions"><button class="btn primary" data-today-gym="${item.id}">Build workout</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
+    }
+    if (item.kind === 'tonal') {
+      const pk = r.pick;
+      return { legs: r.focus === 'Legs', html: `<div class="kind">Tonal · ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}</div>
+        <div class="name">${pk ? pk.title : `${r.focus} session`}</div>
+        <div class="meta">${pk ? `${pk.min} min · ${pk.level ? pk.level[0] + pk.level.slice(1).toLowerCase() : ''} · ${pk.regions.slice(0, 4).join(', ')}` : (ui.libLoading ? 'Finding a Tonal workout…' : 'Pick any ' + r.focus.toLowerCase() + ' workout on Tonal')}</div>
+        <div class="why">${r.why}</div>
+        ${pk ? '<div class="meta" style="margin-top:6px">Search this name in the Tonal library to start it.</div>' : ''}` };
+    }
+    return null;
+  }).filter(Boolean);
+  slots.sort((a, b) => b.legs - a.legs);
+  const strengthOn = P.strengthOptions(pl, loc).length > 0;
+  const hasStrength = planned.some(({ item }) => item.kind === 'gym' || item.kind === 'tonal');
+  const hasRide = planned.some(({ item }) => item.kind === 'bike');
+  let note = '';
+  if (!slots.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
+  else if (hasStrength && hasRide) note = slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  if (!hasStrength && strengthOn && legsDue) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
   el.hidden = false;
   el.innerHTML = `
-    <div class="td-head"><span class="td-title">Today</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
+    <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
     <div class="td-ready"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'}</div>
-    ${legDay ? tonalSlot + rideSlot : rideSlot + tonalSlot}
-    <div class="note">${order ? order + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
-  el.querySelector('[data-today-start]').onclick = () => openWorkout(cw);
-  el.querySelector('[data-today-swap]').onclick = () => { $('.lib-h').scrollIntoView({ behavior: 'smooth' }); };
+    ${slots.map((x, i) => `<div class="slot"><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
+    <div class="note">${note ? note + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
+  el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => openWorkout(LIBRARY.find((w) => w.id === b.dataset.todayStart))));
+  el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
+  el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
 }
+
+function openTab(v) { $(`#tabs [data-view=${v}]`).click(); }
+function setSport(v) { ui.sport = v; $$('#sport-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); renderList(); }
+// Start (or open) a calendar item.
+function startPlanned(item) {
+  const r = ui.todayRes[item.id] || {};
+  if (item.kind === 'bike' || item.kind === 'run') { const w = LIBRARY.find((x) => x.id === (r.ref || item.ref)); if (w) openWorkout(w); return; }
+  if (item.kind === 'gym') {
+    gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus });
+    openTab('train'); setSport('strength');
+    setTimeout(() => $('#gym-panel').scrollIntoView({ behavior: 'smooth' }), 50);
+    return;
+  }
+  openTab('train'); setTimeout(() => $('#today').scrollIntoView({ behavior: 'smooth' }), 50);
+}
+
+// ---------------------------------------------------------------- Calendar tab
+// Finished workouts by local date: Forge rides, gym sessions, Strava activities and Tonal workouts.
+function actsByDate(from, to) {
+  const out = {};
+  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
+  for (const h of allActivities()) {
+    const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : 'bike';
+    const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
+    add(h.startedAt, { kind, name: h.name, meta, h });
+  }
+  for (const w of tonal.cached()?.workouts || []) add(Date.parse(w.start), { kind: 'tonal', name: w.name, meta: `${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, tonal: w });
+  return out;
+}
+
+function describe(item) {
+  const today = P.iso();
+  const r = item.date === today ? ui.todayRes[item.id] || {} : {};
+  const loc = P.locationOn(gym.planState(), item.date, settings.location);
+  if (item.kind === 'bike' || item.kind === 'run') {
+    const w = LIBRARY.find((x) => x.id === (r.ref || item.ref));
+    if (!w) return { kind: P.KIND_LABEL[item.kind], name: 'Workout', meta: '' };
+    const L = plannedLoad(w, refFor(w.sport));
+    return { kind: `${w.sport === 'run' ? 'Run' : loc === 'hitch' ? 'BikeErg' : 'KICKR'} · ${w.cat}`, name: w.name, meta: `${fmtDur(compile(w, 1).total)} · ${L.TSS} ${w.sport === 'run' ? 'RSS' : 'TSS'}`, why: r.why };
+  }
+  if (item.kind === 'gym') {
+    const prof = gym.profiles().find((p) => p.id === item.profile) || gym.profiles()[0];
+    return { kind: `Gym · ${prof?.name || 'gym'}`, name: gym.splitLabel(r.focus || item.focus), meta: `${prof?.minutes || 45} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
+  }
+  const focus = r.focus || item.focus;
+  return { kind: 'Tonal', name: r.pick ? r.pick.title : `${focus} session`, meta: r.pick ? `${r.pick.min} min · ${focus}` : `${focus} · coach-led class picked on the day`, why: r.why };
+}
+
+function planOptions(kind, loc, date) {
+  if (kind === 'bike' || kind === 'run') {
+    let list = LIBRARY.filter((w) => w.sport === kind);
+    if (kind === 'bike' && loc === 'hitch') list = list.slice().sort((a, b) => compile(a, 1).total - compile(b, 1).total);
+    return list.map((w) => ({ name: w.name, meta: `${w.cat} · ${fmtDur(compile(w, 1).total)}`, patch: { kind, ref: w.id } }));
+  }
+  if (kind === 'gym') {
+    const prof = P.hitchOn(gym.planState(), date || P.iso())?.shift === 'nights' ? 'nights' : 'days';
+    return gym.SPLIT_KEYS.map((k) => ({ name: gym.splitLabel(k), meta: 'Built from your gym equipment', patch: { kind, focus: k, profile: prof } }));
+  }
+  return Object.keys(P.TONAL_FOCUS).map((g) => ({ name: `${g} session`, meta: 'Tonal · coach-led class', patch: { kind: 'tonal', focus: g } }));
+}
+
+const calCtx = {
+  plan: () => gym.planState(),
+  setPlan: (p) => gym.setPlan(p),
+  fallback: () => settings.location,
+  acts: actsByDate,
+  describe,
+  options: (kind, loc, date) => planOptions(kind, loc, date),
+  onStart: startPlanned,
+  onOpenAct: (a) => openActivity(a.h, a.tonal),
+  sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
+  onChange: () => { syncLocationToPlan(); renderToday(); renderCalendarTab(); renderPlanSettings(); },
+};
+function renderCalendarTab() {
+  if (!$('#view-calendar').classList.contains('active') || ui.calView !== 'plan') return;
+  try { todayContext(); } catch (e) { console.warn(e); }
+  renderCalendar($('#calendar'), calCtx);
+}
+async function openActivity(h, tw) {
+  if (tw) { toast(`Tonal: ${tw.name}`); return; }
+  if (!h) return;
+  if (h.source === 'gym') { gym.openSessionById(h.id); return; }
+  if (h.source === 'strava') { window.open(`https://www.strava.com/activities/${h.stravaId}`, '_blank', 'noopener'); return; }
+  const ride = (await store.getRide(h.id)) || (await sync.getRemoteRide(settings, h.id));
+  if (ride) showSummary(ride); else toast('Ride details not found on this device.');
+}
+$('#cal-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-v]'); if (!b) return;
+  ui.calView = b.dataset.v; $$('#cal-seg button').forEach((x) => x.classList.toggle('on', x === b));
+  $('#calendar').hidden = ui.calView !== 'plan'; $('#history').hidden = ui.calView === 'plan';
+  renderCalendarTab();
+});
+
+// With hitch dates entered, Forge flips Home/Hitch (KICKR/BikeErg) for you once a day.
+function syncLocationToPlan() {
+  const pl = gym.planState();
+  if (!pl.hitches.length) return;
+  const today = P.iso();
+  const loc = P.locationOn(pl, today, settings.location);
+  if (settings.locAutoFor === today + loc) return;
+  settings.locAutoFor = today + loc;
+  if (loc !== settings.location) {
+    settings.location = loc; store.saveSettings(settings);
+    $$('#loc-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === settings.location));
+    if (devices.trainer && devices.trainer.state !== 'connected') devices.trainer = null;
+    renderList();
+    toast(loc === 'hitch' ? 'Offshore today — switched to the BikeErg and your gym' : 'Home today — switched to the KICKR and Tonal');
+  } else store.saveSettings(settings);
+}
+function renderPlanSettings() {
+  const box = $('#plan-status'); if (!box) return;
+  const pl = gym.planState();
+  const today = P.iso();
+  const nx = P.hitchOn(pl, today) || pl.hitches.find((h) => h.start > today);
+  const fmt = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const sw = (loc) => P.strengthOptions(pl, loc).map((k) => P.KIND_LABEL[k]).join(' + ') || 'off';
+  box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}` : 'No offshore dates entered — the plan uses the Home/Hitch switch on the Train tab.'}</p>`;
+}
+$('#plan-setup').onclick = () => setupSheet(calCtx);
 
 async function loadToday() {
   renderToday();
@@ -843,8 +1035,10 @@ function renderBody() {
   const cutoff = Date.now() - 4 * 864e5;
   const items = [
     ...(tc?.workouts || []).filter((w) => Date.parse(w.start) >= cutoff).map((w) => ({ t: Date.parse(w.start), name: w.name, meta: `Tonal · ${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, ms: musclesOf(w) })),
-    ...allActivities().filter((h) => h.startedAt >= cutoff).map((h) => ({ t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : ''}${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(h.summary.secs)} · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}`,
-      ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
+    ...allActivities().filter((h) => h.startedAt >= cutoff).map((h) => (h.source === 'gym'
+      ? { t: h.startedAt, name: h.name, meta: `Gym · ${fmtDur(h.summary.secs)} · ${h.summary.sets} sets`, ms: Object.entries(h.muscleSets || {}).sort((a, b) => b[1] - a[1]).map(([m]) => m) }
+      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : ''}${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(h.summary.secs)} · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}`,
+        ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
   ].sort((a, b) => b.t - a.t);
   $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${i.name}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
     <div style="color:var(--mute);font-size:12.5px">${i.meta}</div>
@@ -874,10 +1068,12 @@ $('#tabs').addEventListener('click', (e) => {
   window.scrollTo(0, 0);
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
   if (b.dataset.view === 'health') renderHealthTab();
+  if (b.dataset.view === 'calendar') renderCalendarTab();
 });
 $('#sport-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
-  ui.sport = b.dataset.v; $$('#sport-seg button').forEach((x) => x.classList.toggle('on', x === b)); renderList();
+  if (b.dataset.v === 'strength') gym.focusAuto();
+  setSport(b.dataset.v);
 });
 $('#loc-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
@@ -905,6 +1101,13 @@ function renderBanner() {
 function renderResume() {
   const live = store.loadLive();
   const b = $('#resume-banner');
+  if (gym.hasLive() && !$('#lift').hidden) { b.hidden = true; return; }
+  if (gym.hasLive()) {
+    b.hidden = false;
+    b.innerHTML = `<b>Gym workout in progress.</b><div class="btnrow"><button class="btn primary" data-r="gym">Back to it</button></div>`;
+    b.onclick = (e) => { if (e.target.closest('[data-r=gym]')) { b.hidden = true; gym.openLive(); } };
+    return;
+  }
   const w = live && LIBRARY.find((x) => x.id === live.workoutId);
   if (!w || Date.now() - live.savedAt > 12 * 3600e3 || !live.samples?.length) { b.hidden = true; return; }
   b.hidden = false;
@@ -933,6 +1136,20 @@ function renderResume() {
   window.history.replaceState(null, '', location.pathname + (q.toString() ? `?${q}` : '') + location.hash);
   setTimeout(() => toast(`Settings updated: ${set.join(' · ')}`), 300);
 })();
+gym.init({
+  settings: () => settings,
+  fatigue: () => fatigueMod.fatigueNow(tonal.cached(), allActivities()).f,
+  readiness: () => tonal.cachedReadiness()?.readiness || null,
+  tonalWorkouts: () => tonal.cached()?.workouts || [],
+  sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
+  beep, say, keepAwake, releaseWake: () => { if (session) return; try { wakeLock?.release(); } catch (e) {} wakeLock = null; },
+  onChange: () => {
+    renderHistory(); renderResume(); renderToday(); renderCalendarTab(); renderPlanSettings();
+    if (ui.sport === 'strength') gym.renderBuilder($('#gym-panel'));
+    if (bodyMod) renderBody();
+  },
+});
+syncLocationToPlan();
 $$('#loc-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === settings.location));
 fillSettings();
 renderList();
@@ -954,13 +1171,17 @@ async function pullSync() {
   if (bodyMod) renderBody();
 }
 pullSync();
+gym.pull();
+renderPlanSettings();
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
-  pullSync(); loadReadiness(); loadStrava(); loadTonal(true).then(() => { if (bodyMod) renderBody(); });
+  pullSync(); gym.pull(); syncLocationToPlan(); renderToday(); loadReadiness(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
 });
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
+if (location.hash === '#calendar') openTab('calendar');
+if (location.hash === '#strength') setSport('strength');
 renderHealthSettings();
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__forge = { get session() { return session; }, devices, settings };
+window.__forge = { get session() { return session; }, devices, settings, gym, P };

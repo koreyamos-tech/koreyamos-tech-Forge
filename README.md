@@ -27,6 +27,14 @@ Korey's all-in-one training app. Phase 1 is the workout player that replaces Zwi
 ## Tonal relay (Phase 3, first piece)
 `relay/worker.js` is a Cloudflare Worker that signs in to Tonal with secrets stored in Cloudflare (never in this repo) and returns a trimmed summary: recent workouts, weekly volume, strength scores and muscle readiness. Forge shows it on the Train tab and warns you to keep the bike/run easy after a Tonal leg day. Set `TONAL_EMAIL`, `TONAL_PASSWORD` and `APP_KEY` as Worker secrets, then put the Worker address and the same `APP_KEY` into Forge → Settings → Tonal connection.
 
+Tonal sign-in: the relay keeps Tonal's token in KV and renews it with the refresh token, so it doesn't log in with your password every time Cloudflare restarts the Worker (Tonal throttles repeated logins). If Tonal doesn't answer, the relay returns the last good data (`stale: true`), and a missing muscle-readiness reading never wipes the previous one. `GET /tonal/status` (with the relay key) shows the last sign-in result.
+
+## Strength (gym) — Train → Strength
+Fitbod-style sessions for a standard gym: saved equipment profiles (“Offshore · days” and “· nights”), goal (muscle / strength / endurance & Hyrox), length 20–90 min, focus chosen from recovery and weekly sets per muscle. Built-in rest timer, warm-up sets, swap any exercise (before or mid-session, skip it, or never suggest it again), and weights that learn from what you log and how hard each set felt. Files: `js/gym/exercises.js`, `js/gym/engine.js` (pure rules + the research they follow), `js/gym/ui.js`. Syncs through the relay's `/forge/gym`.
+
+## Calendar
+The Calendar tab plans last week plus the next 4+ weeks from a weekly pattern, your offshore hitch dates (days/nights) and which strength options are switched on at home and offshore (default: Tonal at home, gym offshore). Tap a workout to start, move, change or remove it; “+” adds one. Past days show what you actually did. Today's card follows the calendar. Files: `js/plan.js` (pure), `js/calendar.js`.
+
 ## Health tab (Apple Health readiness)
 Readiness score plus trend charts for HRV, resting heart rate, sleep (stages and timing), breathing rate, blood oxygen, wrist temperature, VO₂ max and training load. An iPhone Shortcut called **Forge Health** reads the last 60 days from Apple Health and sends them to the relay; the step-by-step setup is in Forge → Settings → Apple Health.
 
