@@ -1,9 +1,56 @@
 // Network-first so updates show up right away; cached copy keeps workouts running on weak rig internet.
 // Only page navigations fall back to index.html — scripts never get HTML in their place.
-const CACHE = 'forge-v14';
-self.addEventListener('install', () => self.skipWaiting());
+// Every new version saves the whole app (SHELL, ~1.3 MB) in the background, so nothing depends on which screens were opened.
+// The 2 MB anatomy model lives in its own cache that survives app updates; Settings → "Ready for offshore" fetches it.
+const CACHE = 'forge-v15';
+const MODELS = 'forge-models-v1';
+const SHELL = [
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css',
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg',
+  'js/ble.js', 'js/body.js', 'js/calendar.js', 'js/engine.js', 'js/fatigue.js', 'js/health.js', 'js/lifter.js', 'js/main.js',
+  'js/metrics.js', 'js/native-ble.js', 'js/plan.js', 'js/sim.js', 'js/store.js', 'js/strava.js', 'js/sync.js', 'js/today.js',
+  'js/tonal.js', 'js/workouts.js',
+  'js/gym/demo3d.js', 'js/gym/engine.js', 'js/gym/exercises.js', 'js/gym/howto.js', 'js/gym/moves.js', 'js/gym/ui.js',
+  'js/vendor/OrbitControls.js', 'js/vendor/three.module.min.js',
+];
+const MODEL_FILES = ['models/lifter.bin.gz'];
+const abs = (p) => new URL(p, self.registration.scope).href;
+const cacheFor = (url) => (new URL(url).pathname.includes('/models/') ? MODELS : CACHE);
+
+// Fetch each file and store it; report progress. Failures are counted, never thrown (rig internet drops out).
+async function save(paths, report) {
+  let done = 0, failed = 0;
+  for (const p of paths) {
+    try {
+      const r = await fetch(abs(p), { cache: 'no-cache' });
+      if (!r.ok) throw new Error(r.status);
+      await (await caches.open(cacheFor(abs(p)))).put(abs(p), r);
+    } catch (e) { failed++; }
+    done++; report?.({ done, total: paths.length, failed });
+  }
+  return { done, total: paths.length, failed };
+}
+async function status() {
+  const have = async (p) => !!(await caches.match(abs(p)));
+  const shell = (await Promise.all(SHELL.map(have))).filter(Boolean).length;
+  const model = (await Promise.all(MODEL_FILES.map(have))).every(Boolean);
+  return { version: CACHE, shell, shellTotal: SHELL.length, model };
+}
+
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  e.waitUntil(save(SHELL).catch(() => {}));
+});
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== MODELS).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('message', (e) => {
+  const port = e.ports[0]; if (!port) return;
+  if (e.data?.type === 'offline-status') status().then((s) => port.postMessage(s));
+  if (e.data?.type === 'offline-save') {
+    e.waitUntil(save([...SHELL, ...MODEL_FILES], (p) => port.postMessage({ progress: p }))
+      .then(async (r) => port.postMessage({ result: r, status: await status() })));
+  }
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
@@ -11,13 +58,13 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     try {
       const r = await fetch(e.request, { cache: 'no-cache' });
-      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; }
+      if (r.ok) { const copy = r.clone(); caches.open(cacheFor(e.request.url)).then((c) => c.put(e.request, copy)); return r; }
       const hit = await caches.match(e.request);
       return hit || r;
     } catch (err) {
-      const hit = await caches.match(e.request);
+      const hit = await caches.match(e.request, { ignoreSearch: true });
       if (hit) return hit;
-      if (e.request.mode === 'navigate') return (await caches.match('index.html')) || Response.error();
+      if (e.request.mode === 'navigate') return (await caches.match(abs('index.html'))) || (await caches.match(abs('./'))) || Response.error();
       return Response.error();
     }
   })());

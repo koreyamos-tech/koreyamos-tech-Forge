@@ -6,48 +6,17 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { MOVES } from './moves.js';
+import { loadLifter, lifterLoaded } from '../lifter.js';
+export { loadLifter };
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const D = Math.PI / 180;
-const SCALE = 1.047;   // atlas figure is ~1.72 m; scale to ~1.80 m, the size the movements were laid out for
 
 // ---------------------------------------------------------------- body dimensions (metres). Filled from the model's landmarks.
 export const BODY = {
   hipV: [0.0894, -0.06, 0], spineV: [0, 0.105, -0.035], abdV: [0, 0.133, -0.015], shV: [0.178, 0.249, 0.016], neckV: [0, 0.324, 0.012],
   thigh: 0.443, shin: 0.373, footLen: 0.2, upper: 0.29, fore: 0.263, hand: 0.092, grip: 0.072,
 };
-
-// ---------------------------------------------------------------- model
-const MODEL_URL = new URL('../../models/lifter.bin.gz', import.meta.url).href;
-let modelPromise = null;
-export function loadLifter() {
-  return (modelPromise ||= (async () => {
-    const res = await fetch(MODEL_URL);
-    if (!res.ok) throw new Error(`model ${res.status}`);
-    if (!('DecompressionStream' in window)) throw new Error('this browser can’t unpack the model');
-    const buf = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-    const hlen = new Uint32Array(buf, 0, 1)[0];
-    const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
-    const base = 4 + hlen, [lo, hi] = header.bounds;
-    const groups = {};
-    for (const g of header.groups) {
-      const q = new Int16Array(buf, base + g.pos, g.count * 3);
-      const pos = new Float32Array(g.count * 3);
-      for (let i = 0; i < pos.length; i++) { const a = i % 3; pos[i] = (((q[i] + 32768) / 65535) * (hi[a] - lo[a]) + lo[a]) * SCALE; }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(buf.slice(base + g.nor, base + g.nor + g.count * 3)), 3, true));
-      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint8Array(buf, base + g.ji, g.count * 4), 4));
-      geo.setAttribute('skinWeight', new THREE.BufferAttribute(new Uint8Array(buf.slice(base + g.jw, base + g.jw + g.count * 4)), 4, true));
-      const idx = g.big ? new Uint32Array(buf.slice(base + g.idx, base + g.idx + g.index * 4)) : new Uint16Array(buf.slice(base + g.idx, base + g.idx + g.index * 2));
-      geo.setIndex(new THREE.BufferAttribute(idx, 1));
-      geo.computeBoundingSphere();
-      groups[g.name] = geo;
-    }
-    const lm = Object.fromEntries(Object.entries(header.landmarks).map(([k, v]) => [k, V(...v).multiplyScalar(SCALE)]));
-    return { groups, lm, rig: header.rig };
-  })().catch((e) => { modelPromise = null; throw e; }));
-}
 
 // Rest frames of the 18 rig bones (world position + orientation in the atlas pose) and BODY from the landmarks.
 function restRig(lm) {
@@ -329,7 +298,7 @@ export function createDemo(canvas, { onPhase, onStatus } = {}) {
     ready = true; onStatus?.(null);
     if (move) apply(poseAt(pausedAt).pose);
   }).catch((e) => onStatus?.(`Couldn’t load the 3D anatomy (${e.message}).`));
-  if (!modelPromise || !ready) onStatus?.('Loading 3D anatomy…');
+  if (!lifterLoaded()) onStatus?.('Loading 3D anatomy…');
 
   let equip = null, loads = [], cableLines = [], move = null, ex = null;
   let t0 = performance.now(), speed = 1, playing = true, raf = 0, lastPhase = '', pausedAt = 0;

@@ -4,43 +4,17 @@ import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
 import { MUSCLES, fatigueRGB } from './fatigue.js';
+import { loadLifter } from './lifter.js';
 export * from './fatigue.js';
 
 // ---------------------------------------------------------------- 3D anatomy
-// Model: BodyParts3D 4.0 (© DBCLS, CC BY 4.0), simplified and grouped into Tonal's muscle groups.
-async function loadAnatomy(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`model ${res.status}`);
-  let buf;
-  if ('DecompressionStream' in window) buf = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  else throw new Error('this browser can’t unpack the model');
-  const hlen = new Uint32Array(buf, 0, 1)[0];
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
-  const base = 4 + hlen;
-  const [lo, hi] = header.bounds;
-  const out = {};
-  for (const g of header.groups) {
-    const q = new Int16Array(buf, base + g.pos, g.count * 3);
-    const pos = new Float32Array(g.count * 3);
-    for (let i = 0; i < pos.length; i++) { const a = i % 3; pos[i] = ((q[i] + 32768) / 65535) * (hi[a] - lo[a]) + lo[a]; }
-    const nor = new Int8Array(buf, base + g.nor, g.count * 3);
-    const idx = g.big ? new Uint32Array(buf, base + g.idx, g.index) : new Uint16Array(buf, base + g.idx, g.index);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(nor), 3, true));
-    geo.setIndex(new THREE.BufferAttribute(g.big ? new Uint32Array(idx) : new Uint16Array(idx), 1));
-    geo.computeBoundingSphere();
-    out[g.name] = geo;
-  }
-  return out;
-}
-
-// Clay-white sculpture for fresh tissue; fatigue heats it up.
-const CLAY = [0xc9, 0xc3, 0xbb];
+// The same real-muscle figure as the exercise demos (js/lifter.js: Z-Anatomy, CC BY-SA 4.0), standing in the atlas pose.
+// Fresh muscle keeps its natural tone, like an anatomy plate; fatigue tints it (blue → green → yellow → orange → red) and makes it glow.
+const MUSCLE_TONE = [0x9a, 0x5e, 0x55];
 function tint(v) {
-  if (v < 12) return CLAY;
-  const c = fatigueRGB(v), t = Math.min(1, (v - 12) / 25);
-  return CLAY.map((x, i) => Math.round(x + (c[i] - x) * t));
+  if (v < 12) return MUSCLE_TONE;
+  const c = fatigueRGB(v), t = Math.min(1, (v - 12) / 22);
+  return MUSCLE_TONE.map((x, i) => Math.round(x + (c[i] - x) * t));
 }
 
 export function createBody(canvas, onPick, onStatus) {
@@ -69,19 +43,23 @@ export function createBody(canvas, onPick, onStatus) {
   let current = {}, picked = null, ready = false;
 
   onStatus?.('Loading anatomy…');
-  loadAnatomy('models/anatomy.bin.gz').then((geos) => {
-    for (const [name, geo] of Object.entries(geos)) {
-      const isBone = name === 'Bone';
-      const m = new THREE.MeshPhysicalMaterial({
-        color: isBone ? 0xd9cfbf : 0xc9c3bb, roughness: isBone ? 0.7 : 0.42, metalness: 0,
-        clearcoat: isBone ? 0 : 0.35, clearcoatRoughness: 0.5, sheen: isBone ? 0 : 0.4, sheenColor: new THREE.Color(0xffe0d0), sheenRoughness: 0.6,
-        emissive: 0x000000,
-      });
+  loadLifter().then(({ groups }) => {
+    const tissue = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.46, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.4,
+      sheen: 0.5, sheenColor: new THREE.Color(0xffc8b8), sheenRoughness: 0.5, emissive: 0x000000, ...o });
+    const box = new THREE.Box3();
+    for (const [name, geo] of Object.entries(groups)) {
+      const m = name === 'Bone' ? new THREE.MeshStandardMaterial({ color: 0xe4d8c2, roughness: 0.68 })
+        : name === 'Tendon' ? tissue(0xe9e1d3, { roughness: 0.32, sheen: 0.2 })
+        : tissue(MUSCLES.includes(name) ? 0x9a5e55 : 0x8a5249);
       const mesh = new THREE.Mesh(geo, m);
       mesh.userData.muscle = MUSCLES.includes(name) ? name : null;
       body.add(mesh);
       meshes[name] = { mat: m, mesh };
+      geo.computeBoundingBox(); box.union(geo.boundingBox);
     }
+    // stand on the floor, centred
+    const c = box.getCenter(new THREE.Vector3());
+    body.position.set(-c.x, -box.min.y, -c.z);
     ready = true;
     setFatigue(current);
     onStatus?.(null);
@@ -117,7 +95,7 @@ export function createBody(canvas, onPick, onStatus) {
       const v = f[name] || 0;
       const [r, g2, b] = tint(v);
       m.color.setRGB(r / 255, g2 / 255, b / 255, THREE.SRGBColorSpace);
-      const [er, eg, eb] = fatigueRGB(v);
+      const [er, eg, eb] = v < 12 ? [0, 0, 0] : fatigueRGB(v);
       m.emissive.setRGB(er / 255, eg / 255, eb / 255, THREE.SRGBColorSpace);
     }
   }

@@ -77,8 +77,8 @@ const canon = (g) => {
 export const project = (f, hours) => Object.fromEntries(Object.entries(f).map(([m, v]) => [m, v * Math.exp(-hours / TAU_H)]));
 export const hoursToReady = (v) => (v <= READY_AT ? 0 : TAU_H * Math.log(v / READY_AT));
 
-// Fresh → recovering → fatigued. Low fatigue fades to the figure's neutral tone.
-const STOPS = [[0, [0xc9, 0xc3, 0xbb]], [18, [0x3f, 0x8c, 0xff]], [40, [0x2f, 0xbf, 0x71]], [60, [0xf2, 0xc2, 0x30]], [80, [0xff, 0x8a, 0x3d]], [100, [0xff, 0x3b, 0x4b]]];
+// Fresh (natural muscle tone) → recovering → fatigued.
+const STOPS = [[0, [0x9a, 0x5e, 0x55]], [18, [0x3f, 0x8c, 0xff]], [40, [0x2f, 0xbf, 0x71]], [60, [0xf2, 0xc2, 0x30]], [80, [0xff, 0x8a, 0x3d]], [100, [0xff, 0x3b, 0x4b]]];
 export function fatigueRGB(v) {
   v = Math.max(0, Math.min(100, v));
   for (let i = 1; i < STOPS.length; i++) {

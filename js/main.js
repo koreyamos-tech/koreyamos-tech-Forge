@@ -692,6 +692,50 @@ $('#import-data').onchange = async (e) => {
   } catch (err) { toast('That file isn’t a Forge backup.'); }
 };
 
+// ---------------------------------------------------------------- offline (Settings → Ready for offshore)
+// The service worker saves every app file on each update; this also saves the 3D anatomy model and asks iOS to keep it.
+function swAsk(msg, onMsg) {
+  return new Promise((resolve, reject) => {
+    const sw = navigator.serviceWorker?.controller;
+    if (!sw) { reject(new Error('no-sw')); return; }
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (e) => { if (onMsg?.(e.data) === false) return; if (!e.data.progress) resolve(e.data); };
+    sw.postMessage(msg, [ch.port2]);
+  });
+}
+async function renderOffline(st) {
+  const box = $('#offline-box'); if (!box) return;
+  const btn = $('#offline-save');
+  if (NATIVE) { $('#offline-card').hidden = true; return; }
+  if (!('serviceWorker' in navigator) || !('caches' in window)) {
+    box.innerHTML = '<p class="help-p">This browser can’t save Forge for offline use. Open Forge in <b>Safari</b> (Share → <b>Add to Home Screen</b>) for gym days with no internet.</p>';
+    btn.hidden = true; return;
+  }
+  try { st ||= await swAsk({ type: 'offline-status' }); } catch (e) {
+    box.innerHTML = '<p class="help-p">Forge’s offline helper isn’t running yet. Close Forge completely, open it again, then come back here.</p>'; return;
+  }
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const appOk = st.shell === st.shellTotal;
+  box.innerHTML = `<p class="help-p">${appOk ? '✓' : '○'} App: ${appOk ? 'saved for offline' : `${st.shell} of ${st.shellTotal} files saved`}<br>
+    ${st.model ? '✓' : '○'} 3D anatomy (exercise demos and Body tab, 2 MB): ${st.model ? 'saved' : 'not downloaded yet'}<br>
+    ${appOk && st.model ? '<b>Ready for offshore.</b> Workouts, the gym planner and the 3D demos work with no internet. Tonal, Strava and Apple Health catch up when you’re back online.' : 'Tap the button on good Wi-Fi before you leave.'}
+    ${persisted ? '' : '<br><span style="color:var(--mute)">Tip: add Forge to your Home Screen from Safari so iPhone doesn’t clear the saved copy when storage runs low.</span>'}</p>`;
+  btn.hidden = false; btn.disabled = false; btn.className = `btn ${appOk && st.model ? 'ghost' : 'primary'}`; btn.textContent = appOk && st.model ? 'Download again (check for updates)' : 'Download everything for offshore';
+}
+$('#offline-save').onclick = async () => {
+  const btn = $('#offline-save'), box = $('#offline-box');
+  btn.disabled = true; btn.textContent = 'Downloading…';
+  navigator.storage?.persist?.().catch(() => {});
+  try {
+    const r = await swAsk({ type: 'offline-save' }, (m) => { if (m.progress) { btn.textContent = `Downloading ${m.progress.done} of ${m.progress.total}…`; } });
+    await renderOffline(r.status);
+    toast(r.result.failed ? `${r.result.failed} file(s) didn’t download — check the connection and tap again.` : 'Forge is ready for offshore ✓');
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Download everything for offshore';
+    box.innerHTML = '<p class="help-p">Couldn’t start the download. Close Forge completely, open it again, then try once more.</p>';
+  }
+};
+
 // ---------------------------------------------------------------- Strava settings
 async function renderStrava() {
   const box = $('#strava-box'); if (!box) return;
@@ -1069,6 +1113,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
   if (b.dataset.view === 'health') renderHealthTab();
   if (b.dataset.view === 'calendar') renderCalendarTab();
+  if (b.dataset.view === 'settings') renderOffline();
 });
 $('#sport-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
@@ -1183,5 +1228,5 @@ if (location.hash === '#calendar') openTab('calendar');
 if (location.hash === '#strength') setSport('strength');
 renderHealthSettings();
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
-if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings, gym, P };
