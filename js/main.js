@@ -16,6 +16,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import { renderCalendar, setupSheet } from './calendar.js';
@@ -50,12 +51,17 @@ async function connect(role, via) {
     if (settings.wifiKickr) via = { wifi: settings.wifiKickr, auto: true };
     else { wifiSheet(); return; }
   }
+  // In the iPhone app heart rate can come from the Apple Watch: use it if chosen before, or ask once.
+  if (role === 'hr' && watchLink() && !settings.simulate && !via) {
+    if (settings.hrWatch) via = { watch: true };
+    else if (settings.hrWatch !== false) { hrSheet(); return; }
+  }
   if (via === 'ble') via = null;
-  if (!via?.wifi && !settings.simulate && !hasBluetooth()) { toast('Bluetooth isn’t available in this browser. On iPhone, open Forge in Bluefy.'); return; }
+  if (!via?.wifi && !via?.watch && !settings.simulate && !hasBluetooth()) { toast('Bluetooth isn’t available in this browser. On iPhone, open Forge in Bluefy.'); return; }
   let dev = devices[role];
-  if (!dev || dev.state === 'disconnected' || via?.wifi) {
+  if (!dev || dev.state === 'disconnected' || via?.wifi || via?.watch) {
     dev?.disconnect?.();
-    dev = devices[role] = makeDevice(role);
+    dev = devices[role] = via?.watch ? new WatchHrDevice() : makeDevice(role);
     dev.on('status', (st, msg) => {
       renderPills();
       if (st === 'reconnecting') toast(`${ROLE_LABEL()[role]} dropped — reconnecting…`);
@@ -68,6 +74,10 @@ async function connect(role, via) {
       toast(`Connecting ${via.wifi.name || via.wifi.host} over WiFi…`);
       await dev.use(new DirconDevice(via.wifi, WIFI));
       settings.wifiKickr = via.wifi; store.saveSettings(settings);
+    } else if (via?.watch) {
+      toast('Starting Forge on your watch…');
+      await dev.request();
+      settings.hrWatch = true; store.saveSettings(settings);
     } else await dev.request();
   } catch (e) {
     devices[role] = null;
@@ -76,6 +86,22 @@ async function connect(role, via) {
   }
   renderPills();
   if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout);
+}
+
+// Heart rate in the app: Apple Watch (Forge on the watch streams it) or a Bluetooth chest strap. Asked once.
+async function hrSheet() {
+  const st = await watchStatus();
+  if (!st.paired || !st.installed) return connect('hr', 'ble'); // no watch app: straight to Bluetooth
+  sheet(`<h2>Heart rate</h2>
+    <p class="desc">Use your <b>Apple Watch</b> — Forge opens on the watch and sends your heart rate here for the whole ride — or a Bluetooth chest strap. You can change this later by tapping HR.</p>
+    <div class="btnrow"><button class="btn primary" data-act="watch">Apple Watch</button><button class="btn ghost" data-act="strap">Chest strap</button></div>`, (body) => {
+    body.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
+      closeSheet();
+      if (a === 'watch') connect('hr', { watch: true });
+      else { settings.hrWatch = false; store.saveSettings(settings); connect('hr', 'ble'); }
+    });
+  });
 }
 
 // Pick a KICKR: last WiFi one, ones found on this WiFi network, an IP address, or Bluetooth.
@@ -121,6 +147,7 @@ function disconnectAll() { Object.keys(devices).forEach((k) => { devices[k]?.dis
 
 // Header buttons: status dot + how the device connects (Bluetooth or WiFi) + name. Tap to connect or disconnect.
 const BT_ICON = '<svg class="pi" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/></svg>';
+const WATCH_ICON = '<svg class="pi" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6" width="11" height="12" rx="3"/><path d="M9 6l.6-3h4.8l.6 3M9 18l.6 3h4.8l.6-3"/></svg>';
 const WIFI_ICON = '<svg class="pi" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5a14 14 0 0 1 19 0M5.8 13a9.3 9.3 0 0 1 12.4 0M9 16.4a4.8 4.8 0 0 1 6 0"/><circle cx="12" cy="19.6" r="1.3"/></svg>';
 function pill(role, compact) {
   const d = devices[role];
@@ -128,7 +155,8 @@ function pill(role, compact) {
   const label = st === 'connected' ? shortName(d) : ROLE_LABEL()[role];
   const wifi = d ? !!d.wifi : role === 'trainer' && WIFI && settings.wifiKickr && settings.location !== 'hitch' && !settings.simulate;
   const how = { connected: 'connected', connecting: 'connecting', reconnecting: 'reconnecting' }[st] || 'tap to connect';
-  return `<button class="pill ${st}" data-role="${role}" aria-label="${ROLE_LABEL()[role]}: ${how}"><i></i>${wifi ? WIFI_ICON : BT_ICON}${compact && st !== 'connected' ? ROLE_LABEL()[role] : label}</button>`;
+  const watch = d ? d.kind === 'watch' : role === 'hr' && settings.hrWatch && watchLink();
+  return `<button class="pill ${st}" data-role="${role}" aria-label="${ROLE_LABEL()[role]}: ${how}"><i></i>${watch ? WATCH_ICON : wifi ? WIFI_ICON : BT_ICON}${compact && st !== 'connected' ? ROLE_LABEL()[role] : label}</button>`;
 }
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
@@ -144,15 +172,26 @@ document.addEventListener('click', (e) => {
   const role = p.dataset.role;
   const d = devices[role];
   if (d && d.state === 'connected') {
+    const swap = role === 'hr' && watchLink() ? `<button class="btn ghost" data-act="swap">${d.kind === 'watch' ? 'Use a chest strap' : 'Use Apple Watch'}</button>` : '';
     sheet(`<h2>${d.name}</h2><p class="desc">${kindText(d)}${d.wifi ? ' · over WiFi' : ''}</p>
-      <div class="btnrow"><button class="btn" data-act="disc">Disconnect</button><button class="btn ghost" data-close>Close</button></div>`,
-      (body) => $('[data-act=disc]', body).onclick = () => { d.disconnect(); devices[role] = null; renderPills(); closeSheet(); });
+      <div class="btnrow"><button class="btn" data-act="disc">Disconnect</button>${swap}<button class="btn ghost" data-close>Close</button></div>`,
+      (body) => {
+        $('[data-act=disc]', body).onclick = () => { d.disconnect(); devices[role] = null; renderPills(); closeSheet(); };
+        const sw = $('[data-act=swap]', body);
+        if (sw) sw.onclick = () => {
+          const toWatch = d.kind !== 'watch';
+          d.disconnect(); devices.hr = null; closeSheet();
+          settings.hrWatch = toWatch; store.saveSettings(settings);
+          connect('hr', toWatch ? { watch: true } : 'ble');
+        };
+      });
   } else connect(role);
 });
 
 function kindText(d) {
   return ({ ftms: 'Smart trainer · ERG control (FTMS)', wahoo: 'Wahoo trainer · ERG control', cps: 'Power meter · no ERG control',
     pm5: 'Concept2 PM5 · you hold the target (no ERG)', stryd: 'Stryd · run power, pace and cadence', hr: 'Heart-rate monitor',
+    watch: 'Heart rate from Forge on your Apple Watch',
     sim: d.canErg ? 'Simulated trainer · ERG' : 'Simulated device' })[d.kind] || '';
 }
 
@@ -1149,9 +1188,21 @@ function todayContext() {
   return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
 }
 
+// Keep Forge on the Apple Watch current: CP/FTP, the run workouts, and today's calendar run first.
+function syncWatch(planned) {
+  if (!watchLink()) return;
+  const todayRun = planned.find(({ item, act }) => item.kind === 'run' && !act);
+  const todayId = todayRun ? ui.todayRes[todayRun.item.id]?.ref : null;
+  const runs = LIBRARY.filter((w) => w.sport === 'run');
+  const tw = todayId && workoutById(todayId);
+  if (tw && tw.sport === 'run' && !runs.includes(tw)) runs.unshift(tw);
+  sendWatchContext(watchContext({ settings, runs, todayId }));
+}
+
 function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, legsDue, pl } = todayContext();
+  try { syncWatch(planned); } catch (e) { console.warn(e); }
   const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   const slots = planned.map(({ item, act }) => {

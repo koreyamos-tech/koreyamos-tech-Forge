@@ -35,4 +35,9 @@ EOF
 PBX=ios/App/App.xcodeproj/project.pbxproj
 grep -q 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements' "$PBX" || \
   perl -pi -e 's|^(\s*)(INFOPLIST_FILE = App/Info\.plist;)|$1CODE_SIGN_ENTITLEMENTS = App/App.entitlements;\n$1$2|' "$PBX"
-echo "iPhone app permissions set (Bluetooth, local network, Apple Health)."
+# Apple Watch app: add its target to the Xcode project. Uses the xcodeproj gem, installed into .gems/ inside
+# this folder (nothing system-wide).
+export GEM_HOME="$PWD/.gems" GEM_PATH="$PWD/.gems"
+ruby -e 'require "xcodeproj"' 2>/dev/null || gem install --no-document xcodeproj
+ruby scripts/add-watch-target.rb
+echo "iPhone app permissions set (Bluetooth, local network, Apple Health) and the watch app added."

@@ -1,0 +1,107 @@
+// What the phone tells the watch (CP, FTP, run workouts, today's run), kept between launches,
+// plus Forge's run power zones (Stryd-style, % of Critical Power).
+import Foundation
+import SwiftUI
+
+struct Step: Codable, Hashable {
+    let d: Double        // seconds
+    let p: Double        // fraction of CP at the start
+    let p2: Double       // fraction of CP at the end (ramps)
+    let label: String
+}
+
+struct RunWorkout: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let cat: String
+    let desc: String
+    let mins: Int
+    let steps: [Step]
+}
+
+struct ForgeContext: Codable {
+    var cp: Double = 280
+    var ftp: Double = 250
+    var today: String? = nil
+    var workouts: [RunWorkout] = []
+}
+
+final class ContextStore: ObservableObject {
+    static let shared = ContextStore()
+    private let key = "forge.context"
+    @Published private(set) var ctx: ForgeContext
+    @Published private(set) var fromPhone: Bool
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: key), let c = try? JSONDecoder().decode(ForgeContext.self, from: data) {
+            ctx = c; fromPhone = true
+        } else {
+            ctx = ForgeContext(); fromPhone = false
+        }
+    }
+
+    func update(json: String) {
+        guard let data = json.data(using: .utf8), let c = try? JSONDecoder().decode(ForgeContext.self, from: data) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+        DispatchQueue.main.async { self.ctx = c; self.fromPhone = true }
+    }
+
+    var todayWorkout: RunWorkout? {
+        guard let id = ctx.today else { return nil }
+        return ctx.workouts.first { $0.id == id }
+    }
+}
+
+struct Zone {
+    let n: Int
+    let name: String
+    let color: Color
+}
+
+enum Zones {
+    // Same bands as Forge's run zones (js/workouts.js zoneColor): Easy < 80 % CP, Moderate < 90, Threshold < 100,
+    // Interval < 115, Repetition above.
+    static func of(_ pct: Double) -> Zone {
+        if pct < 0.80 { return Zone(n: 1, name: "Easy", color: Color(red: 0.25, green: 0.55, blue: 0.95)) }
+        if pct < 0.90 { return Zone(n: 2, name: "Moderate", color: Color(red: 0.20, green: 0.75, blue: 0.40)) }
+        if pct < 1.00 { return Zone(n: 3, name: "Threshold", color: Color(red: 0.95, green: 0.78, blue: 0.15)) }
+        if pct < 1.15 { return Zone(n: 4, name: "Interval", color: Color(red: 0.98, green: 0.50, blue: 0.15)) }
+        return Zone(n: 5, name: "Repetition", color: Color(red: 0.92, green: 0.22, blue: 0.25))
+    }
+}
+
+// A workout turned into watts for this CP, with start times.
+struct LiveStep {
+    let start: Double
+    let d: Double
+    let from: Double
+    let to: Double
+    let pct: Double
+    let label: String
+    func target(at t: Double) -> Double {
+        let f = d > 0 ? min(1, max(0, (t - start) / d)) : 0
+        return from + (to - from) * f
+    }
+}
+
+func compile(_ w: RunWorkout, cp: Double) -> [LiveStep] {
+    var t = 0.0
+    return w.steps.map { s in
+        defer { t += s.d }
+        return LiveStep(start: t, d: s.d, from: (s.p * cp).rounded(), to: (s.p2 * cp).rounded(), pct: s.p, label: s.label)
+    }
+}
+
+func fmtTime(_ s: Double) -> String {
+    let x = max(0, Int(s.rounded()))
+    let h = x / 3600, m = (x % 3600) / 60, sec = x % 60
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+}
+
+// Seconds per mile from metres per second.
+func fmtPace(_ v: Double?) -> String {
+    guard let v = v, v > 0.5 else { return "--" }
+    return fmtTime(1609.344 / v)
+}
+
+func fmtMiles(_ m: Double) -> String { String(format: "%.2f", m / 1609.344) }

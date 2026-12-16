@@ -1,0 +1,10 @@
+{
+  "name": "forge-watch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forge's tiny Capacitor plugin: the iPhone end of the Apple Watch link (WatchConnectivity)",
+  "main": "index.js",
+  "files": ["ios/Sources", "Package.swift", "index.js"],
+  "capacitor": { "ios": { "src": "ios" } },
+  "peerDependencies": { "@capacitor/core": ">=8.0.0" }
+}

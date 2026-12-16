@@ -14,6 +14,7 @@
     "@capacitor/core": "8.6.2",
     "@capacitor/ios": "8.6.2",
     "forge-health": "file:native/forge-health",
+    "forge-watch": "file:native/forge-watch",
     "forge-wifi": "file:native/forge-wifi"
   },
   "devDependencies": {
