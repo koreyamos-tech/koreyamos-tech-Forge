@@ -119,11 +119,16 @@ function wifiSheet(err) {
 
 function disconnectAll() { Object.keys(devices).forEach((k) => { devices[k]?.disconnect(); devices[k] = null; }); renderPills(); }
 
+// Header buttons: status dot + how the device connects (Bluetooth or WiFi) + name. Tap to connect or disconnect.
+const BT_ICON = '<svg class="pi" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/></svg>';
+const WIFI_ICON = '<svg class="pi" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5a14 14 0 0 1 19 0M5.8 13a9.3 9.3 0 0 1 12.4 0M9 16.4a4.8 4.8 0 0 1 6 0"/><circle cx="12" cy="19.6" r="1.3"/></svg>';
 function pill(role, compact) {
   const d = devices[role];
   const st = d?.state || 'disconnected';
   const label = st === 'connected' ? shortName(d) : ROLE_LABEL()[role];
-  return `<button class="pill ${st}" data-role="${role}"><i></i>${compact && st !== 'connected' ? ROLE_LABEL()[role] : label}</button>`;
+  const wifi = d ? !!d.wifi : role === 'trainer' && WIFI && settings.wifiKickr && settings.location !== 'hitch' && !settings.simulate;
+  const how = { connected: 'connected', connecting: 'connecting', reconnecting: 'reconnecting' }[st] || 'tap to connect';
+  return `<button class="pill ${st}" data-role="${role}" aria-label="${ROLE_LABEL()[role]}: ${how}"><i></i>${wifi ? WIFI_ICON : BT_ICON}${compact && st !== 'connected' ? ROLE_LABEL()[role] : label}</button>`;
 }
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
@@ -967,6 +972,7 @@ function syncHealth({ quiet = false } = {}) {
     .finally(() => { healthSyncing = null; setupNativeHealthCard(); });
   return healthSyncing;
 }
+if (NATIVE) $('#bluefy-tip').hidden = true; // the app talks Bluetooth itself
 function setupNativeHealthCard() {
   if (!nativeHealth()) return;
   $('#health-native').hidden = false;

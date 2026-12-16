@@ -35,6 +35,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12.5px; color: var(--mute); }
 .pill i { width: 7px; height: 7px; border-radius: 50%; background: #555; }
+.pill .pi { width: 13px; height: 13px; margin: 0 -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.pill .pi circle { fill: currentColor; stroke: none; }
+.ride-dev .pill .pi { width: 11px; height: 11px; }
 .pill.connected { color: var(--text); }
 .pill.connected i { background: var(--good); box-shadow: 0 0 8px var(--good); }
 .pill.connecting i, .pill.reconnecting i { background: var(--warn); animation: blink 1s infinite; }
