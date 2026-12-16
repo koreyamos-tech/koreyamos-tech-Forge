@@ -60,8 +60,13 @@ export class BleDevice extends Emitter {
   _data(d) { Object.assign(this.data, d); this.emit('data', d); }
 
   async request() {
-    const opts = ROLE_FILTERS[this.role];
-    this.device = await navigator.bluetooth.requestDevice(opts);
+    return this.use(await navigator.bluetooth.requestDevice(ROLE_FILTERS[this.role]));
+  }
+
+  // Any Web Bluetooth–shaped device: a real one from requestDevice, or a KICKR over WiFi (dircon.js).
+  async use(device) {
+    this.device = device;
+    this.wifi = !!device.wifi;
     this.name = this.device.name || 'Device';
     this.device.addEventListener('gattserverdisconnected', () => this._onDrop());
     this._wantConnected = true;

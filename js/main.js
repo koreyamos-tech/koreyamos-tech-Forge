@@ -1,6 +1,8 @@
 import { BleDevice, hasBluetooth } from './ble.js';
 import { installNativeBluetooth } from './native-ble.js';
 const NATIVE = installNativeBluetooth();
+import { DirconDevice, nativeWifi } from './dircon.js';
+const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Connect) — native iPhone app only
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
@@ -39,10 +41,18 @@ function makeDevice(role) {
   return new BleDevice(role === 'stryd' ? 'run' : role);
 }
 
-async function connect(role) {
-  if (!settings.simulate && !hasBluetooth()) { toast('Bluetooth isn’t available in this browser. On iPhone, open Forge in Bluefy.'); return; }
+// via: { wifi: { name } | { host, port }, auto? } connects a KICKR over WiFi; otherwise Bluetooth.
+async function connect(role, via) {
+  // In the iPhone app, the home KICKR can come over WiFi: reuse the last one, or ask once (BikeErg/PM5 is Bluetooth only).
+  if (role === 'trainer' && WIFI && !settings.simulate && settings.location !== 'hitch' && !via) {
+    if (settings.wifiKickr) via = { wifi: settings.wifiKickr, auto: true };
+    else { wifiSheet(); return; }
+  }
+  if (via === 'ble') via = null;
+  if (!via?.wifi && !settings.simulate && !hasBluetooth()) { toast('Bluetooth isn’t available in this browser. On iPhone, open Forge in Bluefy.'); return; }
   let dev = devices[role];
-  if (!dev || dev.state === 'disconnected') {
+  if (!dev || dev.state === 'disconnected' || via?.wifi) {
+    dev?.disconnect?.();
     dev = devices[role] = makeDevice(role);
     dev.on('status', (st, msg) => {
       renderPills();
@@ -51,13 +61,58 @@ async function connect(role) {
       if (st === 'connected' && session) session.rebind(devices);
     });
   }
-  try { await dev.request(); }
-  catch (e) {
-    if (e && e.name !== 'NotFoundError') toast(`Couldn’t connect: ${e.message || e}`);
+  try {
+    if (via?.wifi) {
+      toast(`Connecting ${via.wifi.name || via.wifi.host} over WiFi…`);
+      await dev.use(new DirconDevice(via.wifi, WIFI));
+      settings.wifiKickr = via.wifi; store.saveSettings(settings);
+    } else await dev.request();
+  } catch (e) {
     devices[role] = null;
+    if (via?.wifi) { renderPills(); wifiSheet(`Couldn’t connect over WiFi: ${e.message || e}`); return; }
+    if (e && e.name !== 'NotFoundError') toast(`Couldn’t connect: ${e.message || e}`);
   }
   renderPills();
   if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout);
+}
+
+// Pick a KICKR: last WiFi one, ones found on this WiFi network, an IP address, or Bluetooth.
+function wifiSheet(err) {
+  const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const saved = settings.wifiKickr;
+  sheet(`<h2>Connect KICKR</h2>
+    <p class="desc">WiFi (Wahoo Direct Connect) is steadier than Bluetooth when the phone is across the room. KICKR and iPhone must be on the same WiFi network — set the KICKR’s WiFi up once in the Wahoo app.</p>
+    ${err ? `<div class="banner warn">${esc(err)}</div>` : ''}
+    <div class="list" id="wifi-list">${saved ? `<button class="card wcard" data-wifi='${esc(JSON.stringify(saved))}'><div class="name">${esc(saved.name || saved.host)}</div><div class="meta">Last used · WiFi</div></button>` : ''}</div>
+    <div class="btnrow"><button class="btn primary" data-act="wsearch">Search WiFi</button><button class="btn ghost" data-act="wble">Use Bluetooth instead</button></div>
+    <details class="steps" style="margin-top:12px"><summary>Enter the KICKR’s IP address</summary>
+      <p class="help-p">Only if Search finds nothing. The Wahoo app shows the address under the KICKR’s WiFi settings.</p>
+      <div class="btnrow"><input id="wifi-ip" inputmode="decimal" placeholder="192.168.1.50" style="flex:1"><button class="btn" data-act="wip">Connect</button></div></details>
+    ${saved ? '<div class="btnrow" style="margin-top:12px"><button class="linkbtn" data-act="wforget">Forget the saved WiFi KICKR</button></div>' : ''}`, (body) => {
+    body.onclick = async (e) => {
+      const b = e.target.closest('[data-wifi],[data-act]'); if (!b) return;
+      if (b.dataset.wifi) { closeSheet(); connect('trainer', { wifi: JSON.parse(b.dataset.wifi) }); return; }
+      const a = b.dataset.act;
+      if (a === 'wble') { closeSheet(); connect('trainer', 'ble'); }
+      if (a === 'wforget') { delete settings.wifiKickr; store.saveSettings(settings); wifiSheet(); }
+      if (a === 'wip') {
+        const ip = $('#wifi-ip', body).value.trim();
+        if (!/^[\w.-]+(:\d+)?$/.test(ip)) { toast('That doesn’t look like an IP address.'); return; }
+        const [host, port] = ip.split(':');
+        closeSheet(); connect('trainer', { wifi: { host, port: port ? +port : undefined, name: `KICKR at ${host}` } });
+      }
+      if (a === 'wsearch') {
+        b.disabled = true; b.textContent = 'Searching…';
+        const list = $('#wifi-list', body);
+        try {
+          const found = await WIFI.discover(4);
+          list.innerHTML = found.length ? found.map((d) => `<button class="card wcard" data-wifi='${esc(JSON.stringify({ name: d.name }))}'><div class="name">${esc(d.name)}</div><div class="meta">On this WiFi${d.txt['serial-number'] ? ` · serial ${esc(d.txt['serial-number'])}` : ''}</div></button>`).join('')
+            : '<div class="empty">No KICKR found on this WiFi. Check it’s awake (pedal for a second), on the same network, and that Forge is allowed under iPhone Settings → Privacy & Security → Local Network.</div>';
+        } catch (x) { list.innerHTML = `<div class="empty">${esc(x.message || x)}</div>`; }
+        b.disabled = false; b.textContent = 'Search again';
+      }
+    };
+  });
 }
 
 function disconnectAll() { Object.keys(devices).forEach((k) => { devices[k]?.disconnect(); devices[k] = null; }); renderPills(); }
@@ -82,7 +137,7 @@ document.addEventListener('click', (e) => {
   const role = p.dataset.role;
   const d = devices[role];
   if (d && d.state === 'connected') {
-    sheet(`<h2>${d.name}</h2><p class="desc">${kindText(d)}</p>
+    sheet(`<h2>${d.name}</h2><p class="desc">${kindText(d)}${d.wifi ? ' · over WiFi' : ''}</p>
       <div class="btnrow"><button class="btn" data-act="disc">Disconnect</button><button class="btn ghost" data-close>Close</button></div>`,
       (body) => $('[data-act=disc]', body).onclick = () => { d.disconnect(); devices[role] = null; renderPills(); closeSheet(); });
   } else connect(role);

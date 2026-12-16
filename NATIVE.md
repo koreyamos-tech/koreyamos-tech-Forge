@@ -18,3 +18,15 @@ with Capacitor so the KICKR, BikeErg, Stryd and HR strap connect directly, like 
 (`@capacitor-community/bluetooth-le`), so `js/ble.js` drivers are shared with the website.
 `Info.plist` gets `NSBluetoothAlwaysUsageDescription` and the `bluetooth-central` background mode
 so rides keep their connection when the screen locks.
+
+## KICKR over WiFi (Wahoo Direct Connect)
+Newer KICKRs (v6, KICKR Bike Shift/V2, KICKR Core 2) can connect over WiFi or Ethernet instead of Bluetooth.
+- Set the KICKR's WiFi up once in the Wahoo app; the iPhone must be on the same network.
+- In Forge, tap the **KICKR** pill → **Search WiFi** → tap your KICKR. Forge remembers it; next time one tap connects.
+  If Search finds nothing, enter the IP address shown in the Wahoo app. **Use Bluetooth instead** is always there.
+- iPhone asks once for **Local Network** permission — allow it (Settings → Privacy & Security → Local Network → Forge).
+- How it works: `native/forge-wifi` is a small Capacitor plugin (Swift, Network.framework) that finds
+  `_wahoo-fitness-tnp._tcp` trainers over Bonjour and opens a TCP socket. `js/dircon.js` speaks the Direct Connect
+  protocol and presents it to `js/ble.js` as a normal Bluetooth device, so ERG/FTMS code is shared.
+  `tests/dircon.test.mjs` runs it against a simulated KICKR (`node tests/dircon.test.mjs`).
+- Only the native app can do this — browsers can't open network sockets. ANT+ isn't possible on iPhone at all.

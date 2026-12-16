@@ -1,0 +1,10 @@
+{
+  "name": "forge-wifi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forge's tiny Capacitor plugin: Bonjour discovery + TCP sockets for Wahoo Direct Connect (KICKR over WiFi)",
+  "main": "index.js",
+  "files": ["ios/Sources", "Package.swift", "index.js"],
+  "capacitor": { "ios": { "src": "ios" } },
+  "peerDependencies": { "@capacitor/core": ">=8.0.0" }
+}

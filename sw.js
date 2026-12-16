@@ -2,12 +2,12 @@
 // Only page navigations fall back to index.html — scripts never get HTML in their place.
 // Every new version saves the whole app (SHELL, ~1.3 MB) in the background, so nothing depends on which screens were opened.
 // The 2 MB anatomy model lives in its own cache that survives app updates; Settings → "Ready for offshore" fetches it.
-const CACHE = 'forge-v15';
+const CACHE = 'forge-v16';
 const MODELS = 'forge-models-v1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg',
-  'js/ble.js', 'js/body.js', 'js/calendar.js', 'js/engine.js', 'js/fatigue.js', 'js/health.js', 'js/lifter.js', 'js/main.js',
+  'js/ble.js', 'js/body.js', 'js/calendar.js', 'js/dircon.js', 'js/engine.js', 'js/fatigue.js', 'js/health.js', 'js/lifter.js', 'js/main.js',
   'js/metrics.js', 'js/native-ble.js', 'js/plan.js', 'js/sim.js', 'js/store.js', 'js/strava.js', 'js/sync.js', 'js/today.js',
   'js/tonal.js', 'js/workouts.js',
   'js/gym/demo3d.js', 'js/gym/engine.js', 'js/gym/exercises.js', 'js/gym/howto.js', 'js/gym/moves.js', 'js/gym/ui.js',

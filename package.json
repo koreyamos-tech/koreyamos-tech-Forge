@@ -2,7 +2,7 @@
   "name": "forge",
   "private": true,
   "version": "1.0.0",
-  "description": "Forge training app \u2014 web app plus native iPhone shell (Capacitor) for direct Bluetooth",
+  "description": "Forge training app — web app plus native iPhone shell (Capacitor) for direct Bluetooth",
   "scripts": {
     "build": "node scripts/build-www.mjs",
     "ios:setup": "bash scripts/setup-ios.sh",
@@ -12,7 +12,8 @@
   "dependencies": {
     "@capacitor-community/bluetooth-le": "8.3.0",
     "@capacitor/core": "8.6.2",
-    "@capacitor/ios": "8.6.2"
+    "@capacitor/ios": "8.6.2",
+    "forge-wifi": "file:native/forge-wifi"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.2"

@@ -13,6 +13,11 @@ set_plist NSBluetoothAlwaysUsageDescription string "Forge connects to your KICKR
 /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string bluetooth-central" "$PLIST"
 set_plist UIRequiresFullScreen bool true
+# KICKR over WiFi (Wahoo Direct Connect): local-network permission + the Bonjour service Forge looks for.
+set_plist NSLocalNetworkUsageDescription string "Forge finds and controls your KICKR over WiFi (Wahoo Direct Connect)."
+/usr/libexec/PlistBuddy -c "Delete :NSBonjourServices" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _wahoo-fitness-tnp._tcp" "$PLIST"
 npx cap sync ios
 echo "Done. Opening Xcode…"
 npx cap open ios
