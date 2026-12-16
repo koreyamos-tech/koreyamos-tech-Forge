@@ -857,7 +857,8 @@ $('#relay-save').onclick = async () => {
   let u = f.relayUrl.value.trim().replace(/\s+/g, '');
   if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
   settings.relayUrl = u.replace(/\/+$/, ''); f.relayUrl.value = settings.relayUrl;
-  settings.relayKey = f.relayKey.value.trim();
+  // Pasted keys can carry invisible characters (zero-width spaces, BOM) that make the relay reject them.
+  settings.relayKey = f.relayKey.value.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim(); f.relayKey.value = settings.relayKey;
   store.saveSettings(settings);
   const st = $('#relay-status');
   st.textContent = 'Testing…';
@@ -865,7 +866,15 @@ $('#relay-save').onclick = async () => {
     const d = await tonal.testRelay(settings);
     st.textContent = `Connected ✓ ${d.workouts.length} Tonal workouts in the last 45 days.`;
     renderTonal(); loadReadiness(); pullSync(); ui.stravaConnected = undefined; renderStrava().then(() => loadStrava());
-  } catch (e) { st.textContent = `Not connected: ${/Failed to fetch|Load failed|NetworkError/i.test(e.message) ? 'can’t reach that address — check the relay address' : e.message}`; }
+  } catch (e) {
+    const wrongKey = /relay key/i.test(e.message) ? ` (${settings.relayKey.length} characters saved — tap Show key to check them)` : '';
+    st.textContent = `Not connected: ${/Failed to fetch|Load failed|NetworkError/i.test(e.message) ? 'can’t reach that address — check the relay address' : e.message}${wrongKey}`;
+  }
+};
+$('#relay-show').onclick = () => {
+  const k = $('#relay-form').relayKey, show = k.type === 'password';
+  k.type = show ? 'text' : 'password';
+  $('#relay-show').textContent = show ? 'Hide key' : 'Show key';
 };
 
 function renderTonal(err) {
