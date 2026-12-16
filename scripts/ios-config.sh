@@ -35,6 +35,11 @@ EOF
 PBX=ios/App/App.xcodeproj/project.pbxproj
 grep -q 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements' "$PBX" || \
   perl -pi -e 's|^(\s*)(INFOPLIST_FILE = App/Info\.plist;)|$1CODE_SIGN_ENTITLEMENTS = App/App.entitlements;\n$1$2|' "$PBX"
+# App Store / TestFlight: Forge uses only standard HTTPS (no export-compliance question), and Forge's own icon
+# (the watch icon, 1024 px with no transparency) instead of Capacitor's.
+/usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+cp native/forge-watch-app/ForgeWatch/Assets.xcassets/AppIcon.appiconset/icon-1024.png ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
 # Apple Watch app: add its target to the Xcode project. Uses the xcodeproj gem, installed into .gems/ inside
 # this folder (nothing system-wide).
 export GEM_HOME="$PWD/.gems" GEM_PATH="$PWD/.gems"
