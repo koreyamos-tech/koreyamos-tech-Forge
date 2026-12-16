@@ -2,6 +2,7 @@
 import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo } from './exercises.js';
 import * as G from './engine.js';
 import * as P from '../plan.js';
+import { howTo } from './howto.js';
 
 const KEY = 'forge.gym.v1', LIVE = 'forge.gym.live.v1';
 const safe = (fn, d) => { try { return fn(); } catch (e) { return d; } };
@@ -147,6 +148,7 @@ export function renderBuilder(el) {
     else if (g === 'start') start(plan);
     else if (g === 'resume') openLive();
     else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal)], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
+    else if (g === 'howto') howToSheet(t.dataset.ex);
     else if (g === 'swap') swapSheet(plan, +t.dataset.b, +t.dataset.i, () => renderBuilder(el));
     else if (g === 'remove') {
       const b = plan.blocks[+t.dataset.b]; b.items.splice(+t.dataset.i, 1);
@@ -167,9 +169,60 @@ function blockHTML(b, bi, stats) {
       <div class="gp-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${esc(ex.name)}</div>
       <div class="gp-meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi}`} · ${wDisp(ex, p0.w)} × ${repsDisp(ex, p0.reps)}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}${it.warmup ? ' · warm-up sets included' : ''}</div>
       ${tag}
+      <button class="howto-b" data-g="howto" data-ex="${it.ex}" aria-label="How to do ${esc(ex.name)}">▶ How to do it · 3D</button>
       <div class="gp-acts"><button class="chip" data-g="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button><button class="chip" data-g="remove" data-b="${bi}" data-i="${ii}" aria-label="Remove ${esc(ex.name)}">✕</button></div>
     </div>`;
   }).join('')}</div>`;
+}
+
+// ---------------------------------------------------------------- how-to: 3D demo + written technique
+// One WebGL viewer for the whole app: its canvas moves into each sheet, so the 2 MB anatomy model and the GPU
+// context are set up once. The viewer stops drawing by itself when the sheet closes.
+let demo = null, demoCanvas = null, demoLoad = null;
+const VIEWS = [['side', 'Side'], ['front', 'Front'], ['back', 'Back'], ['me', 'Your view']];
+function howToSheet(id) {
+  const ex = byId[id]; if (!ex) return;
+  const h = howTo(id);
+  const prime = Object.entries(ex.muscles).filter(([, w]) => w >= 0.9).map(([m]) => m);
+  const help = Object.entries(ex.muscles).filter(([, w]) => w >= 0.4 && w < 0.9).map(([m]) => m);
+  const list = (a, tag = 'ol') => `<${tag}>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</${tag}>`;
+  H.sheet(`<h2>${esc(ex.name)}</h2>
+    <div class="demo">
+      <div class="demo-stage" id="demo-stage"><div class="demo-phase" id="demo-phase"></div><div class="demo-status" id="demo-status"></div><div class="demo-hint">Drag to turn · pinch to zoom</div></div>
+      <div class="demo-ctl">
+        <button class="chip" data-d="play" id="demo-play" aria-label="Pause">❚❚</button>
+        <button class="chip" data-d="slow" id="demo-slow" aria-pressed="false">½ speed</button>
+        <span class="demo-views">${VIEWS.map(([k, l], i) => `<button class="chip ${i ? '' : 'on'}" data-view="${k}">${l}</button>`).join('')}</span>
+      </div>
+      <div class="demo-legend">${prime.length ? `<span><i class="sw p"></i><b>Main muscles:</b> ${esc(prime.join(', '))}</span>` : ''}${help.length ? `<span><i class="sw s"></i><b>Helpers:</b> ${esc(help.join(', '))}</span>` : ''}</div>
+    </div>
+    <div class="howto">
+      <h3>Setup</h3>${list(h.s)}
+      <h3>The movement</h3>${list(h.d)}
+      <p><b>Breathing.</b> ${esc(h.b)}</p>
+      <h3>Common mistakes</h3>${list(h.x, 'ul')}
+      ${ex.cue ? `<p class="howto-cue"><b>Coach’s cue:</b> ${esc(ex.cue)}</p>` : ''}
+    </div>
+    <p class="fine">3D anatomy: Z-Anatomy (CC BY-SA 4.0), based on BodyParts3D © DBCLS (CC BY-SA 2.1 JP). Muscles in red do most of the work; orange ones help. The figure shows the pace to aim for — lower slower than you lift.</p>
+    <div class="btnrow"><button class="btn" data-close>Done</button></div>`, (root) => {
+    const stage = root.querySelector('#demo-stage'), phase = root.querySelector('#demo-phase'), status = root.querySelector('#demo-status');
+    if (!demoCanvas) { demoCanvas = document.createElement('canvas'); demoCanvas.className = 'demo-canvas'; }
+    stage.prepend(demoCanvas);
+    const setPhase = (label, work) => { const el = document.getElementById('demo-phase'); if (el) { el.textContent = label; el.classList.toggle('work', !!work); } };
+    const setStatus = (msg) => { const el = document.getElementById('demo-status'); if (el) { el.textContent = msg || ''; el.hidden = !msg; } };
+    status.hidden = true;
+    demoLoad ||= import('./demo3d.js').then((m) => { demo = m.createDemo(demoCanvas, { onPhase: (l, w) => setPhase(l, w), onStatus: (m2) => setStatus(m2) }); return demo; })
+      .catch((e) => { demoLoad = null; throw e; });
+    demoLoad.then((d) => { if (!demoCanvas.isConnected) return; d.setSpeed(1); d.play(); d.show(ex); })
+      .catch(() => setStatus('The 3D demo couldn’t start in this browser. The written steps below still apply.'));
+    phase.textContent = '';
+    root.onclick = (e) => {
+      const b = e.target.closest('[data-d],[data-view]'); if (!b || !demo) return;
+      if (b.dataset.view) { demo.view(b.dataset.view); root.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x === b)); return; }
+      if (b.dataset.d === 'play') { if (demo.playing) demo.pause(); else { demo.play(); demo.start(); } b.textContent = demo.playing ? '❚❚' : '▶'; b.setAttribute('aria-label', demo.playing ? 'Pause' : 'Play'); }
+      if (b.dataset.d === 'slow') { const on = b.getAttribute('aria-pressed') !== 'true'; demo.setSpeed(on ? 0.5 : 1); b.setAttribute('aria-pressed', on); b.classList.toggle('on', on); }
+    };
+  });
 }
 
 function swapSheet(plan, bi, ii, done) {
@@ -370,7 +423,7 @@ function liveItem(b, bi, it, ii, n) {
   return `<div class="li">
     <div class="li-h"><div><div class="li-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${esc(ex.name)}</div>
       <div class="meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi} reps`} · aim for ${it.rir === 0 ? 'failure' : `${it.rir} rep${it.rir === 1 ? '' : 's'} left`}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}</div></div>
-      ${it.done.length < it.sets ? `<button class="chip" data-l="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button>` : ''}</div>
+      <div class="li-hb"><button class="chip howto-b" data-l="howto" data-b="${bi}" data-i="${ii}" aria-label="How to do ${esc(ex.name)}">▶ How to</button>${it.done.length < it.sets ? `<button class="chip" data-l="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button>` : ''}</div></div>
     ${ex.cue ? `<div class="li-cue">${esc(ex.cue)}</div>` : ''}
     ${it.fresh && !it.done.length ? '<div class="li-note">First time with this one — pick a weight you could do for a few more reps than shown, then rate the set honestly. Forge calibrates from there.</div>' : ''}
     ${note ? `<div class="li-note">${esc(note)}</div>` : ''}
@@ -399,6 +452,7 @@ function onLiveClick(e) {
   if (a === 'rest-skip') { live.restEnd = null; saveLive(); tickLive(); return; }
   if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal)] }); live.focus = live.blocks.length - 1; saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
   const { b, it, ex, k, warm } = target(t);
+  if (a === 'howto') { howToSheet(it.ex); return; }
   if (a === 'w-' || a === 'w+' || a === 'r-' || a === 'r+') {
     const p = warm ? it.warm[k] : it.plan[k];
     if (a[0] === 'w') p.w = Math.max(0, G.bump(ex, p.w, profile(), a === 'w+' ? 1 : -1));

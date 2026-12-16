@@ -40,3 +40,6 @@ Readiness score plus trend charts for HRV, resting heart rate, sleep (stages and
 
 ## Body tab
 3D anatomy from **BodyParts3D 4.0** © Database Center for Life Science (DBCLS), licensed CC BY 4.0 — simplified and grouped into Tonal muscle groups for Forge (`models/anatomy.bin.gz`). Muscle coloring comes from Tonal muscle readiness plus Forge's estimate from rides and runs. 3D rendering by three.js (MIT, `js/vendor`).
+
+## Exercise demos (Strength → How to)
+The 3D lifter is built from **Z-Anatomy** (https://github.com/LluisV/Z-Anatomy), licensed CC BY-SA 4.0, itself derived from BodyParts3D © DBCLS (CC BY-SA 2.1 JP). Forge simplified, grouped and rigged it (`models/build-lifter.py` → `models/lifter.bin.gz`); that adapted model is shared under the same CC BY-SA 4.0 licence. Technique text follows the NSCA Exercise Technique Manual and Delavier's *Strength Training Anatomy* conventions.
