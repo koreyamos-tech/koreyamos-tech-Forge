@@ -1,0 +1,10 @@
+{
+  "name": "forge-health",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forge's tiny Capacitor plugin: read Apple Health (HRV, resting HR, sleep, breathing, SpO2, wrist temp, VO2 max) for readiness",
+  "main": "index.js",
+  "files": ["ios/Sources", "Package.swift", "index.js"],
+  "capacitor": { "ios": { "src": "ios" } },
+  "peerDependencies": { "@capacitor/core": ">=8.0.0" }
+}

@@ -15,6 +15,7 @@ import * as strava from './strava.js';
 import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal } from './today.js';
 import { renderHealth } from './health.js';
+import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import { renderCalendar, setupSheet } from './calendar.js';
@@ -930,8 +931,8 @@ function renderHealthTab(err) {
   if (err !== undefined) ui.healthErr = err;
   renderHealth(root, {
     data: tonal.cachedReadiness(), activities: allActivities(), range: ui.healthRange, error: ui.healthErr,
-    relay: !!(settings.relayUrl && settings.relayKey),
-    onSync: syncHealth,
+    relay: !!(settings.relayUrl && settings.relayKey), native: nativeHealth(),
+    onSync: () => syncHealth(),
     onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
     onSetup: () => { $('#tabs [data-view=settings]').click(); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
   });
@@ -940,19 +941,46 @@ function renderHealthSettings() {
   const box = $('#health-status'); if (!box) return;
   if (settings.relayUrl) $('#health-url').textContent = `${settings.relayUrl.replace(/\/+$/, '')}/ingest?reply=text`;
   const li = tonal.cachedReadiness()?.lastIngest;
-  if (!li?.at) return;
+  const syncErr = ui.healthSyncErr ? `<p class="help-p" style="color:var(--warn)">Last Apple Health sync failed: ${ui.healthSyncErr}</p>` : '';
+  if (!li?.at) { if (nativeHealth()) box.innerHTML = syncErr; return; }
   const names = { hrv: 'HRV', rhr: 'resting HR', sleep: 'sleep', resp: 'breathing', spo2: 'blood oxygen', temp: 'wrist temp', vo2: 'VO₂ max' };
   const got = Object.entries(li.fields || {}).map(([k, f]) => `${names[k] || k} ${f.used}`);
   const bad = Object.entries(li.fields || {}).filter(([, f]) => (f.values || f.dates) && !f.used).map(([k, f]) => `${names[k] || k} (got “${f.eg?.[1] || f.eg?.[0] || '?'}”)`);
   box.innerHTML = `<p class="help-p">Last sync <b>${new Date(li.at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</b> · ${li.saved || 0} days${li.range ? ` (${li.range[0]} → ${li.range[1]})` : ''}.</p>
     ${got.length ? `<p class="help-p">Readings: ${got.join(' · ')}</p>` : ''}
-    ${bad.length ? `<p class="help-p" style="color:var(--warn)">Couldn’t read: ${bad.join('; ')}. Screenshot this for Claude.</p>` : ''}`;
+    ${bad.length ? `<p class="help-p" style="color:var(--warn)">Couldn’t read: ${bad.join('; ')}. Screenshot this for Claude.</p>` : ''}${syncErr}`;
 }
-function syncHealth() {
-  // Runs the Forge Health Shortcut; coming back to Forge refreshes the data (see visibilitychange).
-  location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Forge Health');
+// In the Forge app Apple Health is read directly (js/native-health.js); the website runs the Forge Health Shortcut.
+let healthSyncing = null;
+function syncHealth({ quiet = false } = {}) {
+  if (!nativeHealth()) {
+    // Coming back to Forge from Shortcuts refreshes the data (see visibilitychange).
+    location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Forge Health');
+    return Promise.resolve();
+  }
+  if (healthSyncing) return healthSyncing;
+  const btn = $('#health-sync');
+  if (!quiet) btn.textContent = 'Syncing…';
+  healthSyncing = syncAppleHealth(settings)
+    .then((b) => { ui.healthSyncErr = null; if (!quiet) toast(b.message || 'Apple Health synced'); return loadReadiness(); })
+    .catch((e) => { ui.healthSyncErr = e.message; if (!quiet) toast(`Apple Health: ${e.message}`); renderHealthSettings(); })
+    .finally(() => { healthSyncing = null; setupNativeHealthCard(); });
+  return healthSyncing;
 }
-$('#health-sync').onclick = syncHealth;
+function setupNativeHealthCard() {
+  if (!nativeHealth()) return;
+  $('#health-native').hidden = false;
+  const st = $('#health-status'); if (/Shortcut/.test(st.textContent)) st.innerHTML = '';
+  $('#health-copykey').hidden = true;
+  $('#health-setup details').hidden = true;
+  $('#health-sync').textContent = lastHealthSync() ? 'Sync now' : 'Connect Apple Health';
+}
+// Opening the app syncs Apple Health quietly, at most every 2 hours, once it has been connected.
+function autoSyncHealth() {
+  if (nativeHealth() && settings.relayUrl && settings.relayKey && lastHealthSync() && Date.now() - lastHealthSync() > 2 * 3600e3) syncHealth({ quiet: true });
+}
+setupNativeHealthCard();
+$('#health-sync').onclick = () => syncHealth();
 $('#health-copykey').onclick = async () => {
   if (!settings.relayKey) { toast('Save your relay key in Tonal connection first'); return; }
   try { await navigator.clipboard.writeText(settings.relayKey); toast('Relay key copied — paste it into the Shortcut header'); }
@@ -1510,6 +1538,7 @@ renderHistory();
 renderBanner();
 renderResume();
 loadReadiness();
+autoSyncHealth();
 loadTonal();
 loadToday();
 renderStrava().then(() => loadStrava());
@@ -1529,7 +1558,7 @@ renderPlanSettings();
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
-  pullSync(); gym.pull(); syncLocationToPlan(); renderToday(); loadReadiness(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
+  pullSync(); gym.pull(); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
 });
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
 if (location.hash === '#calendar') openTab('calendar');

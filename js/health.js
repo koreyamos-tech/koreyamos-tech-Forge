@@ -1,6 +1,6 @@
 // Health tab: readiness plus Apple Health trends (HRV, resting HR, sleep, breathing, oxygen, wrist temp, VO2 max)
 // and training load, as small charts that share one date axis. Tap or drag on any chart to read a day.
-// Data comes from the relay's /readiness (fed by the "Forge Health" iPhone Shortcut).
+// Data comes from the relay's /readiness (fed by the Forge app reading Apple Health, or the "Forge Health" Shortcut on the website).
 
 const C = { // chart colours (validated categorical slots for the dark surface)
   blue: '#338ced', aqua: '#00a888', violet: '#9887ef', orange: '#e76624', red: '#eb6263',
@@ -315,7 +315,7 @@ function legendFor(p, info) {
 }
 
 // ---- public: render the whole tab ----
-export function renderHealth(root, { data, activities, range = 30, error, relay, onSync, onRange, onSetup, showTable }) {
+export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable }) {
   root.textContent = '';
   const top = el('div', { class: 'hh-top' }, [
     el('div', { class: 'seg small hh-range' }, [14, 30, 90].map((n) => el('button', { 'data-d': n, class: n === range ? 'on' : null, text: n === 14 ? '2 weeks' : n === 30 ? '30 days' : '90 days' }))),
@@ -342,7 +342,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
       el('div', {}, [el('div', { class: 'r-title', text: `Readiness · ${r.date === localKey() ? 'today' : fmtDate(r.date)}${r.stale ? ' · not updated today' : ''}` }), el('div', { class: 'r-label', text: r.label })]),
       el('div', { class: 'r-reasons' }, (r.reasons || []).map((x) => el('div', { text: x }))));
   } else {
-    head.append(el('div', { class: 'r-reasons' }, [el('b', { text: 'No Apple Health data yet.' }), el('div', { text: 'Set up the Forge Health Shortcut once (Settings → Apple Health). After that, one tap here pulls in the last 60 days.' })]));
+    head.append(el('div', { class: 'r-reasons' }, [el('b', { text: 'No Apple Health data yet.' }), el('div', { text: native ? 'Tap Sync Apple Health. The first time, iPhone asks what Forge may read — tap Turn On All, then Allow. Forge pulls in the last 60 days.' : 'Set up the Forge Health Shortcut once (Settings → Apple Health). After that, one tap here pulls in the last 60 days.' })]));
   }
   const acts = el('div', { class: 'btnrow hh-acts' }, [
     el('button', { class: 'btn primary', 'data-act': 'sync', text: 'Sync Apple Health' }),
@@ -356,7 +356,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'sync') onSync(); else if (a === 'setup') onSetup(); else if (a === 'table') showTableToggle();
   };
-  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, onSync, onRange, onSetup, showTable: !showTable }); }
+  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable }); }
 
   if (r?.ill) root.append(el('div', { class: 'banner warn', text: 'Several warning signs at once (see above). Treat today as a rest day and check again tomorrow.' }));
   root.append(top);
@@ -382,7 +382,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     root.append(card);
     charts.push({ p, card });
   }
-  if (hasHealth && missing.length) root.append(el('p', { class: 'fine', text: `Not coming in yet: ${missing.join(', ')}. Check those fields in the Forge Health Shortcut (blood oxygen and wrist temperature need a recent Apple Watch).` }));
+  if (hasHealth && missing.length) root.append(el('p', { class: 'fine', text: `Not coming in yet: ${missing.join(', ')}. ${native ? 'Check iPhone Settings → Health → Data Access & Devices → Forge has them turned on' : 'Check those fields in the Forge Health Shortcut'} (blood oxygen and wrist temperature need a recent Apple Watch).` }));
   if (!hasHealth) return;
   root.append(el('p', { class: 'fine', text: 'Shaded band = your normal range (average ± 1 standard deviation over the previous 30 days). Tap or drag on any chart to read a day.' }));
 
