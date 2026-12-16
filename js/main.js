@@ -11,6 +11,7 @@ import * as sync from './sync.js';
 import * as strava from './strava.js';
 import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary } from './today.js';
+import { renderHealth } from './health.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -18,7 +19,7 @@ const LB = 2.20462;
 
 let settings = store.loadSettings();
 let history = store.loadHistory();
-const ui = { sport: 'bike', cat: 'All' };
+const ui = { sport: 'bike', cat: 'All', healthRange: 30 };
 const devices = { trainer: null, stryd: null, hr: null };
 let session = null;
 let wakeLock = null;
@@ -595,13 +596,52 @@ function renderReady(err) {
     <div class="r-title">Readiness · Apple Health${r.stale ? ' · not updated today' : ''}</div>
     <div class="r-label">${r.label}</div>
     <div class="r-reasons">${(r.reasons || []).map((x) => `<div>${x}</div>`).join('')}</div>
-    ${err ? `<div class="r-note">Showing saved data — ${err}</div>` : ''}`;
+    ${err ? `<div class="r-note">Showing saved data — ${err}</div>` : '<div class="r-note">Tap for trends — HRV, sleep, resting HR and more ›</div>'}`;
 }
+$('#ready-card').addEventListener('click', () => $('#tabs [data-view=health]').click());
+
+// ---------------------------------------------------------------- Health tab
+function renderHealthTab(err) {
+  const root = $('#health'); if (!root) return;
+  if (err !== undefined) ui.healthErr = err;
+  renderHealth(root, {
+    data: tonal.cachedReadiness(), activities: allActivities(), range: ui.healthRange, error: ui.healthErr,
+    relay: !!(settings.relayUrl && settings.relayKey),
+    onSync: syncHealth,
+    onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
+    onSetup: () => { $('#tabs [data-view=settings]').click(); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
+  });
+}
+function renderHealthSettings() {
+  const box = $('#health-status'); if (!box) return;
+  if (settings.relayUrl) $('#health-url').textContent = `${settings.relayUrl.replace(/\/+$/, '')}/ingest?reply=text`;
+  const li = tonal.cachedReadiness()?.lastIngest;
+  if (!li?.at) return;
+  const names = { hrv: 'HRV', rhr: 'resting HR', sleep: 'sleep', resp: 'breathing', spo2: 'blood oxygen', temp: 'wrist temp', vo2: 'VO₂ max' };
+  const got = Object.entries(li.fields || {}).map(([k, f]) => `${names[k] || k} ${f.used}`);
+  const bad = Object.entries(li.fields || {}).filter(([, f]) => (f.values || f.dates) && !f.used).map(([k, f]) => `${names[k] || k} (got “${f.eg?.[1] || f.eg?.[0] || '?'}”)`);
+  box.innerHTML = `<p class="help-p">Last sync <b>${new Date(li.at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</b> · ${li.saved || 0} days${li.range ? ` (${li.range[0]} → ${li.range[1]})` : ''}.</p>
+    ${got.length ? `<p class="help-p">Readings: ${got.join(' · ')}</p>` : ''}
+    ${bad.length ? `<p class="help-p" style="color:var(--warn)">Couldn’t read: ${bad.join('; ')}. Screenshot this for Claude.</p>` : ''}`;
+}
+function syncHealth() {
+  // Runs the Forge Health Shortcut; coming back to Forge refreshes the data (see visibilitychange).
+  location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Forge Health');
+}
+$('#health-sync').onclick = syncHealth;
+$('#health-copykey').onclick = async () => {
+  if (!settings.relayKey) { toast('Save your relay key in Tonal connection first'); return; }
+  try { await navigator.clipboard.writeText(settings.relayKey); toast('Relay key copied — paste it into the Shortcut header'); }
+  catch (e) { toast('Couldn’t copy — type it from the Relay key box'); }
+};
+let healthResizeT;
+window.addEventListener('resize', () => { clearTimeout(healthResizeT); healthResizeT = setTimeout(() => { if ($('#view-health').classList.contains('active')) renderHealthTab(); }, 200); });
 
 async function loadReadiness() {
   if (!settings.relayUrl || !settings.relayKey) { renderReady(); return; }
   renderReady();
-  try { await tonal.fetchReadiness(settings); renderReady(); } catch (e) { renderReady(e.message); }
+  try { await tonal.fetchReadiness(settings); renderReady(); renderHealthTab(null); } catch (e) { renderReady(e.message); renderHealthTab(e.message); }
+  renderHealthSettings();
   if (tonal.cached()) renderTonal();
 }
 
@@ -663,6 +703,7 @@ async function loadStrava(force) {
     if (!ui.stravaConnected) return;
     await strava.refresh(settings, { force });
     renderHistory(); renderToday(); if (bodyMod) renderBody();
+    if ($('#view-health').classList.contains('active')) renderHealthTab();
   } catch (e) { console.warn('strava', e); }
 }
 
@@ -699,7 +740,7 @@ function renderToday() {
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
-    <div class="td-ready"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — run your Readiness Shortcut)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'}</div>
+    <div class="td-ready"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'}</div>
     ${legDay ? tonalSlot + rideSlot : rideSlot + tonalSlot}
     <div class="note">${order ? order + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
   el.querySelector('[data-today-start]').onclick = () => openWorkout(cw);
@@ -832,6 +873,7 @@ $('#tabs').addEventListener('click', (e) => {
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${b.dataset.view}`));
   window.scrollTo(0, 0);
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
+  if (b.dataset.view === 'health') renderHealthTab();
 });
 $('#sport-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
@@ -917,6 +959,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
   pullSync(); loadReadiness(); loadStrava(); loadTonal(true).then(() => { if (bodyMod) renderBody(); });
 });
+if (location.hash === '#health') $('#tabs [data-view=health]').click();
+renderHealthSettings();
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings };

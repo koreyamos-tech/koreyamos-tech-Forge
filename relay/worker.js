@@ -51,29 +51,34 @@ export default {
     }
     // ---- Apple Health readiness (needs a KV namespace bound as HEALTH) ----
     if (url.pathname === '/ingest' && req.method === 'POST') {
-      if (!env.HEALTH) return json({ error: 'HEALTH storage not bound on the relay' }, 500);
+      // ?reply=text gives the Shortcut one readable line for its notification.
+      const asText = url.searchParams.get('reply') === 'text';
+      const answer = (o, status = 200) => (asText ? new Response(o.message || o.error, { status, headers: { ...cors, 'Content-Type': 'text/plain; charset=utf-8' } }) : json(o, status));
+      if (!env.HEALTH) return answer({ error: 'Forge: HEALTH storage not bound on the relay' }, 500);
       let body;
-      try { body = await req.json(); } catch (e) { return json({ error: 'Body must be JSON' }, 400); }
-      const days = Array.isArray(body.days) ? body.days : [body];
-      const saved = [];
+      try { body = await req.json(); } catch (e) { return answer({ error: 'Forge: the Shortcut must send a JSON body (Request Body → JSON)' }, 400); }
+      const { rows, diag } = parseHealthPayload(body);
       // One small JSON document holds every day; KV lists are eventually consistent, single keys read back reliably.
-      const all = JSON.parse((await env.HEALTH.get('health:v1')) || '{}');
-      for (const d of days) {
-        const row = normalizeHealth(d);
-        if (!row) continue;
-        all[row.date] = { ...(all[row.date] || {}), ...Object.fromEntries(Object.entries(row).filter(([, v]) => v != null)), updatedAt: new Date().toISOString() };
-        saved.push(all[row.date]);
+      const all = await healthAll(env);
+      const now = new Date().toISOString();
+      for (const row of rows) {
+        all[row.date] = { ...(all[row.date] || {}), ...Object.fromEntries(Object.entries(row).filter(([k, v]) => v != null && k !== 'date')), updatedAt: now };
       }
-      const keepDates = Object.keys(all).sort().slice(-120);
+      const keepDates = Object.keys(all).sort().slice(-400);
       const trimmed = Object.fromEntries(keepDates.map((k) => [k, all[k]]));
-      if (saved.length) await env.HEALTH.put('health:v1', JSON.stringify(trimmed));
-      if (!saved.length) return json({ error: 'No usable values (send hrv, rhr and/or sleep)' }, 400);
-      return json({ ok: true, saved: saved.length, today: saved[saved.length - 1], readiness: readiness(rowsFrom(trimmed, 45)) });
+      diag.at = now; diag.saved = rows.length;
+      await env.HEALTH.put('health:lastIngest', JSON.stringify(diag));
+      if (!rows.length) return answer({ error: `Forge: nothing usable arrived. ${ingestMessage(diag, 0, null)}`, diag }, 400);
+      await env.HEALTH.put('health:v1', JSON.stringify(trimmed));
+      const r = readiness(rowsFrom(trimmed, 400));
+      return answer({ ok: true, saved: rows.length, diag, readiness: r, message: ingestMessage(diag, rows.length, r) });
     }
     if (url.pathname === '/readiness') {
       if (!env.HEALTH) return json({ error: 'HEALTH storage not bound on the relay' }, 500);
-      const rows = await healthRows(env, 45);
-      return json({ readiness: readiness(rows), days: rows.slice(-14) });
+      const want = clampN(parseInt(url.searchParams.get('days'), 10) || 14, 1, 400);
+      const rows = rowsFrom(await healthAll(env), 400);
+      const lastIngest = JSON.parse((await env.HEALTH.get('health:lastIngest')) || 'null');
+      return json({ readiness: readiness(rows), days: readinessSeries(rows).slice(-want), lastIngest });
     }
 
     // ---- Strava ----
@@ -273,6 +278,14 @@ async function tonalSummary(env, ctx) {
 }
 
 // ---------------- Apple Health readiness ----------------
+// Two ways in:
+//  1. The "Forge Health" iPhone Shortcut sends raw samples for the last ~60 days as parallel lists:
+//     hrv + hrvAt, rhr + rhrAt, resp + respAt, spo2 + spo2At, temp + tempAt, vo2 + vo2At,
+//     and sleepStart + sleepEnd + sleepStage (+ sleepSource). The relay turns them into one row per day.
+//  2. The older single-day form { hrv, rhr, sleep, respiratory } still works.
+// (Health Auto Export's REST format, { data: { metrics: [...] } }, is also understood.)
+// Times are kept as the phone's local wall-clock time ("naive" ms: Date.UTC of the local parts).
+const HOUR = 3600e3;
 function chicagoDate(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
@@ -289,6 +302,8 @@ function nums(v) {
 }
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const sum = (a) => (a.length ? a.reduce((x, y) => x + y, 0) : null);
+const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+const r2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 
 function sleepHours(v) {
   const n = nums(v);
@@ -299,55 +314,329 @@ function sleepHours(v) {
   return total > 0 && total < 20 ? +total.toFixed(2) : null;
 }
 
+// Plausible ranges; anything outside is a unit mix-up or junk and is dropped.
+const LIMITS = { hrv: [5, 300], rhr: [25, 130], resp: [5, 40], spo2: [70, 100], temp: [30, 42], vo2: [10, 95] };
+function fixUnit(k, x) {
+  if (!Number.isFinite(x)) return null;
+  if (k === 'spo2' && x > 0 && x <= 1) x *= 100;                 // 0.97 → 97 %
+  if (k === 'temp' && x > 80 && x < 110) x = (x - 32) / 1.8;      // °F → °C
+  const [a, b] = LIMITS[k];
+  return x >= a && x <= b ? x : null;
+}
+
+// Legacy single-day form.
 function normalizeHealth(d) {
   if (!d || typeof d !== 'object') return null;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : chicagoDate();
-  const hrv = mean(nums(d.hrv).filter((x) => x > 5 && x < 300));
-  const rhr = mean(nums(d.rhr).filter((x) => x > 25 && x < 130));
+  const m = (k, v) => mean(nums(v).map((x) => fixUnit(k, x)).filter((x) => x != null));
+  const hrv = m('hrv', d.hrv), rhr = m('rhr', d.rhr), resp = m('resp', d.respiratory ?? d.resp);
+  const spo2 = m('spo2', d.spo2), temp = m('temp', d.temp), vo2 = m('vo2', d.vo2);
   const sleep = sleepHours(d.sleepHours ?? d.sleep);
-  const resp = mean(nums(d.respiratory).filter((x) => x > 5 && x < 40));
-  if (hrv == null && rhr == null && sleep == null) return null;
-  return { date, hrv: hrv != null ? +hrv.toFixed(1) : null, rhr: rhr != null ? Math.round(rhr) : null, sleep, resp: resp != null ? +resp.toFixed(1) : null };
+  if (hrv == null && rhr == null && sleep == null && resp == null) return null;
+  return { date, hrv: r1(hrv), rhr: rhr != null ? Math.round(rhr) : null, sleep, resp: r1(resp), spo2: r1(spo2), temp: r2(temp), vo2: r1(vo2) };
+}
+
+// ---- parsing lists from the Shortcut ----
+// One item per line (Shortcuts joins a list with newlines). Arrays are accepted too. Positions are kept so
+// values and dates from the same samples stay paired.
+function items(v) {
+  if (v == null) return [];
+  if (Array.isArray(v)) return v.flatMap((x) => (Array.isArray(x) ? items(x) : [x]));
+  const s = String(v);
+  if (!s.trim()) return [];
+  return s.split(/\r?\n/).map((x) => x.trim()).filter((x) => x !== '');
+}
+const numOf = (x) => (typeof x === 'number' ? x : parseFloat(String(x).replace(/[−]/g, '-').replace(/[^\d.\-]/g, '')));
+
+const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+// Returns the local wall-clock time as naive ms, or null. Handles ISO 8601, "Dec 15, 2026 at 10:42 PM",
+// "15 Dec 2026 at 22:42", "12/15/26, 10:42 PM" and "Today/Yesterday at 6:10 AM".
+function parseWhen(raw) {
+  if (raw == null || raw === '') return null;
+  const s = String(raw).replace(/[   ]/g, ' ').trim();
+  let y, mo, d, rest, m;
+  if ((m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/))) {
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  }
+  if ((m = s.match(/\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/)) && MON[m[1].slice(0, 3).toLowerCase()] != null) {
+    mo = MON[m[1].slice(0, 3).toLowerCase()]; d = +m[2]; y = +m[3];
+  } else if ((m = s.match(/\b(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})/)) && MON[m[2].slice(0, 3).toLowerCase()] != null) {
+    d = +m[1]; mo = MON[m[2].slice(0, 3).toLowerCase()]; y = +m[3];
+  } else if ((m = s.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))) {
+    mo = +m[1] - 1; d = +m[2]; y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
+  } else if ((m = s.match(/\b(today|yesterday)\b/i))) {
+    const t = Date.parse(chicagoDate()) - (/yesterday/i.test(m[1]) ? 864e5 : 0);
+    const dt = new Date(t); y = dt.getUTCFullYear(); mo = dt.getUTCMonth(); d = dt.getUTCDate();
+  } else return null;
+  rest = s.slice(m.index + m[0].length);
+  let h = 0, mi = 0, se = 0;
+  const t = rest.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s?[Mm]\.?)?/);
+  if (t) {
+    h = +t[1]; mi = +t[2]; se = +(t[3] || 0);
+    if (t[4]) h = (h % 12) + (/p/i.test(t[4]) ? 12 : 0);
+  }
+  if (!(mo >= 0 && mo < 12 && d >= 1 && d <= 31 && y > 2000 && y < 2100)) return null;
+  return Date.UTC(y, mo, d, h, mi, se);
+}
+const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+// Evening samples (after 6 pm) belong to the night that ends the next morning.
+const nightKey = (ms) => dayKey(ms + 6 * HOUR);
+
+function stageOf(v) {
+  if (v == null || v === '') return 'asleep';
+  const s = String(v).trim();
+  if (/^\d$/.test(s)) return ['inbed', 'asleep', 'awake', 'core', 'deep', 'rem'][+s] || 'asleep';
+  if (/deep/i.test(s)) return 'deep';
+  if (/\brem\b/i.test(s)) return 'rem';
+  if (/core|light/i.test(s)) return 'core';
+  if (/awake|wake/i.test(s)) return 'awake';
+  if (/in\s*bed/i.test(s)) return 'inbed';
+  return 'asleep';
+}
+const ASLEEP = new Set(['asleep', 'core', 'deep', 'rem']);
+
+function unionMs(iv) {
+  const a = iv.filter(([s, e]) => e > s).sort((x, y) => x[0] - y[0]);
+  let total = 0, cs = null, ce = null;
+  for (const [s, e] of a) {
+    if (cs == null || s > ce) { if (cs != null) total += ce - cs; cs = s; ce = e; } else ce = Math.max(ce, e);
+  }
+  if (cs != null) total += ce - cs;
+  return total;
+}
+
+// Sleep segments → one main sleep per night (the biggest cluster; gaps over 2 h split clusters).
+function sleepNights(segs) {
+  const byNight = {};
+  for (const g of segs) (byNight[nightKey(g.e)] ||= []).push(g);
+  const out = {};
+  for (const [night, all0] of Object.entries(byNight)) {
+    // Watch + phone + sleep apps all write sleep: use the single source with the most staged sleep.
+    let all = all0;
+    const srcs = [...new Set(all0.map((g) => g.src || ''))];
+    if (srcs.length > 1) {
+      const score = (src) => {
+        const g = all0.filter((x) => (x.src || '') === src);
+        return unionMs(g.filter((x) => ['core', 'deep', 'rem'].includes(x.stage)).map((x) => [x.s, x.e])) * 10
+          + unionMs(g.filter((x) => ASLEEP.has(x.stage)).map((x) => [x.s, x.e]));
+      };
+      const best = srcs.reduce((a, b) => (score(b) > score(a) ? b : a));
+      all = all0.filter((x) => (x.src || '') === best);
+    }
+    let main = all.filter((g) => ASLEEP.has(g.stage));
+    const fromBed = !main.length;
+    if (fromBed) main = all.filter((g) => g.stage === 'inbed');
+    if (!main.length) continue;
+    main.sort((a, b) => a.s - b.s);
+    const clusters = [];
+    for (const g of main) {
+      const c = clusters[clusters.length - 1];
+      if (c && g.s - c.end <= 2 * HOUR) { c.items.push(g); c.end = Math.max(c.end, g.e); } else clusters.push({ items: [g], start: g.s, end: g.e });
+    }
+    const size = (c) => unionMs(c.items.map((g) => [g.s, g.e]));
+    const best = clusters.reduce((a, b) => (size(b) > size(a) ? b : a));
+    const ws = best.start, we = best.end;
+    const inWin = (st) => all.filter((g) => g.stage === st && g.e > ws && g.s < we).map((g) => [Math.max(g.s, ws), Math.min(g.e, we)]);
+    const total = size(best) / HOUR;
+    if (total < 0.5 || total > 18) continue;
+    const staged = ['core', 'deep', 'rem'].some((st) => inWin(st).length);
+    const mid = Date.UTC(+night.slice(0, 4), +night.slice(5, 7) - 1, +night.slice(8, 10));
+    out[night] = {
+      sleep: r2(total),
+      deep: staged ? r2(unionMs(inWin('deep')) / HOUR) : null,
+      core: staged ? r2(unionMs(inWin('core')) / HOUR) : null,
+      rem: staged ? r2(unionMs(inWin('rem')) / HOUR) : null,
+      awake: staged || inWin('awake').length ? r2(unionMs(inWin('awake')) / HOUR) : null,
+      bed: Math.round((ws - mid) / 60e3), wake: Math.round((we - mid) / 60e3), // minutes from midnight of the wake-up day
+      sleepFromBed: fromBed || undefined,
+      win: [ws, we],
+    };
+  }
+  return out;
+}
+
+// Health Auto Export (REST automation) → the same lists the Shortcut sends.
+function fromAutoExport(metrics) {
+  const MAP = { heart_rate_variability: 'hrv', resting_heart_rate: 'rhr', respiratory_rate: 'resp', blood_oxygen_saturation: 'spo2', apple_sleeping_wrist_temperature: 'temp', vo2_max: 'vo2' };
+  const b = {};
+  for (const m of metrics || []) {
+    const k = MAP[m.name];
+    if (k) { b[k] = (m.data || []).map((x) => x.qty ?? x.Avg ?? x.avg); b[k + 'At'] = (m.data || []).map((x) => x.date); continue; }
+    if (m.name === 'sleep_analysis') {
+      b.sleepStart = []; b.sleepEnd = []; b.sleepStage = []; b.sleepSource = [];
+      for (const x of m.data || []) {
+        if (x.startDate && x.endDate) { b.sleepStart.push(x.startDate); b.sleepEnd.push(x.endDate); b.sleepStage.push(x.value ?? 'asleep'); b.sleepSource.push(x.source || ''); }
+        else if (x.sleepStart && x.sleepEnd) b.nights = [...(b.nights || []), x]; // already summarised per night
+      }
+    }
+  }
+  return b;
+}
+
+// Body from the Shortcut → { rows: one per day, diag }.
+function parseHealthPayload(body) {
+  const diag = { format: 'single day', fields: {} };
+  if (Array.isArray(body?.days)) { const rows = body.days.map(normalizeHealth).filter(Boolean); return { rows, diag }; }
+  let b = body || {};
+  if (b.data?.metrics) { b = fromAutoExport(b.data.metrics); diag.format = 'Health Auto Export'; }
+  const KEYS = ['hrv', 'rhr', 'resp', 'spo2', 'temp', 'vo2'];
+  const sampleMode = KEYS.some((k) => b[k + 'At'] != null) || b.sleepStart != null || b.nights;
+  if (!sampleMode) { const row = normalizeHealth(b); return { rows: row ? [row] : [], diag }; }
+  if (diag.format === 'single day') diag.format = 'samples';
+
+  const ser = {};
+  let minT = Infinity, maxT = -Infinity;
+  for (const k of KEYS) {
+    const vs = items(b[k]), ts = items(b[k + 'At']);
+    if (!vs.length && !ts.length) continue;
+    const pts = [];
+    for (let i = 0; i < Math.min(vs.length, ts.length); i++) {
+      const t = parseWhen(ts[i]), v = fixUnit(k, numOf(vs[i]));
+      if (t != null && v != null) { pts.push([t, v]); minT = Math.min(minT, t); maxT = Math.max(maxT, t); }
+    }
+    ser[k] = pts;
+    diag.fields[k] = { values: vs.length, dates: ts.length, used: pts.length, eg: [String(vs[0] ?? '').slice(0, 30), String(ts[0] ?? '').slice(0, 40)] };
+  }
+  const ss = items(b.sleepStart), se = items(b.sleepEnd), sv = items(b.sleepStage), sr = items(b.sleepSource);
+  const segs = [];
+  for (let i = 0; i < Math.min(ss.length, se.length); i++) {
+    const s = parseWhen(ss[i]), e = parseWhen(se[i]);
+    if (s == null || e == null || e <= s || e - s > 16 * HOUR) continue;
+    segs.push({ s, e, stage: stageOf(sv[i]), src: sr.length === ss.length ? sr[i] : '' });
+    minT = Math.min(minT, s); maxT = Math.max(maxT, e);
+  }
+  if (ss.length || se.length) diag.fields.sleep = { values: ss.length, dates: se.length, stages: sv.length, used: segs.length, eg: [String(sv[0] ?? '').slice(0, 30), String(ss[0] ?? '').slice(0, 40)] };
+  const nights = sleepNights(segs);
+  for (const x of b.nights || []) { // Health Auto Export nightly summary
+    const e = parseWhen(x.sleepEnd), s = parseWhen(x.sleepStart);
+    if (e == null || s == null) continue;
+    const k = nightKey(e), mid = Date.parse(k);
+    const h = (v) => (Number.isFinite(+v) ? r2(+v) : null);
+    nights[k] = { sleep: h(x.totalSleep ?? x.asleep), deep: h(x.deep), core: h(x.core), rem: h(x.rem), awake: h(x.awake), bed: Math.round((s - mid) / 60e3), wake: Math.round((e - mid) / 60e3), win: [s, e] };
+    minT = Math.min(minT, s); maxT = Math.max(maxT, e);
+  }
+
+  const days = {};
+  const row = (k) => (days[k] ||= { date: k });
+  for (const [k, n] of Object.entries(nights)) { const { win, ...rest } = n; Object.assign(row(k), rest); }
+  // Overnight values (HRV, breathing, oxygen, wrist temp) use samples taken during that night's sleep when there are any.
+  const overnight = (pts, key) => {
+    const g = {};
+    for (const [t, v] of pts) (g[key(t)] ||= []).push([t, v]);
+    const res = {};
+    for (const [k, list] of Object.entries(g)) {
+      const w = nights[k]?.win;
+      const during = w ? list.filter(([t]) => t >= w[0] - 0.5 * HOUR && t <= w[1] + 0.5 * HOUR) : [];
+      res[k] = { v: mean((during.length ? during : list).map((p) => p[1])), sleep: during.length > 0 };
+    }
+    return res;
+  };
+  const put = (k, res, round, flag) => { for (const [d, x] of Object.entries(res)) { row(d)[k] = round(x.v); if (flag) row(d)[flag] = x.sleep || undefined; } };
+  if (ser.hrv) put('hrv', overnight(ser.hrv, nightKey), r1, 'hrvAsleep');
+  if (ser.resp) put('resp', overnight(ser.resp, nightKey), r1);
+  if (ser.spo2) put('spo2', overnight(ser.spo2, nightKey), r1);
+  if (ser.temp) put('temp', overnight(ser.temp, nightKey), r2);
+  const daily = (pts) => { const g = {}; for (const [t, v] of pts) (g[dayKey(t)] ||= []).push(v); return Object.fromEntries(Object.entries(g).map(([k, a]) => [k, { v: mean(a) }])); };
+  if (ser.rhr) put('rhr', daily(ser.rhr), (x) => Math.round(x));
+  if (ser.vo2) put('vo2', daily(ser.vo2), r1);
+
+  let rows = Object.values(days).sort((a, b) => (a.date < b.date ? -1 : 1));
+  // The oldest day in the window is usually cut off part-way — don't let it overwrite a complete day.
+  if (rows.length > 3 && Number.isFinite(minT)) rows = rows.filter((r) => r.date !== dayKey(minT) && r.date !== nightKey(minT));
+  diag.days = rows.length;
+  diag.range = rows.length ? [rows[0].date, rows[rows.length - 1].date] : null;
+  return { rows, diag };
 }
 
 function rowsFrom(all, days) {
   return Object.keys(all).sort().slice(-days).map((k) => ({ date: k, ...all[k] }));
 }
-async function healthRows(env, days) {
-  return rowsFrom(JSON.parse((await env.HEALTH.get('health:v1')) || '{}'), days);
-}
+async function healthAll(env) { return JSON.parse((await env.HEALTH.get('health:v1')) || '{}'); }
 
 const sd = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))) || 0; };
 const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
+const vals = (rows, k) => rows.map((r) => r[k]).filter((x) => x != null);
+
+// Readiness for rows[i], judged against the 30 days before it.
+function scoreDay(rows, i, withReasons) {
+  const t = rows[i];
+  const base = rows.slice(Math.max(0, i - 30), i);
+  const hrvB = vals(base, 'hrv'), rhrB = vals(base, 'rhr'), respB = vals(base, 'resp'), tempB = vals(base, 'temp');
+  const parts = [], reasons = [], flags = [];
+  if (t.hrv != null && hrvB.length >= 5) {
+    const l = hrvB.map(Math.log); const z = clampN((Math.log(t.hrv) - mean(l)) / Math.max(sd(l), 0.08), -2.5, 2.5);
+    const usual = Math.round(Math.exp(mean(l)));
+    parts.push([0.45, z]); reasons.push(`HRV ${Math.round(t.hrv)} ms vs your usual ${usual} (${t.hrv >= usual ? '+' : ''}${Math.round((t.hrv / usual - 1) * 100)}%)`);
+  }
+  if (t.rhr != null && rhrB.length >= 5) {
+    const m = mean(rhrB); const z = clampN(-(t.rhr - m) / Math.max(sd(rhrB), 1.5), -2.5, 2.5);
+    const dlt = t.rhr - Math.round(m);
+    parts.push([0.3, z]); reasons.push(`Resting HR ${t.rhr} vs your usual ${Math.round(m)} (${dlt >= 0 ? '+' : ''}${dlt})`);
+    if (t.rhr - m >= 5) flags.push('resting HR up');
+  }
+  if (t.sleep != null) {
+    const z = clampN((t.sleep - 7.5) / 1.0, -2.5, 1.5);
+    const wk = vals(rows.slice(Math.max(0, i - 6), i + 1), 'sleep');
+    parts.push([0.25, z]); reasons.push(`Sleep ${t.sleep.toFixed(1)} h${wk.length >= 4 ? ` (7-day average ${mean(wk).toFixed(1)} h)` : ''}`);
+  }
+  if (!parts.length) return { date: t.date, score: null, status: 'building', label: `Building your baseline (${hrvB.length}/5 days of HRV)`, reasons };
+  const w = parts.reduce((a, [wt]) => a + wt, 0);
+  const z = parts.reduce((a, [wt, zz]) => a + wt * zz, 0) / w;
+  let score = 70 + 15 * z;
+  // Breathing rate climbing above normal is an early sign of illness or overreaching — it only ever lowers the score.
+  if (t.resp != null && respB.length >= 5) {
+    const m = mean(respB), dev = t.resp - m, zz = dev / Math.max(sd(respB), 0.4);
+    if (zz > 1) { score -= Math.min(12, (zz - 1) * 6); reasons.push(`Breathing rate ${t.resp} vs your usual ${m.toFixed(1)} — elevated`); }
+    if (dev >= 1) flags.push('breathing rate up');
+  }
+  let tempDev = null;
+  if (t.temp != null && tempB.length >= 5) {
+    tempDev = t.temp - mean(tempB);
+    if (Math.abs(tempDev) >= 0.3) reasons.push(`Wrist temperature ${tempDev > 0 ? '+' : ''}${(tempDev * 1.8).toFixed(1)} °F vs your usual`);
+    if (tempDev >= 0.5) flags.push('wrist temperature up');
+  }
+  // HRV trend: the last 7 days against the 30 before.
+  const wkH = vals(rows.slice(Math.max(0, i - 6), i + 1), 'hrv');
+  if (wkH.length >= 4 && hrvB.length >= 14) {
+    const pct = Math.round((Math.exp(mean(wkH.map(Math.log)) - mean(hrvB.map(Math.log))) - 1) * 100);
+    if (Math.abs(pct) >= 5) reasons.push(pct < 0 ? `HRV trend down ${-pct}% this week — fatigue may be building` : `HRV trend up ${pct}% this week — you’re absorbing training well`);
+  }
+  score = Math.round(clampN(score, 0, 100));
+  let status = score >= 75 ? 'green' : score >= 55 ? 'amber' : 'red';
+  let label = { green: 'Primed — a good day for hard intervals', amber: 'Normal — train as planned', red: 'Run down — keep it easy or rest' }[status];
+  const ill = flags.length >= 2;
+  if (ill) { score = Math.min(score, 45); status = 'red'; label = 'Possible illness or heavy strain — rest or keep it very easy'; reasons.unshift(`Warning signs: ${flags.join(', ')}`); }
+  const out = { date: t.date, score, status, label, tempDev: tempDev != null ? r2(tempDev) : null, ill: ill || undefined };
+  if (withReasons) Object.assign(out, { reasons, baselineDays: hrvB.length });
+  return out;
+}
 
 function readiness(rows) {
   if (!rows.length) return null;
   const today = rows[rows.length - 1];
   const ageDays = (Date.parse(chicagoDate()) - Date.parse(today.date)) / 864e5;
-  const base = rows.slice(0, -1).slice(-30);
-  const hrvB = base.map((r) => r.hrv).filter((x) => x != null);
-  const rhrB = base.map((r) => r.rhr).filter((x) => x != null);
-  const parts = [], reasons = [];
-  if (today.hrv != null && hrvB.length >= 5) {
-    const l = hrvB.map(Math.log); const z = clampN((Math.log(today.hrv) - mean(l)) / Math.max(sd(l), 0.08), -2.5, 2.5);
-    const usual = Math.round(Math.exp(mean(l)));
-    parts.push([0.5, z]); reasons.push(`HRV ${Math.round(today.hrv)} ms vs your usual ${usual} (${today.hrv >= usual ? '+' : ''}${Math.round((today.hrv / usual - 1) * 100)}%)`);
+  return { ...scoreDay(rows, rows.length - 1, true), today, stale: ageDays > 1 };
+}
+// Every day with its own score, for the trend charts.
+function readinessSeries(rows) {
+  return rows.map((r, i) => { const s = scoreDay(rows, i, false); return { ...r, score: s.score, status: s.status, tempDev: s.tempDev, ill: s.ill }; });
+}
+
+const HEALTH_NAMES = { hrv: 'HRV', rhr: 'Resting HR', sleep: 'Sleep', resp: 'Breathing', spo2: 'Blood oxygen', temp: 'Wrist temp', vo2: 'VO2 max' };
+function ingestMessage(diag, saved, r) {
+  const parts = [];
+  const bad = [];
+  for (const [k, f] of Object.entries(diag.fields || {})) {
+    parts.push(`${HEALTH_NAMES[k] || k} ${f.used}`);
+    if ((f.values || f.dates) && !f.used) bad.push(`${HEALTH_NAMES[k] || k}: ${f.values} values, ${f.dates} dates, none readable`);
+    else if (f.values !== f.dates && k !== 'sleep') bad.push(`${HEALTH_NAMES[k] || k}: ${f.values} values but ${f.dates} dates`);
   }
-  if (today.rhr != null && rhrB.length >= 5) {
-    const m = mean(rhrB); const z = clampN(-(today.rhr - m) / Math.max(sd(rhrB), 1.5), -2.5, 2.5);
-    parts.push([0.3, z]); reasons.push(`Resting HR ${today.rhr} vs your usual ${Math.round(m)} (${today.rhr - Math.round(m) >= 0 ? '+' : ''}${today.rhr - Math.round(m)})`);
-  }
-  if (today.sleep != null) {
-    const z = clampN((today.sleep - 7.5) / 1.0, -2.5, 1.5);
-    parts.push([0.2, z]); reasons.push(`Sleep ${today.sleep.toFixed(1)} h`);
-  }
-  if (!parts.length) return { date: today.date, score: null, status: 'building', label: `Building your baseline (${hrvB.length}/5 days)`, reasons, stale: ageDays > 1 };
-  const w = parts.reduce((a, [wt]) => a + wt, 0);
-  const z = parts.reduce((a, [wt, zz]) => a + wt * zz, 0) / w;
-  const score = Math.round(clampN(70 + 15 * z, 0, 100));
-  const status = score >= 75 ? 'green' : score >= 55 ? 'amber' : 'red';
-  const label = { green: 'Primed — a good day for hard intervals', amber: 'Normal — train as planned', red: 'Run down — keep it easy or rest' }[status];
-  return { date: today.date, score, status, label, reasons, today, baselineDays: hrvB.length, stale: ageDays > 1 };
+  let msg = `Forge saved ${saved} day${saved === 1 ? '' : 's'}${diag.range ? ` (${diag.range[0].slice(5)} to ${diag.range[1].slice(5)})` : ''}.`;
+  if (parts.length) msg += ` Readings: ${parts.join(' · ')}.`;
+  if (r?.score != null) msg += ` Readiness ${r.score} — ${r.label}.`;
+  else if (r) msg += ` ${r.label}.`;
+  if (bad.length) msg += ` Check: ${bad.join('; ')}.`;
+  return msg;
 }
 
 // ---------------- Strava ----------------

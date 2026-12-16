@@ -251,3 +251,56 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
 label.row.inline { display: flex; align-items: center; gap: 10px; font-size: 14px; margin: 4px 0 10px; }
 label.row.inline input { width: 20px; height: 20px; accent-color: var(--ember); }
 .dup-tag { font-size: 10.5px; color: var(--muted, #9a9ba1); border: 1px solid #3a3b42; border-radius: 5px; padding: 0 5px; margin-right: 4px; }
+
+/* Health tab */
+#ready-card { cursor: pointer; }
+.hh-ready .ring { grid-row: auto; }
+.hh-ready .hh-acts { grid-column: 1 / -1; margin-top: 6px; }
+.hh-ready .hh-acts .btn { flex: 1; }
+.hh-top { margin: 4px 0 12px; }
+.hh-top .seg { margin: 0; }
+.hh-card { padding-bottom: 10px; }
+.hh-h { display: flex; justify-content: space-between; align-items: center; }
+.hh-h h3 { margin: 0; color: var(--mute); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+.hh-info { color: var(--mute); font-size: 16px; padding: 2px 4px; }
+.hh-val { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; }
+.hh-val b { font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
+.hh-val span { color: var(--mute); font-size: 14px; }
+.hh-val .dot { width: 10px; height: 10px; border-radius: 50%; align-self: center; }
+.hh-sub { color: #c9cace; font-size: 13px; margin-top: 2px; }
+.hh-about { color: var(--mute); font-size: 13px; margin-top: 6px; }
+.hh-plot { position: relative; margin: 8px -4px 0; }
+.hchart { display: block; width: 100%; height: auto; touch-action: pan-y; outline: none; -webkit-user-select: none; user-select: none; }
+.hchart text { fill: var(--mute); font-size: 11px; font-variant-numeric: tabular-nums; }
+.hchart text.ref { fill: var(--mute); font-size: 10.5px; }
+.hchart .mark { transition: opacity .1s; }
+.hchart:has(.mark.hov) .mark:not(.hov) { opacity: .45; }
+.hchart:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; border-radius: 6px; }
+.hh-tip { position: absolute; top: -6px; transform: translateY(-100%); pointer-events: none; z-index: 2; background: #2a2d33; border: 1px solid #3a3e46;
+  border-radius: 10px; padding: 7px 10px; font-size: 12.5px; box-shadow: 0 6px 18px rgba(0,0,0,.45); white-space: nowrap; }
+.hh-tip .d { color: var(--mute); font-size: 11.5px; margin-bottom: 3px; }
+.hh-tip .r { display: flex; align-items: center; gap: 6px; }
+.hh-tip .r i { width: 10px; height: 2px; border-radius: 1px; }
+.hh-tip .r b { color: var(--text); font-weight: 700; }
+.hh-tip .r span { color: var(--mute); }
+.hh-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--mute); }
+.hh-legend .lg { display: inline-flex; align-items: center; gap: 6px; }
+.hh-legend .k { display: inline-block; background: var(--c); }
+.hh-legend .k.box { width: 10px; height: 10px; border-radius: 3px; }
+.hh-legend .k.line { width: 14px; height: 2px; border-radius: 1px; }
+.hh-legend .k.faint { opacity: .45; }
+.hh-tablewrap { overflow-x: auto; padding: 0; }
+.hh-table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; width: 100%; }
+.hh-table th, .hh-table td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); }
+.hh-table th { position: sticky; top: 0; background: var(--card); color: var(--mute); font-weight: 600; font-size: 12px; }
+.hh-table th:first-child, .hh-table td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); }
+
+/* Apple Health setup steps */
+details.steps { margin-top: 12px; }
+details.steps summary { cursor: pointer; font-weight: 650; color: var(--ember2); padding: 6px 0; }
+details.steps ol { padding-left: 20px; margin: 8px 0 12px; color: #c9cace; font-size: 14px; display: grid; gap: 8px; }
+details.steps code { display: inline-block; margin-top: 4px; padding: 4px 6px; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; word-break: break-all; -webkit-user-select: all; user-select: all; }
+.steps-t { border-collapse: collapse; margin: 6px 0; font-size: 13px; width: 100%; }
+.steps-t th, .steps-t td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
+.steps-t th { color: var(--mute); font-weight: 600; }
+.steps-t .unit { color: var(--mute); font-size: 12px; }

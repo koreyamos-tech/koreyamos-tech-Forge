@@ -62,6 +62,11 @@
       <p class="fine">Strength fatigue comes from Tonal’s muscle readiness. Bike and run fatigue is Forge’s estimate from your ride and run stress. Projections assume normal rest and fade over about two days.</p>
     </section>
 
+    <section id="view-health" class="view">
+      <h2 class="h">Health</h2>
+      <div id="health"></div>
+    </section>
+
     <section id="view-history" class="view">
       <h2 class="h">History</h2>
       <div id="history" class="list"></div>
@@ -93,6 +98,52 @@
         <div class="btnrow"><button class="btn primary" id="relay-save">Save &amp; test</button></div>
         <p class="help-p" id="relay-status"></p>
       </div>
+      <div class="card" id="health-setup">
+        <h3>Apple Health</h3>
+        <div id="health-status"><p class="help-p">Readiness and the Health tab use your HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO₂ max. An iPhone Shortcut called <b>Forge Health</b> reads them from Apple Health and sends them to your relay.</p></div>
+        <div class="btnrow"><button class="btn primary" id="health-sync">Sync now</button><button class="btn ghost" id="health-copykey">Copy relay key</button></div>
+        <details class="steps">
+          <summary>Set up the Forge Health Shortcut (one time, about 15 minutes)</summary>
+          <p class="help-p">Do this on your iPhone. Copy your relay key first (button above) — you’ll paste it in step 9.</p>
+          <ol>
+            <li>Open the <b>Shortcuts</b> app → tap <b>+</b> (top right). Tap the name at the top → <b>Rename</b> → type <b>Forge Health</b> exactly.</li>
+            <li>Tap <b>Search Actions</b>, type <b>Find Health Samples</b> and tap it.</li>
+            <li>In that action, tap the blue sample type and choose <b>Heart Rate Variability</b>.</li>
+            <li>Tap <b>Add Filter</b>. Make the new line read <b>Start Date · is in the last · 60 · days</b> (tap each blue word to change it).</li>
+            <li>Search <b>Set Variable</b> and add it under. Tap <b>Variable Name</b> and type <b>HRV</b>. (Its input should say <b>Health Samples</b>.)</li>
+            <li>Repeat steps 2–5 for each of these, with a new Find Health Samples action every time:
+              <table class="steps-t">
+                <tr><th>Sample type</th><th>Variable name</th></tr>
+                <tr><td>Resting Heart Rate</td><td>RHR</td></tr>
+                <tr><td>Respiratory Rate</td><td>RESP</td></tr>
+                <tr><td>Blood Oxygen <span class="unit">(may say Oxygen Saturation)</span></td><td>SPO2</td></tr>
+                <tr><td>Sleeping Wrist Temperature <span class="unit">(skip if it isn’t in the list)</span></td><td>TEMP</td></tr>
+                <tr><td>VO2 Max <span class="unit">(may say Cardio Fitness)</span></td><td>VO2</td></tr>
+                <tr><td>Sleep Analysis <span class="unit">(may say Sleep)</span></td><td>SLEEP</td></tr>
+              </table>
+            </li>
+            <li>Search <b>Get Contents of URL</b> and add it at the bottom. Tap <b>URL</b> and paste:<br><code id="health-url">https://forge-relay.koreyamos.workers.dev/ingest?reply=text</code></li>
+            <li>Tap the small arrow on that action to show more. Set <b>Method</b> to <b>POST</b>.</li>
+            <li><b>Headers</b> → <b>Add new header</b>. Key: <b>X-Forge-Key</b>. Text: paste your relay key.</li>
+            <li><b>Request Body</b> → <b>JSON</b>. For each row below, tap <b>Add new field</b> → <b>Text</b>, type the key exactly, then in the value box pick the variable from the bar above the keyboard. Tap the blue variable you just added and choose the detail in the right column.
+              <table class="steps-t">
+                <tr><th>Key</th><th>Variable → detail</th></tr>
+                <tr><td>hrv</td><td>HRV → Value</td></tr><tr><td>hrvAt</td><td>HRV → Start Date</td></tr>
+                <tr><td>rhr</td><td>RHR → Value</td></tr><tr><td>rhrAt</td><td>RHR → Start Date</td></tr>
+                <tr><td>resp</td><td>RESP → Value</td></tr><tr><td>respAt</td><td>RESP → Start Date</td></tr>
+                <tr><td>spo2</td><td>SPO2 → Value</td></tr><tr><td>spo2At</td><td>SPO2 → Start Date</td></tr>
+                <tr><td>temp</td><td>TEMP → Value</td></tr><tr><td>tempAt</td><td>TEMP → Start Date</td></tr>
+                <tr><td>vo2</td><td>VO2 → Value</td></tr><tr><td>vo2At</td><td>VO2 → Start Date</td></tr>
+                <tr><td>sleepStart</td><td>SLEEP → Start Date</td></tr><tr><td>sleepEnd</td><td>SLEEP → End Date</td></tr>
+                <tr><td>sleepStage</td><td>SLEEP → Value</td></tr><tr><td>sleepSource</td><td>SLEEP → Source</td></tr>
+              </table>
+              If a date detail offers a <b>Date Format</b>, choose <b>ISO 8601</b>. If it doesn’t, that’s fine.</li>
+            <li>Search <b>Show Notification</b>, add it at the bottom, and set its text to <b>Contents of URL</b>.</li>
+            <li>Tap <b>▶</b> to run it. Allow Health access for every type it asks about. A notification like <i>“Forge saved 59 days… Readiness 74”</i> means it worked. If it says <i>“Check: …”</i>, screenshot it and send it to Claude.</li>
+          </ol>
+          <p class="help-p"><b>Run it automatically:</b> Shortcuts → <b>Automation</b> → <b>+</b> → <b>App</b> → choose <b>Bluefy</b>, tick <b>Is Opened</b> → <b>Run Immediately</b> → Next → pick <b>Forge Health</b>. iPhone only lets Shortcuts read Health while the phone is unlocked, so a time-of-day automation can fail at night. Any other time, tap <b>Sync Apple Health</b> on the Health tab, then tap <b>◀</b> at the top-left to come back.</p>
+        </details>
+      </div>
       <div class="card help">
         <h3>Connecting on iPhone</h3>
         <p>Safari can’t talk to Bluetooth trainers. Install the free <b>Bluefy</b> browser from the App Store and open this page in it for workouts. Settings and history are kept per browser, so set your FTP in Bluefy too.</p>
@@ -112,6 +163,7 @@
   <nav class="tabs" id="tabs">
     <button data-view="train" class="on"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>Train</button>
     <button data-view="body"><svg viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M7 8.5h10M12 8.5v6M12 14.5l-3 6.5M12 14.5l3 6.5M7 8.5l-1.5 6M17 8.5l1.5 6"/></svg>Body</button>
+    <button data-view="health"><svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.2-9.4C1.6 7.6 3.7 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.5 0 5.6 3.6 4.4 7.1-.3.8-.7 1.6-1.2 2.4"/><path d="M3.5 12.5h4l1.8-3 2.6 6 1.8-3h3"/></svg>Health</button>
     <button data-view="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"/></svg>History</button>
     <button data-view="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</button>
   </nav>
