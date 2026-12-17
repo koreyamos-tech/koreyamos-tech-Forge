@@ -374,6 +374,14 @@ label.row.inline input { width: 20px; height: 20px; accent-color: var(--ember); 
 .gym-start { width: 100%; margin-top: 12px; padding: 15px; font-size: 17px; }
 .gym-science summary { cursor: pointer; font-weight: 650; }
 .gym-science p { color: #c9cace; font-size: 13.5px; margin: 8px 0 0; }
+.gym-l > span { display: flex; gap: 6px; text-transform: none; letter-spacing: 0; }
+.gym-l > span .chip { padding: 3px 10px; font-size: 12px; }
+.chip.x { border-color: var(--bad); color: var(--text); background: rgba(255,80,80,.12); }
+.chip.dim { opacity: .5; }
+.gym-save { margin: 10px 0 2px; padding: 10px 12px; border: 1px solid var(--ember); border-radius: 12px; background: rgba(255,106,43,.08); font-size: 14px; }
+.gym-save .chips { margin-top: 8px; align-items: center; }
+.gym-never { margin-bottom: 2px; }
+.never-q { width: 100%; margin: 4px 0 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2, #1b1c20); color: var(--text); font-size: 16px; }
 .gym-eq { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; padding: 0 2px 6px; }
 .gym-prof label.row.inline { border-bottom: 0; padding: 6px 0; }
 .gs-h { font-size: 13px; color: var(--mute); margin: 12px 0 6px; }

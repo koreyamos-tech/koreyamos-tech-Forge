@@ -13,7 +13,7 @@ const DUR = [20, 30, 45, 60, 75, 90];
 
 let H;                 // helpers from main.js
 let state = load();
-const ui = { split: 'auto', minutes: null, seed: 0, plan: null, planKey: '' };
+const ui = { split: 'auto', minutes: null, seed: 0, plan: null, planKey: '', eq: null };   // eq: equipment picked but not yet saved to a gym
 let live = safe(() => JSON.parse(localStorage.getItem(LIVE)), null);
 let tick = null;
 
@@ -25,7 +25,10 @@ function save({ sync = true } = {}) {
   safe(() => localStorage.setItem(KEY, JSON.stringify(state)));
   if (sync) pushSoon();
 }
-const profile = () => state.profiles.find((p) => p.id === state.activeProfile) || state.profiles[0];
+const stored = () => state.profiles.find((p) => p.id === state.activeProfile) || state.profiles[0];
+// The gym as the builder sees it: unsaved equipment picks apply at once (so the plan previews them) until saved or dropped.
+const profile = () => { const p = stored(); return ui.eq ? { ...p, equipment: ui.eq } : p; };
+const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const sessions = () => state.sessions.filter((s) => !s.deleted && s.endedAt);
 const bodyLb = () => Math.round((H.settings().weight || 82) * 2.20462);
 const wDisp = (ex, w) => (ex.load === 'bw' ? 'bodyweight' : ex.load === 'bwplus' ? (w ? `+${w} lb` : 'bodyweight') : `${w} lb${ex.load === 'db' ? ' each' : ''}`);
@@ -84,7 +87,7 @@ export function setPlan(p) { state.plan = P.prune(p); state.planAt = Date.now();
 export const profiles = () => state.profiles.map((p) => ({ id: p.id, name: p.name, minutes: p.minutes }));
 // Point the builder at a calendar day: its gym (days/nights), focus and length.
 export function prepare({ profile: pid, split, minutes } = {}) {
-  if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { state.activeProfile = pid; save({ sync: false }); }
+  if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { state.activeProfile = pid; ui.eq = null; save({ sync: false }); }
   ui.split = split && G.SPLITS[split] ? split : 'auto';
   ui.minutes = minutes || null;
 }
@@ -116,8 +119,16 @@ export function renderBuilder(el) {
     ${live ? `<div class="banner warn"><b>Workout in progress:</b> ${esc(live.name)} · ${G.workingSets(live).length} sets logged.<div class="btnrow"><button class="btn primary" data-g="resume">Resume</button></div></div>` : ''}
     ${ready?.ill ? '<div class="banner warn">Your readiness shows several warning signs (possible illness). A walk or easy spin may be the better call today.</div>' : ''}
     <div class="card gym-opts">
-      <div class="gym-l">Gym <button class="linkbtn" data-g="edit-profile">Edit equipment</button></div>
+      <div class="gym-l">Gym <button class="linkbtn" data-g="edit-profile">Gym details</button></div>
       <div class="chips wrap">${state.profiles.map((x) => chip(x.id === p.id, `data-profile="${esc(x.id)}"`, esc(x.name))).join('')}${chip(false, 'data-g="new-profile"', '+ New')}</div>
+      <div class="gym-l">Equipment · ${p.equipment.length} of ${EQUIPMENT.length}<span>${chip(false, 'data-g="eq-all"', 'All')} ${chip(false, 'data-g="eq-none"', 'None')}</span></div>
+      <div class="chips wrap gym-eqs" id="gym-eqs">${EQUIPMENT.map(([k, lab]) => `<button class="chip ${p.equipment.includes(k) ? 'on' : ''}" data-eq="${k}" aria-pressed="${p.equipment.includes(k)}">${p.equipment.includes(k) ? '✓ ' : ''}${esc(lab)}</button>`).join('')}</div>
+      ${ui.eq ? `<div class="gym-save" id="gym-save"><div><b>Equipment changed.</b> Save it to:</div>
+        <div class="chips wrap">${state.profiles.map((x) => `<button class="chip ${x.id === p.id ? 'on' : ''}" data-save-to="${esc(x.id)}">${esc(x.name)}</button>`).join('')}${state.profiles.length > 1 ? `<button class="chip" data-save-to="*">${state.profiles.length === 2 ? 'Both' : 'All gyms'}</button>` : ''}
+        <button class="linkbtn" data-g="eq-undo">Undo changes</button></div></div>` : ''}
+      <div class="gym-l">Never suggest${state.prefs.exclude.length ? ` · ${state.prefs.exclude.length}` : ''} <button class="linkbtn" data-g="never">Choose exercises</button></div>
+      ${state.prefs.exclude.length ? `<div class="chips wrap gym-never">${state.prefs.exclude.map((id) => `<button class="chip x" data-unexclude="${esc(id)}" aria-label="Allow ${esc(byId[id]?.name || id)} again">${esc(byId[id]?.name || id)} ✕</button>`).join('')}</div>`
+        : '<div class="gym-why">Exercises you never want in a workout. Tap “Choose exercises”, or ⊘ on any exercise below.</div>'}
       <div class="gym-l">Goal</div>
       <div class="seg small" id="gym-goal">${Object.entries(G.GOALS).map(([k, g]) => `<button data-goal="${k}" class="${k === state.prefs.goal ? 'on' : ''}">${g.label}</button>`).join('')}</div>
       <div class="gym-l">Time</div>
@@ -137,14 +148,47 @@ export function renderBuilder(el) {
 
   el.onclick = (e) => {
     const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.profile) { state.activeProfile = t.dataset.profile; state.profilesAt = Date.now(); ui.minutes = null; save(); renderBuilder(el); return; }
+    if (t.dataset.profile) {
+      if (ui.eq && t.dataset.profile !== state.activeProfile) H.toast('Unsaved equipment changes dropped');
+      if (t.dataset.profile !== state.activeProfile) ui.eq = null;
+      state.activeProfile = t.dataset.profile; state.profilesAt = Date.now(); ui.minutes = null; save(); renderBuilder(el); return;
+    }
+    if (t.dataset.eq) {
+      const cur = profile().equipment, k = t.dataset.eq;
+      const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+      ui.eq = sameSet(next, stored().equipment) ? null : EQUIPMENT.map(([x]) => x).filter((x) => next.includes(x));
+      renderBuilder(el); return;
+    }
+    if (t.dataset.saveTo) {
+      const ids = t.dataset.saveTo === '*' ? state.profiles.map((x) => x.id) : [t.dataset.saveTo];
+      const eq = ui.eq || stored().equipment;
+      state.profiles = state.profiles.map((x) => (ids.includes(x.id) ? { ...x, equipment: [...eq] } : x));
+      state.profilesAt = Date.now(); ui.eq = null;
+      if (!ids.includes(state.activeProfile)) state.activeProfile = ids[0];
+      save(); renderBuilder(el);
+      H.toast(`Saved to ${state.profiles.filter((x) => ids.includes(x.id)).map((x) => x.name).join(' and ')} · ${eq.length} pieces of equipment`); return;
+    }
+    if (t.dataset.unexclude) {
+      const id = t.dataset.unexclude;
+      state.prefs.exclude = state.prefs.exclude.filter((x) => x !== id); state.prefsAt = Date.now(); save(); renderBuilder(el);
+      H.toast(`${byId[id]?.name || id} can be suggested again`); return;
+    }
     if (t.dataset.goal) { state.prefs.goal = t.dataset.goal; state.prefsAt = Date.now(); save(); renderBuilder(el); return; }
     if (t.dataset.min) { ui.minutes = +t.dataset.min; renderBuilder(el); return; }
     if (t.dataset.split) { ui.split = t.dataset.split; renderBuilder(el); return; }
     const g = t.dataset.g;
     if (g === 'reshuffle') { ui.seed++; renderBuilder(el); }
-    else if (g === 'edit-profile') editProfile(p, el);
-    else if (g === 'new-profile') { const np = { ...structuredClone(p), id: 'p' + Date.now(), name: 'New gym' }; editProfile(np, el, true); }
+    else if (g === 'eq-all' || g === 'eq-none') { const next = g === 'eq-all' ? EQUIPMENT.map(([x]) => x) : []; ui.eq = sameSet(next, stored().equipment) ? null : next; renderBuilder(el); }
+    else if (g === 'eq-undo') { ui.eq = null; renderBuilder(el); }
+    else if (g === 'never') neverSheet(() => renderBuilder(el));
+    else if (g === 'never-one') {
+      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Never again?'; t.classList.add('x'); return; }
+      const bi = +t.dataset.b, ii = +t.dataset.i, it = plan.blocks[bi].items[ii];
+      excludeAndReplace(plan, bi, ii);
+      renderBuilder(el); H.toast(`${byId[it.ex].name} won’t be suggested again (undo under Never suggest)`);
+    }
+    else if (g === 'edit-profile') editProfile(stored(), el);
+    else if (g === 'new-profile') { const np = { ...structuredClone(profile()), id: 'p' + Date.now(), name: 'New gym' }; editProfile(np, el, true); }
     else if (g === 'start') start(plan);
     else if (g === 'resume') openLive();
     else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal)], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
@@ -170,7 +214,7 @@ function blockHTML(b, bi, stats) {
       <div class="gp-meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi}`} · ${wDisp(ex, p0.w)} × ${repsDisp(ex, p0.reps)}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}${it.warmup ? ' · warm-up sets included' : ''}</div>
       ${tag}
       <button class="howto-b" data-g="howto" data-ex="${it.ex}" aria-label="How to do ${esc(ex.name)}">▶ How to do it · 3D</button>
-      <div class="gp-acts"><button class="chip" data-g="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button><button class="chip" data-g="remove" data-b="${bi}" data-i="${ii}" aria-label="Remove ${esc(ex.name)}">✕</button></div>
+      <div class="gp-acts"><button class="chip" data-g="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button><button class="chip" data-g="remove" data-b="${bi}" data-i="${ii}" aria-label="Remove ${esc(ex.name)} today">✕</button><button class="chip" data-g="never-one" data-b="${bi}" data-i="${ii}" aria-label="Never suggest ${esc(ex.name)}">⊘</button></div>
     </div>`;
   }).join('')}</div>`;
 }
@@ -237,10 +281,55 @@ function swapSheet(plan, bi, ii, done) {
       const a = e.target.closest('[data-alt]');
       if (a) { plan.blocks[bi].items[ii] = G.makeItem(a.dataset.alt, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal); H.closeSheet(); done(); return; }
       if (e.target.closest('[data-never]')) {
-        state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save();
-        if (alts[0]) plan.blocks[bi].items[ii] = G.makeItem(alts[0].id, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal);
-        H.closeSheet(); H.toast(`${byId[it.ex].name} won’t be suggested again (undo in Edit equipment)`); done();
+        excludeAndReplace(plan, bi, ii);
+        H.closeSheet(); H.toast(`${byId[it.ex].name} won’t be suggested again (undo under Never suggest)`); done();
       }
+    };
+  });
+}
+
+// Never suggest an exercise again, and put the best alternative in its place in this plan.
+function excludeAndReplace(plan, bi, ii) {
+  const it = plan.blocks[bi].items[ii];
+  state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save();
+  const used = plan.blocks.flatMap((b) => b.items.map((x) => x.ex));
+  const alt = G.alternatives(it.ex, profile(), state.prefs, used)[0];
+  if (alt) plan.blocks[bi].items[ii] = G.makeItem(alt.id, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal);
+  else {
+    const b = plan.blocks[bi]; b.items.splice(ii, 1);
+    if (!b.items.length) plan.blocks.splice(bi, 1); else if (b.items.length === 1) b.kind = 'single';
+  }
+  plan.estMin = Math.round(G.estimate(plan) / 60);
+}
+
+// Every exercise in the library, grouped by movement; tap to never see it again (or to allow it back).
+function neverSheet(done) {
+  const groups = {};
+  for (const ex of EXERCISES) (groups[ex.pattern] ||= []).push(ex);
+  const eq = profile().equipment;
+  const body = (q) => Object.entries(groups).map(([pat, list]) => {
+    const l = list.filter((ex) => !q || ex.name.toLowerCase().includes(q));
+    return l.length ? `<h3 class="gs-h">${PATTERNS[pat]}</h3><div class="chips wrap">${l.map((ex) => {
+      const off = state.prefs.exclude.includes(ex.id);
+      return `<button class="chip ${off ? 'x' : ''} ${canDo(ex, eq) ? '' : 'dim'}" data-tog="${ex.id}" aria-pressed="${off}">${off ? '⊘ ' : ''}${esc(ex.name)}</button>`;
+    }).join('')}</div>` : '';
+  }).join('') || '<div class="empty">No exercise matches.</div>';
+  H.sheet(`<h2>Never suggest</h2>
+    <div class="desc">Tap an exercise to keep it out of every workout, in every gym. Tap it again to allow it back. Faded ones need equipment this gym doesn’t have.</div>
+    <input class="never-q" id="never-q" type="search" placeholder="Search exercises" autocomplete="off">
+    <div id="never-list">${body('')}</div>
+    <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-close>Done</button></div>`, (root) => {
+    const list = root.querySelector('#never-list'), q = root.querySelector('#never-q');
+    q.oninput = () => { list.innerHTML = body(q.value.trim().toLowerCase()); };
+    root.onclick = (e) => {
+      const b = e.target.closest('[data-tog]');
+      if (b) {
+        const id = b.dataset.tog, off = state.prefs.exclude.includes(id);
+        state.prefs.exclude = off ? state.prefs.exclude.filter((x) => x !== id) : [...state.prefs.exclude, id];
+        state.prefsAt = Date.now(); save();
+        list.innerHTML = body(q.value.trim().toLowerCase()); done(); return;
+      }
+      if (e.target.closest('[data-close]')) done();
     };
   });
 }
@@ -248,7 +337,7 @@ function swapSheet(plan, bi, ii, done) {
 function addSheet(pick, usedIds = []) {
   const eq = profile().equipment;
   const groups = {};
-  for (const ex of EXERCISES) if (canDo(ex, eq) && !usedIds.includes(ex.id)) (groups[ex.pattern] ||= []).push(ex);
+  for (const ex of EXERCISES) if (canDo(ex, eq) && !usedIds.includes(ex.id) && !state.prefs.exclude.includes(ex.id)) (groups[ex.pattern] ||= []).push(ex);
   H.sheet(`<h2>Add an exercise</h2><div class="desc">Everything your ${esc(profile().name)} equipment allows.</div>
     ${Object.entries(groups).map(([pat, list]) => `<h3 class="gs-h">${PATTERNS[pat]}</h3><div class="chips wrap">${list.map((ex) => `<button class="chip" data-add="${ex.id}">${esc(ex.name)}</button>`).join('')}</div>`).join('')}
     <div class="btnrow" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`, (root) => {
@@ -261,8 +350,8 @@ function editProfile(p, el, isNew) {
   H.sheet(`<h2>${isNew ? 'New gym' : 'Edit gym'}</h2>
     <form class="form gym-prof" onsubmit="return false">
       <label class="stack">Name<input name="name" value="${esc(p.name)}" maxlength="40"></label>
-      <div class="gym-l">Equipment</div>
-      <div class="gym-eq">${EQUIPMENT.map(([k, lab]) => `<label class="row inline"><input type="checkbox" name="eq" value="${k}" ${has(k) ? 'checked' : ''}> ${lab}</label>`).join('')}</div>
+      ${isNew ? `<div class="gym-l">Equipment</div>
+      <div class="gym-eq">${EQUIPMENT.map(([k, lab]) => `<label class="row inline"><input type="checkbox" name="eq" value="${k}" ${has(k) ? 'checked' : ''}> ${lab}</label>`).join('')}</div>` : '<div class="gym-why">Pick equipment on the Strength screen.</div>'}
       <label>Usual session length <span class="unit">minutes</span><input name="minutes" type="number" inputmode="numeric" min="15" max="120" value="${p.minutes}"></label>
       <label>Lightest dumbbell <span class="unit">lb</span><input name="dbMin" type="number" inputmode="numeric" min="1" max="50" value="${p.dbMin}"></label>
       <label>Heaviest dumbbell <span class="unit">lb</span><input name="dbMax" type="number" inputmode="numeric" min="10" max="200" value="${p.dbMax}"></label>
@@ -270,11 +359,8 @@ function editProfile(p, el, isNew) {
       <label>Cable stack jumps <span class="unit">lb per pin</span><input name="cableStep" type="number" inputmode="decimal" min="1" max="25" step="0.5" value="${p.cableStep}"></label>
       <label>Smallest barbell jump <span class="unit">lb (2.5 plates = 5)</span><input name="barStep" type="number" inputmode="decimal" min="1" max="20" step="0.5" value="${p.barStep}"></label>
     </form>
-    ${state.prefs.exclude.length ? `<div class="gym-l">Never suggest</div><div class="chips wrap">${state.prefs.exclude.map((id) => `<button class="chip" data-unexclude="${id}">${esc(byId[id]?.name || id)} ✕</button>`).join('')}</div>` : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-save>Save</button><button class="btn" data-close>Cancel</button>${!isNew && state.profiles.length > 1 ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete gym</button>' : ''}</div>`, (root) => {
     root.onclick = (e) => {
-      const un = e.target.closest('[data-unexclude]');
-      if (un) { state.prefs.exclude = state.prefs.exclude.filter((x) => x !== un.dataset.unexclude); state.prefsAt = Date.now(); save(); un.remove(); return; }
       if (e.target.closest('[data-del]')) {
         if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to delete'; return; }
         state.profiles = state.profiles.filter((x) => x.id !== p.id); state.activeProfile = state.profiles[0].id; state.profilesAt = Date.now(); save(); H.closeSheet(); renderBuilder(el); return;
@@ -282,10 +368,11 @@ function editProfile(p, el, isNew) {
       if (!e.target.closest('[data-save]')) return;
       const f = root.querySelector('form');
       const num = (n, a, b, d) => { const v = +f[n].value; return Number.isFinite(v) && v >= a && v <= b ? v : d; };
-      const np = { ...p, name: f.name.value.trim() || p.name, equipment: [...f.querySelectorAll('[name=eq]:checked')].map((x) => x.value),
+      const np = { ...p, name: f.name.value.trim() || p.name, equipment: isNew ? [...f.querySelectorAll('[name=eq]:checked')].map((x) => x.value) : p.equipment,
         minutes: num('minutes', 15, 120, p.minutes), dbMin: num('dbMin', 1, 50, p.dbMin), dbMax: num('dbMax', 10, 200, p.dbMax), dbStep: num('dbStep', 1, 10, p.dbStep),
         cableStep: num('cableStep', 1, 25, p.cableStep), barStep: num('barStep', 1, 20, p.barStep) };
       state.profiles = isNew ? [...state.profiles, np] : state.profiles.map((x) => (x.id === p.id ? np : x));
+      if (isNew) ui.eq = null;
       state.activeProfile = np.id; state.profilesAt = Date.now(); ui.minutes = null; save();
       H.closeSheet(); renderBuilder(el); H.toast(`${np.name} saved · ${np.equipment.length} pieces of equipment`);
     };
