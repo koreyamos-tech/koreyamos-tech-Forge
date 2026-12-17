@@ -1428,13 +1428,26 @@ function todayContext() {
     } else if (item.kind === 'tonal') {
       const auto = item.auto && !item.fixedFocus;
       const group = auto ? plan.strength.group : item.focus;
-      const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light, { heavy: !!item.fixedFocus && group === 'Legs' });
+      const offered = Object.values(ui.todayRes).map((x) => x.pick?.id).filter(Boolean);
+      const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light,
+        { heavy: !!item.fixedFocus && group === 'Legs', skip: offered, seen: settings.tonalSeen || {}, day: today });
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
-      const pick = chosen || (auto ? plan.strength.pick || alts[0] : alts[0]) || null;
+      const pick = chosen || alts[0] || null;
+      if (pick) noteTonalSeen(pick.id, today);
       ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: auto ? plan.strength.reason : item.fixedFocus ? STRENGTH_WHY[group] || '70.3 week: strength 4× a week.' : 'You picked this focus in the calendar.' };
     }
   }
   return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
+}
+
+// Remember which Tonal class Forge suggested on which day (synced), so the next days pick other classes.
+function noteTonalSeen(id, day) {
+  const seen = settings.tonalSeen || {};
+  if (seen[id] === day) return;
+  const cut = P.iso(new Date(Date.now() - 70 * 864e5));
+  const kept = Object.fromEntries(Object.entries(seen).filter(([, d]) => d >= cut));
+  kept[id] = day;
+  settings.tonalSeen = kept; store.saveSettings(settings);
 }
 
 // Keep Forge on the Apple Watch current: CP/FTP, the run workouts, and today's calendar run first.
@@ -2168,7 +2181,7 @@ function tonalSheet(item) {
     ${pk ? `<div class="stats compact"><div class="stat"><div class="k">Time</div><div class="v">${pk.min} min</div></div><div class="stat"><div class="k">Level</div><div class="v">${lvl(pk.level) || '—'}</div></div><div class="stat"><div class="k">Type</div><div class="v">${esc(pk.type || 'Class')}</div></div></div>
       ${pk.desc ? `<p class="desc">${esc(pk.desc)}</p>` : ''}
       ${pk.regions?.length ? `<div class="chips wrap">${pk.regions.map((m) => `<span class="chip">${esc(m)}</span>`).join('')}</div>` : ''}
-      <p class="fine">Open the Tonal app → search “${esc(pk.title)}”. Newer classes are picked first because older ones get retired from Tonal.</p>`
+      <p class="fine">Open the Tonal app → search “${esc(pk.title)}”. Forge rotates recent coach-led classes: nothing you did in the last 4 weeks, and not the same class it suggested in the last week.</p>`
       : `<p class="desc">${ui.libLoading ? 'Finding Tonal classes…' : ui.libErr ? `Couldn’t load Tonal’s classes (${esc(ui.libErr)}). Pick any ${esc((r.focus || '').toLowerCase())} class on Tonal for now.` : `No ${esc((r.focus || '').toLowerCase())} class fits today — pick any on Tonal.`}</p>`}
     ${whyBlock(r.why, item.fixedFocus ? STRENGTH_WHY[r.focus] : '')}
     ${alts.length ? `<div class="fc-title" style="margin-top:12px">Other classes</div>${alts.map((w) => `<button class="card alt-class" data-alt="${w.id}"><b>${esc(w.title)}</b><span class="meta">${w.min} min · ${lvl(w.level)}${w.regions?.length ? ' · ' + esc(w.regions.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}` : ''}

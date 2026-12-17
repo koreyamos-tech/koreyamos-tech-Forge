@@ -66,19 +66,49 @@ export function buildPlan({ fatigue, readiness, tonalWorkouts, history, location
 }
 
 export function pickTonal(list, done, light, opts) { return pickTonalList(list, done, light, opts)[0] || null; }
-// Ranked Tonal classes for a focus: coach-led first, then (for 70.3 heavy legs) strength-style classes over
-// HIIT/burn ones, then newest. `skip` = class ids already offered elsewhere today.
-export function pickTonalList(list, done, light, { heavy = false, skip = [] } = {}) {
+// Ranked Tonal classes for a focus, with variety (Korey: "tonal classes don't need to be repeated too regularly"):
+//  • never a class done in the last 28 days, and not one Forge already suggested in the last 7 (other than today's);
+//  • coach-led first, then (for 70.3 heavy legs) strength-style over HIIT/burn, then light days by level;
+//  • newer classes are preferred only loosely (tiers of 8), because old ones get retired from Tonal;
+//  • classes done 4–8 weeks ago or suggested 1–3 weeks ago, and coaches seen lately, sink a little;
+//  • ties rotate by day (a stable hash of date + class), so the order changes from day to day but not within a day.
+// `skip` = class ids offered elsewhere today; `seen` = { classId: 'YYYY-MM-DD' last suggested }; `day` = today's date.
+export function pickTonalList(list, done, light, { heavy = false, skip = [], seen = {}, day = '' } = {}) {
   if (!Array.isArray(list) || !list.length) return [];
-  const doneNames = new Set((done || []).map((w) => w.name));
+  const now = day ? Date.parse(day + 'T12:00:00') : Date.now();
+  const ago = (t) => (Number.isFinite(t) ? (now - t) / 864e5 : Infinity);
+  const doneAgo = new Map();
+  for (const w of done || []) {
+    const d = ago(Date.parse(w.start || w.date || ''));
+    const k = String(w.name || '').toLowerCase();
+    if (!doneAgo.has(k) || d < doneAgo.get(k)) doneAgo.set(k, Number.isFinite(d) ? d : 0);   // undated = treat as recent
+  }
+  const seenAgo = (w) => (seen[w.id] ? ago(Date.parse(seen[w.id] + 'T12:00:00')) : Infinity);
+  const isToday = (w) => !!day && seen[w.id] === day;
   const lvl = { BEGINNER: 1, INTERMEDIATE: 2, ADVANCED: 3 };
-  const pool = list.filter((w) => !doneNames.has(w.title) && !skip.includes(w.id) && w.min >= (light ? 10 : 22) && w.min <= (light ? 25 : 45));
+  const fits = list.filter((w) => !skip.includes(w.id) && w.min >= (light ? 10 : 22) && w.min <= (light ? 25 : 45));
+  let pool = fits.filter((w) => isToday(w) || ((doneAgo.get(String(w.title).toLowerCase()) ?? Infinity) > 28 && seenAgo(w) > 7));
+  if (pool.length < 3) pool = fits.filter((w) => (doneAgo.get(String(w.title).toLowerCase()) ?? Infinity) > 14);   // small library: relax
+  if (!pool.length) pool = fits;
   // Korey prefers coach-led classes over custom (no-coach) workouts.
   const isClass = (w) => (w.type !== 'Custom' && !/^0{8}-/.test(w.coachId || '')) ? 0 : 1;
   const txt = (w) => `${w.title} ${w.type} ${w.style} ${(w.tags || []).join(' ')} ${w.desc}`.toLowerCase();
   const heavyScore = (w) => (!heavy ? 0 : /hiit|burn|blast|sweat|cardio|tempo|endurance|circuit/.test(txt(w)) ? 2 : /strength|power|heavy|build|foundation|lift/.test(txt(w)) ? 0 : 1);
-  pool.sort((a, b) => isClass(a) - isClass(b) || heavyScore(a) - heavyScore(b) || (light ? (lvl[a.level] || 2) - (lvl[b.level] || 2) : 0) || String(b.published).localeCompare(String(a.published)));
-  return pool.slice(0, 5);
+  const byNew = [...pool].sort((a, b) => String(b.published).localeCompare(String(a.published)));
+  const tier = new Map(byNew.map((w, i) => [w.id, Math.floor(i / 8)]));
+  // Coaches suggested or done in the last 2 weeks (by class id → coach).
+  const coachOf = new Map(list.map((w) => [w.id, w.coachId]));
+  const recentCoach = {};
+  for (const [id, d] of Object.entries(seen)) if (ago(Date.parse(d + 'T12:00:00')) <= 14 && d !== day && coachOf.get(id)) recentCoach[coachOf.get(id)] = (recentCoach[coachOf.get(id)] || 0) + 1;
+  const hash = (x) => { let h = 2166136261; for (let i = 0; i < x.length; i++) { h ^= x.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
+  const score = (w) => {
+    const dA = doneAgo.get(String(w.title).toLowerCase()) ?? Infinity, sA = seenAgo(w);
+    return (isToday(w) ? -1000 : 0) + isClass(w) * 100 + heavyScore(w) * 10 + (light ? ((lvl[w.level] || 2) - 1) * 2 : 0)
+      + tier.get(w.id) * 1.5 + (dA <= 56 ? 3 : 0) + (sA <= 21 ? 2 : 0) + Math.min(3, recentCoach[w.coachId] || 0) * 1.2
+      + hash(`${day}|${w.id}`) * 2.5;
+  };
+  const sc = new Map(pool.map((w) => [w.id, score(w)]));
+  return pool.sort((a, b) => sc.get(a.id) - sc.get(b.id)).slice(0, 5);
 }
 
 // Library candidates per group, cached for a day.
