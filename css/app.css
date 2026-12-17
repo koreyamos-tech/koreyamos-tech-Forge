@@ -635,3 +635,12 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail { font-style: normal; font-size: 11.5px; 
 .why-list li { margin-bottom: 6px; }
 .toggle { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .toggle input { width: 20px; height: 20px; }
+.slot.tappable { cursor: pointer; }
+.td-more { color: var(--ember2, #ff8a3d); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.why-box { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+.why-box p { margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: #d6d7da; }
+.swim-key { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--mute); margin: 4px 0 6px; }
+.swim-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.alt-class { display: grid; gap: 2px; width: 100%; text-align: left; margin-top: 8px; padding: 10px 12px; }
+.fc-open { cursor: pointer; }
+.stats.compact .v { font-size: 17px; overflow-wrap: anywhere; }

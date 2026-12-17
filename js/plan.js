@@ -37,7 +37,8 @@ export const normalize = (p) => {
 
 export const hitchOn = (plan, date) => plan.hitches.find((h) => h.start <= date && date <= h.end) || null;
 // With offshore dates entered they decide; without any, every day follows the Home/Hitch switch on the Train tab.
-export const locationOn = (plan, date, fallback = 'home') => (plan.hitches.length ? (hitchOn(plan, date) ? 'hitch' : 'home') : fallback);
+// The Home / Offshore switch on the Train tab overrides the hitch dates for that day (plan.locOverride[date]).
+export const locationOn = (plan, date, fallback = 'home') => plan.locOverride?.[date] || (plan.hitches.length ? (hitchOn(plan, date) ? 'hitch' : 'home') : fallback);
 export const strengthOptions = (plan, loc) => STRENGTH.filter((k) => plan.modes?.[loc]?.[k]);
 
 // Weekly pattern (Mon … Sun). S = strength, Q = quality ride, E/L = steady ride, R = recovery spin.
@@ -81,8 +82,8 @@ export function autoItems(plan, date, fallback) {
       if (slot.startsWith('S:')) {
         if (!opts.length) continue;
         const [gymF, tonalF] = TRI_FOCUS[slot.slice(2)];
-        const primary = loc === 'hitch' ? (opts.includes('gym') ? 'gym' : opts[0]) : (opts.includes('tonal') ? 'tonal' : opts[0]);
-        const kind = opts.length > 1 && (wk + wd) % 2 ? opts.find((k) => k !== primary) : primary;
+        // Home = Tonal, offshore = the gym (no alternating on the 70.3 week).
+        const kind = loc === 'hitch' ? (opts.includes('gym') ? 'gym' : opts[0]) : (opts.includes('tonal') ? 'tonal' : opts[0]);
         out.push(kind === 'gym'
           ? { id, date, kind, focus: gymF, fixedFocus: true, profile: hitch?.shift === 'nights' ? 'nights' : 'days', auto: true }
           : { id, date, kind, focus: tonalF, fixedFocus: true, auto: true });
@@ -175,6 +176,7 @@ export function prune(plan, today = iso()) {
   for (const id of Object.keys(p.edits)) if (id.split(':')[0] < cut) delete p.edits[id];
   p.added = p.added.filter((a) => a.date >= cut);
   p.hitches = p.hitches.filter((h) => h.end >= addDays(today, -180));
+  if (p.locOverride) for (const d of Object.keys(p.locOverride)) if (d < addDays(today, -7)) delete p.locOverride[d];
   return p;
 }
 

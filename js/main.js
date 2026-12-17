@@ -13,7 +13,7 @@ import * as tonal from './tonal.js';
 import * as sync from './sync.js';
 import * as strava from './strava.js';
 import * as fatigueMod from './fatigue.js';
-import { buildPlan, loadLibrary, pickTonal } from './today.js';
+import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
 import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun, onWatchSwim } from './native-watch.js';
@@ -87,7 +87,7 @@ async function connect(role, via) {
     if (e && e.name !== 'NotFoundError') toast(`Couldn’t connect: ${e.message || e}`);
   }
   renderPills();
-  if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout);
+  if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout, ui.openWorkoutOpts);
 }
 
 // Heart rate in the app: Apple Watch (Forge on the watch streams it) or a Bluetooth chest strap. Asked once.
@@ -428,8 +428,8 @@ function groupSteps(steps) {
 }
 const stepTxt = (s) => `${fmtDur(s.d)} @ ${s.from === s.to ? s.from : `${s.from}→${s.to}`} W`;
 
-function openWorkout(w) {
-  ui.openWorkout = w;
+function openWorkout(w, opts = {}) {
+  ui.openWorkout = w; ui.openWorkoutOpts = opts;
   const ref = refFor(w.sport);
   const c = compile(w, ref);
   const L = plannedLoad(w, ref);
@@ -455,13 +455,16 @@ function openWorkout(w) {
     </div>
     ${profileSVG(w, 'profile lg')}
     <p class="desc">${w.desc}</p>
+    ${whyBlock(opts.why, w.why || ZONE_WHY[w.cat])}
     <div class="steps">${stepsHtml}</div>
     <div class="dev-need">
       ${ready ? `<div class="pill connected"><i></i>${dev.name}</div>` : `<button class="btn" data-act="conn">Connect ${needLbl}</button>`}
       ${devices.hr?.state === 'connected' ? '' : `<button class="btn ghost" data-act="hr">Add heart-rate strap (optional)</button>`}
     </div>
+    ${w.sport === 'run' && !w.free && watchLink() ? '<button class="btn" style="width:100%;margin-bottom:8px" data-act="where">Start on Apple Watch or phone…</button>' : ''}
     <button class="btn primary" style="width:100%;padding:15px;font-size:17px" data-act="go" ${ready ? '' : 'disabled'}>${ready ? 'Start workout' : `Connect ${needLbl} to start`}</button>
   `, (body) => {
+    $('[data-act=where]', body)?.addEventListener('click', () => { closeSheet(); chooseWhere(w, null); });
     $('[data-act=conn]', body)?.addEventListener('click', () => connect(role));
     $('[data-act=hr]', body)?.addEventListener('click', () => connect('hr'));
     $('[data-act=go]', body).addEventListener('click', () => { closeSheet(); startRide(w); });
@@ -1213,8 +1216,10 @@ function todayContext() {
     } else if (item.kind === 'tonal') {
       const auto = item.auto && !item.fixedFocus;
       const group = auto ? plan.strength.group : item.focus;
-      const pick = auto ? plan.strength.pick : pickTonal(ui.lib?.[group], strengthDone, false);
-      ui.todayRes[item.id] = { focus: group, pick, light: auto && plan.strength.light, why: auto ? plan.strength.reason : item.fixedFocus ? STRENGTH_WHY[group] || '70.3 week: strength 4× a week.' : 'You picked this focus in the calendar.' };
+      const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light, { heavy: !!item.fixedFocus && group === 'Legs' });
+      const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
+      const pick = chosen || (auto ? plan.strength.pick || alts[0] : alts[0]) || null;
+      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: auto ? plan.strength.reason : item.fixedFocus ? STRENGTH_WHY[group] || '70.3 week: strength 4× a week.' : 'You picked this focus in the calendar.' };
     }
   }
   return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
@@ -1354,6 +1359,9 @@ const WHERE_LABEL = { home: 'Home', days: 'Offshore · days', nights: 'Offshore 
 function markWhere() { $$('#where-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === whereNow())); }
 function setWhere(v) {
   settings.location = v === 'home' ? 'home' : 'hitch';
+  // Overrides the hitch dates for today, so Today and the calendar follow what you picked.
+  const pl = gym.planState(), today = P.iso();
+  if (P.locationOn(pl, today, settings.location) !== settings.location || pl.locOverride?.[today]) gym.setPlan({ ...pl, locOverride: { ...(pl.locOverride || {}), [today]: settings.location } });
   if (v !== 'home') { settings.shift = v; if (gym.profiles().some((p) => p.id === v)) gym.prepare({ profile: v }); }
   store.saveSettings(settings);
   markWhere();
@@ -1473,7 +1481,7 @@ function runFor(item, rd) {
 // Why each strength day on the 70.3 week is what it is (gym split / Tonal focus).
 const STRENGTH_WHY = {
   lower: 'Heavy legs: 3 × 4–6 squats, deadlifts/RDLs and split squats, 2 reps in reserve, jumps first. Makes cycling and running cheaper. Lift after today’s endurance session.',
-  Legs: 'Heavy legs: pick a strength-focused legs class (low reps, heavy). Makes cycling and running cheaper. Lift after today’s endurance session.',
+  Legs: 'Heavy legs: a strength class (heavier, fewer reps) is picked over HIIT/burn classes — heavy lifting makes cycling and running cheaper without adding bulk, high-rep burn just adds fatigue. Lift after today’s endurance session.',
   pull: 'Pull + core: rows, pull-ups/pulldowns — the swim muscles — and core for holding position on the bike.',
   Pull: 'Pull + core: back and core — the swim muscles and position on the bike.',
   upper: 'Push + core: presses at 6–10 reps and planks — posture late in the run. Keep legs out of it; the long ride is tomorrow.',
@@ -1526,7 +1534,7 @@ function fixRow(id) {
   const w = workoutById(id); if (!w) return '';
   const dur = w.sport === 'swim' ? `${w.meters.toLocaleString()} m · ~${w.minutes} min` : fmtDur(compile(w, 1).total);
   const label = w.sport === 'swim' ? 'See set' : w.brick === 'run' ? 'Start run' : w.sport === 'run' ? 'Start run' : 'Start ride';
-  return `<div class="fc-w"><div><div class="fc-wn">${esc(w.name)}</div><div class="meta">${dur}${w.brick === 'run' ? ' · after you change' : ''}</div></div><button class="btn primary sm" data-tri-start="${w.id}">${label}</button></div>`;
+  return `<div class="fc-w"><div class="fc-open" data-tri-info="${w.id}" role="button" tabindex="0"><div class="fc-wn">${esc(w.name)} <span class="td-more">›</span></div><div class="meta">${dur}${w.brick === 'run' ? ' · after you change' : ''}</div></div><button class="btn primary sm" data-tri-start="${w.id}">${label}</button></div>`;
 }
 function checkHTML(c, full) {
   return `<div class="fc-item d-${c.disc}">
@@ -1564,6 +1572,7 @@ function renderFocus() {
 function bindTri(root) {
   root.onclick = (e) => {
     const s = e.target.closest('[data-tri-start]'); if (s) { startTri(s.dataset.triStart); return; }
+    const inf = e.target.closest('[data-tri-info]'); if (inf) { const w = workoutById(inf.dataset.triInfo); if (w?.sport === 'swim') swimSheet(w); else if (w) openWorkout(w); return; }
     const c = e.target.closest('[data-tri-cal]'); if (c) { calendarSheet(c.dataset.triCal.split(',')); return; }
     const g = e.target.closest('[data-tri-go]'); if (g) openTab(g.dataset.triGo);
   };
@@ -1572,13 +1581,15 @@ function startTri(id) {
   const w = workoutById(id); if (!w) return;
   if (w.sport === 'swim') swimSheet(w); else if (w.sport === 'run') chooseWhere(w, null); else openWorkout(w);
 }
-function swimSheet(w) {
+function swimSheet(w, whyToday) {
   if (!w) return;
   const st = swimState(), key = 'swm' + Date.now();
   ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'swim', name: w.name, manual: w } };
   sheet(`<h2>${esc(w.name)}</h2><div class="desc">${esc(w.desc)} About ${w.minutes} min · ${w.meters.toLocaleString()} m.</div>
     <div class="meta">Swim level ${st.level} of 10 · ${esc(T.SWIM_LEVELS[st.level].label)}</div>
+    ${swimSVG(w, 'profile lg')}
     <ol class="swim-sets">${w.sets.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+    ${whyBlock(whyToday, w.why)}
     <p class="fine">${watchLink() ? 'On your Apple Watch: Forge → Pool swim → pick this swim. The watch counts lengths, moves you through the set and times the rests.' : 'In the Forge iPhone app this swim is also on your Apple Watch (Forge → Pool swim).'} Freestyle, breaststroke and sidestroke only.</p>
     <div class="fc-title" style="margin-top:10px">Swam it without the watch? How did it feel?</div>${feelButtons(key)}
     <div class="btnrow"><button class="btn" id="swim-cal">Add to calendar</button><button class="btn ghost" data-close>Done</button></div>`, (b) => {
@@ -1691,12 +1702,13 @@ function renderToday() {
   const slots = planned.map(({ item, act }) => {
     const r = ui.todayRes[item.id] || {};
     if (act) return { legs: false, html: `<div class="kind">${P.KIND_LABEL[item.kind]} · done</div><div class="name">✓ ${act.name}</div>` };
+    const tap = `<span class="td-more">Details ›</span>`;
     if (item.kind === 'bike' || item.kind === 'run') {
       const cw = workoutById(r.ref);
       if (!cw) return null;
       const L = plannedLoad(cw, refFor(cw.sport));
       return { legs: false, html: `<div class="kind">${cw.sport === 'run' ? 'Run' : trainer} · ${cw.cat}</div>
-        <div class="name">${cw.name}</div>
+        <div class="name">${cw.name} ${tap}</div>
         <div class="meta">${fmtDur(compile(cw, 1).total)} · ${L.TSS} ${cw.sport === 'run' ? 'RSS' : 'TSS'}</div>
         <div class="why">${r.why}</div>
         ${profileSVG(cw)}
@@ -1705,13 +1717,14 @@ function renderToday() {
     if (item.kind === 'swim') {
       const sw = workoutById(item.ref);
       if (!sw) return null;
-      return { legs: false, html: `<div class="kind">Swim</div><div class="name">${sw.name}</div>
-        <div class="meta">${sw.meters.toLocaleString()} m · about ${sw.minutes} min</div>
+      return { legs: false, html: `<div class="kind">Swim · level ${sw.level}</div><div class="name">${sw.name} ${tap}</div>
+        <div class="meta">${sw.meters.toLocaleString()} m · about ${sw.minutes} min · freestyle, breaststroke, sidestroke</div>
+        ${swimSVG(sw)}
         <div class="actions"><button class="btn primary" data-today-swim="${sw.id}">See the set</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
     }
     if (item.kind === 'gym') {
       return { legs: r.focus === 'lower', html: `<div class="kind">Gym · ${r.profileName}</div>
-        <div class="name">${gym.splitLabel(r.focus)}</div>
+        <div class="name">${gym.splitLabel(r.focus)} ${tap}</div>
         <div class="meta">${r.minutes} min · built from your equipment and last weights</div>
         <div class="why">${r.why}</div>
         <div class="actions"><button class="btn primary" data-today-gym="${item.id}">Build workout</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
@@ -1719,26 +1732,27 @@ function renderToday() {
     if (item.kind === 'tonal') {
       const pk = r.pick;
       return { legs: r.focus === 'Legs', html: `<div class="kind">Tonal · ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}</div>
-        <div class="name">${pk ? pk.title : `${r.focus} session`}</div>
+        <div class="name">${pk ? esc(pk.title) : `${r.focus} session`} ${tap}</div>
         <div class="meta">${pk ? `${pk.min} min · ${pk.level ? pk.level[0] + pk.level.slice(1).toLowerCase() : ''} · ${pk.regions.slice(0, 4).join(', ')}` : (ui.libLoading ? 'Finding a Tonal workout…' : 'Pick any ' + r.focus.toLowerCase() + ' workout on Tonal')}</div>
         <div class="why">${r.why}</div>
-        ${pk ? '<div class="meta" style="margin-top:6px">Search this name in the Tonal library to start it.</div>' : ''}` };
+        <div class="actions"><button class="btn primary" data-today-tonal="${item.id}">${pk ? 'Class details' : 'Find a class'}</button>${r.alts?.length > 1 ? `<button class="btn ghost" data-today-tonal="${item.id}">${r.alts.length - 1} other classes</button>` : ''}</div>` };
     }
     return null;
-  }).filter(Boolean);
-  slots.sort((a, b) => b.legs - a.legs);
+  }).map((x, i) => x && { ...x, item: planned[i].item, done: !!planned[i].act }).filter(Boolean);
+  const triWeek = pl.tri !== false;
+  if (!triWeek) slots.sort((a, b) => b.legs - a.legs);
   const strengthOn = P.strengthOptions(pl, loc).length > 0;
   const hasStrength = planned.some(({ item }) => item.kind === 'gym' || item.kind === 'tonal');
   const hasRide = planned.some(({ item }) => item.kind === 'bike');
   let note = '';
   if (!slots.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
-  else if (hasStrength && hasRide) note = slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the 70.3.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   if (!hasStrength && strengthOn && legsDue) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
     <div class="td-ready" role="button" tabindex="0" aria-label="Readiness details"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'} <span class="td-more">›</span></div>
-    ${slots.map((x, i) => `<div class="slot"><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
+    ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
     <div class="note">${note ? note + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
@@ -1746,6 +1760,84 @@ function renderToday() {
   el.querySelector('.td-ready').onclick = () => openTab('health');
   renderFocus();
   el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
+  el.querySelectorAll('[data-today-tonal]').forEach((b) => (b.onclick = () => tonalSheet(planned.find(({ item }) => item.id === b.dataset.todayTonal).item)));
+  // Tap anywhere on a workout (not its buttons): graph, description and why.
+  el.querySelectorAll('.slot[data-open]').forEach((x) => (x.onclick = (e) => {
+    if (e.target.closest('button')) return;
+    const it = planned.find(({ item }) => item.id === x.dataset.open)?.item;
+    if (it) workoutDetails(it);
+  }));
+}
+
+// ---------------------------------------------------------------- workout details: graph, description, why
+function workoutDetails(item) {
+  const r = ui.todayRes[item.id] || {};
+  if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) openWorkout(w, { why: r.why }); return; }
+  if (item.kind === 'swim') { const w = workoutById(item.ref); if (w) swimSheet(w, r.why); return; }
+  if (item.kind === 'tonal') { tonalSheet(item); return; }
+  if (item.kind === 'gym') gymSheet(item);
+}
+// What each kind of session does, for workouts that don't carry their own "why".
+const ZONE_WHY = {
+  Recovery: 'Easy spinning moves blood through tired legs and adds a little aerobic time without costing recovery.',
+  Endurance: 'Zone 2 builds the aerobic base — more mitochondria, better fat burning — which is most of what a 70.3 needs.',
+  Tempo: 'Steady, sustained work just below threshold: close to how a 70.3 bike feels, and it builds the ability to hold power for hours.',
+  'Sweet Spot': 'Sweet spot (88–94% FTP) raises FTP with less fatigue than threshold work — the best bang for the time.',
+  Threshold: 'Work at FTP pushes your threshold up, so race power (76–80% FTP) becomes a smaller share of what you can do.',
+  'VO2 Max': 'Short hard efforts raise your aerobic ceiling, which lifts everything below it, including threshold and race pace.',
+  Anaerobic: 'Very hard short efforts — mostly for sharpness; a 70.3 needs little of this.',
+};
+const whyBlock = (today, purpose) => (today || purpose ? `<div class="why-box"><div class="fc-title">Why this workout</div>${today ? `<p>${esc(today)}</p>` : ''}${purpose && purpose !== today ? `<p>${esc(purpose)}</p>` : ''}</div>` : '');
+// A swim set as a picture: one bar per length block (width = time, colour = stroke), gaps are rests.
+const STROKE_COLOR = { free: '#ff7a2f', breast: '#4ea1ff', side: '#41c27a' };
+function swimSVG(w, cls = 'profile') {
+  const pace = (T.SWIM_LEVELS[w.level] || T.SWIM_LEVELS[1]).pace;
+  const parts = w.steps.map((s) => ({ s, d: s.k === 'rest' ? s.s : s.m * pace / 100 * ({ breast: 1.15, side: 1.2 }[s.k] || 1) }));
+  const total = parts.reduce((t, p) => t + p.d, 0) || 1;
+  let x = 0;
+  const H = { free: 92, breast: 62, side: 46 };
+  const rects = parts.map(({ s, d }) => {
+    const x0 = (x / total) * 1000; x += d;
+    if (s.k === 'rest') return '';
+    const wdt = Math.max(2, (d / total) * 1000 - 2);
+    return `<rect x="${x0.toFixed(1)}" y="${100 - H[s.k]}" width="${wdt.toFixed(1)}" height="${H[s.k]}" rx="3" fill="${STROKE_COLOR[s.k]}"><title>${s.m} m ${esc(s.label)}</title></rect>`;
+  }).join('');
+  return `<svg class="${cls}" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Swim set">${rects}</svg>
+    <div class="swim-key"><span><i style="background:${STROKE_COLOR.free}"></i>Freestyle</span><span><i style="background:${STROKE_COLOR.breast}"></i>Breaststroke</span><span><i style="background:${STROKE_COLOR.side}"></i>Sidestroke</span><span>gaps = rest</span></div>`;
+}
+function tonalSheet(item) {
+  const r = ui.todayRes[item.id] || {}, pk = r.pick;
+  const lvl = (x) => (x ? x[0] + x.slice(1).toLowerCase() : '');
+  const alts = (r.alts || []).filter((w) => w.id !== pk?.id);
+  sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Tonal · ${esc(r.focus || '')}</div>
+    <h2>${pk ? esc(pk.title) : `${esc(r.focus || 'Strength')} session`}</h2>
+    ${pk ? `<div class="stats compact"><div class="stat"><div class="k">Time</div><div class="v">${pk.min} min</div></div><div class="stat"><div class="k">Level</div><div class="v">${lvl(pk.level) || '—'}</div></div><div class="stat"><div class="k">Type</div><div class="v">${esc(pk.type || 'Class')}</div></div></div>
+      ${pk.desc ? `<p class="desc">${esc(pk.desc)}</p>` : ''}
+      ${pk.regions?.length ? `<div class="chips wrap">${pk.regions.map((m) => `<span class="chip">${esc(m)}</span>`).join('')}</div>` : ''}
+      <p class="fine">Open the Tonal app → search “${esc(pk.title)}”. Newer classes are picked first because older ones get retired from Tonal.</p>`
+      : `<p class="desc">${ui.libLoading ? 'Finding Tonal classes…' : ui.libErr ? `Couldn’t load Tonal’s classes (${esc(ui.libErr)}). Pick any ${esc((r.focus || '').toLowerCase())} class on Tonal for now.` : `No ${esc((r.focus || '').toLowerCase())} class fits today — pick any on Tonal.`}</p>`}
+    ${whyBlock(r.why, item.fixedFocus ? STRENGTH_WHY[r.focus] : '')}
+    ${alts.length ? `<div class="fc-title" style="margin-top:12px">Other classes</div>${alts.map((w) => `<button class="card alt-class" data-alt="${w.id}"><b>${esc(w.title)}</b><span class="meta">${w.min} min · ${lvl(w.level)}${w.regions?.length ? ' · ' + esc(w.regions.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}` : ''}
+    ${!pk && !ui.libLoading ? '<div class="btnrow"><button class="btn" id="lib-retry">Try loading classes again</button></div>' : ''}
+    <div class="btnrow"><button class="btn ghost" data-close>Done</button></div>`, (b) => {
+    b.querySelectorAll('[data-alt]').forEach((x) => (x.onclick = () => {
+      settings.tonalChoice = { [item.id]: x.dataset.alt }; store.saveSettings(settings);
+      renderToday(); tonalSheet(item);
+    }));
+    $('#lib-retry', b)?.addEventListener('click', async () => { closeSheet(); ui.lib = null; localStorage.removeItem('forge.tonallib.v3'); await loadToday(); });
+  });
+}
+function gymSheet(item) {
+  const r = ui.todayRes[item.id] || {};
+  const tri = gym.planState().tri !== false;
+  sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Gym · ${esc(r.profileName || '')}</div>
+    <h2>${esc(gym.splitLabel(r.focus))}</h2>
+    <div class="stats"><div class="stat"><div class="k">Time</div><div class="v">${r.minutes} min</div></div><div class="stat"><div class="k">Big lifts</div><div class="v">${tri ? '3 × 4–6' : '3 × 6–10'}</div></div><div class="stat"><div class="k">Others</div><div class="v">${tri ? '3 × 6–10' : '3 × 8–12'}</div></div></div>
+    <p class="desc">Built from the equipment in this gym and your last weights. Each set you rate (easy / good / hard / failed) sets the next weight. Leave about 2 reps in the tank.</p>
+    ${whyBlock(r.why, item.fixedFocus ? '' : '')}
+    <div class="btnrow"><button class="btn primary" id="gym-go">Build workout</button><button class="btn ghost" data-close>Done</button></div>`, (b) => {
+    $('#gym-go', b).onclick = () => { closeSheet(); startPlanned(item); };
+  });
 }
 
 function openTab(v) { $(`#tabs [data-view=${v}]`).click(); }
@@ -1882,7 +1974,8 @@ async function loadToday() {
   renderToday();
   if (!settings.relayUrl || !settings.relayKey || ui.lib) return;
   ui.libLoading = true; renderToday();
-  try { ui.lib = await loadLibrary(settings); } catch (e) {}
+  ui.libErr = '';
+  try { ui.lib = await loadLibrary(settings); } catch (e) { ui.libErr = e.message || 'no connection'; }
   ui.libLoading = false; renderToday();
 }
 

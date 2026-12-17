@@ -274,7 +274,23 @@ function swim(id, opts = {}) {
   return { ...w, id };
 }
 
+// What each 70.3 workout is for (shown under "Why" when you tap a workout).
+export const WHY = {
+  'bike-long': 'The 90 km bike is about 45% of your race time. Long steady rides build the aerobic engine and fat-burning that carry you through it, and the race-power blocks late teach you to hold 76–80% FTP when you’re already tired. Practise eating and drinking here.',
+  'bike-race': 'Time at race power (76–80% FTP) so it feels normal and you learn to hold it smooth and seated — going harder than this on the bike is the classic way to wreck the run.',
+  'brick-bike': 'Part 1 of a brick. Ending the ride at race power leaves your legs in the state they’ll be in at T2, so the run that follows trains what race day actually feels like.',
+  'brick-run': 'Part 2 of a brick. Running on legs that just rode is its own skill — the first minutes feel heavy and odd; doing it weekly makes it normal. It’s a separate workout so you can change and set up the treadmill.',
+  'run-long': 'The 21 km run is where most age-groupers lose the most time. The long run builds the durability to keep your form and power late; the race-power finish rehearses holding pace tired.',
+  'run-race': 'Blocks at 70.3 run power (82–87% CP) teach the pace you’ll hold off the bike, so it feels controlled on race day rather than a guess.',
+  'run-easy': 'Easy running adds aerobic volume and keeps your legs used to impact without costing recovery for the key sessions.',
+  swim: 'The swim is the shortest leg but the one that can end your day. Frequent short swims build feel for the water and confidence faster than occasional long ones; the level moves up as it gets comfortable.',
+};
 export function resolve(id, opts = {}) {
+  const w = resolveRaw(id, opts);
+  if (w && !w.why) w.why = WHY[String(id).split(':')[1]] || (w.sport === 'swim' ? WHY.swim : '');
+  return w;
+}
+function resolveRaw(id, opts = {}) {
   if (!String(id).startsWith('tri:')) return null;
   const [, kind, arg] = String(id).split(':');
   if (kind.startsWith('swim')) return swim(String(id), opts);

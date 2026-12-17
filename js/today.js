@@ -65,32 +65,39 @@ export function buildPlan({ fatigue, readiness, tonalWorkouts, history, location
   return { status, readiness, strength, cardio, why };
 }
 
-export function pickTonal(list, done, light) {
-  if (!Array.isArray(list) || !list.length) return null;
+export function pickTonal(list, done, light, opts) { return pickTonalList(list, done, light, opts)[0] || null; }
+// Ranked Tonal classes for a focus: coach-led first, then (for 70.3 heavy legs) strength-style classes over
+// HIIT/burn ones, then newest. `skip` = class ids already offered elsewhere today.
+export function pickTonalList(list, done, light, { heavy = false, skip = [] } = {}) {
+  if (!Array.isArray(list) || !list.length) return [];
   const doneNames = new Set((done || []).map((w) => w.name));
   const lvl = { BEGINNER: 1, INTERMEDIATE: 2, ADVANCED: 3 };
-  const pool = list.filter((w) => !doneNames.has(w.title) && w.min >= (light ? 10 : 22) && w.min <= (light ? 25 : 45));
+  const pool = list.filter((w) => !doneNames.has(w.title) && !skip.includes(w.id) && w.min >= (light ? 10 : 22) && w.min <= (light ? 25 : 45));
   // Korey prefers coach-led classes over custom (no-coach) workouts.
   const isClass = (w) => (w.type !== 'Custom' && !/^0{8}-/.test(w.coachId || '')) ? 0 : 1;
-  pool.sort((a, b) => isClass(a) - isClass(b) || (light ? (lvl[a.level] || 2) - (lvl[b.level] || 2) : 0) || String(b.published).localeCompare(String(a.published)));
-  return pool[0] || null;
+  const txt = (w) => `${w.title} ${w.type} ${w.style} ${(w.tags || []).join(' ')} ${w.desc}`.toLowerCase();
+  const heavyScore = (w) => (!heavy ? 0 : /hiit|burn|blast|sweat|cardio|tempo|endurance|circuit/.test(txt(w)) ? 2 : /strength|power|heavy|build|foundation|lift/.test(txt(w)) ? 0 : 1);
+  pool.sort((a, b) => isClass(a) - isClass(b) || heavyScore(a) - heavyScore(b) || (light ? (lvl[a.level] || 2) - (lvl[b.level] || 2) : 0) || String(b.published).localeCompare(String(a.published)));
+  return pool.slice(0, 5);
 }
 
 // Library candidates per group, cached for a day.
 export async function loadLibrary(settings) {
-  const KEY = 'forge.tonallib.v2';
+  const KEY = 'forge.tonallib.v3';
   try {
     const c = JSON.parse(localStorage.getItem(KEY));
-    if (c && Date.now() - c.at < 864e5) return c.lib;
+    if (c && Date.now() - c.at < 864e5 && Object.values(c.lib || {}).some((l) => l.length)) return c.lib;
   } catch (e) {}
   const base = settings.relayUrl.replace(/\/+$/, '');
   const lib = {};
   await Promise.all(Object.entries(LIB_QUERY).map(async ([g, q]) => {
     const r = await fetch(`${base}/tonal/library?q=${encodeURIComponent(q)}&min=10&max=50`, { headers: { 'X-Forge-Key': settings.relayKey } });
-    const j = await r.json();
+    const j = await r.json().catch(() => ({}));
+    // A failed fetch must not be cached for a day as "no classes" (that left Today saying "pick any workout").
+    if (!r.ok || !Array.isArray(j.workouts)) throw new Error(j.error || `Tonal library ${r.status}`);
     lib[g] = (j.workouts || []).filter((w) => !/yoga|mobility|stretch|warm|pilates|barre|recover|boxing|cardio|meditat|flow/i.test(`${w.type} ${w.title}`))
       .filter((w) => w.regions.length && w.regions.every((m) => LIB_OK[g].includes(m)));
   }));
-  try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), lib })); } catch (e) {}
+  if (Object.values(lib).some((l) => l.length)) try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), lib })); } catch (e) {}
   return lib;
 }
