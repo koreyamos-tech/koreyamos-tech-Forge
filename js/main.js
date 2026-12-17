@@ -6,7 +6,7 @@ const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Co
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
-import { summarize, toTCX, zoneState, IN_ZONE_W } from './metrics.js';
+import { summarize, toTCX, zoneState, IN_ZONE_W, RUN_BAND, bandW } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
@@ -16,7 +16,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun, onWatchSwim } from './native-watch.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun, onWatchSwim, onWatchRunDone } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
@@ -326,19 +326,19 @@ function adaptiveRide(item, status, rd) {
   const zone = C.qualityZone(item.date, { ...cyc().plan, tri: gym.planState().tri !== false }, wd >= 4 || wd === 0 ? 1 : 0);
   const ph = C.phaseOn(item.date, cyc().plan);
   if (rundown(rd)) return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `Readiness ${rd.score} — very low`}: the quality ride becomes an easy spin. Levels don’t drop for this.` };
-  // Readiness sets the starting point (green → stretch, amber → productive, red → achievable), your recent
-  // "How did that feel?" answers move it one notch either way, recovery/taper weeks cap it.
+  // Readiness sets the starting point (green → stretch, amber → productive, red → achievable); "How did that feel?"
+  // moves it a notch only once the answers have been consistent (T.biasNotch), recovery/taper weeks cap it.
   const TIERS = ['achievable', 'productive', 'stretch'];
   const fb = T.feedbackBias(settings.fb);
   let t = status === 'red' ? 0 : status === 'amber' ? 1 : 2;
-  const nudge = fb.bike || fb.all;
+  const nudge = T.biasNotch(fb.bike || fb.all);
   t = Math.max(0, Math.min(status === 'red' ? 1 : 2, t + nudge));
   if (ph.recovery || ph.taper) t = Math.min(t, 0);
   const kind = TIERS[t];
   const lvl = C.recommendLevel(cyc().levels, zone, kind);
   const now = C.currentLevels(cyc().levels)[zone].toFixed(1);
   const rdTxt = status === 'green' ? 'readiness is good' : status === 'amber' ? 'readiness is middling' : status === 'red' ? 'readiness is low' : 'no readiness today';
-  const fbTxt = nudge > 0 ? ' and recent workouts felt easy, so one notch harder' : nudge < 0 ? ' and recent workouts felt hard, so one notch easier' : '';
+  const fbTxt = nudge > 0 ? ' and workouts have kept feeling easy, so one notch harder' : nudge < 0 ? ' and workouts have kept feeling hard, so one notch easier' : '';
   const why = `${ph.phase}${ph.recovery ? ' recovery week' : ' phase'}: ${zone} level ${lvl.toFixed(1)} (you’re ${now}) — ${ph.recovery || ph.taper ? 'an easier week to absorb the training' : `${rdTxt}${fbTxt}: ${kind === 'stretch' ? 'a stretch past your level' : kind === 'productive' ? 'one step past your level' : 'one you can finish, still real work'}`}.`;
   return { id: `gen:${zone}:${lvl}:${mins}`, reason: why };
 }
@@ -346,7 +346,8 @@ function adaptiveRide(item, status, rd) {
 // Post-ride: "How did that feel?" moves the zone level; then check FTP.
 function surveyHtml(ride) {
   const c = ride.summary.cyc;
-  if (!c?.zone || c.test || ride.sport !== 'bike') return feelCardHtml({ key: 'f' + ride.id, sport: ride.sport === 'run' ? 'run' : 'bike', name: ride.name, at: ride.startedAt });
+  if (ride.sport === 'run') { const s = ride.summary; return runCheckHtml({ comp: s.compliance, under: s.under, over: s.over, drift: s.drift, avgHr: s.avgHr, avgPower: s.avgPower, cp: ride.ref }) + feelCardHtml({ key: 'f' + ride.id, sport: 'run', name: ride.name, at: ride.startedAt, comp: s.compliance, under: s.under, over: s.over, drift: s.drift }); }
+  if (!c?.zone || c.test || ride.sport !== 'bike') return feelCardHtml({ key: 'f' + ride.id, sport: 'bike', name: ride.name, at: ride.startedAt });
   if ((c.done ?? 1) < 0.5) return `<div class="card survey done"><h3>Ended early</h3><div class="fine">Levels only move on rides you get at least halfway through, so this one doesn’t count against you.</div></div>`;
   if (c.rating) {
     const ch = c.change;
@@ -555,14 +556,14 @@ const arc = (d0, d1, r = G.r) => {
   return `M${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${Math.abs(d1 - d0) > 180 ? 1 : 0} ${d1 > d0 ? 1 : 0} ${x1.toFixed(2)},${y1.toFixed(2)}`;
 };
 const gaugeRange = (target, ref) => Math.max(45, Math.round(Math.max(target, ref * 0.5) * 0.3 / 5) * 5);
-function drawGauge(power, target, ref, judged) {
-  const range = gaugeRange(target, ref);
+function drawGauge(power, target, ref, judged, tol = IN_ZONE_W) {
+  const range = Math.max(gaugeRange(target, ref), Math.round(tol * 1.8));
   const deg = (w) => Math.max(-G.sweep, Math.min(G.sweep, (w / range) * G.sweep));
-  if (ui.gaugeKey !== range) {
-    ui.gaugeKey = range;
+  if (ui.gaugeKey !== range + ':' + tol) {
+    ui.gaugeKey = range + ':' + tol;
     $('#g-track-u').setAttribute('d', arc(-G.sweep, 0));
     $('#g-track-o').setAttribute('d', arc(0, G.sweep));
-    $('#g-band').setAttribute('d', arc(deg(-IN_ZONE_W), deg(IN_ZONE_W)));
+    $('#g-band').setAttribute('d', arc(deg(-tol), deg(tol)));
     $('#g-ticks').innerHTML = [-1, -0.5, 0.5, 1].map((f) => {
       const d = f * G.sweep, [x0, y0] = polar(d, G.r - 12), [x1, y1] = polar(d, G.r - 21);
       return `<line class="${Math.abs(f) === 1 ? 'major' : ''}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
@@ -602,18 +603,26 @@ function renderRide() {
   const p = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
   $('#m-power').textContent = p;
   $('#m-target').textContent = s.workout.free ? '–' : watts;
-  // Korey's rule: within ±15 W of the target is "in the zone". Warm-ups and recoveries (< 60% FTP) aren't judged.
-  const judged = s.sport === 'bike' && s.state === 'running' && watts >= s.ref * 0.6;
-  const z = judged ? zoneState(p, watts) : 'free';
+  // Korey's rules: bike within ±15 W of the target, run within ±15% of it, is "in the zone". Warm-ups and recoveries
+  // (< 60% FTP/CP) and free runs aren't judged.
+  const tol = bandW(s.sport, watts);
+  const judged = s.state === 'running' && !s.workout.free && !s.workout.test && watts >= s.ref * 0.6;
+  const z = judged ? zoneState(p, watts, tol) : 'free';
   $('#hero').dataset.z = z;
   const diff = p - watts;
   $('#g-status').textContent = z === 'in' ? 'In the zone' : z === 'under' ? `Push +${-diff} W` : z === 'over' ? `Ease off ${diff} W`
     : s.state === 'running' ? (s.sport === 'run' ? 'Run power' : 'Easy spin') : s.state === 'paused' ? 'Paused' : 'Ready';
-  drawGauge(p, watts, s.ref, judged);
+  drawGauge(p, watts, s.ref, judged, tol);
+  // Runs: "Target 200 W ±15% · 170–230" so the range to stay in is readable at a glance.
+  const gt = $('.g-tol');
+  const runBand = s.sport === 'run' && judged;
+  gt.textContent = s.sport === 'run' ? (judged ? `· stay ${watts - tol}–${watts + tol}` : '±15%') : `±${IN_ZONE_W}`;
+  gt.classList.toggle('run', runBand);
+  $('#hero').classList.toggle('run-band', runBand);
   $('#m-hr').textContent = s.live.hr || '–';
   $('#m-cad').textContent = s.live.cadence ? Math.round(s.live.cadence) : '–';
   $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.live.speed) : (s.dist / 1609.34).toFixed(2);
-  // Live "in zone" share of work seconds (bike: 3 s power within ±15 W; run: ±5% of target).
+  // Live "in zone" share of work seconds (3 s power; bike within ±15 W, run within ±15% of target).
   for (; ui.comp.seen < s.samples.length; ui.comp.seen++) {
     const i = ui.comp.seen, x = s.samples[i];
     if (x.target < s.ref * 0.75) continue;
@@ -621,7 +630,10 @@ function renderRide() {
     if (s.sport === 'bike') {
       const w3 = s.samples.slice(Math.max(0, i - 2), i + 1);
       ui.comp.ok += zoneState(w3.reduce((a, y) => a + y.power, 0) / w3.length, x.target) === 'in' ? 1 : 0;
-    } else { const e = Math.abs(x.power - x.target) / x.target; ui.comp.ok += e <= 0.05 ? 1 : e <= 0.08 ? 0.5 : 0; }
+    } else {
+      const w3 = s.samples.slice(Math.max(0, i - 2), i + 1);
+      ui.comp.ok += Math.abs(w3.reduce((a, y) => a + y.power, 0) / w3.length - x.target) <= x.target * RUN_BAND ? 1 : 0;
+    }
   }
   $('#m-comp').textContent = ui.comp.n ? `${Math.round((ui.comp.ok / ui.comp.n) * 100)}%` : '–';
   $('#bias').textContent = `${s.bias}%`;
@@ -644,7 +656,7 @@ function renderRide() {
   else if (s.state === 'paused') { msg.hidden = false; msg.innerHTML = s.pauseReason === 'auto' ? `Paused<div class="sub">${s.sport === 'run' ? 'Start moving' : 'Pedal'} to resume</div>` : 'Paused'; }
   else if (!ui.confirmEnd) msg.hidden = true;
   const now = performance.now();
-  if (!ui.lastDraw || now - ui.lastDraw > 900) { ui.lastDraw = now; drawGraph($('#graph'), s.compiled, s.samples, s.elapsed, s.sport, s.ref, s.sport === 'bike' && !s.workout.test ? scale : 0); }
+  if (!ui.lastDraw || now - ui.lastDraw > 900) { ui.lastDraw = now; drawGraph($('#graph'), s.compiled, s.samples, s.elapsed, s.sport, s.ref, !s.workout.test && !s.workout.free ? scale : 0); }
 }
 
 $('#pause-btn').onclick = () => {
@@ -760,7 +772,8 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
     for (const s of compiled.steps) {
       if (s.from < ref * 0.6 && s.to < ref * 0.6) continue;
       const a = s.from * band, b = s.to * band;
-      g.beginPath(); g.moveTo(x(s.start), y(a + IN_ZONE_W)); g.lineTo(x(s.start + s.d), y(b + IN_ZONE_W)); g.lineTo(x(s.start + s.d), y(b - IN_ZONE_W)); g.lineTo(x(s.start), y(a - IN_ZONE_W)); g.closePath(); g.fill();
+      const ta = bandW(sport, a), tb = bandW(sport, b);
+      g.beginPath(); g.moveTo(x(s.start), y(a + ta)); g.lineTo(x(s.start + s.d), y(b + tb)); g.lineTo(x(s.start + s.d), y(b - tb)); g.lineTo(x(s.start), y(a - ta)); g.closePath(); g.fill();
     }
   }
   g.strokeStyle = 'rgba(255,255,255,.25)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, y(ref)); g.lineTo(W, y(ref)); g.stroke(); g.setLineDash([]);
@@ -807,12 +820,12 @@ function showSummary(ride) {
     ${ftpCard(fc, 'sum-ftp')}
     <div class="stats">
       ${stat('Time', fmtDur(s.secs))}${stat('Avg W', s.avgPower)}${stat(isRun ? 'Norm. W' : 'NP', s.np)}${stat('IF', s.IF.toFixed(2))}
-      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat(isRun ? 'On target' : 'In zone ±15', s.compliance != null ? s.compliance + '%' : '–')}
+      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat(isRun ? 'On target ±15%' : 'In zone ±15', s.compliance != null ? s.compliance + '%' : '–')}
       ${isRun ? stat('Avg pace', s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : stat('kJ', s.kj)}${stat('Best 5 min', s.best5)}
     </div>
     <div class="graph card"><canvas id="sum-graph"></canvas></div>
     ${work.length ? `<table class="tbl"><thead><tr><th>Interval</th><th>Time</th><th>Target</th><th>Avg</th><th>HR</th></tr></thead><tbody>
-      ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${isRun ? (Math.abs(i.avg - i.target) / i.target <= 0.05 ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.1 ? 'var(--warn)' : 'var(--bad)') : (Math.abs(i.avg - i.target) <= IN_ZONE_W ? 'var(--good)' : Math.abs(i.avg - i.target) <= 2 * IN_ZONE_W ? 'var(--warn)' : 'var(--bad)')}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
+      ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${isRun ? (Math.abs(i.avg - i.target) / i.target <= RUN_BAND ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.25 ? 'var(--warn)' : 'var(--bad)') : (Math.abs(i.avg - i.target) <= IN_ZONE_W ? 'var(--good)' : Math.abs(i.avg - i.target) <= 2 * IN_ZONE_W ? 'var(--warn)' : 'var(--bad)')}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
     </tbody></table>` : ''}
     <div class="card" style="margin-top:14px">
       <h3>Strava</h3>
@@ -1187,7 +1200,7 @@ function rideFor(item, plan, status, rd) {
   if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${rundown(rd) ? ' Readiness is very low — an easy spin may serve you better today.' : ''}` };
   if (item.quality) return adaptiveRide(item, status, rd);
   if (rundown(rd) && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness' : `Readiness ${rd.score}`} — the planned ride becomes an easy spin.` };
-  if (item.tri) { const w = workoutById(item.ref); return { id: item.ref, reason: item.role === 'brickB' ? 'Brick part 1 — finish at race power, then change and run.' : `Long ride — ${w ? T.fmtMin(Math.round(compile(w, 1).total / 60)) : ''}: 20 min past your longest recent ride${(T.feedbackBias(settings.fb).bike > 0) ? ' plus 15 because rides felt easy' : ''}, capped at the phase target.${status === 'red' ? ' Readiness is low — ride it, but keep the race-power blocks at the low end.' : ''}` }; }
+  if (item.tri) { const w = workoutById(item.ref); return { id: item.ref, reason: item.role === 'brickB' ? 'Brick part 1 — finish at race power, then change and run.' : `Long ride — ${w ? T.fmtMin(Math.round(compile(w, 1).total / 60)) : ''}: 20 min past your longest recent ride${((b) => b > 0 ? ` plus ${Math.round(15 * b)} because rides have kept feeling easy` : b < 0 ? ` minus ${Math.round(-15 * b)} because rides have kept feeling hard` : '')(T.feedbackBias(settings.fb).bike)}, capped at the phase target.${status === 'red' ? ' Readiness is low — ride it, but keep the race-power blocks at the low end.' : ''}` }; }
   return { id: item.ref, reason: item.role === 'R' ? 'Easy spin — loosens the legs and adds aerobic time without stress.' : item.role === 'L' ? 'Long steady ride — the bread and butter of endurance.' : 'Steady aerobic ride for distance.' };
 }
 
@@ -1328,17 +1341,11 @@ function showRunLive(m) {
   const el = $('#run-live');
   if (!el) return;
   clearTimeout(runLiveT);
-  if (m.ended) {
-    el.hidden = true; toast('Run saved on your watch to Apple Health');
-    const key = 'wr' + Date.now(), at = Date.now() - (ui.lastWatchRun?.t || 0) * 1000;
-    ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'run', name: ui.lastWatchRun?.name || 'Watch run', at } };
-    sheet(`<h2>${esc(ui.lastWatchRun?.name || 'Run')} — how did that feel?</h2><div class="desc">Forge uses this to set your next runs.</div>${feelButtons(key)}`, (b) => bindFeel(b, closeSheet));
-    return;
-  }
+  if (m.ended) { el.hidden = true; toast('Run saved on your watch to Apple Health'); return; }
   ui.lastWatchRun = { t: m.t, name: m.name };
   const cp = settings.cp, p = m.power;
   const zc = p ? zoneColor(p / cp, 'run') : 'var(--line)';
-  const tgt = m.target ? `${Math.round(m.target * 0.95)}–${Math.round(m.target * 1.05)} W` : '';
+  const tgt = m.target ? `${Math.round(m.target * (1 - RUN_BAND))}–${Math.round(m.target * (1 + RUN_BAND))} W` : '';
   el.hidden = false;
   el.style.borderColor = zc;
   el.innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
@@ -1351,6 +1358,18 @@ function showRunLive(m) {
 }
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 if (watchLink()) onWatchSwim((x) => logSwim(x)).catch(() => {});
+if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
+// A run finished on the watch: its numbers (on target ±15%, under/over, HR, drift) and "How did that feel?".
+function watchRunDone(x) {
+  if ((settings.runLog || []).some((r) => r.at === x.at)) return;
+  settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
+  if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
+  const key = 'wr' + x.at;
+  ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'run', name: x.name || 'Watch run', at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift } };
+  sheet(`<h2>${esc(x.name || 'Run')}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
+    ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp })}
+    <h3 style="margin-top:12px">How did that feel?</h3>${feelButtons(key)}`, (b) => bindFeel(b, closeSheet));
+}
 
 // ---------------------------------------------------------------- Where you are: Home / Offshore · days / Offshore · nights
 // Home has the KICKR, Tonal and a pool; offshore has the BikeErg, a treadmill and the gym (days and nights are separate gyms).
@@ -1374,8 +1393,9 @@ function setWhere(v) {
 // ---------------------------------------------------------------- "How did that feel?" after every workout
 // Every workout — Forge rides/runs, gym, Tonal, swims, and Zwift/TrainerRoad/Peloton/Stryd ones from Strava — gets a
 // feel: Too easy / Good / Hard / Couldn't finish. Answers are kept in settings.fb (synced) and Forge learns from them:
-// rides move cycling levels, swims move the swim level, and the last two weeks per sport (T.feedbackBias) push the
-// next long ride/run longer or shorter, race-run power up or down, and quality rides one notch harder or easier.
+// rides move cycling levels (≤ ±0.5 per ride), swims move the swim level (points, one level at a time), and the last
+// 6 per sport (T.feedbackBias, gradual quarter steps once 3 agree) push the next long ride/run longer or shorter,
+// race-run power up or down, and quality rides a notch (only when nearly full — T.biasNotch). No big jumps (Korey).
 const FEEL_LABEL = Object.fromEntries(T.FEELS);
 const fbState = () => settings.fb || (settings.fb = []);
 const swimState = () => settings.swim || (settings.swim = { level: 1, credit: 0, log: [] });
@@ -1398,7 +1418,8 @@ const actKey = (h) => (h.source === 'strava' ? 's' + h.stravaId : h.source === '
 const actSport = (h) => (h.source === 'gym' ? 'strength' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike');
 function recordFeel(f, quiet) {
   const list = fbState().filter((x) => x.key !== f.key);
-  list.push({ key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '' });
+  list.push({ key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '',
+    ...(f.comp != null ? { comp: f.comp, under: f.under, over: f.over } : {}), ...(f.drift != null ? { drift: f.drift } : {}) });
   settings.fb = list.sort((a, b) => a.at - b.at).slice(-120);
   let msg = '';
   // A swim also moves the swim level.
@@ -1412,6 +1433,14 @@ function recordFeel(f, quiet) {
   saveCyc();
   if (!quiet) toast(msg || (f.feel === 'skip' ? 'Skipped' : `Thanks — ${FEEL_LABEL[f.feel].toLowerCase()} noted`));
   renderFocus(); if (ui.view === 'race') renderRaceTab();
+}
+// After a run: how well it matched the power target (±15%), heart-rate drift, and what Forge makes of it.
+function runCheckHtml(x) {
+  const v = T.runVerdict(x);
+  if (!v.lines.length) return '';
+  return `<div class="card run-check"><h3>Run check</h3>
+    <div class="rc-grid">${x.comp != null ? `<div><b>${x.comp}%</b><span>on target ±15%</span></div><div><b>${x.under ?? 0}% / ${x.over ?? 0}%</b><span>under / over</span></div>` : ''}${x.avgHr ? `<div><b>${x.avgHr}</b><span>avg bpm</span></div>` : ''}${x.drift != null ? `<div><b>${x.drift > 0 ? '+' : ''}${x.drift}%</b><span>HR drift</span></div>` : ''}</div>
+    ${v.lines.map((l) => `<p class="fine" style="margin:6px 0 0">${esc(l)}</p>`).join('')}</div>`;
 }
 function feelButtons(key) {
   return `<div class="feel-row">${T.FEELS.map(([k, t]) => `<button class="feel-b f-${k}" data-feel="${k}" data-key="${esc(key)}">${t}</button>`).join('')}</div>`;
@@ -1439,6 +1468,11 @@ function bindFeel(root, after) {
     recordFeel({ ...meta, feel }); after?.();
   }));
 }
+const watchRunNear = (h) => {
+  if (h.sport !== 'run') return {};
+  const r = (settings.runLog || []).find((x) => Math.abs(x.start - h.startedAt) < 30 * 60e3);
+  return r ? { comp: r.comp, under: r.under, over: r.over, drift: r.drift } : {};
+};
 // Workouts from the last 3 days that haven't been rated yet (newest first, up to 3).
 function unrated() {
   const since = Date.now() - 3 * 864e5;
@@ -1446,7 +1480,7 @@ function unrated() {
   const acts = allActivities().filter((h) => h.startedAt >= since && (h.summary?.secs || 0) >= 300).map((h) => ({
     key: actKey(h), sport: actSport(h), name: h.name, at: h.startedAt, secs: h.summary?.secs, id: h.id,
     zoneRide: h.source !== 'strava' && h.source !== 'gym' && h.source !== 'forge-swim' && !!h.summary?.cyc?.zone && !h.summary?.cyc?.test,
-    rated: !!h.summary?.cyc?.rating }));
+    rated: !!h.summary?.cyc?.rating, ...watchRunNear(h) }));
   const tw = (tonal.cached()?.workouts || []).filter((w) => Date.parse(w.start) >= since)
     .map((w) => ({ key: 't' + (w.id || w.start), sport: 'strength', name: `Tonal · ${w.name || 'workout'}`, at: Date.parse(w.start), secs: w.duration }));
   const near = (x) => fbState().some((f) => f.sport === x.sport && Math.abs(f.at - x.at) < 30 * 60e3);
@@ -1471,8 +1505,8 @@ function runFor(item, rd) {
   const b = T.feedbackBias(fbState()).run;
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
   const why = {
-    runQ: `Race-power blocks at ${85 + 2 * b}% CP${fbTxt(' (nudged up — runs felt easy lately)', ' (eased — runs felt hard lately)')}: makes 70.3 run pace feel normal.`,
-    runL: `Long run: 10 min past your longest recent run${fbTxt(', plus 10 because runs felt easy', ', minus 10 because runs felt hard')}, capped at the phase target.`,
+    runQ: `Race-power blocks at ${+(85 + 2 * b).toFixed(1)}% CP${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes 70.3 run pace feel normal.`,
+    runL: `Long run: 10 min past your longest recent run${fbTxt(`, plus ${Math.round(10 * b)} because runs have kept feeling easy`, `, minus ${Math.round(-10 * b)} because runs have kept feeling hard`)}, capped at the phase target.`,
     runE: 'Easy run: time on your feet without stress (no pool offshore, so this replaces Monday’s swim).',
     brickR: 'Brick part 2: after the ride, change and get on the treadmill — a separate workout, start it when you’re set up.',
   }[item.role] || 'From your 70.3 week.';
@@ -1517,8 +1551,8 @@ function weekParagraph(r) {
   if (plan.length) parts.push(`This week: ${list(plan)}.`);
   if (!home) parts.push('Offshore there’s no pool, so swims wait until you’re home — the bike and run carry the week.');
   const fb = T.feedbackBias(fbState());
-  if (fb.all > 0) parts.push('Recent workouts have felt easy, so Forge is pushing a notch harder.');
-  else if (fb.all < 0) parts.push('Recent workouts have felt hard, so Forge has eased a notch — keep telling it how they feel.');
+  if (fb.all > 0) parts.push(`Workouts have kept feeling easy, so Forge is pushing ${fb.all >= 0.75 ? 'a notch' : 'a little'} harder — it builds up slowly, no big jumps.`);
+  else if (fb.all < 0) parts.push(`Workouts have kept feeling hard, so Forge has eased ${fb.all <= -0.75 ? 'a notch' : 'a little'} — keep telling it how they feel.`);
   return parts.join(' ');
 }
 
@@ -1665,7 +1699,7 @@ function renderRaceTab() {
     <div class="card">
       <div class="fc-head"><span class="fc-title">Swim level</span><span class="meta">${swimState().level} of 10 · ${esc(T.SWIM_LEVELS[swimState().level].label)}</span></div>
       <div class="lvl-steps">${Array.from({ length: 10 }, (_, i) => `<i class="${i < swimState().level ? 'on' : ''}"></i>`).join('')}</div>
-      <p class="fine">Level 1 is 25 m at a time with long rests; level 10 swims 1,900 m without stopping. Freestyle, breaststroke and sidestroke only. After each swim, “Too easy” moves you up, two “Good”s in a row move you up, “Hard” repeats the level, “Couldn’t finish” steps back one.</p>
+      <p class="fine">Level 1 is 25 m at a time with long rests; level 10 swims 1,900 m without stopping. Freestyle, breaststroke and sidestroke only. It moves slowly, one level at a time: two “Too easy”s (or one plus a “Good”, or three “Good”s) move you up; one “Couldn’t finish” just repeats the level — it only steps back after two (or one plus a “Hard”).</p>
       <div class="btnrow"><button class="btn ghost sm" id="swim-down">− Level</button><button class="btn ghost sm" id="swim-up">+ Level</button></div>
     </div>
     <div class="card">
@@ -1675,7 +1709,7 @@ function renderRaceTab() {
         <li><b>Quality rides</b> come from your cycling levels and the phase (Base → sweet spot, tempo, threshold · Build → threshold and sweet spot with some VO2 · Race-specific → sweet spot, threshold, tempo — a 70.3 is one long steady effort, so no sprint work). Readiness sets the starting point: <b>green → a stretch</b> past your level, <b>amber → one step past</b>, <b>red → one you can finish</b> (still real work).</li>
         <li><b>Only very low readiness</b> (under 35) or possible illness swaps a ride or run for an easy one. Low readiness alone doesn’t cancel anything — you’ll be told to stay at the bottom of the range.</li>
         <li><b>Long ride and long run</b> grow from your longest recent one (+20 min ride, +10 min run each time), capped at the phase target (${T.fmtMin(Tg.bike.long)} ride, ${T.fmtMin(Tg.run.long)} run now).</li>
-        <li><b>Your feedback</b> (“How did that feel?” after every workout) counts too: if the last few in a sport felt easy, long sessions grow faster (+15 min ride, +10 min run), race-run power goes up 2% and quality rides go one notch harder; if they felt hard or you couldn’t finish, the same comes off.</li>
+        <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±15% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
         <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%, race power 82–87%. Bricks are two separate workouts — ride, change, then start the run.</li>
       </ul>
     </div>

@@ -8,13 +8,19 @@ import WatchKit
 enum Mode { case run, ride, swim }
 enum TargetState { case inZone, under, over }
 
+// Korey's rule for runs: within ±15 % of the power target (3 s power) is "in zone".
+let runBand = 0.15
+
 struct RunSummary {
     let name: String
     let time: Double
     let miles: Double
     let avgPower: Int?
     let avgHr: Int?
-    let inZone: Int?      // % of work time within ±5 % of target
+    let inZone: Int?      // % of work time within ±15 % of target
+    let under: Int?       // % of work time below the band
+    let over: Int?        // % of work time above the band
+    let drift: Double?    // heart-rate drift %: power per beat, first half vs second half (needs 20 min)
     let saved: Bool
 }
 
@@ -67,7 +73,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var powerBuf: [Int] = []
     private var builderDistance: Double = 0
     private var strydDistance: Double = 0
-    private var powerSum = 0.0, powerN = 0, hrSum = 0.0, hrN = 0, inZoneSecs = 0.0, workSecs = 0.0
+    private var powerSum = 0.0, powerN = 0, hrSum = 0.0, hrN = 0, inZoneSecs = 0.0, workSecs = 0.0, underSecs = 0.0, overSecs = 0.0
+    private var efP: [Double] = [], efH: [Double] = []   // per second, when both power and heart rate are there
+    private var runStart = Date()
     private var offSince: Date?
     private var lastNudge = Date.distantPast
 
@@ -181,7 +189,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         finishedPlan = false; summary = nil; error = nil; paused = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
-        powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; offSince = nil; lastNudge = .distantPast
+        powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast
+        efP = []; efH = []; runStart = Date()
     }
 
     func pause() { session?.pause() }
@@ -199,13 +208,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                                       at: Date().timeIntervalSince1970 * 1000)
         }
         if m == .run {
-            summary = RunSummary(
+            let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
+            let sum = RunSummary(
                 name: workout?.name ?? "Run", time: elapsed, miles: distance / 1609.344,
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
-                inZone: workSecs >= 60 ? Int((inZoneSecs / workSecs * 100).rounded()) : nil,
+                inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
                 saved: save)
+            summary = sum
             Stryd.shared.stop()
+            sendRun(sum)
         }
         s.end()
         b.endCollection(withEnd: Date()) { _, _ in
@@ -227,6 +239,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
         var msg: [String: Any] = ["mode": m == .run ? "run" : "ride", "t": Int(elapsed)]
         if let h = hr { hrSum += Double(h); hrN += 1; msg["hr"] = h }
+        if m == .run, let p = Stryd.shared.power, let h = hr, h > 60, p > 0, now.timeIntervalSince(Stryd.shared.lastData) < 4 { efP.append(Double(p)); efH.append(Double(h)) }
         if m == .swim { followSwim(); return }   // the phone stays in the locker
 
         if m == .run {
@@ -267,10 +280,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         target = t
         guard let p = power3 else { return }
         let e = (Double(p) - t) / t
-        targetState = abs(e) <= 0.05 ? .inZone : (e < 0 ? .under : .over)
+        targetState = abs(e) <= runBand ? .inZone : (e < 0 ? .under : .over)
         if s.pct >= 0.75 {
             workSecs += dt
-            if targetState == .inZone { inZoneSecs += dt }
+            switch targetState { case .inZone: inZoneSecs += dt; case .under: underSecs += dt; case .over: overSecs += dt }
         }
         // A tap on the wrist when you've been out of the band for 10 s (not in the first 15 s of a step), at most every 25 s.
         if targetState == .inZone { offSince = nil; return }
@@ -324,5 +337,32 @@ extension WorkoutManager {
             PhoneLink.shared.sendInfo(["swimDone": json])
         }
         swimSummary = nil
+    }
+}
+
+extension WorkoutManager {
+    // Power per heartbeat in the first half vs the second half of the run (needs 20 min of both).
+    func hrDrift() -> Double? {
+        guard efP.count >= 1200 else { return nil }
+        let h = efP.count / 2
+        func ef(_ r: Range<Int>) -> Double { efP[r].reduce(0, +) / efH[r].reduce(0, +) }
+        let e1 = ef(0..<h), e2 = ef(h..<efP.count)
+        guard e1 > 0 else { return nil }
+        return ((e1 - e2) / e1 * 1000).rounded() / 10
+    }
+
+    // The run's numbers → Forge on the phone (queued until the phone app opens): it shows a run check and asks how it felt.
+    func sendRun(_ s: RunSummary) {
+        var d: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "start": runStart.timeIntervalSince1970 * 1000,
+                                "name": s.name, "secs": Int(s.time.rounded()), "miles": (s.miles * 100).rounded() / 100]
+        if let v = s.avgPower { d["avgPower"] = v }
+        if let v = s.avgHr { d["avgHr"] = v }
+        if let v = s.inZone { d["comp"] = v }
+        if let v = s.under { d["under"] = v }
+        if let v = s.over { d["over"] = v }
+        if let v = s.drift { d["drift"] = v }
+        if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
+            PhoneLink.shared.sendInfo(["runDone": json])
+        }
     }
 }

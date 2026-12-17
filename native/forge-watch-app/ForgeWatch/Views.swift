@@ -221,10 +221,14 @@ struct RunMetrics: View {
                 RoundedRectangle(cornerRadius: 14).fill(band.opacity(0.28))
                 RoundedRectangle(cornerRadius: 14).stroke(band, lineWidth: 3)
                 VStack(spacing: 0) {
-                    Text(p.map(String.init) ?? "--").font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit())
+                    if wm.target != nil {
+                        Text(stateText).font(.system(size: 13, weight: .heavy)).foregroundStyle(band)
+                    }
+                    Text(p.map(String.init) ?? "--").font(.system(size: 50, weight: .bold, design: .rounded).monospacedDigit())
                         .minimumScaleFactor(0.6)
                     if let t = wm.target {
-                        Text("\(Int(t * 0.95))–\(Int(t * 1.05)) W · \(stateText)").font(.caption2.bold()).foregroundStyle(band)
+                        Text("\(Int((t * (1 - runBand)).rounded()))–\(Int((t * (1 + runBand)).rounded())) W").font(.system(size: 15, weight: .semibold).monospacedDigit())
+                        BandBar(power: p.map(Double.init), target: t).frame(height: 10).padding(.horizontal, 10).padding(.top, 3)
                     } else {
                         Text(p == nil ? (stryd.state == .connected ? "W" : "No Stryd") : "Z\(zone.n) \(zone.name)")
                             .font(.caption2.bold()).foregroundStyle(p == nil ? .secondary : zone.color)
@@ -242,10 +246,30 @@ struct RunMetrics: View {
     }
 
     var stateText: String {
-        switch wm.targetState { case .inZone: return "in zone"; case .under: return "push"; case .over: return "ease off" }
+        switch wm.targetState { case .inZone: return "IN ZONE"; case .under: return "▲ PUSH"; case .over: return "▼ EASE OFF" }
     }
     var stateColor: Color {
         switch wm.targetState { case .inZone: return .green; case .under: return Color(red: 0.25, green: 0.55, blue: 0.95); case .over: return forgeOrange }
+    }
+}
+
+// Where 3 s power sits against the ±15 % target band (green), on a scale of target ±30 %.
+struct BandBar: View {
+    let power: Double?
+    let target: Double
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            let x = { (v: Double) -> Double in min(w, max(0, (v / self.target - 0.7) / 0.6 * w)) }
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.15))
+                Capsule().fill(Color.green.opacity(0.55)).frame(width: x(target * (1 + runBand)) - x(target * (1 - runBand))).offset(x: x(target * (1 - runBand)))
+                Rectangle().fill(Color.white.opacity(0.8)).frame(width: 1).offset(x: x(target))
+                if let p = power {
+                    Circle().fill(Color.white).frame(width: 12, height: 12).offset(x: x(p) - 6)
+                }
+            }
+        }
     }
 }
 
@@ -322,7 +346,10 @@ struct SummaryView: View {
                 row("Distance", String(format: "%.2f mi", s.miles))
                 if let p = s.avgPower { row("Avg power", "\(p) W") }
                 if let h = s.avgHr { row("Avg HR", "\(h) bpm") }
-                if let z = s.inZone { row("In zone", "\(z)%") }
+                if let z = s.inZone { row("On target ±15%", "\(z)%") }
+                if let u = s.under, let o = s.over { row("Under / over", "\(u)% / \(o)%") }
+                if let d = s.drift { row("HR drift", String(format: "%+.1f%%", d)) }
+                Text("Your iPhone shows the run check and asks how it felt.").font(.caption2).foregroundStyle(.secondary)
                 Text(s.saved ? "Saved to Apple Health." : "").font(.caption2).foregroundStyle(.secondary)
                 Button("Done") { wm.summary = nil }.tint(forgeOrange)
             }

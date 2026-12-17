@@ -27,6 +27,9 @@ export function bestAvg(powers, win) {
 // samples: [{ t, power, target, hr, cadence, speed, dist, step }]
 // "In the zone": within ±15 W of the target (Korey's rule), judged on 3-second power so single-pedal-stroke spikes don't count.
 export const IN_ZONE_W = 15;
+// Runs (Korey's rule): within ±15% of the power target (a % of CP), also judged on 3-second power.
+export const RUN_BAND = 0.15;
+export const bandW = (sport, target) => (sport === 'run' ? Math.max(5, Math.round((target || 0) * RUN_BAND)) : IN_ZONE_W);
 export function zoneState(power, target, tol = IN_ZONE_W) {
   if (!target) return 'free';
   const d = (power || 0) - target;
@@ -34,7 +37,8 @@ export function zoneState(power, target, tol = IN_ZONE_W) {
 }
 
 // tol (watts): compliance = share of work seconds whose 3 s power is within ±tol of target. Without it (runs):
-// ±5% of target (±8% counts half).
+// within ±15% of target (RUN_BAND). Also: share of work seconds under / over the band, and heart-rate drift
+// (aerobic decoupling: power per heartbeat in the first vs second half; > 5% = the effort cost more as it went on).
 export function summarize(samples, ref, steps, tol) {
   const p = samples.map((s) => s.power || 0);
   const secs = samples.length;
@@ -43,19 +47,16 @@ export function summarize(samples, ref, steps, tol) {
   const tss = ref ? (secs * np * IF) / (ref * 3600) * 100 : 0;
   const hrs = samples.map((s) => s.hr).filter(Boolean);
   const cads = samples.map((s) => s.cadence).filter((c) => c > 0);
-  let inBand = 0, work = 0;
+  let inBand = 0, work = 0, under = 0, over = 0;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     if (!s.target || s.target < ref * 0.75) continue;
     work++;
-    if (tol) {
-      const w = samples.slice(Math.max(0, i - 2), i + 1).map((x) => x.power || 0);
-      if (Math.abs(avg(w) - s.target) <= tol) inBand += 1;
-    } else {
-      const e = Math.abs((s.power || 0) - s.target) / s.target;
-      if (e <= 0.05) inBand += 1; else if (e <= 0.08) inBand += 0.5;
-    }
+    const p3 = avg(samples.slice(Math.max(0, i - 2), i + 1).map((x) => x.power || 0));
+    const band = tol || s.target * RUN_BAND;
+    if (Math.abs(p3 - s.target) <= band) inBand += 1; else if (p3 < s.target) under += 1; else over += 1;
   }
+  const drift = hrDrift(samples);
   const intervals = (steps || []).map((st) => {
     const ss = samples.filter((s) => s.step === st.i);
     if (!ss.length) return null;
@@ -70,6 +71,7 @@ export function summarize(samples, ref, steps, tol) {
     avgCad: cads.length ? Math.round(avg(cads)) : null,
     best1: Math.round(bestAvg(p, 60)), best5: Math.round(bestAvg(p, 300)), best20: Math.round(bestAvg(p, 1200)),
     compliance: work ? Math.round((inBand / work) * 100) : null,
+    under: work ? Math.round((under / work) * 100) : null, over: work ? Math.round((over / work) * 100) : null, drift,
     distance: samples.length ? Math.round(samples[samples.length - 1].dist || 0) : 0,
     intervals,
   };
@@ -119,4 +121,14 @@ export function toTCX(ride) {
 <Activities><Activity Sport="${sport}"><Id>${iso(start)}</Id>${laps}<Notes>${esc(ride.name)} — Forge</Notes>
 <Creator xsi:type="Device_t" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Name>Forge</Name><UnitId>0</UnitId><ProductID>0</ProductID></Creator>
 </Activity></Activities></TrainingCenterDatabase>`;
+}
+
+// Heart-rate drift (%): power per beat in the first half vs the second half of the moving time (needs 20 min with HR).
+export function hrDrift(samples) {
+  const xs = samples.filter((s) => s.hr > 60 && (s.power || 0) > 0);
+  if (xs.length < 1200) return null;
+  const h = Math.floor(xs.length / 2);
+  const ef = (a) => avg(a.map((s) => s.power)) / avg(a.map((s) => s.hr));
+  const e1 = ef(xs.slice(0, h)), e2 = ef(xs.slice(h));
+  return e1 ? Math.round(((e1 - e2) / e1) * 1000) / 10 : null;
 }

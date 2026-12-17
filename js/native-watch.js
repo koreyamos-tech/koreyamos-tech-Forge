@@ -36,6 +36,15 @@ export function watchContext({ settings, runs, todayId, swims = [], todaySwim = 
     swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1 });
 }
 
+// A run finished on the watch ({ runDone: JSON {at, start, name, secs, miles, avgPower, avgHr, comp, under, over, drift} }),
+// queued like swims so it arrives even if the phone app was closed.
+export async function onWatchRunDone(cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  const sub = await W.addListener('info', (m) => { if (m.runDone) { try { cb(JSON.parse(m.runDone)); } catch (e) { /* bad JSON */ } } });
+  return () => sub?.remove?.();
+}
+
 // A swim finished on the watch ({ swimDone: JSON {at, id, name, level, meters, secs, done, feel} }). Sent with
 // transferUserInfo, so it waits for the phone app and is delivered once.
 export async function onWatchSwim(cb) {

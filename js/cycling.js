@@ -170,13 +170,15 @@ export function updateLevels(levels, { zone, level, rating, completed }, now = D
   const cur = currentLevels(levels, now);
   const P = cur[zone];
   let next;
-  if (!completed) next = Math.min(P, level - 0.8);                                 // missed it: step back
+  // Korey's rule: adjust, but no big jumps either way from one ride — at most +0.5 or −0.5 of a level per ride,
+  // so a real change takes a run of rides that agree.
+  if (!completed) next = Math.max(P - 0.5, Math.min(P, level - 0.8));              // missed it: step back a little
   else {
     const gain = { easy: 0.8, moderate: 0.4, hard: 0.1, 'very-hard': -0.2, 'all-out': -0.4 }[rating] ?? 0;
     next = Math.max(P, level + gain);
-    if (rating === 'all-out' && level > P) next = Math.min(next, P + 0.5);           // big stretch, barely made it
+    if (rating === 'all-out' && level > P) next = Math.min(next, P + 0.3);           // big stretch, barely made it
   }
-  next = r1(clamp(Math.min(next, P + 1.5), 1, 10));
+  next = r1(clamp(Math.min(next, P + 0.5), 1, 10));
   const out = structuredClone(levels || initLevels());
   for (const z of ZONES) out[z] ||= { v: cur[z], at: 0 };
   out[zone] = { v: next, at: now };

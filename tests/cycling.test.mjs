@@ -31,12 +31,12 @@ ok(C.resolveGenerated('gen:Nope:3:60') === null, 'unknown zone resolves to null'
 // progression
 let lv = { ...C.initLevels(), Threshold: { v: 3.5, at: NOW } };
 let u = C.updateLevels(lv, { zone: 'Threshold', level: 4, rating: 'moderate', completed: true }, NOW);
-ok(u.change.to === 4.4 && u.levels.Threshold.v === 4.4, `moderate at L4 → 4.4 (got ${u.change.to})`);
+ok(u.change.to === 4 && u.levels.Threshold.v === 4, `moderate at L4 → 4.0, at most +0.5 per ride (got ${u.change.to})`);
 ok(u.levels['Sweet Spot'].v > 2 && u.levels['VO2 Max'].v > 2, 'neighbouring zones lift a little');
 u = C.updateLevels(u.levels, { zone: 'Threshold', level: 4.5, rating: 'hard', completed: false }, NOW);
-ok(u.change.to < 4.4, `failed workout lowers the level (${u.change.to})`);
+ok(u.change.to < 4 && u.change.to >= 3.5, `failed workout lowers the level, at most 0.5 (${u.change.to})`);
 u = C.updateLevels(C.initLevels(), { zone: 'VO2 Max', level: 9, rating: 'easy', completed: true }, NOW);
-ok(u.change.to === 3.5, `one ride can't jump more than 1.5 (${u.change.to})`);
+ok(u.change.to === 2.5, `one ride can't jump more than 0.5 (${u.change.to})`);
 const old = { Threshold: { v: 5, at: NOW - 6 * 7 * DAY } };
 ok(C.currentLevels(old, NOW).Threshold === 4.6, 'levels fade ~0.1/week after 2 weeks off');
 const adj = C.adjustForFtp({ Threshold: { v: 5, at: NOW } }, 250, 260, NOW);
