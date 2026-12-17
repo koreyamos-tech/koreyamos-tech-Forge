@@ -16,7 +16,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice } from './native-watch.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import { renderCalendar, setupSheet } from './calendar.js';
@@ -161,7 +161,7 @@ function pill(role, compact) {
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
 function renderPills() {
-  const roles = ui.sport === 'strength' ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
+  const roles = ui.view === 'run' ? ['stryd', 'hr'] : ui.sport === 'strength' ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
   $('#pills').innerHTML = roles.map((r) => pill(r)).join('');
   if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', 'hr'].map((r) => pill(r, true)).join('');
 }
@@ -207,6 +207,7 @@ function saveCyc() { settings.localEditAt = Date.now(); store.saveSettings(setti
 // Library workouts plus generated ones ("gen:<zone>:<level|auto>:<minutes>").
 function workoutById(id) {
   if (!id) return null;
+  if (id === FREE_RUN.id) return FREE_RUN;
   return LIBRARY.find((w) => w.id === id) || (String(id).startsWith('gen:') ? C.resolveGenerated(id, cyc().levels) : null);
 }
 // Ride history in the shape detectFtp wants.
@@ -570,6 +571,11 @@ function renderRide() {
   const iz = $('#int-zone');
   iz.textContent = s.workout.test ? '' : `${Math.round(((step.pct + step.pct2) / 2) * 100)}% ${s.sport === 'run' ? 'CP' : 'FTP'}`;
   iz.style.background = zoneColor((step.pct + step.pct2) / 2, s.sport);
+  if (s.workout.free) {
+    const fp = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
+    iz.textContent = fp ? runZone(fp / s.ref) : 'Zones';
+    iz.style.background = fp ? zoneColor(fp / s.ref, 'run') : 'var(--line)';
+  }
   $('#int-remain').textContent = fmtDur(Math.ceil(Math.max(0, remain)));
   $('#int-next').innerHTML = next
     ? `Up next · ${next.label || ''} <b>${fmtDur(next.d)}</b> at <b>${Math.round(next.from * scale)}${next.to !== next.from ? `→${Math.round(next.to * scale)}` : ''} W</b>`
@@ -577,7 +583,7 @@ function renderRide() {
   $('#int-bar').style.width = `${Math.min(100, ((s.elapsed - step.start) / step.d) * 100)}%`;
   const p = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
   $('#m-power').textContent = p;
-  $('#m-target').textContent = watts;
+  $('#m-target').textContent = s.workout.free ? '–' : watts;
   // Korey's rule: within ±15 W of the target is "in the zone". Warm-ups and recoveries (< 60% FTP) aren't judged.
   const judged = s.sport === 'bike' && s.state === 'running' && watts >= s.ref * 0.6;
   const z = judged ? zoneState(p, watts) : 'free';
@@ -1190,14 +1196,116 @@ function todayContext() {
 
 // Keep Forge on the Apple Watch current: CP/FTP, the run workouts, and today's calendar run first.
 function syncWatch(planned) {
-  if (!watchLink()) return;
   const todayRun = planned.find(({ item, act }) => item.kind === 'run' && !act);
   const todayId = todayRun ? ui.todayRes[todayRun.item.id]?.ref : null;
+  ui.todayRunId = todayId;
+  if (ui.view === 'run') renderRunTab();
+  if (!watchLink()) return;
   const runs = LIBRARY.filter((w) => w.sport === 'run');
   const tw = todayId && workoutById(todayId);
   if (tw && tw.sport === 'run' && !runs.includes(tw)) runs.unshift(tw);
   sendWatchContext(watchContext({ settings, runs, todayId }));
 }
+
+
+// ---------------------------------------------------------------- Run tab
+// Treadmill (on the watch or this phone), Outdoor run (on the watch: GPS + Stryd, phone can stay home) and Free run.
+// Treadmill/Outdoor list today's run first, then "just run" (zones only), then every run workout.
+const FREE_RUN = { id: 'r-free', sport: 'run', free: true, name: 'Free run', cat: 'Endurance', desc: 'No plan — live power zones, heart rate and pace.',
+  steps: [{ d: 3 * 3600, p: 0.7, label: 'Free run' }] };
+const RUN_ZONES = [['Easy', 0, 0.8], ['Moderate', 0.8, 0.9], ['Threshold', 0.9, 1], ['Interval', 1, 1.15], ['Repetition', 1.15, 1.3]];
+const runZone = (pct) => RUN_ZONES.find(([, lo, hi], i) => pct < hi || i === RUN_ZONES.length - 1)[0];
+const onWatch = () => watchLink();
+
+function renderRunTab() {
+  const el = $('#run-info');
+  if (!el) return;
+  const cp = settings.cp;
+  $('#rm-tread').textContent = onWatch() ? 'On your Apple Watch or this phone' : 'On this phone with your Stryd';
+  $('#rm-out').textContent = onWatch() ? 'On your Apple Watch · GPS + Stryd' : 'Needs Forge on Apple Watch — or use this phone with your Stryd';
+  const tw = ui.todayRunId && workoutById(ui.todayRunId);
+  el.innerHTML = `
+    ${tw ? `<h3 class="lib-h">Today</h3><button class="card wcard" data-run-today><div class="row1"><span class="tag">${tw.cat} · from your calendar</span><span class="meta">${fmtDur(compile(tw, 1).total)}</span></div><div class="name">${tw.name}</div>${profileSVG(tw)}</button>` : ''}
+    <div class="run-zones">${RUN_ZONES.map(([n, lo, hi]) => `<div style="border-top-color:${zoneColor(lo + 0.001, 'run')}"><b>${n}</b>${!lo ? `<${Math.round(hi * cp)}` : hi >= 1.3 ? `${Math.round(lo * cp)}+` : `${Math.round(lo * cp)}–${Math.round(hi * cp)}`} W</div>`).join('')}</div>
+    <p class="fine">Zones from your CP of <b>${cp} W</b> (Settings). Runs on the watch save to Apple Health.</p>`;
+  $('[data-run-today]', el)?.addEventListener('click', () => chooseWhere(tw, null));
+}
+
+$('#view-run').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mode]'); if (!b) return;
+  if (b.dataset.mode === 'free') chooseWhere(null, null);
+  else runPicker(b.dataset.mode);
+});
+
+function runPicker(mode) {
+  const tw = ui.todayRunId && workoutById(ui.todayRunId);
+  const runs = LIBRARY.filter((w) => w.sport === 'run' && w.id !== tw?.id);
+  const card = (w, tag) => `<button class="card wcard" data-run="${w.id}"><div class="row1"><span class="tag">${tag || w.cat}</span><span class="meta">${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, settings.cp).TSS} RSS</span></div><div class="name">${w.name}</div>${profileSVG(w)}</button>`;
+  sheet(`<h2>${mode === 'outdoor' ? 'Outdoor run' : 'Treadmill'}</h2>
+    <div class="run-pick">
+      ${tw ? card(tw, `Today · ${tw.cat}`) : ''}
+      <button class="card wcard" data-run="${FREE_RUN.id}"><div class="row1"><span class="tag">No plan</span></div><div class="name">Just run</div><div class="meta">Live power zones, heart rate and pace</div></button>
+      <h3 class="lib-h">Workouts</h3>
+      ${runs.map((w) => card(w)).join('')}
+    </div>
+    <button class="btn ghost" data-close style="width:100%">Cancel</button>`, (body) => {
+    body.onclick = (e) => { const c = e.target.closest('[data-run]'); if (c) chooseWhere(workoutById(c.dataset.run), mode); };
+  });
+}
+
+// Where the run happens. Outdoor → the watch. Treadmill → watch or phone. From Today / Free run → all three.
+function chooseWhere(w, mode) {
+  const free = !w || w.free;
+  const name = free ? 'Free run' : w.name;
+  if (!onWatch()) { closeSheet(); openWorkout(free ? FREE_RUN : w); return; }
+  if (mode === 'outdoor') { goWatch(w, true); return; }
+  const opts = [
+    mode ? null : ['watch-out', 'Outdoor · Apple Watch', 'GPS + Stryd. Leave the phone at home if you like.'],
+    ['watch-in', mode ? 'On my Apple Watch' : 'Treadmill · Apple Watch', 'Stryd pace and power on your wrist.'],
+    ['phone', mode ? 'On this phone' : 'Treadmill · this phone', 'Big numbers on the phone; Stryd connects to the phone.'],
+  ].filter(Boolean);
+  sheet(`<h2>${name}</h2><p class="desc">${free ? 'Live power zones, heart rate and pace.' : `${fmtDur(compile(w, 1).total)} · ${w.cat}`}</p>
+    <div class="run-where">${opts.map(([k, t, sub]) => `<button class="btn ${k === settings.runOn ? 'primary' : ''}" data-where="${k}">${t}<span>${sub}</span></button>`).join('')}</div>
+    <button class="btn ghost" data-close style="width:100%">Cancel</button>`, (body) => {
+    body.querySelectorAll('[data-where]').forEach((b) => (b.onclick = () => {
+      const k = b.dataset.where;
+      if (k !== 'watch-out') { settings.runOn = k; store.saveSettings(settings); }
+      if (k === 'phone') { closeSheet(); openWorkout(free ? FREE_RUN : w); }
+      else goWatch(free ? null : w, k === 'watch-out');
+    }));
+  });
+}
+
+async function goWatch(w, outdoor) {
+  closeSheet();
+  try {
+    await startWatchRun({ workout: w && !w.free ? w : null, outdoor, cp: settings.cp });
+    toast(`Starting on your watch — ${w && !w.free ? w.name : 'free run'}${outdoor ? ' (outdoor)' : ' (treadmill)'}`);
+    showRunLive({ name: w && !w.free ? w.name : 'Free run', waiting: true });
+  } catch (e) { toast(e.message || 'Couldn’t start the watch'); }
+}
+
+// Live numbers from a run on the watch, on the Run tab (and a toast when it ends).
+let runLiveT;
+function showRunLive(m) {
+  const el = $('#run-live');
+  if (!el) return;
+  clearTimeout(runLiveT);
+  if (m.ended) { el.hidden = true; toast('Run saved on your watch to Apple Health'); return; }
+  const cp = settings.cp, p = m.power;
+  const zc = p ? zoneColor(p / cp, 'run') : 'var(--line)';
+  const tgt = m.target ? `${Math.round(m.target * 0.95)}–${Math.round(m.target * 1.05)} W` : '';
+  el.hidden = false;
+  el.style.borderColor = zc;
+  el.innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
+    : `<div class="rl-top"><span>⌚ ${m.name || 'Run'}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
+      <div class="rl-p" style="color:${zc}">${p ?? '–'}<small style="font-size:18px"> W</small></div>
+      <div class="rl-z">${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}</div>
+      <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>`;
+  // No word from the watch for 20 s (phone locked, out of range): hide until it talks again.
+  runLiveT = setTimeout(() => { el.hidden = true; }, m.waiting ? 45e3 : 20e3);
+}
+if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 
 function renderToday() {
   const el = $('#today');
@@ -1250,7 +1358,7 @@ function renderToday() {
     <div class="td-ready"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'}</div>
     ${slots.map((x, i) => `<div class="slot"><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
     <div class="note">${note ? note + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
-  el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => openWorkout(workoutById(b.dataset.todayStart))));
+  el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
   el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
 }
@@ -1260,7 +1368,8 @@ function setSport(v) { ui.sport = v; $$('#sport-seg button').forEach((x) => x.cl
 // Start (or open) a calendar item.
 function startPlanned(item) {
   const r = ui.todayRes[item.id] || {};
-  if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
+  if (item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) chooseWhere(w, null); return; }
+  if (item.kind === 'bike') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
     gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus });
     openTab('train'); setSport('strength');
@@ -1503,6 +1612,9 @@ $('#tabs').addEventListener('click', (e) => {
   $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${b.dataset.view}`));
   window.scrollTo(0, 0);
+  ui.view = b.dataset.view;
+  if (ui.view === 'run') renderRunTab();
+  renderPills();
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
   if (b.dataset.view === 'health') renderHealthTab();
   if (b.dataset.view === 'calendar') renderCalendarTab();

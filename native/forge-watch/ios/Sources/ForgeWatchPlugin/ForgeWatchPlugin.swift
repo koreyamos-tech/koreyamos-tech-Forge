@@ -16,9 +16,11 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         CAPPluginMethod(name: "setContext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startRide", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopRide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startRun", returnType: CAPPluginReturnPromise),
     ]
 
     private let health = HKHealthStore()
+    private var lastCtx: String?   // resent with a run request, because a new application context replaces the old one
 
     override public func load() {
         guard WCSession.isSupported() else { return }
@@ -40,7 +42,9 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { call.reject("Watch link not ready"); return }
         guard WCSession.default.isPaired, WCSession.default.isWatchAppInstalled else { call.resolve(["sent": false]); return }
         do {
-            try WCSession.default.updateApplicationContext(["ctx": call.getString("json") ?? "{}"])
+            let json = call.getString("json") ?? "{}"
+            lastCtx = json
+            try WCSession.default.updateApplicationContext(["ctx": json])
             call.resolve(["sent": true])
         } catch { call.reject(error.localizedDescription) }
     }
@@ -50,6 +54,28 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         let cfg = HKWorkoutConfiguration()
         cfg.activityType = .cycling
         cfg.locationType = .indoor
+        health.startWatchApp(with: cfg) { ok, err in
+            if let err = err { call.reject(err.localizedDescription); return }
+            call.resolve(["ok": ok])
+        }
+    }
+
+    // startRun({ start: JSON {at, outdoor, workout|null}, outdoor }) — the Run tab starting a run on the watch:
+    // the request goes over WatchConnectivity (context + message), then HealthKit opens Forge on the watch into a
+    // running workout, which picks the request up.
+    @objc func startRun(_ call: CAPPluginCall) {
+        let start = call.getString("start") ?? "{}"
+        let outdoor = call.getBool("outdoor") ?? false
+        let s = WCSession.default
+        if WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled {
+            var c: [String: Any] = ["start": start]
+            if let x = lastCtx { c["ctx"] = x }
+            try? s.updateApplicationContext(c)
+            if s.isReachable { s.sendMessage(["cmd": "startRun", "start": start], replyHandler: nil, errorHandler: nil) }
+        }
+        let cfg = HKWorkoutConfiguration()
+        cfg.activityType = .running
+        cfg.locationType = outdoor ? .outdoor : .indoor
         health.startWatchApp(with: cfg) { ok, err in
             if let err = err { call.reject(err.localizedDescription); return }
             call.resolve(["ok": ok])

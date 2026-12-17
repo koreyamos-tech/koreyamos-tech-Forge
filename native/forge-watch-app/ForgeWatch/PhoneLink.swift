@@ -8,6 +8,27 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     @Published var reachable = false
     var onStopRide: (() -> Void)?
 
+    // A run the phone asked for (Run tab → Treadmill/Outdoor on the watch). Arrives in the application context and,
+    // when the watch app is already open, as a message too; each request is used once (by its timestamp).
+    struct StartRequest: Decodable { let at: Double; let outdoor: Bool; let workout: RunWorkout? }
+    private var pending: StartRequest?
+    private var usedAt: Double = UserDefaults.standard.double(forKey: "forge.startUsedAt")
+
+    private func parseStart(_ json: String) {
+        guard let d = json.data(using: .utf8), let r = try? JSONDecoder().decode(StartRequest.self, from: d) else { return }
+        let ageMs = Date().timeIntervalSince1970 * 1000 - r.at
+        guard r.at > usedAt, ageMs < 120_000 else { return }
+        DispatchQueue.main.async { self.pending = r }
+    }
+
+    // Main thread only.
+    func takeStart() -> StartRequest? {
+        guard let r = pending else { return nil }
+        pending = nil; usedAt = r.at
+        UserDefaults.standard.set(r.at, forKey: "forge.startUsedAt")
+        return r
+    }
+
     func start() {
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
@@ -22,10 +43,12 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
 
     private func load(_ c: [String: Any]) {
         if let json = c["ctx"] as? String { ContextStore.shared.update(json: json) }
+        if let st = c["start"] as? String { parseStart(st) }
     }
 
     private func handle(_ m: [String: Any]) {
         if m["cmd"] as? String == "stopRide" { DispatchQueue.main.async { self.onStopRide?() } }
+        if m["cmd"] as? String == "startRun", let st = m["start"] as? String { parseStart(st) }
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {

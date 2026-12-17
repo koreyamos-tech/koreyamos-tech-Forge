@@ -126,6 +126,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
         }
         session = nil; builder = nil
+        PhoneLink.shared.send(["mode": m == .run ? "run" : "ride", "ended": true])
         mode = nil
         WKInterfaceDevice.current().play(.stop)
     }
@@ -153,6 +154,15 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             distance = strydDistance > 0 ? strydDistance : builderDistance
             if let v = st.speed { msg["speed"] = v }
             followPlan(now: now, dt: dt)
+            // So the phone can show the run live (Run tab).
+            msg["dist"] = Int(distance.rounded())
+            msg["name"] = workout?.name ?? "Free run"
+            if let t = target { msg["target"] = Int(t.rounded()) }
+            if !steps.isEmpty && !finishedPlan {
+                let s = steps[stepIndex]
+                msg["step"] = s.label
+                msg["left"] = Int((s.start + s.d - elapsed).rounded())
+            }
         }
         PhoneLink.shared.send(msg)
     }

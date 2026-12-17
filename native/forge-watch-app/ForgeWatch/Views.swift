@@ -36,8 +36,9 @@ struct HomeView: View {
                         }
                     }
                 }
-                NavigationLink { StartView(workout: nil) } label: { Label("Free run", systemImage: "figure.run") }
-                NavigationLink { WorkoutList() } label: { Label("Workouts", systemImage: "list.bullet") }
+                NavigationLink { RunPicker(outdoor: false) } label: { Label("Treadmill", systemImage: "figure.run.treadmill") }
+                NavigationLink { RunPicker(outdoor: true) } label: { Label("Outdoor run", systemImage: "figure.run") }
+                NavigationLink { StartView(workout: nil) } label: { Label("Free run", systemImage: "bolt.heart.fill") }
                 Button { wm.startRide() } label: { Label("Ride HR", systemImage: "heart.fill") }
                 Section {
                     StrydRow()
@@ -88,20 +89,64 @@ struct StrydRow: View {
     }
 }
 
-struct WorkoutList: View {
+// Treadmill or Outdoor: today's run first, then "just run" (zones, no plan), then every Forge run workout.
+struct RunPicker: View {
+    let outdoor: Bool
     @ObservedObject var ctx = ContextStore.shared
 
     var body: some View {
-        List(ctx.ctx.workouts) { w in
-            NavigationLink { StartView(workout: w) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(w.name).font(.headline)
-                    Text("\(w.mins) min · \(w.cat)").font(.caption2).foregroundStyle(.secondary)
+        List {
+            if let t = ctx.todayWorkout {
+                NavigationLink { ConfirmRun(workout: t, outdoor: outdoor) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TODAY").font(.caption2).foregroundStyle(forgeOrange)
+                        Text(t.name).font(.headline)
+                        Text("\(t.mins) min · \(t.cat)").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
             }
+            NavigationLink { ConfirmRun(workout: nil, outdoor: outdoor) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Just run").font(.headline)
+                    Text("Live zones, no plan").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Section("Workouts") {
+                ForEach(ctx.ctx.workouts.filter { $0.id != ctx.ctx.today }) { w in
+                    NavigationLink { ConfirmRun(workout: w, outdoor: outdoor) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(w.name).font(.headline)
+                            Text("\(w.mins) min · \(w.cat)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if ctx.ctx.workouts.isEmpty { Text("Open Forge on your iPhone to load workouts.").font(.footnote) }
+            }
         }
-        .navigationTitle("Workouts")
-        .overlay { if ctx.ctx.workouts.isEmpty { Text("Open Forge on your iPhone to load workouts.").font(.footnote).multilineTextAlignment(.center).padding() } }
+        .navigationTitle(outdoor ? "Outdoor" : "Treadmill")
+    }
+}
+
+struct ConfirmRun: View {
+    let workout: RunWorkout?
+    let outdoor: Bool
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                Text(workout?.name ?? "Just run").font(.headline)
+                Text(outdoor ? "Outdoor · GPS + Stryd" : "Treadmill · Stryd pace").font(.caption2).foregroundStyle(forgeOrange)
+                if let w = workout {
+                    Text("\(w.mins) min · \(w.cat)").font(.caption2).foregroundStyle(.secondary)
+                    if !w.desc.isEmpty { Text(w.desc).font(.caption2).multilineTextAlignment(.center) }
+                }
+                StrydRow().padding(.vertical, 2)
+                Button { wm.startRun(workout, outdoor: outdoor) } label: { Label("Start", systemImage: "play.fill") }
+                    .tint(forgeOrange)
+            }
+        }
+        .onAppear { Stryd.shared.start() }
     }
 }
 

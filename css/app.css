@@ -538,3 +538,26 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail { font-style: normal; font-size: 11.5px; 
 .lvl-move { font-size: 18px; } .lvl-move b.up { color: var(--good); } .lvl-move b.down { color: var(--warn); }
 .field { display: grid; gap: 4px; margin: 10px 0; font-size: 13px; color: var(--mute); }
 .field input, .field select { background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px; font: inherit; font-size: 15px; color-scheme: dark; }
+
+/* ---- Run tab ---- */
+.run-modes { display: grid; gap: 10px; }
+.run-mode { display: grid; grid-template-columns: 44px 1fr; grid-template-rows: auto auto; column-gap: 12px; align-items: center; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 14px; width: 100%; color: var(--text); }
+.run-mode:active { transform: scale(.99); }
+.run-mode svg { grid-row: 1 / 3; width: 40px; height: 40px; fill: none; stroke: var(--ember); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.run-mode b { font-size: 18px; }
+.run-mode span { color: var(--mute); font-size: 13px; }
+.run-zones { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 14px; font-size: 11px; text-align: center; }
+.run-zones div { border-radius: 8px; padding: 6px 2px; background: var(--card); border-top: 3px solid; }
+.run-zones b { display: block; font-size: 12px; }
+.run-where { display: grid; gap: 10px; margin: 10px 0; }
+.run-where .btn { padding: 14px; font-size: 16px; text-align: left; }
+.run-where .btn span { display: block; font-size: 12.5px; color: var(--mute); font-weight: 400; margin-top: 2px; }
+.run-pick .wcard { margin-bottom: 8px; }
+.run-live { margin-bottom: 12px; }
+.run-live .rl-top { display: flex; justify-content: space-between; font-size: 13px; color: var(--mute); }
+.run-live .rl-p { font-size: 56px; font-weight: 750; line-height: 1; text-align: center; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
+.run-live .rl-z { text-align: center; font-weight: 650; }
+.run-live .rl-m { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.run-live .rl-m b { display: block; font-size: 20px; }
+.run-live .rl-m span { color: var(--mute); font-size: 11px; }

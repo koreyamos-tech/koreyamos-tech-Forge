@@ -18,15 +18,34 @@ export async function watchStatus() {
   try { return await W.status(); } catch (e) { return { supported: false }; }
 }
 
-// What the watch needs, as compact JSON. Steps keep fractions of CP so the watch can turn them into watts.
+// A run workout in the watch's shape. Steps keep fractions of CP so the watch can turn them into watts.
+export const toWatchWorkout = (w, cp) => ({
+  id: w.id, name: w.name, cat: w.cat || '', desc: w.desc || '', mins: Math.round(compile(w, 1).total / 60),
+  steps: w.steps.map((s) => ({ d: s.d, p: s.w ? s.w / cp : s.p, p2: s.w ? s.w / cp : (s.p2 ?? s.p), label: s.label || '' })),
+});
+
+// What the watch needs, as compact JSON.
 export function watchContext({ settings, runs, todayId }) {
-  return JSON.stringify({
-    v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null,
-    workouts: runs.map((w) => ({
-      id: w.id, name: w.name, cat: w.cat || '', desc: w.desc || '', mins: Math.round(compile(w, 1).total / 60),
-      steps: w.steps.map((s) => ({ d: s.d, p: s.w ? s.w / settings.cp : s.p, p2: s.w ? s.w / settings.cp : (s.p2 ?? s.p), label: s.label || '' })),
-    })),
-  });
+  return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)) });
+}
+
+// Run tab → start a run on the watch: Forge opens on the watch straight into it (workout null = just run, zones only).
+export async function startWatchRun({ workout, outdoor, cp }) {
+  const W = plugin();
+  if (!W) throw new Error('Runs on the watch need the Forge app');
+  const st = await watchStatus();
+  if (!st.paired) throw new Error('No Apple Watch is paired with this iPhone');
+  if (!st.installed) throw new Error('Forge isn’t on your watch yet — open the Watch app on the iPhone → Forge → Install');
+  const start = JSON.stringify({ at: Date.now(), outdoor: !!outdoor, workout: workout ? toWatchWorkout(workout, cp) : null });
+  await W.startRun({ start, outdoor: !!outdoor });
+}
+
+// Live numbers from a run on the watch ({ mode:'run', t, hr, power, speed, dist, name, target, step, left } or { ended }).
+export async function onWatchRun(cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  const sub = await W.addListener('live', (m) => { if (m.mode === 'run') cb(m); });
+  return () => sub?.remove?.();
 }
 
 let lastSent = '';
