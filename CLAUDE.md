@@ -39,7 +39,8 @@ https://forge-relay.koreyamos.workers.dev. All routes except `/health` and `/str
 ## Korey's training rules (coded into today.js — keep them)
 - Legs must get trained even though cycling and running overlap; leg day is due when legs are ≥85% ready and it's been ≥5 days. Never skip legs just because of cardio load.
 - He prefers **coach-led Tonal classes** (`trainingType` ≠ `Custom`) over custom workouts, and **recent** ones — old (≈2021) classes are often retired from the Tonal app.
-- He hates duplicate workouts: Peloton Tread + Stryd both upload the same run to Strava. `js/strava.js` merges overlapping same-sport activities (keeps Stryd data, the descriptive title), and Forge won't upload a ride that's already on Strava.
+- **Ignore all Peloton workouts** (Korey: "don't even bring them into the app"): `isPeloton` in `js/strava.js` drops any Strava activity whose device, external id or title says Peloton, before it's cached and again when the cache is read — so a treadmill run counts only through Stryd/the watch/Forge.
+- He hates duplicate workouts: `js/strava.js` merges overlapping same-sport activities (keeps Stryd data, the descriptive title), and Forge won't upload a ride that's already on Strava.
 - Stryd PowerCenter has his run plan (not yet pulled in automatically). TrainerRoad integration is deferred.
 
 ## Working conventions

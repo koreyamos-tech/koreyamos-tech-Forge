@@ -15,7 +15,12 @@ async function call(s, path, body) {
   return j;
 }
 
-export const cached = () => safe(() => JSON.parse(localStorage.getItem(CACHE)), null);
+// Korey: "Ignore all Peloton workouts — don't even bring them into the app." Anything Peloton uploaded to Strava
+// (device "Peloton …", a peloton external id, or a "Peloton" title) is dropped before it's stored, so it never
+// reaches history, the 70.3 analysis, load, fatigue, feedback or duplicate checks.
+export const isPeloton = (a) => /peloton/i.test(`${a?.summary?.device || ''} ${a?.external || ''} ${a?.name || ''}`);
+const noPeloton = (c) => (c && Array.isArray(c.activities) ? { ...c, activities: c.activities.filter((a) => !isPeloton(a)) } : c);
+export const cached = () => noPeloton(safe(() => JSON.parse(localStorage.getItem(CACHE)), null));
 
 export async function status(s) { if (!ok(s)) return { connected: false }; return call(s, '/strava/status'); }
 
@@ -32,7 +37,7 @@ export async function refresh(s, { force = false } = {}) {
   const c = cached();
   if (!force && c && Date.now() - c.at < 10 * 60e3) return c;
   const j = await call(s, '/strava/activities?days=63');
-  const out = { at: Date.now(), athlete: j.athlete, activities: j.activities };
+  const out = { at: Date.now(), athlete: j.athlete, activities: (j.activities || []).filter((a) => !isPeloton(a)) };
   safe(() => localStorage.setItem(CACHE, JSON.stringify(out)));
   return out;
 }
@@ -43,7 +48,7 @@ export async function upload(s, ride, tcx) {
 }
 
 // ---- one workout, one entry ----
-// The same session often reaches Strava twice (Peloton + Apple Watch, Stryd + watch, Zwift + Forge).
+// The same session often reaches Strava twice (Stryd + Apple Watch, Zwift + Forge). Peloton copies are already gone.
 // Two activities of the same sport whose times overlap for most of the shorter one are the same workout.
 const span = (a) => [a.startedAt, a.startedAt + (a.summary?.secs || 0) * 1000];
 export function sameWorkout(a, b) {
@@ -65,7 +70,7 @@ export function dedupe(list) {
     const twin = kept.find((k) => sameWorkout(k, a));
     if (twin) {
       (twin.alsoOn ||= []).push(a.summary?.device || 'Strava');
-      // Keep Stryd's numbers but the more descriptive title ("Peloton - 52 min…" beats "Night Run").
+      // Keep Stryd's numbers but the more descriptive title ("Tempo intervals" beats "Night Run").
       if (GENERIC.test(twin.name) && !GENERIC.test(a.name)) twin.name = a.name;
       continue;
     }

@@ -1391,7 +1391,7 @@ function setWhere(v) {
 }
 
 // ---------------------------------------------------------------- "How did that feel?" after every workout
-// Every workout — Forge rides/runs, gym, Tonal, swims, and Zwift/TrainerRoad/Peloton/Stryd ones from Strava — gets a
+// Every workout — Forge rides/runs, gym, Tonal, swims, and Zwift/TrainerRoad/Stryd ones from Strava (never Peloton) — gets a
 // feel: Too easy / Good / Hard / Couldn't finish. Answers are kept in settings.fb (synced) and Forge learns from them:
 // rides move cycling levels (≤ ±0.5 per ride), swims move the swim level (points, one level at a time), and the last
 // 6 per sport (T.feedbackBias, gradual quarter steps once 3 agree) push the next long ride/run longer or shorter,
