@@ -41,6 +41,13 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         s.sendMessage(msg, replyHandler: nil, errorHandler: nil)
     }
 
+    // Delivered even when the phone app isn't open (queued by WatchConnectivity), exactly once.
+    func sendInfo(_ info: [String: Any]) {
+        let s = WCSession.default
+        guard s.activationState == .activated else { return }
+        s.transferUserInfo(info)
+    }
+
     private func load(_ c: [String: Any]) {
         if let json = c["ctx"] as? String { ContextStore.shared.update(json: json) }
         if let st = c["start"] as? String { parseStart(st) }

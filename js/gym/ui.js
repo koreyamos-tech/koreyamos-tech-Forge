@@ -77,6 +77,11 @@ export function suggestion(pid) {
 
 // ---------------------------------------------------------------- builder (Train tab → Strength)
 export function init(helpers) { H = helpers; }
+// Switch the strength goal once (e.g. to '70.3' when the 70.3 week starts); later changes on the Strength screen stick.
+export function goalOnce(goal, flag) {
+  if (!G.GOALS[goal] || state.prefs[flag]) return false;
+  state.prefs.goal = goal; state.prefs[flag] = true; state.prefsAt = Date.now(); save(); return true;
+}
 
 // Training calendar state lives with the gym data so it syncs through the same relay route.
 export function planState() {

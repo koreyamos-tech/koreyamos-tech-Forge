@@ -131,7 +131,7 @@ function itemSheet(item) {
 
 function addSheet(date) {
   const loc = P.locationOn(C.plan(), date, C.fallback());
-  const kinds = [...P.strengthOptions(C.plan(), loc), 'bike', 'run'];
+  const kinds = [...P.strengthOptions(C.plan(), loc), 'bike', 'run', ...(loc === 'home' ? ['swim'] : [])];
   const render = (kind) => {
     const opts = C.options(kind, loc, date);
     return `<h2>Add on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>

@@ -19,11 +19,45 @@ struct RunWorkout: Codable, Identifiable, Hashable {
     let steps: [Step]
 }
 
+// A pool swim from Forge: lengths of one stroke (k = free / breast / side, m = metres or yards — the pool's unit)
+// or a timed rest (k = rest, s = seconds).
+struct SwimStep: Codable, Hashable {
+    let k: String
+    let m: Double
+    let s: Double
+    let label: String
+    let note: String
+    var isRest: Bool { k == "rest" }
+}
+
+struct SwimWorkout: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let level: Int
+    let mins: Int
+    let meters: Double
+    let desc: String
+    let steps: [SwimStep]
+}
+
 struct ForgeContext: Codable {
     var cp: Double = 280
     var ftp: Double = 250
     var today: String? = nil
     var workouts: [RunWorkout] = []
+    var swims: [SwimWorkout]? = nil
+    var todaySwim: String? = nil
+    var swimLevel: Int? = nil
+}
+
+// Pool length, picked on the watch before a swim and remembered.
+enum Pool: String, CaseIterable, Identifiable {
+    case m25 = "25m", yd25 = "25yd", m50 = "50m"
+    var id: String { rawValue }
+    var length: Double { self == .m50 ? 50 : 25 }
+    var yards: Bool { self == .yd25 }
+    var unit: String { yards ? "yd" : "m" }
+    var label: String { self == .m25 ? "25 m" : self == .yd25 ? "25 yd" : "50 m" }
 }
 
 final class ContextStore: ObservableObject {
@@ -44,6 +78,11 @@ final class ContextStore: ObservableObject {
         guard let data = json.data(using: .utf8), let c = try? JSONDecoder().decode(ForgeContext.self, from: data) else { return }
         UserDefaults.standard.set(data, forKey: key)
         DispatchQueue.main.async { self.ctx = c; self.fromPhone = true }
+    }
+
+    var todaySwim: SwimWorkout? {
+        guard let id = ctx.todaySwim else { return nil }
+        return ctx.swims?.first { $0.id == id }
     }
 
     var todayWorkout: RunWorkout? {
@@ -105,3 +144,8 @@ func fmtPace(_ v: Double?) -> String {
 }
 
 func fmtMiles(_ m: Double) -> String { String(format: "%.2f", m / 1609.344) }
+
+func fmtSwimPace(_ secsPer100: Double?) -> String {
+    guard let v = secsPer100, v.isFinite, v > 30, v < 900 else { return "--" }
+    return fmtTime(v)
+}

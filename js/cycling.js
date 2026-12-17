@@ -292,10 +292,17 @@ const QZ = {
   Specialty: ['VO2 Max', 'Threshold', 'Anaerobic', 'Threshold'],
   'Race week': ['Tempo'],
 };
+// For a 70.3 (cyc.tri): a long steady effort, so the quality rides stay around threshold — no anaerobic work.
+const QZ_TRI = {
+  Base: ['Sweet Spot', 'Tempo', 'Sweet Spot', 'Threshold'],
+  Build: ['Threshold', 'Sweet Spot', 'VO2 Max', 'Threshold'],
+  Specialty: ['Sweet Spot', 'Threshold', 'Tempo', 'Sweet Spot'],
+  'Race week': ['Tempo'],
+};
 export function qualityZone(date, cyc, qIdx) {
   const ph = phaseOn(date, cyc);
   if (ph.recovery || ph.taper && ph.weeksToGo === 0) return 'Endurance';
-  const list = QZ[ph.phase] || QZ.Base;
+  const list = (cyc.tri ? QZ_TRI : QZ)[ph.phase] || QZ.Base;
   const wk = Math.floor(isoDay(date) / (7 * DAYMS));
   return list[(wk * 2 + qIdx) % list.length];
 }

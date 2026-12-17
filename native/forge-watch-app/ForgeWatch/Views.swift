@@ -10,6 +10,8 @@ struct RootView: View {
         Group {
             if wm.mode == .run { RunView() }
             else if wm.mode == .ride { RideView() }
+            else if wm.mode == .swim { SwimView() }
+            else if let s = wm.swimSummary { SwimSummaryView(s: s) }
             else if let s = wm.summary { SummaryView(s: s) }
             else { HomeView() }
         }
@@ -39,6 +41,7 @@ struct HomeView: View {
                 NavigationLink { RunPicker(outdoor: false) } label: { Label("Treadmill", systemImage: "figure.run.treadmill") }
                 NavigationLink { RunPicker(outdoor: true) } label: { Label("Outdoor run", systemImage: "figure.run") }
                 NavigationLink { StartView(workout: nil) } label: { Label("Free run", systemImage: "bolt.heart.fill") }
+                NavigationLink { SwimPicker() } label: { Label("Pool swim", systemImage: "figure.pool.swim") }
                 Button { wm.startRide() } label: { Label("Ride HR", systemImage: "heart.fill") }
                 Section {
                     StrydRow()
@@ -322,6 +325,213 @@ struct SummaryView: View {
                 if let z = s.inZone { row("In zone", "\(z)%") }
                 Text(s.saved ? "Saved to Apple Health." : "").font(.caption2).foregroundStyle(.secondary)
                 Button("Done") { wm.summary = nil }.tint(forgeOrange)
+            }
+        }
+    }
+
+    func row(_ k: String, _ v: String) -> some View {
+        HStack { Text(k).foregroundStyle(.secondary); Spacer(); Text(v).bold().monospacedDigit() }.font(.footnote)
+    }
+}
+
+// MARK: - Swim
+
+// Today's swim first, then the swims at your level, then "Just swim" (distance, lengths, pace — no plan).
+struct SwimPicker: View {
+    @ObservedObject var ctx = ContextStore.shared
+
+    var body: some View {
+        List {
+            if let t = ctx.todaySwim {
+                NavigationLink { ConfirmSwim(swim: t) } label: { SwimRow(w: t, today: true) }
+            }
+            ForEach((ctx.ctx.swims ?? []).filter { $0.id != ctx.ctx.todaySwim }) { w in
+                NavigationLink { ConfirmSwim(swim: w) } label: { SwimRow(w: w, today: false) }
+            }
+            NavigationLink { ConfirmSwim(swim: nil) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Just swim").font(.headline)
+                    Text("Distance, lengths and pace").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if ctx.ctx.swims == nil { Text("Open Forge on your iPhone once to load your swims.").font(.footnote) }
+        }
+        .navigationTitle("Pool swim")
+    }
+}
+
+struct SwimRow: View {
+    let w: SwimWorkout
+    let today: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if today { Text("TODAY").font(.caption2).foregroundStyle(forgeOrange) }
+            Text(w.name).font(.headline)
+            Text("\(Int(w.meters)) · ~\(w.mins) min").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct ConfirmSwim: View {
+    let swim: SwimWorkout?
+    @ObservedObject var wm = WorkoutManager.shared
+    @AppStorage("forge.pool") private var poolRaw = Pool.m25.rawValue
+
+    var body: some View {
+        let pool = Pool(rawValue: poolRaw) ?? .m25
+        ScrollView {
+            VStack(spacing: 8) {
+                Text(swim?.name ?? "Just swim").font(.headline).multilineTextAlignment(.center)
+                if let w = swim {
+                    Text("\(Int(w.meters)) \(pool.unit) · ~\(w.mins) min").font(.caption2).foregroundStyle(.secondary)
+                    ForEach(Array(groups(w).enumerated()), id: \.offset) { _, g in
+                        Text(g).font(.caption2).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                Picker("Pool", selection: $poolRaw) {
+                    ForEach(Pool.allCases) { p in Text(p.label).tag(p.rawValue) }
+                }
+                .frame(height: 50)
+                Text("The watch counts your lengths and measures the distance. Water Lock turns on — turn the Digital Crown to unlock.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button { wm.startSwim(swim, pool: pool) } label: { Label("Start", systemImage: "play.fill") }
+                    .tint(forgeOrange)
+            }
+        }
+    }
+
+    // "4 × 25 Breaststroke", "Rest 30 s" folded into one line per repeated block.
+    func groups(_ w: SwimWorkout) -> [String] {
+        var out: [String] = []
+        var last = "", n = 0
+        func flush() { if n > 0 { out.append(n > 1 ? "\(n) × \(last)" : last) } }
+        for s in w.steps where !s.isRest {
+            let t = "\(Int(s.m)) \(s.label)"
+            if t == last { n += 1 } else { flush(); last = t; n = 1 }
+        }
+        flush()
+        return out
+    }
+}
+
+struct SwimView: View {
+    @ObservedObject var wm = WorkoutManager.shared
+    @State private var page = 1
+
+    var body: some View {
+        TabView(selection: $page) {
+            SwimControls().tag(0)
+            SwimMetrics().tag(1)
+        }
+    }
+}
+
+struct SwimMetrics: View {
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        let unit = wm.pool.unit
+        let lengths = Int((wm.swimDist / wm.pool.length).rounded(.down))
+        let pace = wm.swimDist >= wm.pool.length ? wm.elapsed / wm.swimDist * 100 : nil
+        VStack(spacing: 2) {
+            if let s = wm.swimStep {
+                HStack {
+                    Text(s.isRest ? "Rest" : s.label).font(.caption2.bold()).lineLimit(1)
+                    Spacer()
+                    Text("\(min(wm.swimStepsDone + (s.isRest ? 0 : 1), wm.swimSwimSteps))/\(wm.swimSwimSteps)").font(.caption2.monospacedDigit())
+                }
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14).fill((s.isRest ? Color.blue : forgeOrange).opacity(0.25))
+                    VStack(spacing: 0) {
+                        if s.isRest {
+                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit())
+                            Text("then \(nextLabel)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        } else {
+                            let left = max(0, wm.swimNeed(s) - (wm.swimDist - wm.swimStepStartDist))
+                            Text("\(Int(left))").font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit())
+                            Text("\(unit) to go of \(Int(wm.swimNeed(s)))").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            } else {
+                HStack {
+                    Text(wm.finishedPlan ? "Set done — swim easy or End" : "Just swim").font(.caption2)
+                    Spacer()
+                }
+                VStack(spacing: 0) {
+                    Text("\(Int(wm.swimDist))").font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("\(unit) · \(lengths) lengths").font(.caption2).foregroundStyle(.secondary)
+                }
+                .frame(maxHeight: .infinity)
+            }
+            HStack {
+                Metric(value: "\(Int(wm.swimDist))", unit: unit, color: .primary)
+                Metric(value: fmtTime(wm.elapsed), unit: "time", color: .primary)
+                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
+            }
+            Text("pace \(fmtSwimPace(pace)) /100\(unit)").font(.system(size: 10)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    var nextLabel: String {
+        guard let w = wm.swim else { return "" }
+        return w.steps.dropFirst(wm.swimIdx + 1).first { !$0.isRest }.map { "\(Int($0.m)) \($0.label)" } ?? "done"
+    }
+}
+
+struct SwimControls: View {
+    @ObservedObject var wm = WorkoutManager.shared
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if wm.swimStep != nil {
+                Button { wm.nextSwimStep() } label: { Label("Next step", systemImage: "forward.fill") }.tint(forgeOrange)
+            }
+            Button { wm.paused ? wm.resume() : wm.pause() } label: {
+                Label(wm.paused ? "Resume" : "Pause", systemImage: wm.paused ? "play.fill" : "pause.fill")
+            }
+            .tint(.yellow)
+            Button { WKInterfaceDevice.current().enableWaterLock() } label: { Label("Water Lock", systemImage: "drop.fill") }
+            Button(role: .destructive) { confirm = true } label: { Label("End", systemImage: "xmark") }
+        }
+        .confirmationDialog("End this swim?", isPresented: $confirm) {
+            Button("End and save", role: .destructive) { wm.end() }
+            Button("Keep going", role: .cancel) {}
+        }
+    }
+}
+
+func feelColor(_ k: String) -> Color {
+    switch k {
+    case "easy": return Color.blue
+    case "good": return Color.green
+    case "hard": return Color.orange
+    default: return Color.red
+    }
+}
+
+struct SwimSummaryView: View {
+    let s: SwimSummary
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(s.name).font(.headline)
+                row("Distance", "\(Int(s.distance)) \(s.unit)")
+                row("Time", fmtTime(s.time))
+                if s.distance > 0 { row("Pace", "\(fmtSwimPace(s.time / s.distance * 100)) /100\(s.unit)") }
+                if let h = s.avgHr { row("Avg HR", "\(h) bpm") }
+                if s.stepsTotal > 0 { row("Set", "\(s.stepsDone) of \(s.stepsTotal)") }
+                Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
+                ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
+                    Button(t) { wm.sendSwim(s, feel: k) }.tint(feelColor(k))
+                }
+                Text("Saved to Apple Health. Forge on your iPhone moves your swim level from this.").font(.caption2).foregroundStyle(.secondary)
+                Button("Skip") { wm.sendSwim(s, feel: nil) }.font(.caption2)
             }
         }
     }

@@ -1,10 +1,11 @@
-// One Apple workout session at a time: a run (free or a Forge workout, power from Stryd) or "Ride HR"
-// (an indoor-cycling session that only streams heart rate to Forge on the iPhone).
+// One Apple workout session at a time: a run (free or a Forge workout, power from Stryd), "Ride HR"
+// (an indoor-cycling session that only streams heart rate to Forge on the iPhone) or a pool swim (free, or a Forge
+// swim whose steps move on as the watch counts lengths; rests are timed).
 import Foundation
 import HealthKit
 import WatchKit
 
-enum Mode { case run, ride }
+enum Mode { case run, ride, swim }
 enum TargetState { case inZone, under, over }
 
 struct RunSummary {
@@ -15,6 +16,20 @@ struct RunSummary {
     let avgHr: Int?
     let inZone: Int?      // % of work time within ±5 % of target
     let saved: Bool
+}
+
+struct SwimSummary {
+    let id: String?
+    let name: String
+    let level: Int
+    let time: Double
+    let distance: Double
+    let unit: String
+    let avgHr: Int?
+    let stepsDone: Int
+    let stepsTotal: Int
+    let at: Double          // end time, ms since 1970
+    var done: Double { stepsTotal > 0 ? Double(stepsDone) / Double(stepsTotal) : 1 }
 }
 
 final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate {
@@ -35,6 +50,15 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var finishedPlan = false
     @Published var summary: RunSummary?
     @Published var error: String?
+    // Swim
+    @Published var swim: SwimWorkout?
+    @Published var pool: Pool = .m25
+    @Published var swimIdx = 0
+    @Published var swimDist: Double = 0          // in the pool's unit
+    @Published var swimStepStartT: Double = 0
+    @Published var swimStepStartDist: Double = 0
+    @Published var swimSummary: SwimSummary?
+    private var restWarned = false
 
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
@@ -53,9 +77,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func requestAuth() async {
         let read: Set<HKObjectType> = [
             HKQuantityType(.heartRate), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
-            HKQuantityType(.distanceCycling), HKObjectType.workoutType(),
+            HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount), HKObjectType.workoutType(),
         ]
-        let share: Set<HKSampleType> = [HKObjectType.workoutType(), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned)]
+        let share: Set<HKSampleType> = [HKObjectType.workoutType(), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
+                                        HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount)]
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
@@ -64,6 +89,58 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         cfg.activityType = .running
         cfg.locationType = outdoor ? .outdoor : .indoor
         begin(cfg, mode: .run, workout: w)
+    }
+
+    // A pool swim. The watch counts lengths itself (pool length set here); water lock goes on so the screen ignores water.
+    func startSwim(_ w: SwimWorkout?, pool p: Pool) {
+        let cfg = HKWorkoutConfiguration()
+        cfg.activityType = .swimming
+        cfg.locationType = .indoor
+        cfg.swimmingLocationType = .pool
+        cfg.lapLength = HKQuantity(unit: p.yards ? .yard() : .meter(), doubleValue: p.length)
+        pool = p
+        swim = w
+        begin(cfg, mode: .swim, workout: nil)
+        if mode == .swim { WKInterfaceDevice.current().enableWaterLock() }
+    }
+
+    // Swim steps that are lengths, for "step 3 of 9" and how much of the set got done.
+    var swimSwimSteps: Int { swim?.steps.filter { !$0.isRest }.count ?? 0 }
+    var swimStepsDone: Int {
+        guard let w = swim else { return 0 }
+        return w.steps.prefix(min(swimIdx, w.steps.count)).filter { !$0.isRest }.count
+    }
+    var swimStep: SwimStep? {
+        guard let w = swim, !finishedPlan, swimIdx < w.steps.count else { return nil }
+        return w.steps[swimIdx]
+    }
+    // Lengths of this step rounded to whole lengths of the pool.
+    func swimNeed(_ s: SwimStep) -> Double { max(1, (s.m / pool.length).rounded()) * pool.length }
+
+    // Also the "Next" button, for when the watch missed a length (it can't count every stroke well).
+    func nextSwimStep() {
+        guard let w = swim, !finishedPlan else { return }
+        swimIdx += 1
+        swimStepStartT = elapsed
+        swimStepStartDist = swimDist
+        restWarned = false
+        if swimIdx >= w.steps.count {
+            finishedPlan = true
+            WKInterfaceDevice.current().play(.success)
+        } else {
+            WKInterfaceDevice.current().play(w.steps[swimIdx].isRest ? .stop : .start)
+        }
+    }
+
+    private func followSwim() {
+        guard let s = swimStep else { return }
+        if s.isRest {
+            let left = s.s - (elapsed - swimStepStartT)
+            if left <= 5, !restWarned { restWarned = true; WKInterfaceDevice.current().play(.click) }
+            if left <= 0 { nextSwimStep() }
+        } else if swimDist - swimStepStartDist >= swimNeed(s) - 0.5 {
+            nextSwimStep()
+        }
     }
 
     func startRide() {
@@ -87,6 +164,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             mode = m
             workout = w
             steps = w.map { compile($0, cp: ContextStore.shared.ctx.cp) } ?? []
+            if m != .swim { swim = nil }
             if m == .run { Stryd.shared.start() }
             let start = Date()
             s.startActivity(with: start)
@@ -101,6 +179,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private func reset() {
         elapsed = 0; hr = nil; power3 = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false
+        swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; offSince = nil; lastNudge = .distantPast
     }
@@ -111,7 +190,14 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func end() {
         guard let s = session, let b = builder, let m = mode else { return }
         timer?.invalidate(); timer = nil
-        let save = m == .run   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
+        let save = m != .ride   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
+        if m == .swim {
+            swimSummary = SwimSummary(id: swim?.id, name: swim?.name ?? "Pool swim", level: swim?.level ?? ContextStore.shared.ctx.swimLevel ?? 1,
+                                      time: elapsed, distance: swimDist, unit: pool.unit,
+                                      avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
+                                      stepsDone: finishedPlan ? swimSwimSteps : swimStepsDone, stepsTotal: swimSwimSteps,
+                                      at: Date().timeIntervalSince1970 * 1000)
+        }
         if m == .run {
             summary = RunSummary(
                 name: workout?.name ?? "Run", time: elapsed, miles: distance / 1609.344,
@@ -126,7 +212,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
         }
         session = nil; builder = nil
-        PhoneLink.shared.send(["mode": m == .run ? "run" : "ride", "ended": true])
+        if m != .swim { PhoneLink.shared.send(["mode": m == .run ? "run" : "ride", "ended": true]) }
         mode = nil
         WKInterfaceDevice.current().play(.stop)
     }
@@ -141,6 +227,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
         var msg: [String: Any] = ["mode": m == .run ? "run" : "ride", "t": Int(elapsed)]
         if let h = hr { hrSum += Double(h); hrN += 1; msg["hr"] = h }
+        if m == .swim { followSwim(); return }   // the phone stays in the locker
 
         if m == .run {
             let st = Stryd.shared
@@ -210,6 +297,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             let v = Int(q.doubleValue(for: HKUnit.count().unitDivided(by: .minute())).rounded())
             DispatchQueue.main.async { self.hr = v }
         }
+        let swimType = HKQuantityType(.distanceSwimming)
+        if collectedTypes.contains(swimType), let q = workoutBuilder.statistics(for: swimType)?.sumQuantity() {
+            let d = q.doubleValue(for: pool.yards ? .yard() : .meter())
+            DispatchQueue.main.async { self.swimDist = d }
+        }
         let distType = HKQuantityType(.distanceWalkingRunning)
         if collectedTypes.contains(distType), let q = workoutBuilder.statistics(for: distType)?.sumQuantity() {
             let m = q.doubleValue(for: .meter())
@@ -218,4 +310,19 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
+}
+
+extension WorkoutManager {
+    // "How did that feel?" from the swim summary → Forge on the phone (queued until the phone app opens), which
+    // moves the swim level and logs the swim.
+    func sendSwim(_ s: SwimSummary, feel: String?) {
+        let m = pool.yards ? s.distance * 0.9144 : s.distance
+        var d: [String: Any] = ["at": s.at, "name": s.name, "level": s.level, "meters": Int(m.rounded()), "secs": Int(s.time.rounded()), "done": s.done]
+        if let id = s.id { d["id"] = id }
+        if let f = feel { d["feel"] = f }
+        if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
+            PhoneLink.shared.sendInfo(["swimDone": json])
+        }
+        swimSummary = nil
+    }
 }

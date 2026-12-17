@@ -31,7 +31,7 @@ export async function refresh(s, { force = false } = {}) {
   if (!ok(s)) return null;
   const c = cached();
   if (!force && c && Date.now() - c.at < 10 * 60e3) return c;
-  const j = await call(s, '/strava/activities?days=42');
+  const j = await call(s, '/strava/activities?days=63');
   const out = { at: Date.now(), athlete: j.athlete, activities: j.activities };
   safe(() => localStorage.setItem(CACHE, JSON.stringify(out)));
   return out;

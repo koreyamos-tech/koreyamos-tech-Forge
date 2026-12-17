@@ -13,7 +13,7 @@ export const weekNo = (s) => Math.floor((dayNum(s) + 3) / 7);
 export const mondayOf = (s) => addDays(s, -weekday(s));
 
 export const STRENGTH = ['tonal', 'gym'];
-export const KIND_LABEL = { tonal: 'Tonal', gym: 'Gym', bike: 'Ride', run: 'Run' };
+export const KIND_LABEL = { tonal: 'Tonal', gym: 'Gym', bike: 'Ride', run: 'Run', swim: 'Swim' };
 export const TONAL_FOCUS = { Legs: 'Legs', Push: 'Push', Pull: 'Pull', Core: 'Core' };
 
 export function defaultPlan() {
@@ -25,13 +25,14 @@ export function defaultPlan() {
     modes: { home: { tonal: true, gym: false }, hitch: { tonal: false, gym: true } },
     edits: {},                                       // auto item id → { date?, removed?, kind?, ref?, focus?, minutes? }
     added: [],                                       // items you added yourself
+    tri: true,                                       // the week follows the 70.3 pattern (swim/bike/run/brick + strength 4×)
   };
 }
 export const normalize = (p) => {
   const d = defaultPlan();
   if (!p || typeof p !== 'object') return d;
   return { ...d, ...p, modes: { home: { ...d.modes.home, ...p.modes?.home }, hitch: { ...d.modes.hitch, ...p.modes?.hitch } },
-    hitches: Array.isArray(p.hitches) ? p.hitches : [], edits: p.edits || {}, added: Array.isArray(p.added) ? p.added : [] };
+    hitches: Array.isArray(p.hitches) ? p.hitches : [], edits: p.edits || {}, added: Array.isArray(p.added) ? p.added : [], tri: p.tri !== false };
 };
 
 export const hitchOn = (plan, date) => plan.hitches.find((h) => h.start <= date && date <= h.end) || null;
@@ -50,6 +51,20 @@ const RIDES = {
   home: { Q: ['b-ss-3x12', 'b-thr-3x10', 'b-vo2-5x3'], E: ['b-end-60'], L: ['b-end-90'], R: ['b-recovery-40'] },
   hitch: { Q: ['b-ss-hitch-30', 'b-hitch-vo2-25'], E: ['b-end-60'], L: ['b-end-60'], R: ['b-recovery-40'] },
 };
+// 70.3 week. Strength 4×: heavy legs on the two hard days, after the endurance session (hard days hard, easy
+// days easy) and 48 h+ before the long ride and run; upper body (pull-heavy for the swim) on the easier days.
+// Home has the pool, so 3 swims; offshore (BikeErg, treadmill, gym, 12-hour shifts) swaps swims for a short run.
+// Saturday's run straight after the ride is a brick — two separate workouts, change in between.
+// Slots: S:<focus> strength · Q quality ride (adaptive) · E easy ride · L long ride · swim/swimQ/swimL ·
+//        runE / runQ / runL · brickB / brickR.
+const TRI = {
+  home: [['S:upper', 'swim'], ['Q', 'S:lower'], ['E', 'swimQ'], ['runQ', 'S:lower'], ['S:upper2', 'swimL'], ['L', 'brickR'], ['runL']],
+  hitch: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower'], ['S:upper2'], ['brickB', 'brickR'], ['runL']],
+};
+const TRI_REF = { swim: 'tri:swim-tech:auto', swimQ: 'tri:swim-aer:auto', swimL: 'tri:swim-long:auto', runE: 'tri:run-easy:40', runQ: 'tri:run-race:auto', runL: 'tri:run-long:auto',
+  L: 'tri:bike-long:auto', brickB: 'tri:brick-bike:60', brickR: 'tri:brick-run:20' };
+// Strength focus per slot: gym split / Tonal focus.
+const TRI_FOCUS = { lower: ['lower', 'Legs'], upper: ['pull', 'Pull'], upper2: ['upper', 'Push'] };
 const GYM_ROT = ['lower', 'upper', 'full'];
 const TONAL_ROT = ['Legs', 'Push', 'Pull'];
 
@@ -60,6 +75,27 @@ export function autoItems(plan, date, fallback) {
   const opts = strengthOptions(plan, loc);
   const hitch = hitchOn(plan, date);
   const out = [];
+  if (plan.tri !== false) {
+    for (const slot of TRI[loc][wd]) {
+      const id = `${date}:${slot}`;
+      if (slot.startsWith('S:')) {
+        if (!opts.length) continue;
+        const [gymF, tonalF] = TRI_FOCUS[slot.slice(2)];
+        const primary = loc === 'hitch' ? (opts.includes('gym') ? 'gym' : opts[0]) : (opts.includes('tonal') ? 'tonal' : opts[0]);
+        const kind = opts.length > 1 && (wk + wd) % 2 ? opts.find((k) => k !== primary) : primary;
+        out.push(kind === 'gym'
+          ? { id, date, kind, focus: gymF, fixedFocus: true, profile: hitch?.shift === 'nights' ? 'nights' : 'days', auto: true }
+          : { id, date, kind, focus: tonalF, fixedFocus: true, auto: true });
+      } else if (slot === 'Q' || slot === 'E') {
+        const list = RIDES[loc][slot];
+        out.push({ id, date, kind: 'bike', ref: slot === 'Q' ? list[wk % list.length] : list[0], quality: slot === 'Q', role: slot, auto: true });
+      } else {
+        const kind = slot.startsWith('swim') ? 'swim' : slot === 'L' || slot === 'brickB' ? 'bike' : 'run';
+        out.push({ id, date, kind, ref: TRI_REF[slot], role: slot, tri: true, auto: true });
+      }
+    }
+    return out;
+  }
   let sIdx = PATTERN[loc].slice(0, wd).flat().filter((x) => x === 'S').length;
   let qIdx = PATTERN[loc].slice(0, wd).flat().filter((x) => x === 'Q').length;
   for (const slot of PATTERN[loc][wd]) {
@@ -95,7 +131,8 @@ export function itemsIn(plan, from, to, fallback) {
     }
   }
   for (const a of plan.added) if (a.date >= from && a.date <= to) out.push({ ...a, added: true });
-  const order = { gym: 0, tonal: 0, bike: 1, run: 2 };
+  // Endurance first, lifting after (or later in the day) so the key ride/run is done fresh.
+  const order = { bike: 0, run: 1, swim: 2, gym: 3, tonal: 3 };
   return out.sort((a, b) => a.date.localeCompare(b.date) || (order[a.kind] ?? 3) - (order[b.kind] ?? 3));
 }
 export const itemsOn = (plan, date, fallback) => itemsIn(plan, date, date, fallback);

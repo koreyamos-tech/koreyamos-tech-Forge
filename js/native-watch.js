@@ -24,9 +24,25 @@ export const toWatchWorkout = (w, cp) => ({
   steps: w.steps.map((s) => ({ d: s.d, p: s.w ? s.w / cp : s.p, p2: s.w ? s.w / cp : (s.p2 ?? s.p), label: s.label || '' })),
 });
 
+// A swim in the watch's shape: steps are lengths of one stroke (free/breast/side, metres) or timed rests (seconds).
+export const toWatchSwim = (w) => ({
+  id: w.id, name: w.name, level: w.level || 1, mins: w.minutes, meters: w.meters, desc: w.desc || '',
+  steps: w.steps.map((s) => ({ k: s.k, m: s.m || 0, s: s.s || 0, label: s.label || '', note: s.note || '' })),
+});
+
 // What the watch needs, as compact JSON.
-export function watchContext({ settings, runs, todayId }) {
-  return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)) });
+export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null }) {
+  return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)),
+    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1 });
+}
+
+// A swim finished on the watch ({ swimDone: JSON {at, id, name, level, meters, secs, done, feel} }). Sent with
+// transferUserInfo, so it waits for the phone app and is delivered once.
+export async function onWatchSwim(cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  const sub = await W.addListener('info', (m) => { if (m.swimDone) { try { cb(JSON.parse(m.swimDone)); } catch (e) { /* bad JSON */ } } });
+  return () => sub?.remove?.();
 }
 
 // Run tab → start a run on the watch: Forge opens on the watch straight into it (workout null = just run, zones only).

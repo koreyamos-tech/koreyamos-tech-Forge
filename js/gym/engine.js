@@ -21,6 +21,7 @@ export const MUSCLES = ['Chest', 'Shoulders', 'Back', 'Biceps', 'Triceps', 'Fore
 export const GOALS = {
   muscle: { label: 'Build muscle', big: { rep: [6, 10], rir: 2, sets: 3, rest: 150 }, compound: { rep: [8, 12], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 1, sets: 3, rest: 75 }, weekly: 14, weeklyMax: 20, perSession: 8 },
   strength: { label: 'Strength', big: { rep: [3, 6], rir: 2, sets: 4, rest: 210 }, compound: { rep: [5, 8], rir: 2, sets: 3, rest: 150 }, iso: { rep: [8, 12], rir: 2, sets: 2, rest: 75 }, weekly: 10, weeklyMax: 16, perSession: 8 },
+  tri: { label: '70.3', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 2, sets: 2, rest: 60 }, weekly: 8, weeklyMax: 14, perSession: 6 },
   endurance: { label: 'Endurance & Hyrox', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 2, sets: 2, rest: 60 }, weekly: 8, weeklyMax: 14, perSession: 6, finisher: true },
 };
 
@@ -44,6 +45,7 @@ export const WHY = [
   ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). Short sessions pair small exercises back-to-back instead (Robbins 2010).'],
   ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
   ['Endurance & Hyrox', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh, volume stays modest, and a Hyrox-style finisher is added when time allows (Schumann 2022).'],
+  ['70.3', 'Heavy legs twice a week — 3 × 4–6 reps of squats, deadlifts/RDLs and split squats, 2 reps left in the tank — makes cycling and running cheaper (better economy) without adding bulk (Rønnestad & Mujika 2014; Blagrove 2018; Llanos-Lagos 2024). Jumps go first while fresh. Upper days lean on pulling (rows, pull-ups, pulldowns) for the swim and on core for holding position on the bike and late in the run. Lift after the endurance session, or 6 h+ apart, and keep heavy legs 48 h away from the long ride and long run.'],
   ['Weights', 'Each set’s weight and reps, plus your rating, give an estimated max for that exercise. The next suggestion comes from that — so changing the weight or reps yourself teaches Forge too.'],
 ];
 
@@ -292,13 +294,13 @@ export function buildWorkout({ profile, goal = 'muscle', split, minutes, fatigue
   const usedRecently = (id) => recent.filter((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id))).length;
 
   let slots = [...sp.slots];
-  if (goal === 'endurance' && (split === 'lower' || split === 'full')) slots = ['power', ...slots];
+  if ((goal === 'endurance' || goal === 'tri') && (split === 'lower' || split === 'full')) slots = ['power', ...slots];
 
   for (const slot of slots) {
     const pats = slot.split('|');
     const cands = EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !used.has(ex.id)
-      && !(prefs.exclude || []).includes(ex.id) && (!ex.goals || ex.goals.includes(goal))
-      && (ex.pattern !== 'power' || goal === 'endurance'));
+      && !(prefs.exclude || []).includes(ex.id) && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
+      && (ex.pattern !== 'power' || goal === 'endurance' || goal === 'tri') && (ex.pattern !== 'hyrox' || goal !== 'tri'));
     if (!cands.length) continue;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
     const scored = cands.map((ex) => {

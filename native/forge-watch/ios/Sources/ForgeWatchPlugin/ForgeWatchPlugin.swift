@@ -1,7 +1,8 @@
 // The iPhone end of the Forge Apple Watch link (WatchConnectivity).
 // Phone → watch: CP, FTP and the run workouts (application context), "start ride HR" (launches the watch app
 // into an indoor-cycling workout through HealthKit) and "stop".
-// Watch → phone: live heart rate (and run power/pace) once a second while the phone app is open → JS event "live".
+// Watch → phone: live heart rate (and run power/pace) once a second while the phone app is open → JS event "live";
+// finished swims (transferUserInfo, queued) → JS event "info".
 import Foundation
 import Capacitor
 import WatchConnectivity
@@ -105,6 +106,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         notifyListeners("live", data: message)
     }
     public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-        notifyListeners("info", data: userInfo)
+        // Kept until Forge's page listens (a swim result can arrive before the page has loaded).
+        notifyListeners("info", data: userInfo, retainUntilConsumed: true)
     }
 }
