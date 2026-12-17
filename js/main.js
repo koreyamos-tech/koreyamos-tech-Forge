@@ -1332,7 +1332,23 @@ async function goWatch(w, outdoor) {
     await startWatchRun({ workout: w && !w.free ? w : null, outdoor, cp: settings.cp });
     toast(`Starting on your watch — ${w && !w.free ? w.name : 'free run'}${outdoor ? ' (outdoor)' : ' (treadmill)'}`);
     showRunLive({ name: w && !w.free ? w.name : 'Free run', waiting: true });
-  } catch (e) { toast(e.message || 'Couldn’t start the watch'); }
+  } catch (e) {
+    const msg = e.message || '';
+    // Apple won't launch a watch app while the watch is locked (or waiting for its passcode after a restart/update).
+    if (/locked|passcode/i.test(msg)) {
+      sheet(`<h2>Unlock your Apple Watch</h2>
+        <p class="desc">Your watch is locked, so iPhone can't open Forge on it. Put it on your wrist, enter the watch passcode (or unlock it from this iPhone), then tap Try again.</p>
+        <p class="fine">If it still fails: on the watch, open Forge once by hand, then come back and tap Try again.</p>
+        <button class="btn primary" style="width:100%;margin-bottom:8px" data-retry>Try again</button>
+        <button class="btn" style="width:100%;margin-bottom:8px" data-phone>Run on this phone instead</button>
+        <button class="btn ghost" data-close style="width:100%">Cancel</button>`, (body) => {
+        $('[data-retry]', body).onclick = () => goWatch(w, outdoor);
+        $('[data-phone]', body).onclick = () => { closeSheet(); openWorkout(w && !w.free ? w : FREE_RUN); };
+      });
+      return;
+    }
+    toast(msg || 'Couldn’t start the watch');
+  }
 }
 
 // Live numbers from a run on the watch, on the Run tab (and a toast when it ends).
