@@ -698,3 +698,13 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail { font-style: normal; font-size: 11.5px; 
 .prc-row.steady i { background: var(--good); } .prc-row.steady b { color: var(--good); }
 .prc-row.settling i, .prc-row.none i { background: var(--warn); animation: cnpulse 1s infinite alternate; }
 .prc-row.off b { color: var(--mute); font-weight: 500; }
+
+/* Change / suggest a workout (Bike + Run tabs) */
+.wk-pick .k { color: var(--mute); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+.wk-pick .chips { padding-bottom: 8px; flex-wrap: wrap; overflow: visible; }
+.wk-pick .wp-now { font-size: 13.5px; color: var(--mute); margin-bottom: 8px; }
+.wk-pick .wp-now b { color: var(--text); }
+.wk-pick .wp-out { display: grid; gap: 8px; }
+.wk-pick .wcard { cursor: pointer; }
+.wk-pick [data-wp-use] { margin-top: 8px; width: 100%; padding: 9px 12px; font-size: 14px; }
+#run-pick { margin: 12px 0; }

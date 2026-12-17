@@ -21,6 +21,7 @@ import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, 
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
+import * as RX from './runs.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet } from './calendar.js';
 
@@ -384,6 +385,7 @@ function workoutById(id) {
   if (!id) return null;
   if (id === FREE_RUN.id) return FREE_RUN;
   if (String(id).startsWith('tri:')) return T.resolve(id, triOpts());
+  if (String(id).startsWith('rx:')) return RX.resolveRun(id);
   return LIBRARY.find((w) => w.id === id) || (String(id).startsWith('gen:') ? C.resolveGenerated(id, cyc().levels) : null);
 }
 // Ride history in the shape detectFtp wants.
@@ -449,25 +451,8 @@ function renderCycCard() {
     <div class="cyc-levels">${C.ZONES.map((z) => `<div class="lv"><div class="lv-bar"><i style="height:${(lv[z] / 10) * 100}%;background:${zoneColor(z === 'Endurance' ? 0.65 : z === 'Tempo' ? 0.82 : z === 'Sweet Spot' ? 0.9 : z === 'Threshold' ? 1 : z === 'VO2 Max' ? 1.15 : 1.4, 'bike')}"></i></div><b>${lv[z].toFixed(1)}</b><span>${z === 'Sweet Spot' ? 'Sweet Sp.' : z === 'VO2 Max' ? 'VO2' : z === 'Anaerobic' ? 'Anaer.' : z}</span></div>`).join('')}</div>
     <div class="fine" style="margin:2px 0 8px">Levels (1–10) are your fitness in each zone. They move after every ride when you answer “How did that feel?”.</div>
     ${f?.ready && !f.dismissed ? ftpCard(f, 'cyc-ftp') : `<div class="fine">${f?.ready ? `FTP check: you dismissed ${f.ftp} W — it’ll ask again if the evidence grows.` : `FTP check: ${f?.need || 'no change — your rides match your FTP.'}`}</div>`}
-    <div class="cyc-build">
-      <div class="k">Build me a workout</div>
-      <div class="chips" id="gen-zone">${C.ZONES.map((z) => `<button class="chip ${z === (ui.genZone || 'Sweet Spot') ? 'on' : ''}" data-z="${z}">${z}</button>`).join('')}</div>
-      <div class="chips" id="gen-min">${[30, 45, 60, 75, 90, 120].map((m) => `<button class="chip ${m === (ui.genMin || 60) ? 'on' : ''}" data-m="${m}">${m} min</button>`).join('')}</div>
-      <div id="gen-out"></div>
-    </div>`;
-  const out = () => {
-    const z = ui.genZone || 'Sweet Spot', m = ui.genMin || 60;
-    const opts = [['achievable', 'Achievable'], ['productive', 'Productive'], ['stretch', 'Stretch']].map(([k, label]) => ({ label, w: C.generate(z, C.recommendLevel(cyc().levels, z, k), m) }))
-      .filter((o, i, all) => all.findIndex((x) => x.w.name === o.w.name) === i);
-    $('#gen-out').innerHTML = opts.map(({ label, w }) => `<button class="card wcard gen" data-gen="${w.id}">
-      <div class="row1"><span class="tag">${label}</span><span class="meta">Lvl ${w.level.toFixed(1)} · ${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, settings.ftp).TSS} TSS</span></div>
-      <div class="name">${w.name}</div>${profileSVG(w)}</button>`).join('') +
-      (opts.length < 3 ? `<div class="fine">Only ${opts.length === 1 ? 'one shape fits' : 'a couple of shapes fit'} in ${m} minutes — pick a longer ride for a stretch option.</div>` : '');
-  };
-  out();
-  $('#gen-zone').onclick = (e) => { const b = e.target.closest('[data-z]'); if (b) { ui.genZone = b.dataset.z; renderCycCard(); } };
-  $('#gen-min').onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) { ui.genMin = +b.dataset.m; renderCycCard(); } };
-  $('#gen-out').onclick = (e) => { const b = e.target.closest('[data-gen]'); if (b) openWorkout(workoutById(b.dataset.gen)); };
+    <div class="cyc-build wk-pick" id="bike-pick"></div>`;
+  renderPicker('bike', $('#bike-pick'));
   $('#cyc-plan').onclick = planSheet;
   if (f?.ready && !f.dismissed) bindFtpCard(el, f, renderCycCard);
 }
@@ -1417,10 +1402,18 @@ function todayContext() {
   const { planned } = P.matchDay(items, actsByDate(today, today)[today] || []);
   // What each of today's items resolves to (shared with the calendar).
   ui.todayRes = {};
-  for (const { item } of planned) {
+  ui.todaySlot = {};
+  const swap = settings.todaySwap?.date === today ? settings.todaySwap : {};
+  for (const { item, act } of planned) {
     if (item.kind === 'bike' || item.kind === 'run') {
       const r = item.kind === 'bike' ? rideFor(item, plan, rd?.status, rd) : runFor(item, rd);
-      ui.todayRes[item.id] = { ref: workoutById(r.id) ? r.id : item.ref, why: r.reason };
+      const planRef = workoutById(r.id) ? r.id : item.ref;
+      // The first not-yet-done ride / run of the day can be changed from the Bike or Run tab ("Use for today").
+      const slot = !act && !ui.todaySlot[item.kind];
+      if (slot) ui.todaySlot[item.kind] = { itemId: item.id, planRef };
+      const sw = slot && swap[item.kind] && workoutById(swap[item.kind]);
+      ui.todayRes[item.id] = sw ? { ref: sw.id, swapped: true, planRef, why: `You changed today’s ${item.kind === 'bike' ? 'ride' : 'run'} to a ${sw.cat.toLowerCase()} workout. The plan had “${workoutById(planRef)?.name || 'another workout'}”.` }
+        : { ref: planRef, why: r.reason };
     } else if (item.kind === 'gym') {
       const sg = gym.suggestion(item.profile);
       ui.todayRes[item.id] = item.auto && !item.fixedFocus ? { focus: sg.split, why: sg.reason, minutes: sg.minutes, profileName: sg.profile.name }
@@ -1494,10 +1487,84 @@ function renderRunTab() {
   $('#rm-out').textContent = onWatch() ? 'On your Apple Watch · GPS + Stryd' : 'Needs Forge on Apple Watch — or use this phone with your Stryd';
   const tw = ui.todayRunId && workoutById(ui.todayRunId);
   el.innerHTML = `
-    ${tw ? `<h3 class="lib-h">Today</h3><button class="card wcard" data-run-today><div class="row1"><span class="tag">${tw.cat} · from your calendar</span><span class="meta">${fmtDur(compile(tw, 1).total)}</span></div><div class="name">${tw.name}</div>${profileSVG(tw)}</button>` : ''}
+    ${tw ? `<h3 class="lib-h">Today</h3><button class="card wcard" data-run-today><div class="row1"><span class="tag">${tw.cat} · ${ui.todaySlot?.run && ui.todayRes[ui.todaySlot.run.itemId]?.swapped ? 'changed by you' : 'from your calendar'}</span><span class="meta">${fmtDur(compile(tw, 1).total)}</span></div><div class="name">${tw.name}</div>${profileSVG(tw)}</button>` : ''}
+    <div class="card wk-pick" id="run-pick"></div>
     <div class="run-zones">${RUN_ZONES.map(([n, lo, hi]) => `<div style="border-top-color:${zoneColor(lo + 0.001, 'run')}"><b>${n}</b>${!lo ? `<${Math.round(hi * cp)}` : hi >= 1.3 ? `${Math.round(lo * cp)}+` : `${Math.round(lo * cp)}–${Math.round(hi * cp)}`} W</div>`).join('')}</div>
     <p class="fine">Zones from your CP of <b>${cp} W</b> (Settings). Runs on the watch save to Apple Health.</p>`;
   $('[data-run-today]', el)?.addEventListener('click', () => chooseWhere(tw, null));
+  renderPicker('run', $('#run-pick', el));
+}
+
+// ---------------------------------------------------------------- change / suggest a workout (Bike + Run tabs)
+// Pick a type — Endurance, Tempo, Power (70.3 race power), Threshold, VO2 — and a length; three options
+// (Productive first, then Easier and Harder; recent feedback can lead with the easier or harder one). Tap one to open
+// it, or "Use for today" to swap it in for today's planned ride / run (settings.todaySwap, today only; undo anytime).
+const PICK_LEN = { bike: [45, 60, 75, 90, 120], run: RX.LENGTHS };
+const BIKE_ZONE = { endurance: 'Endurance', tempo: 'Tempo', threshold: 'Threshold', vo2: 'VO2 Max' };
+function pickOptions(sport, type, min) {
+  const bias = T.feedbackBias(fbState())[sport] || 0;
+  if (sport === 'run') return RX.runOptions(type, min, bias).map((w) => ({ label: w.variant, w }));
+  if (type === 'power') {
+    const o = [{ label: '70.3 race power', w: T.resolve(`tri:bike-race:${min}`, triOpts()) }];
+    if (min >= 90) o.push({ label: 'Long ride + race power', w: T.resolve(`tri:bike-long:${min}`, triOpts()) });
+    o.push({ label: 'Brick ride (run after)', w: T.resolve(`tri:brick-bike:${Math.min(min, 90)}`, triOpts()) });
+    return o.filter((x) => x.w);
+  }
+  const z = BIKE_ZONE[type];
+  const kinds = bias <= -0.75 ? ['achievable', 'productive', 'stretch'] : bias >= 0.75 ? ['stretch', 'productive', 'achievable'] : ['productive', 'achievable', 'stretch'];
+  const name = { achievable: 'Easier', productive: 'Productive', stretch: 'Harder' };
+  // Below level 2 the generator makes token workouts (e.g. VO2 1×1 min), so the picker starts at level 2.
+  const sig = (w) => JSON.stringify(w.steps.map((x) => [x.d, x.p, x.p2]));
+  return kinds.map((k) => ({ label: name[k], w: C.generate(z, Math.max(2, C.recommendLevel(cyc().levels, z, k)), min) }))
+    .filter((o, i, all) => all.findIndex((x) => sig(x.w) === sig(o.w)) === i);
+}
+function pickTypeOf(w) {
+  const c = `${w?.cat || ''} ${w?.name || ''}`.toLowerCase();
+  return /race power|run power|brick/.test(c) ? 'power' : /vo2|interval/.test(c) ? 'vo2' : /threshold/.test(c) ? 'threshold' : /tempo|sweet/.test(c) ? 'tempo' : 'endurance';
+}
+function renderPicker(sport, el) {
+  if (!el) return;
+  const slot = ui.todaySlot?.[sport];
+  const res = slot && ui.todayRes[slot.itemId];
+  const cur = res && workoutById(res.ref);
+  const what = sport === 'bike' ? 'ride' : 'run';
+  ui.pick ||= {};
+  // Starts on today's workout's type and length; remembered once today's plan is known or a chip is tapped.
+  const st = ui.pick[sport] || (() => {
+    const lens = PICK_LEN[sport], mins = cur ? compile(cur, 1).total / 60 : sport === 'bike' ? 60 : 45;
+    return { type: cur ? pickTypeOf(cur) : 'endurance', min: lens.reduce((a, b) => (Math.abs(b - mins) < Math.abs(a - mins) ? b : a)) };
+  })();
+  if (ui.todaySlot) ui.pick[sport] = st;
+  const opts = pickOptions(sport, st.type, st.min);
+  const ref = sport === 'bike' ? settings.ftp : settings.cp;
+  el.innerHTML = `
+    <div class="k">${slot ? `Change today’s ${what}` : `Suggest a ${what}`}</div>
+    ${cur ? `<div class="wp-now">${res.swapped ? `Today: <b>${esc(cur.name)}</b> — you changed it. <button class="linkbtn" data-wp-undo>Back to the plan</button>` : `Today’s plan: <b>${esc(cur.name)}</b>`}</div>` : ''}
+    <div class="chips" data-wp-type>${RX.TYPES.map(([k, n]) => `<button class="chip ${k === st.type ? 'on' : ''}" data-t="${k}">${n}</button>`).join('')}</div>
+    <div class="chips" data-wp-min>${PICK_LEN[sport].map((m) => `<button class="chip ${m === st.min ? 'on' : ''}" data-m="${m}">${m} min</button>`).join('')}</div>
+    ${st.type === 'power' ? `<div class="fine">Power = 70.3 race power: ${sport === 'bike' ? '76–80% FTP' : '82–87% CP'}.</div>` : ''}
+    <div class="wp-out">${opts.map(({ label, w }) => `<div class="card wcard gen" role="button" tabindex="0" data-wp-open="${w.id}">
+      <div class="row1"><span class="tag">${label}</span><span class="meta">${w.level ? `Lvl ${w.level.toFixed(1)} · ` : ''}${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, ref).TSS} ${sport === 'run' ? 'RSS' : 'TSS'}</span></div>
+      <div class="name">${esc(w.name)}</div>${profileSVG(w)}
+      ${slot ? `<button class="btn small" data-wp-use="${w.id}">${res?.ref === w.id ? '✓ Today’s ' + what : 'Use for today'}</button>` : ''}</div>`).join('')}</div>`;
+  el.onclick = (e) => {
+    const t = e.target.closest('[data-t]'), m = e.target.closest('[data-m]');
+    if (t) { st.type = t.dataset.t; ui.pick[sport] = st; renderPicker(sport, el); return; }
+    if (m) { st.min = +m.dataset.m; ui.pick[sport] = st; renderPicker(sport, el); return; }
+    if (e.target.closest('[data-wp-undo]')) { setSwap(sport, null); return; }
+    const u = e.target.closest('[data-wp-use]');
+    if (u) { setSwap(sport, u.dataset.wpUse); return; }
+    const o = e.target.closest('[data-wp-open]');
+    if (o) { const w = workoutById(o.dataset.wpOpen); if (sport === 'run') chooseWhere(w, null); else openWorkout(w); }
+  };
+}
+function setSwap(sport, id) {
+  const today = P.iso();
+  const sw = settings.todaySwap?.date === today ? { ...settings.todaySwap } : { date: today };
+  if (id) sw[sport] = id; else delete sw[sport];
+  settings.todaySwap = sw; store.saveSettings(settings);
+  renderToday(); renderCycCard(); renderRunTab();
+  toast(id ? `Today’s ${sport === 'bike' ? 'ride' : 'run'} is now “${workoutById(id)?.name}”.` : 'Back to the planned workout.');
 }
 
 $('#view-run').addEventListener('click', (e) => {
@@ -2062,6 +2129,7 @@ function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, legsDue, pl } = todayContext();
   try { syncWatch(planned); } catch (e) { console.warn(e); }
+  try { renderPicker('bike', $('#bike-pick')); } catch (e) { console.warn(e); }
   const pLoad = plannedStrainLoad(planned);
   if (pLoad !== ui.strainPlanned) { ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); } }
   const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
