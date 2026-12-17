@@ -1496,20 +1496,14 @@ function renderRunTab() {
 }
 
 // ---------------------------------------------------------------- change / suggest a workout (Bike + Run tabs)
-// Pick a type — Endurance, Tempo, Power (70.3 race power), Threshold, VO2 — and a length; three options
+// Pick a type — Endurance, Tempo, Sweet Spot, Threshold, VO2 — and a length; three options
 // (Productive first, then Easier and Harder; recent feedback can lead with the easier or harder one). Tap one to open
 // it, or "Use for today" to swap it in for today's planned ride / run (settings.todaySwap, today only; undo anytime).
 const PICK_LEN = { bike: [45, 60, 75, 90, 120], run: RX.LENGTHS };
-const BIKE_ZONE = { endurance: 'Endurance', tempo: 'Tempo', threshold: 'Threshold', vo2: 'VO2 Max' };
+const BIKE_ZONE = { endurance: 'Endurance', tempo: 'Tempo', sweetspot: 'Sweet Spot', threshold: 'Threshold', vo2: 'VO2 Max' };
 function pickOptions(sport, type, min) {
   const bias = T.feedbackBias(fbState())[sport] || 0;
   if (sport === 'run') return RX.runOptions(type, min, bias).map((w) => ({ label: w.variant, w }));
-  if (type === 'power') {
-    const o = [{ label: '70.3 race power', w: T.resolve(`tri:bike-race:${min}`, triOpts()) }];
-    if (min >= 90) o.push({ label: 'Long ride + race power', w: T.resolve(`tri:bike-long:${min}`, triOpts()) });
-    o.push({ label: 'Brick ride (run after)', w: T.resolve(`tri:brick-bike:${Math.min(min, 90)}`, triOpts()) });
-    return o.filter((x) => x.w);
-  }
   const z = BIKE_ZONE[type];
   const kinds = bias <= -0.75 ? ['achievable', 'productive', 'stretch'] : bias >= 0.75 ? ['stretch', 'productive', 'achievable'] : ['productive', 'achievable', 'stretch'];
   const name = { achievable: 'Easier', productive: 'Productive', stretch: 'Harder' };
@@ -1520,7 +1514,7 @@ function pickOptions(sport, type, min) {
 }
 function pickTypeOf(w) {
   const c = `${w?.cat || ''} ${w?.name || ''}`.toLowerCase();
-  return /race power|run power|brick/.test(c) ? 'power' : /vo2|interval/.test(c) ? 'vo2' : /threshold/.test(c) ? 'threshold' : /tempo|sweet/.test(c) ? 'tempo' : 'endurance';
+  return /vo2|interval/.test(c) ? 'vo2' : /threshold/.test(c) ? 'threshold' : /sweet/.test(c) ? 'sweetspot' : /tempo|race power|run power|brick/.test(c) ? 'tempo' : 'endurance';
 }
 function renderPicker(sport, el) {
   if (!el) return;
@@ -1542,7 +1536,7 @@ function renderPicker(sport, el) {
     ${cur ? `<div class="wp-now">${res.swapped ? `Today: <b>${esc(cur.name)}</b> — you changed it. <button class="linkbtn" data-wp-undo>Back to the plan</button>` : `Today’s plan: <b>${esc(cur.name)}</b>`}</div>` : ''}
     <div class="chips" data-wp-type>${RX.TYPES.map(([k, n]) => `<button class="chip ${k === st.type ? 'on' : ''}" data-t="${k}">${n}</button>`).join('')}</div>
     <div class="chips" data-wp-min>${PICK_LEN[sport].map((m) => `<button class="chip ${m === st.min ? 'on' : ''}" data-m="${m}">${m} min</button>`).join('')}</div>
-    ${st.type === 'power' ? `<div class="fine">Power = 70.3 race power: ${sport === 'bike' ? '76–80% FTP' : '82–87% CP'}.</div>` : ''}
+    ${st.type === 'sweetspot' ? `<div class="fine">Sweet Spot = ${sport === 'bike' ? '88–94% FTP' : '88–92% CP'}: hard enough to lift threshold, easy enough to do a lot of it.</div>` : ''}
     <div class="wp-out">${opts.map(({ label, w }) => `<div class="card wcard gen" role="button" tabindex="0" data-wp-open="${w.id}">
       <div class="row1"><span class="tag">${label}</span><span class="meta">${w.level ? `Lvl ${w.level.toFixed(1)} · ` : ''}${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, ref).TSS} ${sport === 'run' ? 'RSS' : 'TSS'}</span></div>
       <div class="name">${esc(w.name)}</div>${profileSVG(w)}

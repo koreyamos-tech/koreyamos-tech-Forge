@@ -5,7 +5,7 @@ let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const mins = (w) => w.steps.reduce((a, s) => a + s.d, 0) / 60;
 const work = (w, lo, hi) => w.steps.filter((s) => s.p >= lo && s.p < hi).reduce((a, s) => a + s.d, 0) / 60;
-const band = { endurance: [0.7, 0.8], tempo: [0.8, 0.9], power: [0.82, 0.88], threshold: [0.9, 1.0], vo2: [1.0, 1.16] };
+const band = { endurance: [0.7, 0.8], tempo: [0.8, 0.9], sweetspot: [0.87, 0.93], threshold: [0.9, 1.0], vo2: [1.0, 1.16] };
 
 for (const [t, name] of TYPES) for (const m of LENGTHS) {
   const o = runOptions(t, m);
@@ -23,6 +23,6 @@ ok(v.every((n) => n >= 3), `VO2 has 3+ repeats (${v})`);
 ok(runOptions('threshold', 50, -1)[0].variant === 'Easier' && runOptions('threshold', 50, 1)[0].variant === 'Harder' && runOptions('threshold', 50)[0].variant === 'Productive',
   'feedback picks which option leads');
 ok(resolveRun('rx:nope:1:40') === null && resolveRun('gen:x') === null, 'unknown ids → null');
-ok(/race power/i.test(resolveRun('rx:power:1:50').why), 'Power = 70.3 race power');
+ok(/sweet spot/i.test(resolveRun('rx:sweetspot:1:50').why) && resolveRun('rx:power:1:50') === null, 'Sweet Spot replaced Power');
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);
