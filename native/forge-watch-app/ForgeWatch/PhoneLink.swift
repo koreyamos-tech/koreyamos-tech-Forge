@@ -21,6 +21,26 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         DispatchQueue.main.async { self.pending = r }
     }
 
+    // A strength workout the phone asked for (Strength → "Do it on Apple Watch"); used once, by its timestamp.
+    struct LiftRequest: Decodable { let at: Double; let lift: LiftWorkout }
+    private var pendingLift: LiftRequest?
+    private var liftUsedAt: Double = UserDefaults.standard.double(forKey: "forge.liftUsedAt")
+
+    private func parseLift(_ json: String) {
+        guard let d = json.data(using: .utf8), let r = try? JSONDecoder().decode(LiftRequest.self, from: d) else { return }
+        let ageMs = Date().timeIntervalSince1970 * 1000 - r.at
+        guard r.at > liftUsedAt, ageMs < 120_000 else { return }
+        DispatchQueue.main.async { self.pendingLift = r }
+    }
+
+    // Main thread only.
+    func takeLift() -> LiftWorkout? {
+        guard let r = pendingLift else { return nil }
+        pendingLift = nil; liftUsedAt = r.at
+        UserDefaults.standard.set(r.at, forKey: "forge.liftUsedAt")
+        return r.lift
+    }
+
     // Main thread only.
     func takeStart() -> StartRequest? {
         guard let r = pending else { return nil }
@@ -51,11 +71,13 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     private func load(_ c: [String: Any]) {
         if let json = c["ctx"] as? String { ContextStore.shared.update(json: json) }
         if let st = c["start"] as? String { parseStart(st) }
+        if let l = c["liftStart"] as? String { parseLift(l) }
     }
 
     private func handle(_ m: [String: Any]) {
         if m["cmd"] as? String == "stopRide" { DispatchQueue.main.async { self.onStopRide?() } }
         if m["cmd"] as? String == "startRun", let st = m["start"] as? String { parseStart(st) }
+        if m["cmd"] as? String == "startLift", let l = m["lift"] as? String { parseLift(l) }
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {

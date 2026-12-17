@@ -5,7 +5,7 @@ import Foundation
 import HealthKit
 import WatchKit
 
-enum Mode { case run, ride, swim }
+enum Mode { case run, ride, swim, lift }
 enum TargetState { case inZone, under, over }
 
 // Korey's rule for runs: within ±15 % of the power target (3 s power) is "in zone".
@@ -38,6 +38,33 @@ struct SwimSummary {
     var done: Double { stepsTotal > 0 ? Double(stepsDone) / Double(stepsTotal) : 1 }
 }
 
+// A set done on the watch: weight, reps, how hard (Easy / Good / Hard / Failed — Good unless changed during the rest).
+struct DoneSet: Hashable {
+    let e: Int
+    let w: Double
+    let reps: Int
+    var rating: String
+    let t: Double
+    let warm: Bool
+}
+
+struct LiftSummary {
+    let lift: LiftWorkout
+    let done: [DoneSet]
+    let time: Double
+    let avgHr: Int?
+    let maxHr: Int?
+    let start: Double       // ms since 1970
+    let at: Double          // end, ms since 1970
+    var sets: Int { done.filter { !$0.warm }.count }
+    var volume: Double {
+        done.filter { !$0.warm }.reduce(0) { t, d in
+            let ex = lift.exercises[d.e]
+            return t + (ex.bw ? 0 : d.w * (ex.unit == "lb each" ? 2 : 1)) * Double(d.reps)
+        }
+    }
+}
+
 final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate {
     static let shared = WorkoutManager()
     let store = HKHealthStore()
@@ -65,6 +92,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var swimStepStartDist: Double = 0
     @Published var swimSummary: SwimSummary?
     private var restWarned = false
+    // Strength
+    @Published var lift: LiftWorkout?
+    @Published var liftSets: [LiftSet] = []      // the plan, as adjusted on the watch
+    @Published var liftIdx = 0
+    @Published var liftDone: [DoneSet] = []
+    @Published var restEnd: Date?
+    @Published var restFor: Double = 0
+    @Published var liftSummary: LiftSummary?
+    private var restBeeped = 0
+    private var hrMax = 0
 
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
@@ -173,6 +210,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             workout = w
             steps = w.map { compile($0, cp: ContextStore.shared.ctx.cp) } ?? []
             if m != .swim { swim = nil }
+            if m != .lift { lift = nil; liftSets = [] }
             if m == .run { Stryd.shared.start() }
             let start = Date()
             s.startActivity(with: start)
@@ -191,6 +229,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast
         efP = []; efH = []; runStart = Date()
+        liftIdx = 0; liftDone = []; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
     func pause() { session?.pause() }
@@ -206,6 +245,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                                       avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                                       stepsDone: finishedPlan ? swimSwimSteps : swimStepsDone, stepsTotal: swimSwimSteps,
                                       at: Date().timeIntervalSince1970 * 1000)
+        }
+        if m == .lift, let l = lift {
+            liftSummary = LiftSummary(lift: l, done: liftDone, time: elapsed,
+                                      avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil, maxHr: hrMax > 0 ? hrMax : nil,
+                                      start: runStart.timeIntervalSince1970 * 1000, at: Date().timeIntervalSince1970 * 1000)
+            restEnd = nil
         }
         if m == .run {
             let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
@@ -224,7 +269,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
         }
         session = nil; builder = nil
-        if m != .swim { PhoneLink.shared.send(["mode": m == .run ? "run" : "ride", "ended": true]) }
+        if m == .run || m == .ride { PhoneLink.shared.send(["mode": m == .run ? "run" : "ride", "ended": true]) }
         mode = nil
         WKInterfaceDevice.current().play(.stop)
     }
@@ -238,9 +283,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         elapsed = builder?.elapsedTime(at: now) ?? (elapsed + dt)
 
         var msg: [String: Any] = ["mode": m == .run ? "run" : "ride", "t": Int(elapsed)]
-        if let h = hr { hrSum += Double(h); hrN += 1; msg["hr"] = h }
+        if let h = hr { hrSum += Double(h); hrN += 1; hrMax = max(hrMax, h); msg["hr"] = h }
         if m == .run, let p = Stryd.shared.power, let h = hr, h > 60, p > 0, now.timeIntervalSince(Stryd.shared.lastData) < 4 { efP.append(Double(p)); efH.append(Double(h)) }
         if m == .swim { followSwim(); return }   // the phone stays in the locker
+        if m == .lift { followRest(now: now); return }
 
         if m == .run {
             let st = Stryd.shared
@@ -364,5 +410,128 @@ extension WorkoutManager {
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["runDone": json])
         }
+    }
+}
+
+// MARK: - Strength
+extension WorkoutManager {
+    // Strength from Forge (watch home, or the phone's "Do it on Apple Watch").
+    func startLift(_ w: LiftWorkout) {
+        let cfg = HKWorkoutConfiguration()
+        cfg.activityType = .traditionalStrengthTraining
+        cfg.locationType = .indoor
+        beginLift(cfg, lift: w)
+    }
+
+    func beginLift(_ cfg: HKWorkoutConfiguration, lift w: LiftWorkout) {
+        begin(cfg, mode: .lift, workout: nil)
+        guard mode == .lift else { return }
+        lift = w
+        liftSets = w.sets
+    }
+
+    var liftSet: LiftSet? { liftIdx < liftSets.count ? liftSets[liftIdx] : nil }
+    func liftExercise(_ s: LiftSet) -> LiftExercise? { lift.flatMap { s.e < $0.exercises.count ? $0.exercises[s.e] : nil } }
+
+    // "Set 2 of 4" for the current exercise (working sets), or "Warm-up".
+    func setLabel(_ i: Int) -> String {
+        guard i < liftSets.count else { return "" }
+        let s = liftSets[i]
+        if s.isWarm { return "Warm-up" }
+        let same = liftSets.indices.filter { liftSets[$0].e == s.e && !liftSets[$0].isWarm }
+        let n = (same.firstIndex(of: i) ?? 0) + 1
+        return "Set \(n) of \(same.count)"
+    }
+
+    // − / + on the watch. The change carries to the later sets of the same exercise that had the same value.
+    func bumpWeight(_ dir: Double) {
+        guard var s = liftSet, let ex = liftExercise(s), !ex.bw else { return }
+        let old = s.w
+        s.w = max(0, ((s.w + dir * ex.step) * 2).rounded() / 2)
+        liftSets[liftIdx] = s
+        carry(e: s.e, from: liftIdx, warm: s.isWarm) { if $0.w == old { $0.w = s.w } }
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    func bumpReps(_ dir: Int) {
+        guard var s = liftSet, let ex = liftExercise(s) else { return }
+        let old = s.reps
+        s.reps = max(1, s.reps + dir * (ex.timed ? 5 : 1))
+        liftSets[liftIdx] = s
+        carry(e: s.e, from: liftIdx, warm: s.isWarm) { if $0.reps == old { $0.reps = s.reps } }
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    private func carry(e: Int, from i: Int, warm: Bool, _ f: (inout LiftSet) -> Void) {
+        guard !warm else { return }
+        for j in liftSets.indices where j > i && liftSets[j].e == e && !liftSets[j].isWarm { f(&liftSets[j]) }
+    }
+
+    // Set done → it's logged and the rest timer starts on its own.
+    func completeSet() {
+        guard let s = liftSet else { return }
+        liftDone.append(DoneSet(e: s.e, w: s.w, reps: s.reps, rating: "good", t: Date().timeIntervalSince1970 * 1000, warm: s.isWarm))
+        liftIdx += 1
+        if liftIdx >= liftSets.count {
+            restEnd = nil
+            finishedPlan = true
+            WKInterfaceDevice.current().play(.success)
+            return
+        }
+        let r = Double(s.rest)
+        if r > 0 {
+            restFor = r
+            restEnd = Date().addingTimeInterval(r)
+            restBeeped = 0
+        }
+        WKInterfaceDevice.current().play(.start)
+    }
+
+    // How hard the last set was (optional, during the rest). Forge on the phone uses it for the next weights.
+    func rateLast(_ k: String) {
+        guard !liftDone.isEmpty else { return }
+        liftDone[liftDone.count - 1].rating = k
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    func addRest(_ secs: Double) {
+        guard let e = restEnd else { return }
+        restEnd = e.addingTimeInterval(secs)
+        restFor += max(0, secs)
+    }
+
+    func skipRest() { restEnd = nil }
+
+    // Countdown taps in the last 3 s, then a strong alert when the rest is over.
+    fileprivate func followRest(now: Date) {
+        guard let e = restEnd else { return }
+        let left = e.timeIntervalSince(now)
+        if left <= 3, left > 0, restBeeped < 3 { restBeeped += 1; WKInterfaceDevice.current().play(.click) }
+        if left <= 0 {
+            restEnd = nil
+            let dev = WKInterfaceDevice.current()
+            dev.play(.notification)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { dev.play(.start) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { dev.play(.notification) }
+        }
+    }
+
+    // The finished workout → Forge on the phone (queued until the phone app opens): logged as a gym session.
+    func sendLift(_ s: LiftSummary, feel: String?) {
+        var d: [String: Any] = ["at": s.at, "start": s.start, "secs": Int(s.time.rounded()), "id": s.lift.id, "name": s.lift.name]
+        if let v = s.avgHr { d["avgHr"] = v }
+        if let v = s.maxHr { d["maxHr"] = v }
+        if let f = feel { d["feel"] = f }
+        d["exercises"] = s.lift.exercises.map { ex -> [String: Any] in
+            var x: [String: Any] = ["id": ex.id, "name": ex.name]
+            if let lo = ex.lo { x["lo"] = lo }
+            if let hi = ex.hi { x["hi"] = hi }
+            return x
+        }
+        d["sets"] = s.done.map { ["e": $0.e, "w": $0.w, "reps": $0.reps, "rating": $0.rating, "t": $0.t, "warm": $0.warm] as [String: Any] }
+        if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
+            PhoneLink.shared.sendInfo(["gymDone": json])
+        }
+        liftSummary = nil
     }
 }

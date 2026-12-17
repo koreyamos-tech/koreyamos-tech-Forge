@@ -40,6 +40,36 @@ struct SwimWorkout: Codable, Identifiable, Hashable {
     let steps: [SwimStep]
 }
 
+// A strength workout from Forge: the exercises, then every set in order with its default weight/reps and the rest after it.
+struct LiftExercise: Codable, Hashable {
+    let id: String
+    let name: String
+    let unit: String       // "lb", "lb each" (dumbbells), "+lb" (added to bodyweight)
+    let step: Double       // weight jump for − / +
+    let bw: Bool           // bodyweight only: no weight to set
+    let timed: Bool        // reps are seconds
+    let lo: Int?
+    let hi: Int?
+    let cue: String?
+}
+
+struct LiftSet: Codable, Hashable {
+    let e: Int             // index into exercises
+    var w: Double
+    var reps: Int
+    let rest: Int          // seconds of rest after this set
+    let warm: Bool?
+    var isWarm: Bool { warm ?? false }
+}
+
+struct LiftWorkout: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let mins: Int
+    let exercises: [LiftExercise]
+    let sets: [LiftSet]
+}
+
 struct ForgeContext: Codable {
     var cp: Double = 280
     var ftp: Double = 250
@@ -48,6 +78,7 @@ struct ForgeContext: Codable {
     var swims: [SwimWorkout]? = nil
     var todaySwim: String? = nil
     var swimLevel: Int? = nil
+    var lift: LiftWorkout? = nil
 }
 
 // Pool length, picked on the watch before a swim and remembered.

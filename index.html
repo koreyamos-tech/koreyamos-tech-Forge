@@ -30,6 +30,7 @@
       <div id="rate-card" class="card fb-card" hidden></div>
       <div id="focus" class="card focus" hidden></div>
       <div id="ready-card" class="card ready" hidden></div>
+      <div id="strain-card" class="card strain" hidden></div>
       <div id="today" class="today" hidden></div>
       <div id="bt-banner" class="banner" hidden></div>
       <h3 class="lib-h">All workouts</h3>
@@ -37,6 +38,7 @@
         <button data-v="bike" class="on">Bike</button>
         <button data-v="strength">Strength</button>
       </div>
+      <div id="conn-card" class="card conn" hidden></div>
       <div id="cyc-card" class="card cyc-card" hidden></div>
       <div class="chips" id="chips"></div>
       <div id="list" class="list"></div>
@@ -246,14 +248,16 @@
       </div>
       <div class="interval" id="interval">
         <div class="int-top"><span class="int-label" id="int-label">Warm-up</span><span class="int-zone" id="int-zone"></span></div>
-        <div class="int-remain" id="int-remain">0:00</div>
+        <div class="int-remain"><span id="int-remain">0:00</span><small>left in interval</small></div>
         <div class="int-next" id="int-next"></div>
         <div class="int-bar"><i id="int-bar"></i></div>
       </div>
     </div>
     <div class="metrics">
+      <div class="metric hr"><div class="k">♥ Heart rate</div><div class="v" id="m-hr">–</div><div class="u" id="m-hr-u">bpm</div></div>
+      <div class="metric"><div class="k">Elapsed</div><div class="v" id="m-el">0:00</div><div class="u" id="m-el-u">of 0:00</div></div>
+      <div class="metric"><div class="k">Remaining</div><div class="v" id="m-left">0:00</div><div class="u" id="m-left-u">to go</div></div>
       <div class="metric"><div class="k" id="m-cad-k">Cadence</div><div class="v" id="m-cad">–</div><div class="u" id="m-cad-u">rpm</div></div>
-      <div class="metric"><div class="k">Heart rate</div><div class="v" id="m-hr">–</div><div class="u">bpm</div></div>
       <div class="metric"><div class="k" id="m-x-k">Distance</div><div class="v" id="m-x">–</div><div class="u" id="m-x-u">mi</div></div>
       <div class="metric"><div class="k">In zone</div><div class="v" id="m-comp">–</div><div class="u">of work</div></div>
     </div>

@@ -451,7 +451,7 @@ export function summarize(session, bodyLb, priorSessions) {
 // History entry (shared shape with rides) and the shape Today's plan/fatigue understand.
 export function historyEntry(session, bodyLb) {
   const sum = session.summary || summarize(session, bodyLb, []);
-  return { id: session.id, source: 'gym', sport: 'strength', name: session.name, startedAt: session.startedAt, summary: { secs: sum.secs, tss: 0, sets: sum.sets, volume: sum.volume }, muscleSets: sum.muscles };
+  return { id: session.id, source: 'gym', sport: 'strength', name: session.name, startedAt: session.startedAt, summary: { secs: sum.secs, tss: 0, sets: sum.sets, volume: sum.volume, avgHr: session.avgHr || null, maxHr: session.maxHr || null }, muscleSets: sum.muscles };
 }
 
 // ---------------------------------------------------------------- sync merge

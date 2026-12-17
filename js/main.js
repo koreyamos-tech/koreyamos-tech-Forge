@@ -12,11 +12,12 @@ import * as store from './store.js';
 import * as tonal from './tonal.js';
 import * as sync from './sync.js';
 import * as strava from './strava.js';
+import * as SX from './strain.js';
 import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun, onWatchSwim, onWatchRunDone } from './native-watch.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
@@ -30,17 +31,17 @@ const LB = 2.20462;
 let settings = store.loadSettings();
 let history = store.loadHistory();
 const ui = { sport: 'bike', cat: 'All', healthRange: 30, calView: 'plan', todayRes: {} };
-const devices = { trainer: null, stryd: null, hr: null };
+const devices = { trainer: null, stryd: null, hr: null, cad: null };
 let session = null;
 let wakeLock = null;
 let audio = null;
 
 // ---------------------------------------------------------------- devices
-const ROLE_LABEL = () => ({ trainer: settings.location === 'hitch' ? 'BikeErg' : 'KICKR', stryd: 'Stryd', hr: 'HR' });
+const ROLE_LABEL = () => ({ trainer: settings.location === 'hitch' ? 'BikeErg' : 'KICKR', stryd: 'Stryd', hr: 'HR', cad: 'Cadence' });
 
 function makeDevice(role) {
   if (settings.simulate) {
-    const flavor = role === 'trainer' ? (settings.location === 'hitch' ? 'pm5' : 'kickr') : role === 'stryd' ? 'stryd' : 'hr';
+    const flavor = role === 'trainer' ? (settings.location === 'hitch' ? 'pm5' : 'kickr') : role === 'stryd' ? 'stryd' : role === 'cad' ? 'cad' : 'hr';
     return new SimDevice(role, flavor, settings);
   }
   return new BleDevice(role === 'stryd' ? 'run' : role);
@@ -64,6 +65,9 @@ async function connect(role, via) {
   if (!dev || dev.state === 'disconnected' || via?.wifi || via?.watch) {
     dev?.disconnect?.();
     dev = devices[role] = via?.watch ? new WatchHrDevice() : makeDevice(role);
+    const me = dev;
+    delete seen[role];
+    dev.on('data', (d) => { if (devices[role] === me) stamp(role, d); });
     dev.on('status', (st, msg) => {
       renderPills();
       if (st === 'reconnecting') toast(`${ROLE_LABEL()[role]} dropped — reconnecting…`);
@@ -87,7 +91,8 @@ async function connect(role, via) {
     if (e && e.name !== 'NotFoundError') toast(`Couldn’t connect: ${e.message || e}`);
   }
   renderPills();
-  if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout, ui.openWorkoutOpts);
+  if (ui.preRide) backToPre();
+  else if ($('#sheet').hidden === false && ui.openWorkout) openWorkout(ui.openWorkout, ui.openWorkoutOpts);
 }
 
 // Heart rate in the app: Apple Watch (Forge on the watch streams it) or a Bluetooth chest strap. Asked once.
@@ -158,27 +163,31 @@ function pill(role, compact) {
   const wifi = d ? !!d.wifi : role === 'trainer' && WIFI && settings.wifiKickr && settings.location !== 'hitch' && !settings.simulate;
   const how = { connected: 'connected', connecting: 'connecting', reconnecting: 'reconnecting' }[st] || 'tap to connect';
   const watch = d ? d.kind === 'watch' : role === 'hr' && settings.hrWatch && watchLink();
-  return `<button class="pill ${st}" data-role="${role}" aria-label="${ROLE_LABEL()[role]}: ${how}"><i></i>${watch ? WATCH_ICON : wifi ? WIFI_ICON : BT_ICON}${compact && st !== 'connected' ? ROLE_LABEL()[role] : label}</button>`;
+  return `<button class="pill ${st}" data-role="${role}" aria-label="${ROLE_LABEL()[role]}: ${how}"><i></i>${watch ? WATCH_ICON : wifi ? WIFI_ICON : BT_ICON}${compact ? ROLE_LABEL()[role] : label}</button>`;
 }
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
 function renderPills() {
   const roles = ui.view === 'run' ? ['stryd', 'hr'] : ui.sport === 'strength' ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
   $('#pills').innerHTML = roles.map((r) => pill(r)).join('');
-  if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', 'hr'].map((r) => pill(r, true)).join('');
+  if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', ...(session.sport === 'bike' && devices.cad ? ['cad'] : []), 'hr'].map((r) => pill(r, true)).join('');
+  renderConn();
 }
 
 document.addEventListener('click', (e) => {
   const p = e.target.closest('.pill[data-role]');
-  if (!p) return;
-  const role = p.dataset.role;
+  if (p) deviceTap(p.dataset.role);
+});
+
+// Tap a device: connected → its sheet (disconnect, swap watch/strap); else connect it.
+function deviceTap(role) {
   const d = devices[role];
   if (d && d.state === 'connected') {
     const swap = role === 'hr' && watchLink() ? `<button class="btn ghost" data-act="swap">${d.kind === 'watch' ? 'Use a chest strap' : 'Use Apple Watch'}</button>` : '';
     sheet(`<h2>${d.name}</h2><p class="desc">${kindText(d)}${d.wifi ? ' · over WiFi' : ''}</p>
       <div class="btnrow"><button class="btn" data-act="disc">Disconnect</button>${swap}<button class="btn ghost" data-close>Close</button></div>`,
       (body) => {
-        $('[data-act=disc]', body).onclick = () => { d.disconnect(); devices[role] = null; renderPills(); closeSheet(); };
+        $('[data-act=disc]', body).onclick = () => { d.disconnect(); devices[role] = null; renderPills(); closeSheet(); backToPre(); };
         const sw = $('[data-act=swap]', body);
         if (sw) sw.onclick = () => {
           const toWatch = d.kind !== 'watch';
@@ -188,11 +197,175 @@ document.addEventListener('click', (e) => {
         };
       });
   } else connect(role);
+}
+
+// ---------------------------------------------------------------- connections (Zwift-style)
+// One tile per signal — Power, Cadence, Heart rate, ERG control — each saying where it comes from, with its live value.
+// Offshore the BikeErg's PM5 gives power and cadence over one Bluetooth link (cadence can come from a separate sensor
+// instead); at home the KICKR Bike gives power, cadence and ERG. Heart rate: Apple Watch, a strap, or a strap paired to the PM5.
+const isPm5 = (d) => !!d && (d.kind === 'pm5' || d.flavor === 'pm5');
+const devBusy = (d) => d && (d.state === 'connecting' || d.state === 'reconnecting');
+function connTiles() {
+  const hitch = settings.location === 'hitch';
+  const bike = hitch ? 'BikeErg PM5' : 'KICKR Bike';
+  const t = devices.trainer, tOn = t?.state === 'connected';
+  const c = devices.cad, cOn = c?.state === 'connected';
+  const h = devices.hr, hOn = h?.state === 'connected';
+  const st = (on, d) => (on ? 'on' : devBusy(d) ? 'busy' : 'off');
+  const pm5Hr = tOn && t.data?.hr != null;
+  let erg;
+  if (tOn && t.canErg) erg = { st: 'on', src: `ERG on — the ${shortName(t)} holds your watts` };
+  else if (tOn) erg = { st: 'na', src: isPm5(t) ? 'Not on a BikeErg — you hold the target (damper 3–5)' : 'This trainer can’t take ERG commands' };
+  else if (hitch) erg = { st: 'na', src: 'None — the BikeErg has no ERG; you hold the target' };
+  else erg = { st: st(false, t), src: 'KICKR Bike — tap to connect' };
+  return {
+    bike, hitch,
+    tiles: [
+      { id: 'power', k: 'Power', st: st(tOn, t), src: tOn ? shortName(t) : devBusy(t) ? 'Connecting…' : `${bike} — tap to connect` },
+      { id: 'cadence', k: 'Cadence', st: cOn || tOn ? 'on' : st(false, c || t),
+        src: cOn ? `${shortName(c)} · separate sensor` : tOn ? `${shortName(t)} · same connection` : `Comes with the ${bike} — or a sensor` },
+      { id: 'hr', k: 'Heart rate', st: hOn || pm5Hr ? 'on' : st(false, h),
+        src: hOn ? shortName(h) : pm5Hr ? `${shortName(t)} · strap paired to it` : watchLink() ? 'Apple Watch or strap — tap' : 'Strap — tap to connect' },
+      { id: 'erg', k: 'ERG control', ...erg },
+    ],
+  };
+}
+function connVal(id) {
+  const t = devices.trainer, c = devices.cad, h = devices.hr;
+  const on = (d) => d?.state === 'connected';
+  if (id === 'power') return on(t) && t.data?.power != null ? `${t.data.power} W` : '—';
+  if (id === 'cadence') { const d = on(c) ? c : on(t) ? t : null; return d?.data?.cadence != null ? `${Math.round(d.data.cadence)} rpm` : '—'; }
+  if (id === 'hr') { const v = on(h) ? h.data?.hr : on(t) ? t.data?.hr : null; return v != null ? `${v} bpm` : '—'; }
+  if (id === 'erg') return on(t) && t.canErg ? (t.target != null ? `${t.target} W` : t.grade != null ? `${t.grade}%` : 'Ready') : on(t) ? 'Off' : '—';
+  return '—';
+}
+function connGrid() {
+  const { tiles } = connTiles();
+  return `<div class="cn-grid">${tiles.map((x) => `<button class="cn ${x.st}" data-conn="${x.id}" aria-label="${x.k}: ${x.src}">
+    <span class="cn-k"><i></i>${x.k}</span><b class="cn-v" data-live="${x.id}">${connVal(x.id)}</b><span class="cn-s">${x.src}</span></button>`).join('')}</div>`;
+}
+function renderConn() {
+  const el = $('#conn-card');
+  if (el) {
+    if (ui.sport !== 'bike') el.hidden = true;
+    else {
+      const { bike, hitch } = connTiles();
+      el.hidden = false;
+      el.innerHTML = `<div class="cn-h"><h3>Connections</h3><span class="mute">${bike}</span></div>${connGrid()}
+        <div class="fine">${hitch ? 'The PM5 sends power and cadence over one Bluetooth connection. Tap Cadence to use a separate sensor instead, Heart rate for your Apple Watch or a strap (a strap paired to the PM5 also works).'
+          : 'The KICKR Bike sends power and cadence and takes ERG — it holds your watts. Heart rate from your Apple Watch or a strap.'}</div>`;
+    }
+  }
+  const g = $('#sheet-body .cn-grid');
+  if (g && !$('#sheet').hidden) g.outerHTML = connGrid();
+}
+let connSig = '';
+setInterval(() => {
+  if ($('#conn-card')?.hidden !== false && !$('#sheet-body .cn-grid')) return;
+  // A source can change without a connect/disconnect (e.g. the PM5 starts sending a paired strap's heart rate).
+  const sig = connTiles().tiles.map((x) => x.st + x.src).join('|');
+  if (sig !== connSig) { connSig = sig; renderConn(); return; }
+  document.querySelectorAll('[data-live]').forEach((b) => { const v = connVal(b.dataset.live); if (b.textContent !== v) b.textContent = v; });
+}, 1000);
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.cn[data-conn]');
+  if (!b) return;
+  const id = b.dataset.conn, t = devices.trainer, tOn = t?.state === 'connected';
+  if (id === 'power') deviceTap('trainer');
+  else if (id === 'hr') deviceTap('hr');
+  else if (id === 'cadence') cadSheet();
+  else if (id === 'erg') {
+    if (!tOn) { if (settings.location === 'hitch') toast('The BikeErg has no ERG — you hold the target with the damper and your legs.'); else connect('trainer'); return; }
+    sheet(`<h2>ERG control</h2><p class="desc">${t.canErg ? `ERG is on: the ${esc(shortName(t))} sets the resistance so you hold each step’s watts whatever your cadence. During a ride you can switch to Slope (ride it like a hill) and back.`
+      : isPm5(t) ? 'A Concept2 BikeErg can’t be controlled — its damper is manual. Forge shows the target and the ±15 W band; you hold it with your legs (damper about 3–5).' : 'This device sends power but can’t take ERG commands.'}</p>
+      <div class="btnrow"><button class="btn ghost" data-close>Close</button></div>`);
+  }
 });
+
+// Cadence source: the bike's own (same connection as power) or a separate Bluetooth sensor.
+function cadSheet() {
+  const hitch = settings.location === 'hitch', bike = hitch ? 'BikeErg PM5' : 'KICKR Bike';
+  const t = devices.trainer, tOn = t?.state === 'connected', c = devices.cad, cOn = c?.state === 'connected';
+  sheet(`<h2>Cadence</h2><p class="desc">Pick where cadence comes from, like Zwift’s Cadence pairing.</p>
+    <div class="list cn-pick">
+      <button class="card wcard ${cOn ? '' : 'sel'}" data-cs="bike"><div class="name">${tOn ? esc(shortName(t)) : bike}${cOn ? '' : ' ✓'}</div><div class="meta">Same Bluetooth connection as power${tOn ? '' : ' · not connected yet'}</div></button>
+      <button class="card wcard ${cOn ? 'sel' : ''}" data-cs="sensor"><div class="name">${cOn ? `${esc(shortName(c))} ✓` : 'A separate cadence sensor'}</div><div class="meta">${cOn ? 'Connected · used instead of the bike’s cadence' : 'Bluetooth crank sensor (Wahoo RPM, Garmin…) or a power meter'}</div></button>
+    </div>
+    <div class="btnrow"><button class="btn ghost" data-close>Close</button></div>`, (body) => {
+    body.querySelector('.cn-pick').onclick = (e) => {
+      const b = e.target.closest('[data-cs]'); if (!b) return;
+      closeSheet();
+      if (b.dataset.cs === 'bike') {
+        if (c) { c.disconnect(); devices.cad = null; }
+        if (session) session.rebind(devices);
+        if (!tOn) connect('trainer'); else { renderPills(); backToPre(); }
+      } else if (!cOn) connect('cad');
+    };
+  });
+}
+
+// ---------------------------------------------------------------- pre-ride connection check
+// Before every ride: each signal must be connected and sending steadily (no gap over 3 s for 5 s) — power is required,
+// heart rate and cadence are checked too. Start unlocks once power is steady.
+const seen = {};   // role → { first, last } of the current unbroken run of data
+function stamp(role, d) {
+  const now = Date.now();
+  const mark = (k) => { const x = seen[k]; if (!x || now - x.last > 3000) seen[k] = { first: now, last: now }; else x.last = now; };
+  mark(role);
+  if (role === 'trainer') { if (d.hr != null && d.hr > 0) mark('trainerHr'); if (d.cadence != null) mark('trainerCad'); }
+  if (role === 'cad' && d.cadence != null) mark('cadData');
+}
+function steady(k) {
+  const x = seen[k], now = Date.now();
+  if (!x || now - x.last > 3000) return 'none';
+  return now - x.first >= 5000 ? 'steady' : 'settling';
+}
+function preRideRows() {
+  const on = (r) => devices[r]?.state === 'connected';
+  const pwr = on('trainer') ? steady('trainer') : 'off';
+  const cad = on('cad') ? steady('cadData') : on('trainer') ? steady('trainerCad') : 'off';
+  const hr = on('hr') ? steady('hr') : on('trainer') && seen.trainerHr ? steady('trainerHr') : 'off';
+  const txt = (st, need) => ({ steady: '✓ Steady', settling: 'Settling…', none: 'Waiting for data…', off: need ? 'Not connected' : 'Not connected (optional)' })[st];
+  return [
+    { k: 'Power', st: pwr, t: txt(pwr, true) },
+    { k: 'Cadence', st: cad, t: txt(cad, false) },
+    { k: 'Heart rate', st: hr, t: txt(hr, false) },
+  ];
+}
+let preT;
+function backToPre() { if (ui.preRide && !$('#prc') && !session) preRide(ui.preRide); }
+function preRide(w) {
+  clearInterval(preT);
+  ui.preRide = w;
+  sheet(`<h2>Check connections</h2>
+    <p class="desc">${esc(w.name)} — make sure everything is connected and steady before you start. Tap a tile to connect or change it.</p>
+    ${connGrid()}
+    <div class="prc" id="prc"></div>
+    <button class="btn primary" style="width:100%;padding:15px;font-size:17px;margin-top:10px" data-act="ridego" disabled>Waiting for power…</button>
+    <button class="linkbtn" data-act="anyway" style="display:block;margin:10px auto 0" hidden>Start anyway</button>`, (body) => {
+    const upd = () => {
+      if ($('#sheet').hidden || !$('#prc', body)) { clearInterval(preT); return; }
+      const rows = preRideRows();
+      $('#prc', body).innerHTML = rows.map((r) => `<div class="prc-row ${r.st}"><i></i><span>${r.k}</span><b>${r.t}</b></div>`).join('');
+      const pOk = rows[0].st === 'steady', pOn = rows[0].st !== 'off';
+      const go = $('[data-act=ridego]', body);
+      go.disabled = !pOk;
+      const missing = rows.slice(1).filter((r) => r.st !== 'steady').map((r) => r.k.toLowerCase());
+      go.textContent = !pOn ? `Connect ${ROLE_LABEL().trainer} power to start` : !pOk ? 'Waiting for steady power…' : missing.length ? `Start ride (no ${missing.join(' or ')})` : 'All steady — start ride';
+      $('[data-act=anyway]', body).hidden = pOk || !pOn;
+    };
+    upd(); preT = setInterval(upd, 500);
+    const go = () => { clearInterval(preT); ui.preRide = null; closeSheet(); startRide(w); };
+    $('[data-act=ridego]', body).onclick = go;
+    $('[data-act=anyway]', body).onclick = go;
+  });
+}
 
 function kindText(d) {
   return ({ ftms: 'Smart trainer · ERG control (FTMS)', wahoo: 'Wahoo trainer · ERG control', cps: 'Power meter · no ERG control',
     pm5: 'Concept2 PM5 · you hold the target (no ERG)', stryd: 'Stryd · run power, pace and cadence', hr: 'Heart-rate monitor',
+    cad: 'Cadence sensor · used for cadence instead of the bike’s own',
     watch: 'Heart rate from Forge on your Apple Watch',
     sim: d.canErg ? 'Simulated trainer · ERG' : 'Simulated device' })[d.kind] || '';
 }
@@ -259,6 +432,7 @@ const levelBadge = (w) => {
 
 // Train tab: levels, phase, FTP check and "build me a workout".
 function renderCycCard() {
+  renderConn();
   const el = $('#cyc-card');
   if (!el) return;
   if (ui.sport !== 'bike') { el.hidden = true; return; }
@@ -458,17 +632,17 @@ function openWorkout(w, opts = {}) {
     <p class="desc">${w.desc}</p>
     ${whyBlock(opts.why, w.why || ZONE_WHY[w.cat])}
     <div class="steps">${stepsHtml}</div>
-    <div class="dev-need">
+    ${w.sport === 'bike' ? `<div class="k cn-sk">Connections</div>${connGrid()}` : `<div class="dev-need">
       ${ready ? `<div class="pill connected"><i></i>${dev.name}</div>` : `<button class="btn" data-act="conn">Connect ${needLbl}</button>`}
       ${devices.hr?.state === 'connected' ? '' : `<button class="btn ghost" data-act="hr">Add heart-rate strap (optional)</button>`}
-    </div>
+    </div>`}
     ${w.sport === 'run' && !w.free && watchLink() ? '<button class="btn" style="width:100%;margin-bottom:8px" data-act="where">Start on Apple Watch or phone…</button>' : ''}
-    <button class="btn primary" style="width:100%;padding:15px;font-size:17px" data-act="go" ${ready ? '' : 'disabled'}>${ready ? 'Start workout' : `Connect ${needLbl} to start`}</button>
+    <button class="btn primary" style="width:100%;padding:15px;font-size:17px" data-act="go" ${ready || w.sport === 'bike' ? '' : 'disabled'}>${ready || w.sport === 'bike' ? 'Start workout' : `Connect ${needLbl} to start`}</button>
   `, (body) => {
     $('[data-act=where]', body)?.addEventListener('click', () => { closeSheet(); chooseWhere(w, null); });
     $('[data-act=conn]', body)?.addEventListener('click', () => connect(role));
     $('[data-act=hr]', body)?.addEventListener('click', () => connect('hr'));
-    $('[data-act=go]', body).addEventListener('click', () => { closeSheet(); startRide(w); });
+    $('[data-act=go]', body).addEventListener('click', () => { if (w.sport === 'bike') { preRide(w); return; } closeSheet(); startRide(w); });
   });
 }
 
@@ -479,7 +653,13 @@ function sheet(html, bind) {
   bind?.($('#sheet-body'));
 }
 function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; }
-$('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+$('#sheet').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-close]')) return;
+  // Closing the pre-ride check cancels it; closing a sheet opened from it (device, cadence, ERG) goes back to it.
+  if ($('#prc')) ui.preRide = null;
+  closeSheet();
+  backToPre();
+});
 
 let toastT;
 function toast(msg) {
@@ -509,10 +689,11 @@ document.addEventListener('visibilitychange', () => { if (session && document.vi
 
 // ---------------------------------------------------------------- ride
 function startRide(w, live) {
-  session = new Session({ workout: w, settings, trainer: devices.trainer, stryd: devices.stryd, hr: devices.hr });
+  session = new Session({ workout: w, settings, trainer: devices.trainer, stryd: devices.stryd, hr: devices.hr, cad: devices.cad });
   if (live) session.restore(live);
   session.attach();
   ui.comp = { n: 0, ok: 0, seen: 0 };
+  try { ui.hrMax = hrBounds().max; } catch (e) { ui.hrMax = 0; }
   ui.lastBeep = null; ui.spoken = -1;
   $('#ride').hidden = false;
   $('#ride-name').textContent = w.name;
@@ -620,6 +801,12 @@ function renderRide() {
   gt.classList.toggle('run', runBand);
   $('#hero').classList.toggle('run-band', runBand);
   $('#m-hr').textContent = s.live.hr || '–';
+  $('#m-hr-u').textContent = s.live.hr && ui.hrMax ? `bpm · ${Math.round(s.live.hr / ui.hrMax * 100)}% max` : 'bpm';
+  const tot = s.compiled.total;
+  $('#m-el').textContent = fmtDur(Math.floor(s.elapsed));
+  $('#m-el-u').textContent = `of ${fmtDur(tot)}`;
+  $('#m-left').textContent = fmtDur(Math.ceil(Math.max(0, tot - s.elapsed)));
+  $('#m-left-u').textContent = `${Math.min(100, Math.round(s.elapsed / tot * 100))}% done`;
   $('#m-cad').textContent = s.live.cadence ? Math.round(s.live.cadence) : '–';
   $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.live.speed) : (s.dist / 1609.34).toFixed(2);
   // Live "in zone" share of work seconds (3 s power; bike within ±15 W, run within ±15% of target).
@@ -787,11 +974,23 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
       i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
     }
     g.stroke();
+    // Heart rate against the workout: red line on its own scale (60–200 bpm), live bpm at its end.
     const hrs = samples.filter((s) => s.hr);
-    if (hrs.length > 10) {
-      g.strokeStyle = 'rgba(255,90,82,.75)'; g.lineWidth = 1.2; g.beginPath();
-      hrs.forEach((s, i) => { const px = x(s.t), py = H - (Math.min(200, s.hr) / 200) * H; i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    if (hrs.length > 2) {
+      const hy = (b) => H - ((Math.max(60, Math.min(200, b)) - 60) / 140) * (H - 4) - 2;
+      g.strokeStyle = '#ff5a52'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+      const hstride = Math.max(1, Math.floor(hrs.length / (W * 1.5)));
+      for (let i = 0; i < hrs.length; i += hstride) { const px = x(hrs[i].t), py = hy(hrs[i].hr); i ? g.lineTo(px, py) : g.moveTo(px, py); }
       g.stroke();
+      const last = hrs.at(-1), lx = x(last.t), ly = hy(last.hr);
+      g.fillStyle = '#ff5a52'; g.beginPath(); g.arc(lx, ly, 3.5, 0, Math.PI * 2); g.fill();
+      if (cursor != null) {
+        g.font = '600 11px -apple-system, system-ui, sans-serif'; g.textBaseline = 'middle';
+        const label = `♥ ${last.hr}`, tw = g.measureText(label).width;
+        const tx = Math.min(W - tw - 4, lx + 7), ty = Math.max(9, Math.min(H - 9, ly));
+        g.fillStyle = 'rgba(18,19,22,.75)'; g.fillRect(tx - 3, ty - 8, tw + 6, 16);
+        g.fillStyle = '#ff7a72'; g.fillText(label, tx, ty);
+      }
     }
   }
   if (cursor != null) { g.fillStyle = cssVar('--ember'); g.fillRect(x(cursor) - 1, 0, 2, H); }
@@ -1254,7 +1453,14 @@ function syncWatch(planned) {
   const swims = T.SWIM_IDS.map((id) => workoutById(id)).filter(Boolean);
   const todaySwim = swimItem ? workoutById(swimItem.item.ref) : null;
   if (todaySwim && !swims.some((w) => w.id === todaySwim.id)) swims.unshift(todaySwim);
-  sendWatchContext(watchContext({ settings, runs, todayId, swims, todaySwim: todaySwim?.id || null }));
+  // Strength: today's gym workout (not done yet) with its default weights and reps.
+  const gymItem = planned.find(({ item, act }) => item.kind === 'gym' && !act);
+  let lift = null;
+  if (gymItem) {
+    const r = ui.todayRes[gymItem.item.id] || {};
+    try { lift = gym.watchLiftFor({ profileId: gymItem.item.profile, split: r.focus, minutes: r.minutes }); } catch (e) { console.warn(e); }
+  }
+  sendWatchContext(watchContext({ settings, runs, todayId, swims, todaySwim: todaySwim?.id || null, lift }));
 }
 
 
@@ -1375,6 +1581,17 @@ function showRunLive(m) {
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 if (watchLink()) onWatchSwim((x) => logSwim(x)).catch(() => {});
 if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
+if (watchLink()) onWatchGym((x) => watchGymDone(x)).catch(() => {});
+// A strength workout done on the watch: logged as a gym session (sets, weights, heart rate) → strain, fatigue and the
+// next weights; its "How did that feel?" (asked on the watch) is recorded, or asked here if it was skipped there.
+function watchGymDone(x) {
+  const s = gym.addWatchSession(x);
+  if (!s) return;
+  const key = 'f' + s.id;
+  if (x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); toast(`${s.name} saved from your watch — added to today’s strain`); }
+  else gym.showSessionAsk(s.id);
+  renderRateCard();
+}
 // A run finished on the watch: its numbers (on target ±15%, under/over, HR, drift) and "How did that feel?".
 function watchRunDone(x) {
   if ((settings.runLog || []).some((r) => r.at === x.at)) return;
@@ -1503,6 +1720,7 @@ function unrated() {
   return [...acts, ...tw].filter((x) => !rated.has(x.key) && !x.rated && !near(x)).sort((a, b) => b.at - a.at).slice(0, 3);
 }
 function renderRateCard() {
+  try { renderStrain(); } catch (e) { console.warn(e); }
   const el = $('#rate-card'); if (!el) return;
   const list = unrated();
   el.hidden = !list.length;
@@ -1511,6 +1729,90 @@ function renderRateCard() {
   const when = (t) => { const d = Math.round((P.dayNum(P.iso()) - P.dayNum(P.iso(new Date(t))))); return d === 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString([], { weekday: 'long' }); };
   el.innerHTML = `<div class="fc-head"><span class="fc-title">How did ${list.length > 1 ? 'these' : 'that'} feel?</span><span class="meta">Forge learns from it</span></div>
     ${list.map((x) => `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${feelButtons(x.key)}</div>`).join('')}`;
+  bindFeel(el);
+}
+
+// ---------------------------------------------------------------- Strain: today's training vs a target from readiness
+// The meter on the Train tab (js/strain.js does the maths). Every workout today adds to it from power, heart rate,
+// sets × pounds lifted and how it felt; the target comes from today's plan and readiness. Unrated workouts ask
+// "How did that feel?" right on the card, and the meter updates after each answer and each workout.
+function hrBounds() {
+  const days = [...(tonal.cachedReadiness()?.days || [])].filter((d) => d.rhr).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const rest = days.length ? days[days.length - 1].rhr : 55;
+  const seen = Math.max(0, ...history.map((h) => h.summary?.maxHr || 0));
+  return { rest, max: settings.maxHr || Math.max(180, seen) };
+}
+function strainWorkouts(dayIso = P.iso()) {
+  const fb = fbState();
+  const feelFor = (key, sport, at) => (fb.find((f) => f.key === key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3))?.feel;
+  const same = (t) => !!t && P.iso(new Date(t)) === dayIso;
+  const out = [];
+  for (const h of allActivities()) {
+    if (!same(h.startedAt)) continue;
+    const sport = actSport(h), key = actKey(h), x = h.summary || {};
+    const w = { key, sport, name: h.name, at: h.startedAt, secs: x.secs || 0, avgHr: x.avgHr || null };
+    if (h.source === 'gym') Object.assign(w, { sets: x.sets, volume: x.volume });
+    else if (h.source === 'strava') { if (x.tssFrom === 'power') w.powerTss = x.tss; else if (x.tssFrom === 'relative effort') w.effort = x.tss; }
+    else if (h.source !== 'forge-swim' && x.tss && (x.np || x.avgPower)) w.powerTss = x.tss;
+    w.feel = feelFor(key, sport, h.startedAt);
+    out.push(w);
+  }
+  for (const t of tonal.cached()?.workouts || []) {
+    const at = Date.parse(t.start); if (!same(at)) continue;
+    const key = 't' + (t.id || t.start);
+    out.push({ key, sport: 'strength', name: `Tonal · ${t.name || 'workout'}`, at, secs: t.durationSec || t.duration || 0, volume: t.volumeLb || 0, feel: feelFor(key, 'strength', at) });
+  }
+  // Runs recorded on the watch that haven't reached Strava (yet).
+  for (const r of settings.runLog || []) {
+    if (!same(r.start) || out.some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
+    const key = 'wr' + r.at;
+    out.push({ key, sport: 'run', name: r.name || 'Watch run', at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
+      powerTss: r.avgPower && settings.cp ? Math.round(((r.secs || 0) / 36) * (r.avgPower / settings.cp) ** 2) : null, feel: feelFor(key, 'run', r.start) });
+  }
+  return out;
+}
+// What today's calendar asks for, as load (done items included — the target is for the whole day).
+function plannedStrainLoad(planned) {
+  let L = 0;
+  for (const { item } of planned || []) {
+    const r = ui.todayRes?.[item.id] || {};
+    if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) L += plannedLoad(w, refFor(w.sport)).TSS; }
+    else if (item.kind === 'swim') L += (workoutById(item.ref)?.minutes || 30) * 0.9;
+    else if (item.kind === 'gym') L += (r.minutes || 45) * 1.15;
+    else if (item.kind === 'tonal') L += (r.pick?.min || 40) * 1.2;
+  }
+  return Math.round(L);
+}
+function strainGauge(d) {
+  const W = 220, cx = 110, cy = 112, R = 92, a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
+  const ang = (v) => a0 + (a1 - a0) * Math.min(1, Math.max(0, v / SX.MAX));
+  const pt = (a, r = R) => [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  const arc = (v0, v1, r = R) => { const [x0, y0] = pt(ang(v0), r), [x1, y1] = pt(ang(v1), r); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${ang(v1) - ang(v0) > Math.PI ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  const col = d.standing.state === 'in' ? 'var(--good)' : d.standing.state === 'over' ? 'var(--bad)' : 'var(--ember)';
+  return `<svg class="sx-g" viewBox="0 0 ${W} 190" role="img" aria-label="Strain ${d.strain} of target ${d.target.lo} to ${d.target.hi}">
+    <path d="${arc(0, SX.MAX)}" stroke="var(--line)" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <path d="${arc(d.target.lo, d.target.hi, R + 13)}" stroke="var(--good)" stroke-width="6" fill="none" stroke-linecap="round" opacity=".9"/>
+    ${d.strain > 0 ? `<path d="${arc(0, d.strain)}" stroke="${col}" stroke-width="14" fill="none" stroke-linecap="round"/>` : ''}
+    <text x="${cx}" y="${cy - 2}" text-anchor="middle" class="sx-v">${d.strain.toFixed(1)}</text>
+    <text x="${cx}" y="${cy + 22}" text-anchor="middle" class="sx-u">of ${d.target.lo.toFixed(1)}–${d.target.hi.toFixed(1)} target</text>
+    ${[0, 7, 14, 21].map((v) => { const [x, y] = pt(ang(v), R - 22); return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" class="sx-t">${v}</text>`; }).join('')}
+  </svg>`;
+}
+function renderStrain() {
+  const el = $('#strain-card'); if (!el) return;
+  const rd = tonal.cachedReadiness()?.readiness || null;
+  const day = SX.day({ workouts: strainWorkouts(), planned: ui.strainPlanned || 0, readiness: rd, ...hrBounds() });
+  ui.strainDay = day;
+  el.hidden = false;
+  const unrated = day.rows.filter((r) => !r.feel && (r.secs || 0) >= 300);
+  ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
+  el.innerHTML = `<div class="fc-head"><span class="fc-title">Strain today</span><span class="meta">0–21 · updates after each workout</span></div>
+    <div class="sx-top">${strainGauge(day)}
+      <div class="sx-side"><div class="sx-state s-${day.standing.state}">${day.standing.text}</div>
+        <div class="fine">${esc(day.target.why)}${ui.strainPlanned ? '' : ' Nothing on the calendar today.'}</div></div></div>
+    ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${fmtDur(r.secs || 0)} · ${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
+      ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How did it feel? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
+      : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}`;
   bindFeel(el);
 }
 
@@ -1747,6 +2049,8 @@ function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, legsDue, pl } = todayContext();
   try { syncWatch(planned); } catch (e) { console.warn(e); }
+  const pLoad = plannedStrainLoad(planned);
+  if (pLoad !== ui.strainPlanned) { ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); } }
   const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   const slots = planned.map(({ item, act }) => {
@@ -2224,8 +2528,19 @@ gym.init({
   tonalWorkouts: () => tonal.cached()?.workouts || [],
   sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
   beep, say, keepAwake, releaseWake: () => { if (session) return; try { wakeLock?.release(); } catch (e) {} wakeLock = null; },
+  // "How did that feel?" in the gym summary right after a session (feeds strain and learning).
+  feelAsk: (meta) => { ui.feelMeta = { ...(ui.feelMeta || {}), [meta.key]: meta }; return fbState().some((f) => f.key === meta.key) ? '' : `<div class="card survey"><h3>How did that feel?</h3><p class="fine" style="margin-top:0">It adds to today’s strain and shapes what Forge gives you next.</p>${feelButtons(meta.key)}</div>`; },
+  bindFeel: (root, after) => bindFeel(root, after),
+  watchLink: () => watchLink(),
+  startLiftOnWatch: async (lift) => {
+    try { await startWatchLift(lift); toast(`Sent to your watch — ${lift.name}`); }
+    catch (e) {
+      const msg = e.message || '';
+      toast(/locked|passcode/i.test(msg) ? 'Unlock your Apple Watch (enter its passcode), then tap again' : msg || 'Couldn’t start it on the watch');
+    }
+  },
   onChange: () => {
-    renderHistory(); renderResume(); renderToday(); renderCalendarTab(); renderPlanSettings();
+    renderHistory(); renderResume(); renderToday(); renderCalendarTab(); renderPlanSettings(); renderRateCard();
     if (ui.sport === 'strength') gym.renderBuilder($('#gym-panel'));
     if (bodyMod) renderBody();
   },

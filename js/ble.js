@@ -6,6 +6,7 @@ const FTMS = 0x1826, FTMS_IBD = 0x2ad2, FTMS_CP = 0x2ad9;
 const CPS = 0x1818, CPS_MEAS = 0x2a63;
 const RSC = 0x1814, RSC_MEAS = 0x2a53;
 const HRS = 0x180d, HR_MEAS = 0x2a37;
+const CSC = 0x1816, CSC_MEAS = 0x2a5b;
 const WAHOO_TRAINER = 'a026e005-0a7d-4ab3-97fa-f1500f9feb8b';
 const C2 = (n) => `ce06${n}-43e5-11e4-916c-0800200c9a66`;
 const C2_ROWING = C2('0030');
@@ -38,6 +39,11 @@ const ROLE_FILTERS = {
     filters: [{ services: [HRS] }],
     optionalServices: [HRS],
   },
+  // A separate cadence sensor (or a power meter used only for its cadence), like Zwift's "Cadence" pairing.
+  cad: {
+    filters: [{ services: [CSC] }, { services: [CPS] }],
+    optionalServices: [CSC, CPS],
+  },
 };
 
 export class BleDevice extends Emitter {
@@ -45,7 +51,7 @@ export class BleDevice extends Emitter {
     super();
     this.role = role;
     this.device = null;
-    this.kind = null;          // 'ftms' | 'wahoo' | 'cps' | 'pm5' | 'stryd' | 'hr'
+    this.kind = null;          // 'ftms' | 'wahoo' | 'cps' | 'pm5' | 'stryd' | 'hr' | 'cad'
     this.name = '';
     this.state = 'disconnected';
     this.canErg = false;
@@ -81,6 +87,7 @@ export class BleDevice extends Emitter {
     this.server = server;
     if (this.role === 'hr') await this._setupHR(server);
     else if (this.role === 'run') await this._setupStryd(server);
+    else if (this.role === 'cad') await this._setupCadence(server);
     else await this._setupTrainer(server);
     this._set('connected', this.name);
     if (this.target != null && this.canErg) this.setErg(this.target).catch(() => {});
@@ -186,6 +193,36 @@ export class BleDevice extends Emitter {
     });
   }
 
+  // ---------- Cadence sensor (CSC crank data, or a power meter's crank data) ----------
+  async _setupCadence(server) {
+    this.kind = 'cad';
+    const csc = await this._svc(server, CSC);
+    if (csc) {
+      await this._notify(csc, CSC_MEAS, (dv) => {
+        const c = parseCSC(dv);
+        if (c) { const r = this._crankRpm(c.revs, c.t); if (r != null) this._data({ cadence: r }); }
+      });
+      return;
+    }
+    const cps = await this._svc(server, CPS);
+    if (!cps) throw new Error('No cadence service found on this sensor');
+    await this._notify(cps, CPS_MEAS, (dv) => { const d = this._parseCPS(dv); if (d.cadence != null) this._data({ cadence: d.cadence }); });
+  }
+
+  // Crank revolutions + event time (1/1024 s) → rpm; 0 after 2.5 s without a new revolution.
+  _crankRpm(revs, t) {
+    const now = performance.now();
+    let out = null;
+    if (this._crank) {
+      const dRev = (revs - this._crank.revs + 65536) % 65536;
+      const dt = ((t - this._crank.t + 65536) % 65536) / 1024;
+      if (dRev > 0 && dt > 0) { out = Math.round((dRev / dt) * 60); this._lastCrankChange = now; }
+      else if (now - this._lastCrankChange > 2500) out = 0;
+    }
+    this._crank = { revs, t };
+    return out;
+  }
+
   _write(ch, bytes) {
     const buf = new Uint8Array(bytes);
     return this.q.push(() => (ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf)));
@@ -236,15 +273,8 @@ export class BleDevice extends Emitter {
     if (f & 0x04) i += 2;
     if (f & 0x10) i += 6;
     if (f & 0x20 && dv.byteLength >= i + 4) {
-      const revs = dv.getUint16(i, true), t = dv.getUint16(i + 2, true);
-      const now = performance.now();
-      if (this._crank) {
-        const dRev = (revs - this._crank.revs + 65536) % 65536;
-        const dt = ((t - this._crank.t + 65536) % 65536) / 1024;
-        if (dRev > 0 && dt > 0) { out.cadence = Math.round((dRev / dt) * 60); this._lastCrankChange = now; }
-        else if (now - this._lastCrankChange > 2500) out.cadence = 0;
-      }
-      this._crank = { revs, t };
+      const r = this._crankRpm(dv.getUint16(i, true), dv.getUint16(i + 2, true));
+      if (r != null) out.cadence = r;
     }
     return out;
   }
@@ -265,6 +295,15 @@ export function parseIBD(dv) {
   if (f & 0x0100) i += 5;
   if (f & 0x0200) { const hr = dv.getUint8(i); if (hr) out.hr = hr; i += 1; }
   return out;
+}
+
+// CSC Measurement (0x2A5B): flags, [wheel revs u32 + time u16], [crank revs u16 + time u16 (1/1024 s)].
+export function parseCSC(dv) {
+  const f = dv.getUint8(0);
+  let i = 1;
+  if (f & 0x01) i += 6;
+  if (!(f & 0x02) || dv.byteLength < i + 4) return null;
+  return { revs: dv.getUint16(i, true), t: dv.getUint16(i + 2, true) };
 }
 
 export function parseRSC(dv) {

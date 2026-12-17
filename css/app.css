@@ -157,7 +157,7 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
 .int-next b { color: var(--text); font-weight: 650; }
 .int-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.07); }
 .int-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ember), var(--ember2)); transition: width .25s linear; }
-.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .metric { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 10px; }
 .metric .k { color: var(--mute); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metric .v { font-size: 26px; font-weight: 720; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -185,7 +185,7 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
   .ride-grid { grid-template-columns: 1.15fr 1fr; grid-template-rows: auto minmax(120px, 1fr) auto auto; }
   .hero { grid-column: 1; grid-row: 1 / span 2; display: flex; flex-direction: column; justify-content: center; }
   .gauge-wrap { max-width: min(600px, 58vh); width: 100%; }
-  .metrics { grid-column: 2; grid-row: 1; grid-template-columns: repeat(2, 1fr); align-content: start; }
+  .metrics { grid-column: 2; grid-row: 1; grid-template-columns: repeat(3, 1fr); align-content: start; }
   .metric .v { font-size: 34px; }
   .graph { grid-column: 2; grid-row: 2; }
   .ctrls, .mode-tip { grid-column: 1 / span 2; }
@@ -650,3 +650,51 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail { font-style: normal; font-size: 11.5px; 
 .run-check .rc-grid div { display: grid; gap: 2px; }
 .run-check .rc-grid b { font-size: 18px; }
 .run-check .rc-grid span { font-size: 12px; color: var(--mute); }
+
+/* Strain meter (Train tab) */
+.strain .sx-top { display: grid; grid-template-columns: minmax(150px, 46%) 1fr; gap: 10px; align-items: center; }
+.strain .sx-g { width: 100%; height: auto; display: block; }
+.strain .sx-v { fill: var(--text); font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.strain .sx-u { fill: var(--mute); font-size: 12.5px; }
+.strain .sx-t { fill: var(--mute); font-size: 10px; }
+.strain .sx-state { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+.strain .sx-state.s-in { color: var(--good); } .strain .sx-state.s-over { color: var(--bad); } .strain .sx-state.s-under { color: var(--ember2); }
+.strain .sx-rows { display: grid; gap: 8px; margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.strain .sx-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.strain .sx-n { display: grid; min-width: 0; } .strain .sx-n b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strain .sx-add { font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ember2); }
+.strain .sx-ask { grid-column: 1 / -1; }
+.strain .sx-ask .fine { display: block; margin: 2px 0 4px; }
+
+/* Connections (Zwift-style): Power · Cadence · Heart rate · ERG, each with its source and live value */
+.conn .cn-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.conn .cn-h h3 { margin: 0; font-size: 15px; }
+.cn-sk { margin: 12px 0 6px; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .06em; }
+.cn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.cn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; min-height: 84px; padding: 10px 11px;
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; color: var(--text); font: inherit; cursor: pointer; }
+.cn .cn-k { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .05em; }
+.cn .cn-k i { width: 8px; height: 8px; border-radius: 50%; background: var(--z1); flex: none; }
+.cn .cn-v { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.cn .cn-s { font-size: 12px; color: var(--mute); line-height: 1.3; }
+.cn.on { border-color: rgba(53, 208, 127, .45); }
+.cn.on .cn-k i { background: var(--good); }
+.cn.busy .cn-k i { background: var(--warn); animation: cnpulse 1s infinite alternate; }
+.cn.off .cn-s { color: var(--ember2); }
+.cn.na { opacity: .7; }
+.cn.na .cn-k i { background: transparent; border: 1px solid var(--mute); }
+@keyframes cnpulse { to { opacity: .3; } }
+.cn-pick .wcard.sel { border-color: var(--good); }
+
+/* Ride HUD: heart rate stands out; "left in interval" under the big interval clock */
+.metric.hr { border-color: rgba(255, 90, 82, .4); }
+.metric.hr .k, .metric.hr .v { color: #ff7a72; }
+.int-remain small { display: block; font-size: 11px; font-weight: 600; color: var(--mute); letter-spacing: .04em; text-align: right; margin-top: 2px; }
+/* pre-ride check */
+.prc { display: grid; gap: 6px; margin-top: 4px; }
+.prc-row { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 8px 10px; border-radius: 10px; background: var(--bg2); }
+.prc-row span { flex: 1; }
+.prc-row i { width: 9px; height: 9px; border-radius: 50%; background: var(--z1); }
+.prc-row.steady i { background: var(--good); } .prc-row.steady b { color: var(--good); }
+.prc-row.settling i, .prc-row.none i { background: var(--warn); animation: cnpulse 1s infinite alternate; }
+.prc-row.off b { color: var(--mute); font-weight: 500; }

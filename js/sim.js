@@ -5,10 +5,10 @@ export class SimDevice extends Emitter {
   constructor(role, flavor, settings) {
     super();
     this.role = role;
-    this.flavor = flavor; // 'kickr' | 'pm5' | 'stryd' | 'hr'
+    this.flavor = flavor; // 'kickr' | 'pm5' | 'stryd' | 'hr' | 'cad'
     this.settings = settings;
     this.kind = 'sim';
-    this.name = { kickr: 'KICKR (simulated)', pm5: 'BikeErg PM5 (simulated)', stryd: 'Stryd (simulated)', hr: 'HR strap (simulated)' }[flavor];
+    this.name = { kickr: 'KICKR (simulated)', pm5: 'BikeErg PM5 (simulated)', stryd: 'Stryd (simulated)', hr: 'HR strap (simulated)', cad: 'Cadence (simulated)' }[flavor];
     this.canErg = flavor === 'kickr';
     this.state = 'disconnected';
     this.target = null;
@@ -54,6 +54,7 @@ export class SimDevice extends Emitter {
     this._hr += (hrGoal - this._hr) * 0.04;
     const d = {};
     if (this.flavor === 'hr') { this._emitData({ hr: Math.round(this._hr) }); return; }
+    if (this.flavor === 'cad') { this._emitData({ cadence: Math.round(91 + noise3()) }); return; }
     d.power = power;
     if (this.flavor === 'stryd') {
       const kg = this.settings.weight || 82;

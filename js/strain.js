@@ -1,0 +1,89 @@
+// Strain: how much today's training took out of you, on a 0–21 scale (like WHOOP's), and a target for the day from
+// readiness + what's planned. Pure maths; main.js feeds it workouts and draws the meter.
+//
+// Each workout becomes a "load" (≈ TSS: an hour at threshold ≈ 100):
+//   • power — the workout's TSS/RSS (rides and Stryd runs);
+//   • heart rate — Banister TRIMP from average HR between resting and max HR (scaled to TSS-like units);
+//     with both power and heart rate, Forge takes the average of the two;
+//   • strength — sets and pounds lifted (1.6 per hard set + 1.5 per 1,000 lb; Tonal without sets: 3.5 per 1,000 lb),
+//     plus half the heart-rate load on top when the watch recorded it;
+//   • nothing measured — time (0.75 a minute, swims 0.9);
+//   • then how it felt: Too easy ×0.85, Good ×1, Hard ×1.15, Couldn't finish ×1.2.
+// The day's strain is 21 × (1 − e^(−load/91)), from the day's total load: 50 ≈ 9, 100 ≈ 14, 200 ≈ 18.7. Like WHOOP,
+// it gets harder to add the higher it is.
+
+const K = 91;
+export const MAX = 21;
+export const strainOf = (load) => Math.round(MAX * (1 - Math.exp(-Math.max(0, load || 0) / K)) * 10) / 10;
+export const loadOf = (strain) => -K * Math.log(1 - Math.min(20.9, Math.max(0, strain)) / MAX);
+export const FEEL_X = { easy: 0.85, good: 1, hard: 1.15, fail: 1.2 };
+
+export function hrLoad(mins, avgHr, rest = 55, max = 185) {
+  if (!avgHr || !mins || max <= rest) return null;
+  const hrr = Math.max(0, Math.min(1, (avgHr - rest) / (max - rest)));
+  return mins * hrr * 0.64 * Math.exp(1.92 * hrr) * 0.6;
+}
+
+// w: { sport: 'bike'|'run'|'swim'|'strength', secs, powerTss?, effort? (Strava relative effort), avgHr?, sets?, volume?, feel? }
+export function workoutLoad(w, { rest = 55, max = 185 } = {}) {
+  const mins = (w.secs || 0) / 60;
+  const hr = hrLoad(mins, w.avgHr, rest, max);
+  let load, how;
+  if (w.sport === 'strength') {
+    const lift = w.sets ? 1.6 * w.sets + 1.5 * (w.volume || 0) / 1000 : w.volume ? 3.5 * w.volume / 1000 : mins * 0.9;
+    load = lift + 0.5 * (hr || 0);
+    how = [w.sets ? `${w.sets} sets` : '', w.volume ? `${Math.round(w.volume).toLocaleString()} lb` : '', hr ? 'heart rate' : '', !w.sets && !w.volume ? 'time' : ''].filter(Boolean).join(' + ');
+  } else if (w.powerTss && hr) { load = (w.powerTss + hr) / 2; how = 'power + heart rate'; }
+  else if (w.powerTss) { load = w.powerTss; how = 'power'; }
+  else if (hr) { load = hr; how = 'heart rate'; }
+  else if (w.effort) { load = w.effort; how = 'Strava effort'; }
+  else { load = mins * (w.sport === 'swim' ? 0.9 : 0.75); how = 'time'; }
+  const x = FEEL_X[w.feel] ?? 1;
+  if (w.feel && FEEL_X[w.feel]) how += ` · felt ${w.feel === 'fail' ? 'too much' : w.feel === 'easy' ? 'easy' : w.feel}`;
+  return { load: Math.round(load * x * 10) / 10, how };
+}
+
+// Today's target. planned = the day's planned load (calendar items, done or not), readiness = { score, status, ill }.
+// Readiness pushes (Korey: "I need to be pushed"): green → 10% past the plan, amber → 95%, red → 80%; only possible
+// illness or a score under 35 caps the day at an easy 8. The band is ±1 around the middle.
+export function target({ planned = 0, readiness = null } = {}) {
+  const r = readiness || {};
+  const sick = !!r.ill || (r.score != null && r.score < 35);
+  let mid, why;
+  if (planned <= 0) {
+    mid = sick ? 4 : 6;
+    why = sick ? 'Rest day and your body’s run down — gentle movement only.' : 'Rest day — walk, stretch, easy movement.';
+  } else if (sick) {
+    mid = Math.min(8, strainOf(planned));
+    why = r.ill ? 'Possible illness — keep today light whatever the plan says.' : `Readiness ${r.score} is very low — keep today light.`;
+  } else {
+    const f = r.status === 'green' ? 1.1 : r.status === 'amber' ? 0.95 : r.status === 'red' ? 0.8 : 1;
+    mid = strainOf(planned * f);
+    why = r.status === 'green' ? `Readiness ${r.score} — ready to push: 10% past today’s plan.`
+      : r.status === 'amber' ? `Readiness ${r.score} — middling: about today’s plan.`
+      : r.status === 'red' ? `Readiness ${r.score} — low: today’s plan at the easy end.`
+      : 'Today’s plan (no readiness reading yet).';
+  }
+  const lo = Math.max(0, Math.round((mid - 1) * 10) / 10), hi = Math.min(MAX, Math.round((mid + 1) * 10) / 10);
+  return { lo, hi, mid: Math.round(mid * 10) / 10, why };
+}
+
+// Where the day stands: strain so far vs the target band.
+export function standing(strain, t) {
+  if (strain < t.lo) {
+    const need = Math.max(0, loadOf(t.lo) - loadOf(strain));
+    return { state: 'under', text: `${(t.lo - strain).toFixed(1)} to reach your target`, need: Math.round(need) };
+  }
+  if (strain <= t.hi) return { state: 'in', text: 'In your target — good day’s work', need: 0 };
+  return { state: 'over', text: strain - t.hi > 2 ? 'Well past target — keep the rest of today easy and sleep well' : 'Just past target — that’s fine, recover tonight', need: 0 };
+}
+
+// The whole day: workouts → loads, strain, target, standing.
+export function day({ workouts = [], planned = 0, readiness = null, rest = 55, max = 185 } = {}) {
+  const rows = workouts.map((w) => ({ ...w, ...workoutLoad(w, { rest, max }) }));
+  let run = 0;
+  for (const r of rows.sort((a, b) => a.at - b.at)) { const before = strainOf(run); run += r.load; r.adds = Math.round((strainOf(run) - before) * 10) / 10; }
+  const strain = strainOf(run);
+  const t = target({ planned, readiness });
+  return { strain, load: Math.round(run), target: t, standing: standing(strain, t), rows };
+}

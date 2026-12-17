@@ -75,6 +75,78 @@ export function suggestion(pid) {
   return { ...c, minutes, profile: p, label: G.SPLITS[c.split].label, goal: G.GOALS[state.prefs.goal].label };
 }
 
+// ---------------------------------------------------------------- strength on Apple Watch
+// A planned workout in the watch's shape: the exercises, then every set in the order you do them (warm-ups first,
+// supersets/circuits round by round) with the default weight and reps and the rest that follows it. The watch shows
+// those defaults first; you can move weight and reps up or down, and the rest timer starts when you mark a set done.
+export function toWatchLift(plan, { id, name, profile: p = profile() } = {}) {
+  const exercises = [], idx = {};
+  const exOf = (exId, it) => {
+    if (idx[exId] != null) return idx[exId];
+    const ex = byId[exId];
+    idx[exId] = exercises.length;
+    exercises.push({ id: exId, name: ex.name, unit: ex.load === 'db' ? 'lb each' : ex.load === 'bwplus' ? '+lb' : 'lb', step: G.stepOf(ex, p) || 5,
+      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '' });
+    return idx[exId];
+  };
+  const sets = [];
+  for (const b of plan.blocks) {
+    for (const it of b.items) {
+      if (!it.warmup) continue;
+      for (const w of G.warmups(byId[it.ex], it.plan[0]?.w)) sets.push({ e: exOf(it.ex, it), w: w.w, reps: w.reps, rest: 60, warm: true });
+    }
+    const rounds = Math.max(...b.items.map((i) => i.sets));
+    for (let r = 0; r < rounds; r++) {
+      b.items.forEach((it, ii) => {
+        if (r >= it.sets) return;
+        const pl = it.plan[r] || it.plan[it.plan.length - 1];
+        const lastInRound = b.items.slice(ii + 1).every((o) => r >= o.sets);
+        const rest = b.kind === 'single' ? it.rest : lastInRound ? b.rest : b.between;
+        sets.push({ e: exOf(it.ex, it), w: byId[it.ex].load === 'bw' ? 0 : pl.w, reps: pl.reps, rest: Math.round(rest || 0), warm: false });
+      });
+    }
+  }
+  if (sets.length) sets[sets.length - 1].rest = 0;
+  return { id: id || 'lift' + new Date().toDateString().replace(/\W/g, ''), name: name || `${G.SPLITS[plan.split]?.label || 'Strength'} · ${p.name}`,
+    mins: plan.estMin || plan.minutes || 45, exercises, sets };
+}
+// Today's gym item for the watch (built without touching the Strength screen's own state).
+export function watchLiftFor({ profileId, split, minutes } = {}) {
+  const p = state.profiles.find((x) => x.id === profileId) || stored();
+  const sug = suggestion(p.id);
+  const sp = split && G.SPLITS[split] ? split : sug.split;
+  const plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split: sp, minutes: minutes || p.minutes || 45, fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
+    bodyLb: bodyLb(), easy: !split && sug.easy, seed: new Date().toDateString() + ui.seed });
+  return toWatchLift(plan, { profile: p });
+}
+// The workout on the Strength screen right now (for "Do it on Apple Watch").
+export function watchLiftNow() { const { plan } = currentPlan(); return toWatchLift(plan, { profile: profile() }); }
+
+// A session done on the watch ({ at, start, id, name, avgHr, maxHr, feel, exercises:[{id, lo, hi}], sets:[{e, w, reps, rating, t, warm}] })
+// becomes a normal gym session: one block per exercise, ratings default to Good, sets count toward fatigue and weights.
+export function addWatchSession(x) {
+  const id = 'gw' + Math.round(x.at);
+  if (state.sessions.some((s) => s.id === id)) return null;
+  const items = [], byEx = {};
+  for (const st of x.sets || []) {
+    if (st.warm) continue;
+    const exd = x.exercises?.[st.e]; if (!exd || !byId[exd.id]) continue;
+    let it = byEx[exd.id];
+    if (!it) { it = byEx[exd.id] = { ex: exd.id, sets: 0, lo: exd.lo || 6, hi: exd.hi || 12, rir: 2, rest: 90, plan: [], done: [] }; items.push(it); }
+    const set = { w: byId[exd.id].load === 'bw' ? 0 : +st.w || 0, reps: Math.max(1, Math.round(+st.reps || 0)), rating: st.rating || 'good', t: st.t || x.at };
+    it.done.push(set); it.plan.push({ w: set.w, reps: set.reps }); it.sets += 1;
+  }
+  if (!items.length) return null;
+  const s = { id, name: x.name || 'Strength · Apple Watch', split: 'watch', goal: state.prefs.goal, profileId: state.activeProfile, startedAt: Math.round(x.start || x.at - (x.secs || 0) * 1000),
+    endedAt: Math.round(x.at), avgHr: x.avgHr || null, maxHr: x.maxHr || null, fromWatch: true, blocks: items.map((it) => ({ kind: 'single', rest: 90, items: [it] })) };
+  s.summary = G.summarize(s, bodyLb(), sessions());
+  state.sessions = [s, ...state.sessions];
+  save();
+  H.onChange?.();
+  return s;
+}
+export function showSessionAsk(id) { const s = sessions().find((x) => x.id === id); if (s) showSummary(s, { ask: true }); }
+
 // ---------------------------------------------------------------- builder (Train tab → Strength)
 export function init(helpers) { H = helpers; }
 // Switch the strength goal once (e.g. to '70.3' when the 70.3 week starts); later changes on the Strength screen stick.
@@ -148,6 +220,7 @@ export function renderBuilder(el) {
       ${plan.blocks.length ? plan.blocks.map((b, bi) => blockHTML(b, bi, stats)).join('') : '<div class="empty">Nothing fits this equipment and focus. Add equipment or pick another focus.</div>'}
       <div class="btnrow"><button class="btn ghost" data-g="add">+ Add exercise</button></div>
       <button class="btn primary wide gym-start" data-g="start" ${plan.blocks.length ? '' : 'disabled'}>Start workout</button>
+      ${H.watchLink?.() && plan.blocks.length ? '<button class="btn wide" data-g="watch" style="margin-top:8px">⌚ Do it on Apple Watch</button>' : ''}
     </div>
     <details class="card gym-science"><summary>Why these sets, reps and rest?</summary>${G.WHY.map(([h, t]) => `<p><b>${h}.</b> ${t}</p>`).join('')}</details>`;
 
@@ -195,6 +268,7 @@ export function renderBuilder(el) {
     else if (g === 'edit-profile') editProfile(stored(), el);
     else if (g === 'new-profile') { const np = { ...structuredClone(profile()), id: 'p' + Date.now(), name: 'New gym' }; editProfile(np, el, true); }
     else if (g === 'start') start(plan);
+    else if (g === 'watch') H.startLiftOnWatch?.(toWatchLift(plan, { profile: p }));
     else if (g === 'resume') openLive();
     else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal)], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
     else if (g === 'howto') howToSheet(t.dataset.ex);
@@ -628,8 +702,8 @@ function finish() {
   state.sessions = [s, ...state.sessions];
   live = null; saveLive(); save();
   closeLive();
-  showSummary(s);
   H.onChange?.();
+  showSummary(s, { ask: true });
 }
 
 export function showSummary(s, opts = {}) {
@@ -641,7 +715,9 @@ export function showSummary(s, opts = {}) {
     ${sum.prs?.length ? `<div class="advice go">New bests (estimated max): ${sum.prs.map((p) => `${esc(byId[p.ex]?.name)} +${p.gain}%`).join(' · ')}</div>` : ''}
     <div class="gym-l">Muscles worked (hard sets)</div><div class="chips wrap">${musc.map(([m, v]) => `<span class="chip">${m} ${Number.isInteger(v) ? v : v.toFixed(1)}</span>`).join('')}</div>
     <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex]; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${d.rating}">${d.rating}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
+    ${opts.ask && H.feelAsk ? H.feelAsk({ key: 'f' + s.id, sport: 'strength', name: s.name, at: s.startedAt }) : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-close>Done</button>${opts.canDelete ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete workout</button>' : ''}</div>`, (root) => {
+    if (opts.ask) H.bindFeel?.(root, () => { const c = root.querySelector('.survey'); if (c) c.innerHTML = '<h3>Thanks — added to today’s strain</h3>'; });
     root.onclick = (e) => {
       const d = e.target.closest('[data-del]'); if (!d) return;
       if (d.dataset.armed !== '1') { d.dataset.armed = '1'; d.textContent = 'Tap again to delete'; return; }

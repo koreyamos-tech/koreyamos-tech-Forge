@@ -2,7 +2,7 @@
 // Phone → watch: CP, FTP and the run workouts (application context), "start ride HR" (launches the watch app
 // into an indoor-cycling workout through HealthKit) and "stop".
 // Watch → phone: live heart rate (and run power/pace) once a second while the phone app is open → JS event "live";
-// finished swims (transferUserInfo, queued) → JS event "info".
+// finished swims, runs and strength workouts (transferUserInfo, queued) → JS event "info".
 import Foundation
 import Capacitor
 import WatchConnectivity
@@ -18,6 +18,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         CAPPluginMethod(name: "startRide", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopRide", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startRun", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startLift", returnType: CAPPluginReturnPromise),
     ]
 
     private let health = HKHealthStore()
@@ -77,6 +78,26 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         let cfg = HKWorkoutConfiguration()
         cfg.activityType = .running
         cfg.locationType = outdoor ? .outdoor : .indoor
+        health.startWatchApp(with: cfg) { ok, err in
+            if let err = err { call.reject(err.localizedDescription); return }
+            call.resolve(["ok": ok])
+        }
+    }
+
+    // startLift({ lift: JSON {at, lift} }) — Strength → "Do it on Apple Watch": the workout goes over WatchConnectivity,
+    // then HealthKit opens Forge on the watch into a strength workout, which picks it up.
+    @objc func startLift(_ call: CAPPluginCall) {
+        let lift = call.getString("lift") ?? "{}"
+        let s = WCSession.default
+        if WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled {
+            var c: [String: Any] = ["liftStart": lift]
+            if let x = lastCtx { c["ctx"] = x }
+            try? s.updateApplicationContext(c)
+            if s.isReachable { s.sendMessage(["cmd": "startLift", "lift": lift], replyHandler: nil, errorHandler: nil) }
+        }
+        let cfg = HKWorkoutConfiguration()
+        cfg.activityType = .traditionalStrengthTraining
+        cfg.locationType = .indoor
         health.startWatchApp(with: cfg) { ok, err in
             if let err = err { call.reject(err.localizedDescription); return }
             call.resolve(["ok": ok])

@@ -8,14 +8,14 @@ import { saveLive } from './store.js';
 const SPEED = Math.max(1, +new URLSearchParams(globalThis.location?.search || '').get('speed') || 1);
 
 export class Session extends Emitter {
-  constructor({ workout, settings, trainer, stryd, hr }) {
+  constructor({ workout, settings, trainer, stryd, hr, cad }) {
     super();
     this.workout = workout;
     this.settings = settings;
     this.sport = workout.sport;
     this.ref = this.sport === 'run' ? settings.cp : settings.ftp;
     this.compiled = compile(workout, this.ref);
-    this.trainer = trainer; this.stryd = stryd; this.hr = hr;
+    this.trainer = trainer; this.stryd = stryd; this.hr = hr; this.cad = cad || null;
     this.state = 'ready';          // ready | running | paused | done
     this.pauseReason = null;
     this.elapsed = 0;              // active seconds
@@ -46,9 +46,9 @@ export class Session extends Emitter {
   }
 
   // Swap in devices connected after the workout opened (or after a resume).
-  rebind({ trainer, stryd, hr }) {
+  rebind({ trainer, stryd, hr, cad }) {
     (this._offs || []).forEach((f) => f());
-    this.trainer = trainer; this.stryd = stryd; this.hr = hr;
+    this.trainer = trainer; this.stryd = stryd; this.hr = hr; this.cad = cad || null;
     this._bind();
     this._applyTarget(true);
   }
@@ -58,13 +58,17 @@ export class Session extends Emitter {
     this._offs = [];
     if (src) this._offs.push(src.on('data', (d) => {
       if (d.power != null) this.live.power = d.power;
-      if (d.cadence != null) this.live.cadence = d.cadence;
+      if (d.cadence != null && !this._ownCad()) this.live.cadence = d.cadence;
       if (d.speed != null) this.live.speed = d.speed;
       if (d.distance != null) this.live.deviceDist = d.distance;
       if (d.hr != null && !(this.hr && this.hr.state === 'connected')) this.live.hr = d.hr;
     }));
     if (this.hr) this._offs.push(this.hr.on('data', (d) => { if (d.hr != null) this.live.hr = d.hr; }));
+    // A separate cadence sensor (bike only) wins over the trainer's / PM5's cadence while it's connected.
+    if (this.cad && this.sport === 'bike') this._offs.push(this.cad.on('data', (d) => { if (d.cadence != null) this.live.cadence = d.cadence; }));
   }
+
+  _ownCad() { return this.sport === 'bike' && this.cad?.state === 'connected'; }
 
   detach() { clearInterval(this._timer); (this._offs || []).forEach((f) => f()); }
 

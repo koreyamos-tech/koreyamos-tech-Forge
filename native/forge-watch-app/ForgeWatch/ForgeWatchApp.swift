@@ -14,11 +14,22 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
     // Forge on the iPhone launched us through HealthKit (HKHealthStore.startWatchApp):
     //  • cycling → "Ride HR": an indoor-cycling session that streams heart rate to the phone;
     //  • running → a run picked in the phone's Run tab (which workout arrives from the phone within a few seconds;
-    //    without one it's a free run with zones).
+    //    without one it's a free run with zones);
+    //  • strength → Strength → "Do it on Apple Watch" (sets with default weights and reps, rest timer).
     func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
         Task { @MainActor in
             let wm = WorkoutManager.shared
             await wm.requestAuth()
+            if workoutConfiguration.activityType == .traditionalStrengthTraining {
+                // Strength from the phone: the workout arrives within a few seconds (else today's from the context).
+                var lift = PhoneLink.shared.takeLift()
+                for _ in 0..<16 where lift == nil {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    lift = PhoneLink.shared.takeLift()
+                }
+                if let l = lift ?? ContextStore.shared.ctx.lift { wm.beginLift(workoutConfiguration, lift: l) }
+                return
+            }
             guard workoutConfiguration.activityType == .running else {
                 wm.begin(workoutConfiguration, mode: .ride, workout: nil)
                 return

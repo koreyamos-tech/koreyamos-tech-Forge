@@ -31,9 +31,28 @@ export const toWatchSwim = (w) => ({
 });
 
 // What the watch needs, as compact JSON.
-export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null }) {
+// lift = today's gym workout in the watch's shape (gym.toWatchLift), or null.
+export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null, lift = null }) {
   return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)),
-    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1 });
+    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1, lift: lift || null });
+}
+
+// Strength → "Do it on Apple Watch": the workout goes to the watch and Forge opens there in a strength workout.
+export async function startWatchLift(lift) {
+  const W = plugin();
+  if (!W) throw new Error('Strength on the watch needs the Forge app');
+  const st = await watchStatus();
+  if (!st.paired) throw new Error('No Apple Watch is paired with this iPhone');
+  if (!st.installed) throw new Error('Forge isn’t on your watch yet — open the Watch app on the iPhone → Forge → Install');
+  await W.startLift({ lift: JSON.stringify({ at: Date.now(), lift }) });
+}
+
+// A strength workout finished on the watch ({ gymDone: JSON {at, start, secs, id, name, avgHr, maxHr, feel, exercises, sets} }).
+export async function onWatchGym(cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  const sub = await W.addListener('info', (m) => { if (m.gymDone) { try { cb(JSON.parse(m.gymDone)); } catch (e) { /* bad JSON */ } } });
+  return () => sub?.remove?.();
 }
 
 // A run finished on the watch ({ runDone: JSON {at, start, name, secs, miles, avgPower, avgHr, comp, under, over, drift} }),

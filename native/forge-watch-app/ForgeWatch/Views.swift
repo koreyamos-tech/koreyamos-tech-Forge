@@ -11,6 +11,8 @@ struct RootView: View {
             if wm.mode == .run { RunView() }
             else if wm.mode == .ride { RideView() }
             else if wm.mode == .swim { SwimView() }
+            else if wm.mode == .lift { LiftView() }
+            else if let s = wm.liftSummary { LiftSummaryView(s: s) }
             else if let s = wm.swimSummary { SwimSummaryView(s: s) }
             else if let s = wm.summary { SummaryView(s: s) }
             else { HomeView() }
@@ -42,6 +44,18 @@ struct HomeView: View {
                 NavigationLink { RunPicker(outdoor: true) } label: { Label("Outdoor run", systemImage: "figure.run") }
                 NavigationLink { StartView(workout: nil) } label: { Label("Free run", systemImage: "bolt.heart.fill") }
                 NavigationLink { SwimPicker() } label: { Label("Pool swim", systemImage: "figure.pool.swim") }
+                if let l = ctx.ctx.lift {
+                    NavigationLink { ConfirmLift(lift: l) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("STRENGTH · TODAY").font(.caption2).foregroundStyle(forgeOrange)
+                            Text(l.name).font(.headline).lineLimit(2)
+                            Text("\(l.exercises.count) exercises · ~\(l.mins) min").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    Label("Strength: tap “Do it on Apple Watch” on the iPhone’s Strength screen", systemImage: "dumbbell.fill")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 Button { wm.startRide() } label: { Label("Ride HR", systemImage: "heart.fill") }
                 Section {
                     StrydRow()
@@ -559,6 +573,192 @@ struct SwimSummaryView: View {
                 }
                 Text("Saved to Apple Health. Forge on your iPhone moves your swim level from this.").font(.caption2).foregroundStyle(.secondary)
                 Button("Skip") { wm.sendSwim(s, feel: nil) }.font(.caption2)
+            }
+        }
+    }
+
+    func row(_ k: String, _ v: String) -> some View {
+        HStack { Text(k).foregroundStyle(.secondary); Spacer(); Text(v).bold().monospacedDigit() }.font(.footnote)
+    }
+}
+
+
+// MARK: - Strength
+
+func fmtW(_ w: Double) -> String { w == w.rounded() ? String(Int(w)) : String(format: "%.1f", w) }
+
+struct ConfirmLift: View {
+    let lift: LiftWorkout
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(lift.name).font(.headline)
+                Text("~\(lift.mins) min · rest timer starts when you finish a set").font(.caption2).foregroundStyle(.secondary)
+                ForEach(Array(lift.exercises.enumerated()), id: \.offset) { i, ex in
+                    let sets = lift.sets.filter { $0.e == i && !$0.isWarm }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(ex.name).font(.footnote.bold())
+                        if let f = sets.first {
+                            Text("\(sets.count) × \(f.reps)\(ex.timed ? " s" : "")\(ex.bw ? "" : " · \(fmtW(f.w)) \(ex.unit)")")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Button { wm.startLift(lift) } label: { Label("Start", systemImage: "play.fill") }
+                    .tint(forgeOrange).padding(.top, 4)
+            }
+        }
+    }
+}
+
+struct LiftView: View {
+    @State private var page = 1
+    var body: some View {
+        TabView(selection: $page) {
+            LiftControls().tag(0)
+            LiftMain().tag(1)
+        }
+    }
+}
+
+struct LiftMain: View {
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        if let end = wm.restEnd {
+            RestPanel(end: end)
+        } else if let s = wm.liftSet, let ex = wm.liftExercise(s) {
+            SetPanel(s: s, ex: ex)
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 34)).foregroundStyle(.green)
+                Text("All sets done").font(.headline)
+                Text("\(wm.liftDone.filter { !$0.warm }.count) sets · \(fmtTime(wm.elapsed))").font(.caption2).foregroundStyle(.secondary)
+                Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered") }.tint(forgeOrange)
+            }
+        }
+    }
+}
+
+// The set to do now: default weight and reps first, − / + to change them, Done starts the rest.
+struct SetPanel: View {
+    let s: LiftSet
+    let ex: LiftExercise
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack {
+                Text(wm.setLabel(wm.liftIdx)).font(.caption2.bold()).foregroundStyle(s.isWarm ? .yellow : forgeOrange)
+                Spacer()
+                Text(wm.hr.map { "♥ \($0)" } ?? "♥ --").font(.caption2.monospacedDigit()).foregroundStyle(.red)
+            }
+            Text(ex.name).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+            if !ex.bw {
+                Stepper2(value: fmtW(s.w), unit: ex.unit, minus: { wm.bumpWeight(-1) }, plus: { wm.bumpWeight(1) })
+            }
+            Stepper2(value: "\(s.reps)", unit: ex.timed ? "sec" : "reps", minus: { wm.bumpReps(-1) }, plus: { wm.bumpReps(1) })
+            Button { wm.completeSet() } label: { Label("Done", systemImage: "checkmark").font(.headline) }
+                .tint(.green)
+        }
+        .padding(.horizontal, 2)
+    }
+}
+
+struct Stepper2: View {
+    let value: String
+    let unit: String
+    let minus: () -> Void
+    let plus: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: minus) { Image(systemName: "minus") }.frame(width: 40, height: 34).buttonStyle(.bordered)
+            VStack(spacing: -2) {
+                Text(value).font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
+                Text(unit).font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            Button(action: plus) { Image(systemName: "plus") }.frame(width: 40, height: 34).buttonStyle(.bordered)
+        }
+    }
+}
+
+// Rest: started by itself after Done; taps in the last 3 s and an alert when it's over.
+struct RestPanel: View {
+    let end: Date
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let left = max(0, end.timeIntervalSince(ctx.date))
+            VStack(spacing: 3) {
+                HStack {
+                    Text("REST").font(.caption2.bold()).foregroundStyle(.blue)
+                    Spacer()
+                    Text(wm.hr.map { "♥ \($0)" } ?? "♥ --").font(.caption2.monospacedDigit()).foregroundStyle(.red)
+                }
+                Text(fmtTime(left)).font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                ProgressView(value: wm.restFor > 0 ? min(1, max(0, 1 - left / wm.restFor)) : 1).tint(.blue)
+                if let n = wm.liftSet, let ex = wm.liftExercise(n) {
+                    Text("Next: \(ex.name)\(ex.bw ? "" : " · \(fmtW(n.w))") × \(n.reps)").font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                HStack(spacing: 3) {
+                    ForEach([("easy", "Easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Fail")], id: \.0) { k, t in
+                        Button(t) { wm.rateLast(k) }
+                            .font(.system(size: 10)).buttonStyle(.bordered)
+                            .tint(wm.liftDone.last?.rating == k ? feelColor(k) : .gray)
+                    }
+                }
+                HStack {
+                    Button("+30 s") { wm.addRest(30) }.font(.caption2)
+                    Button("Skip") { wm.skipRest() }.font(.caption2).tint(forgeOrange)
+                }
+            }
+        }
+    }
+}
+
+struct LiftControls: View {
+    @ObservedObject var wm = WorkoutManager.shared
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(fmtTime(wm.elapsed)).font(.title3.monospacedDigit())
+            Button { wm.paused ? wm.resume() : wm.pause() } label: {
+                Label(wm.paused ? "Resume" : "Pause", systemImage: wm.paused ? "play.fill" : "pause.fill")
+            }
+            .tint(.yellow)
+            Button(role: .destructive) { confirm = true } label: { Label("End", systemImage: "xmark") }
+        }
+        .confirmationDialog("End this workout?", isPresented: $confirm) {
+            Button("End and save", role: .destructive) { wm.end() }
+            Button("Keep going", role: .cancel) {}
+        }
+    }
+}
+
+struct LiftSummaryView: View {
+    let s: LiftSummary
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(s.lift.name).font(.headline)
+                row("Sets", "\(s.sets)")
+                row("Lifted", "\(Int(s.volume).formatted()) lb")
+                row("Time", fmtTime(s.time))
+                if let h = s.avgHr { row("Avg HR", "\(h) bpm") }
+                Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
+                ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
+                    Button(t) { wm.sendLift(s, feel: k) }.tint(feelColor(k))
+                }
+                Text("Saved to Apple Health. Forge on your iPhone logs the sets and adds this to today’s strain.").font(.caption2).foregroundStyle(.secondary)
+                Button("Skip") { wm.sendLift(s, feel: nil) }.font(.caption2)
             }
         }
     }
