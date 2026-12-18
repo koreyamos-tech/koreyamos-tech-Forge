@@ -127,6 +127,8 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
     const w = week(type, loc), str = w.filter((i) => i.kind === 'gym' || i.kind === 'tonal');
     ok(str.length === 4, `${type} ${loc}: strength 4× a week`);
   }
+  // Korey: "can't swim offshore" — no swims on offshore days, whatever the race.
+  for (const type of Object.keys(T.RACES)) ok(!week(type, 'hitch').some((i) => i.kind === 'swim'), `${type}: no swims offshore`);
   const mar = week('marathon', 'home');
   ok(mar.filter((i) => i.kind === 'run').length === 5 && !mar.some((i) => i.kind === 'swim') && mar.some((i) => i.ref === 'rx:threshold:0:55'), 'marathon week: 5 runs, threshold intervals, no swims');
   ok(week('5k', 'home').some((i) => i.ref === 'rx:vo2:0:45'), '5K week: VO2 intervals');
