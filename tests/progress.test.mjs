@@ -32,6 +32,15 @@ ok(sq.prs.length === 3 && sq.change > 0, 'a PR each time after the first, gain s
 ok(L.main[0].id === 'bb-back-squat', 'main lift chart starts with the squat');
 ok(L.recentPRs.some((x) => x.name.includes('bench') || x.id === 'db-bench'), 'bench rep PR (12 at 40 lb) is a recent PR');
 
+// A session that beats the record several times lists one record with its best set, not the first one past it;
+// a lift's first session (rising sets) sets the baseline without records.
+const multi = (d, ex, sets) => ({ id: 'm' + d, startedAt: now - d * DAY, blocks: [{ items: [{ ex, done: sets.map(([w, reps]) => ({ w, reps, rating: 'right' })) }] }] });
+const L2 = G.liftStats([multi(9, 'bb-back-squat', [[135, 5]]), multi(2, 'bb-back-squat', [[140, 5], [150, 5], [160, 5]]), multi(5, 'bb-deadlift', [[95, 5], [105, 5], [115, 5]])], 190, now);
+const sq2 = L2.lifts.find((x) => x.id === 'bb-back-squat'), dl2 = L2.lifts.find((x) => x.id === 'bb-deadlift');
+console.log('  one session, three heavier sets:', sq2.prs.map((x) => x.text), ' first session:', dl2?.prs.map((x) => x.text));
+ok(sq2.prs.length === 1 && sq2.prs[0].text === 'est. max 187 lb' && sq2.prs[0].from === 158, 'the record shows the session’s best (est. max 187, was 158) — one line per session');
+ok(dl2 && dl2.prs.length === 0, 'first session of a lift sets the baseline — no records');
+
 // Weekly volume: gym + Tonal.
 const vol = G.weeklyVolume({ gym: [{ startedAt: now - 2 * DAY, summary: { volume: 8000 } }], tonal: [{ start: new Date(now - 9 * DAY).toISOString(), volumeLb: 12000 }] }, { weeks: 4, now });
 console.log('  volume:', vol);
@@ -50,5 +59,11 @@ const acts = [
 const m = G.monthlyCardio(acts, { months: 4, now });
 console.log('  months:', m.map((x) => `${x.label} ride ${x.ride} runEf ${x.runEf}`).join(' | '));
 ok(m.at(-1).ride === 182 && m.at(-1).runEf === 1.3, 'this month: best 20+ min ride 182 W (10-min effort ignored), run 1.30 W/bpm');
+// Kept history: inside the fetched window the fresh value wins (a deleted workout drops out); older days keep the
+// larger; a day only in the kept record survives the 63-day fetch.
+const km = G.mergeKept({ '2026-09-01': 50, '2026-12-10': 40, '2026-10-01': 10 }, { '2026-12-10': 0, '2026-12-12': 30, '2026-10-01': 25 }, { cutoff: now - 40 * DAY, now });
+ok(km.all['2026-09-01'] === 50 && km.all['2026-10-01'] === 25 && !km.all['2026-12-10'] && km.all['2026-12-12'] === 30 && km.since === '2026-09-01', 'kept history: old days kept, window days follow the fresh data');
+const mm = G.mergeKept({ '2026-08': { ride: 210, rideN: 3, runEf: 1.2, runN: 4, hrs: 20 } }, { '2026-08': { ride: 190, rideN: 1, runEf: 1.4, runN: 1, hrs: 3 } }, { cutoff: now - 40 * DAY, now, period: 'month', combine: G.combineMonth });
+ok(mm.all['2026-08'].ride === 210 && mm.all['2026-08'].runEf === 1.2, 'a month partly out of the fetch keeps its fuller record');
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

@@ -23,8 +23,22 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
     ]
 
     private let health = HKHealthStore()
-    private var lastLiftStart: (json: String, at: Date)?   // kept in the context while a mirrored session starts
-    private var lastCtx: String?   // resent with a run request, because a new application context replaces the old one
+    // A new application context replaces the old one, so every update carries all the parts still current: the
+    // watch context, a run or strength start request (2 min) and the mirrored strength state (until 10 min after it
+    // ended, so a watch that was out of reach still learns the phone finished).
+    private var lastLiftStart: (json: String, at: Date)?
+    private var lastRunStart: (json: String, at: Date)?
+    private var lastLiftSync: (json: String, at: Date, ended: Bool)?
+    private var lastCtx: String?
+
+    private func pushContext() throws {
+        var c: [String: Any] = [:]
+        if let x = lastCtx { c["ctx"] = x }
+        if let l = lastLiftStart, Date().timeIntervalSince(l.at) < 120 { c["liftStart"] = l.json }
+        if let r = lastRunStart, Date().timeIntervalSince(r.at) < 120 { c["start"] = r.json }
+        if let l = lastLiftSync, Date().timeIntervalSince(l.at) < (l.ended ? 600 : 6 * 3600) { c["liftSync"] = l.json }
+        try WCSession.default.updateApplicationContext(c)
+    }
 
     override public func load() {
         guard WCSession.isSupported() else { return }
@@ -48,7 +62,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         do {
             let json = call.getString("json") ?? "{}"
             lastCtx = json
-            try WCSession.default.updateApplicationContext(["ctx": json])
+            try pushContext()
             call.resolve(["sent": true])
         } catch { call.reject(error.localizedDescription) }
     }
@@ -72,9 +86,8 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         let outdoor = call.getBool("outdoor") ?? false
         let s = WCSession.default
         if WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled {
-            var c: [String: Any] = ["start": start]
-            if let x = lastCtx { c["ctx"] = x }
-            try? s.updateApplicationContext(c)
+            lastRunStart = (start, Date())
+            try? pushContext()
             if s.isReachable { s.sendMessage(["cmd": "startRun", "start": start], replyHandler: nil, errorHandler: nil) }
         }
         let cfg = HKWorkoutConfiguration()
@@ -93,9 +106,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         let s = WCSession.default
         if WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled {
             lastLiftStart = (lift, Date())
-            var c: [String: Any] = ["liftStart": lift]
-            if let x = lastCtx { c["ctx"] = x }
-            try? s.updateApplicationContext(c)
+            try? pushContext()
             if s.isReachable { s.sendMessage(["cmd": "startLift", "lift": lift], replyHandler: nil, errorHandler: nil) }
         }
         let cfg = HKWorkoutConfiguration()
@@ -115,11 +126,8 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         let s = WCSession.default
         guard WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled else { call.resolve(["sent": false]); return }
         if s.isReachable { s.sendMessage(["cmd": "liftSync", "state": state], replyHandler: nil, errorHandler: nil) }
-        var c: [String: Any] = ["liftSync": state]
-        if let x = lastCtx { c["ctx"] = x }
-        // A new context replaces the old one: keep the start request in it while the watch app may still be opening.
-        if let l = lastLiftStart, Date().timeIntervalSince(l.at) < 120 { c["liftStart"] = l.json }
-        try? s.updateApplicationContext(c)
+        lastLiftSync = (state, Date(), state.contains("\"ended\":true"))
+        try? pushContext()
         call.resolve(["sent": true])
     }
 

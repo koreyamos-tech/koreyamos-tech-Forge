@@ -196,7 +196,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var feedLabel = "RIDE HR"
     var feedSaves = false
     var endedByPhone = false
+    var discardNext = false              // the phone discarded the session: don't save it to Apple Health
+    var lastRef: String?                 // the newest set done (here or on the phone): what a rating is for
     var lastLocalEdit = Date.distantPast
+    var strengthFeed: Bool { mode == .ride && feedSaves }
     func beginHrFeed(_ cfg: HKWorkoutConfiguration, label: String) {
         begin(cfg, mode: .ride, workout: nil)
         guard mode == .ride else { return }
@@ -227,7 +230,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             steps = w.map { compile($0, cp: ContextStore.shared.ctx.cp) } ?? []
             if m != .swim { swim = nil }
             if m != .lift { lift = nil; liftSets = [] }
-            feedSaves = false; feedLabel = "RIDE HR"; endedByPhone = false
+            feedSaves = false; feedLabel = "RIDE HR"; endedByPhone = false; discardNext = false; lastRef = nil
             if m == .run { Stryd.shared.start() }
             let start = Date()
             s.startActivity(with: start)
@@ -255,7 +258,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func end() {
         guard let s = session, let b = builder, let m = mode else { return }
         timer?.invalidate(); timer = nil
-        let save = m != .ride || feedSaves   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
+        let save = (m != .ride || feedSaves) && !discardNext   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
         if m == .swim {
             swimSummary = SwimSummary(id: swim?.id, name: swim?.name ?? "Pool swim", level: swim?.level ?? ContextStore.shared.ctx.swimLevel ?? 1,
                                       time: elapsed, distance: swimDist, unit: pool.unit,
@@ -292,7 +295,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
         }
         session = nil; builder = nil
-        if m == .run || m == .ride { PhoneLink.shared.send(["mode": m == .run ? "run" : "ride", "ended": true]) }
+        if m == .run || m == .ride { PhoneLink.shared.send(["mode": m == .run ? "run" : feedSaves ? "lift" : "ride", "ended": true]) }
         mode = nil
         WKInterfaceDevice.current().play(.stop)
     }
@@ -305,7 +308,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = now
         elapsed = builder?.elapsedTime(at: now) ?? (elapsed + dt)
 
-        var msg: [String: Any] = ["mode": m == .run ? "run" : "ride", "t": Int(elapsed)]
+        // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
+        var msg: [String: Any] = ["mode": m == .run ? "run" : strengthFeed ? "lift" : "ride", "t": Int(elapsed)]
         if let h = hr { hrSum += Double(h); hrN += 1; hrMax = max(hrMax, h); msg["hr"] = h }
         if m == .run, let p = Stryd.shared.power, let h = hr, h > 60, p > 0, now.timeIntervalSince(Stryd.shared.lastData) < 4 { efP.append(Double(p)); efH.append(Double(h)) }
         if m == .swim { followSwim(); return }   // the phone stays in the locker
@@ -454,6 +458,8 @@ extension WorkoutManager {
     }
 
     func beginLift(_ cfg: HKWorkoutConfiguration, lift w: LiftWorkout) {
+        // Already in a strength workout (or its heart-rate feed): a session started on the phone takes it over.
+        if session != nil { if w.mirror == true { adopt(PhoneLink.shared.lastLiftState?.id == w.id ? PhoneLink.shared.lastLiftState! : w) }; return }
         begin(cfg, mode: .lift, workout: nil)
         guard mode == .lift else { return }
         lift = w
@@ -471,8 +477,22 @@ extension WorkoutManager {
         PhoneLink.shared.sendLive(x)
     }
     func applyLiftState(_ w: LiftWorkout) {
+        guard w.mirror == true, session != nil else { return }
+        if w.ended == true {
+            if mode == .lift, lift?.id == w.id { discardNext = w.discard == true; endedByPhone = true; end() }
+            else if strengthFeed, let ms = Double(w.id.dropFirst()), runStart.timeIntervalSince1970 * 1000 > ms - 120_000 {
+                // The phone's session this heart-rate feed was opened for has finished: stop, and give the phone its heart rate.
+                var d: [String: Any] = ["id": w.id]
+                if hrN > 0 { d["avgHr"] = Int((hrSum / Double(hrN)).rounded()) }
+                if hrMax > 0 { d["maxHr"] = hrMax }
+                if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) { PhoneLink.shared.sendInfo(["liftHr": json]) }
+                discardNext = w.discard == true; end()
+            }
+            return
+        }
+        // The phone's session reached the watch after it had opened something else (the start came late): switch.
+        if strengthFeed || (mode == .lift && lift?.id != w.id && (lift?.mirror != true || liftDone.isEmpty)) { adopt(w); return }
         guard mode == .lift, let cur = lift, cur.id == w.id else { return }
-        if w.ended == true { endedByPhone = true; end(); return }
         let keepCur = Date().timeIntervalSince(lastLocalEdit) < 2.5 ? liftSet : nil
         lift = w
         var sets = w.sets
@@ -481,16 +501,46 @@ extension WorkoutManager {
             guard let d = s.d, let r = s.ref else { return nil }
             return DoneSet(e: s.e, w: d.w, reps: d.reps, rating: d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r)
         }
-        let next = sets.firstIndex { $0.d == nil } ?? sets.count
+        if let l = w.last { lastRef = l }
+        // The current set is the one the phone shows (its open block), else the first not done.
+        let undone = sets.indices.filter { sets[$0].d == nil }
+        let next = w.next.flatMap { n in sets.firstIndex { $0.ref == n && $0.d == nil } } ?? (undone.first ?? sets.count)
         if let k = keepCur, next < sets.count, sets[next].ref == k.ref { sets[next].w = k.w; sets[next].reps = k.reps }
         liftSets = sets
         if next != liftIdx { liftIdx = next }
         rateMove = [:]
-        finishedPlan = next >= sets.count
+        finishedPlan = undone.isEmpty
         if let re = w.restEnd, re > Date().timeIntervalSince1970 * 1000 {
             let end = Date(timeIntervalSince1970: re / 1000)
             if restEnd == nil || abs(end.timeIntervalSince(restEnd!)) > 2 { restFor = max(restFor, end.timeIntervalSinceNow); restEnd = end; restBeeped = 0 }
-        } else if w.restEnd == nil, restEnd != nil, !finishedPlan { restEnd = nil }
+        } else if w.restEnd == nil, let e = restEnd, !finishedPlan, e.timeIntervalSinceNow > 2 {
+            restEnd = nil   // skipped on the phone (a rest that is just running out ends here with its own alert)
+        }
+    }
+
+    // Take over the phone's session. Sets already done in the watch's own session go to the phone's by exercise
+    // (first not-done set of the same exercise), so nothing is lost or logged twice.
+    private func adopt(_ w0: LiftWorkout) {
+        guard w0.mirror == true, w0.ended != true, session != nil, mode == .lift || strengthFeed else { return }
+        var w = w0
+        let before = lift?.mirror == true ? [] : liftDone
+        let oldEx = lift?.exercises ?? []
+        mode = .lift; feedSaves = false; feedLabel = "RIDE HR"
+        lift = w; liftSets = w.sets; liftIdx = 0; liftDone = []; rateMove = [:]
+        restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; lastRef = nil; finishedPlan = false; endedByPhone = false; discardNext = false
+        for d in before where d.e < oldEx.count {
+            let exId = oldEx[d.e].id
+            guard let i = w.sets.indices.first(where: { j in
+                let s = w.sets[j]
+                return s.d == nil && s.ref != nil && s.isWarm == d.warm && s.e < w.exercises.count && w.exercises[s.e].id == exId
+            }), let r = w.sets[i].ref else { continue }
+            w.sets[i].d = LiftSetDone(w: d.w, reps: d.reps, rating: d.rating)
+            tell(["ev": "done", "ref": r, "w": d.w, "reps": d.reps, "rating": d.rating, "t": d.t])
+            lastRef = r
+        }
+        let keepLast = lastRef
+        applyLiftState(w)
+        if lastRef == nil { lastRef = keepLast }
     }
     private func tellEdits(e: Int) {
         let list = liftSets.indices.filter { $0 >= liftIdx && liftSets[$0].e == e }.compactMap { i -> [String: Any]? in
@@ -542,15 +592,20 @@ extension WorkoutManager {
     // Set done → it's logged and the rest timer starts on its own.
     func completeSet() {
         guard let s = liftSet else { return }
-        liftDone.append(DoneSet(e: s.e, w: s.w, reps: s.reps, rating: "right", t: Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: s.ref))
-        if let r = s.ref { liftSets[liftIdx].d = LiftSetDone(w: s.w, reps: s.reps, rating: "right"); tell(["ev": "done", "ref": r, "w": s.w, "reps": s.reps, "rating": "right"]) }
-        liftIdx += 1
-        if liftIdx >= liftSets.count {
+        let cur = liftIdx, now = Date().timeIntervalSince1970 * 1000
+        liftDone.append(DoneSet(e: s.e, w: s.w, reps: s.reps, rating: "right", t: now, warm: s.isWarm, ref: s.ref))
+        liftSets[cur].d = LiftSetDone(w: s.w, reps: s.reps, rating: "right")
+        lastRef = s.ref
+        if let r = s.ref { tell(["ev": "done", "ref": r, "w": s.w, "reps": s.reps, "rating": "right", "t": now]) }
+        // Next: the following set not done yet (a mirrored session can have sets done out of order on the phone).
+        guard let n = liftSets.indices.first(where: { $0 > cur && liftSets[$0].d == nil }) ?? liftSets.indices.first(where: { liftSets[$0].d == nil }) else {
+            liftIdx = liftSets.count
             restEnd = nil
             finishedPlan = true
             WKInterfaceDevice.current().play(.success)
             return
         }
+        liftIdx = n
         let r = Double(s.rest)
         if r > 0 {
             restFor = r
@@ -566,13 +621,13 @@ extension WorkoutManager {
     // Changing the rating undoes the earlier move first.
     func rateLast(_ k: String) {
         guard !liftDone.isEmpty else { return }
-        let di = liftDone.count - 1
+        let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
         let d = liftDone[di]
         liftDone[di].rating = k
         if let r = d.ref { tell(["ev": "rate", "ref": r, "rating": k]) }
         guard !d.warm, let exs = lift?.exercises, d.e < exs.count else { WKInterfaceDevice.current().play(.click); return }
         let ex = exs[d.e]
-        let from = liftIdx - 1
+        let from = d.ref.flatMap { r in liftSets.firstIndex { $0.ref == r } } ?? (liftIdx - 1)
         if let old = rateMove[di] { carry(e: d.e, from: from, warm: false) { $0.w = max(0, $0.w - old.dw); $0.reps = max(1, $0.reps - old.dr) } }
         let lo = ex.lo ?? 1, hi = ex.hi ?? 99
         var dw = 0.0, dr = 0
@@ -593,9 +648,12 @@ extension WorkoutManager {
         guard let e = restEnd else { return }
         restEnd = e.addingTimeInterval(secs)
         restFor += max(0, secs)
+        tellRest()
     }
 
-    func skipRest() { restEnd = nil }
+    func skipRest() { restEnd = nil; tellRest() }
+    // The phone's rest timer follows the watch's +30 s / Skip.
+    private func tellRest() { tell(["ev": "rest", "restEnd": restEnd.map { $0.timeIntervalSince1970 * 1000 } ?? 0]) }
 
     // Countdown taps in the last 3 s, then a strong alert when the rest is over.
     fileprivate func followRest(now: Date) {

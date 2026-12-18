@@ -212,13 +212,13 @@ export function prune(plan, today = iso()) {
 export function matchDay(items, acts) {
   const left = [...acts];
   const strength = (k) => k === 'gym' || k === 'tonal';
-  const res = items.map((it) => {
-    let i = left.findIndex((a) => a.kind === it.kind);
-    if (i < 0 && strength(it.kind)) i = left.findIndex((a) => strength(a.kind));
-    if (i < 0 && (it.kind === 'bike' || it.kind === 'run')) i = left.findIndex((a) => a.kind === 'bike' || a.kind === 'run');
-    const act = i >= 0 ? left.splice(i, 1)[0] : null;
-    return { item: it, act };
-  });
+  const cardio = (k) => k === 'bike' || k === 'run';
+  const res = items.map((it) => ({ item: it, act: null }));
+  // Same kind first for every item, then stand-ins (Tonal for gym, a ride for a run): on a long-ride + brick-run day
+  // where only the run was done, the run claims the run, and the ride shows as missed.
+  const take = (ok) => { for (const r of res) { if (r.act) continue; const i = left.findIndex((a) => ok(r.item, a)); if (i >= 0) r.act = left.splice(i, 1)[0]; } };
+  take((it, a) => a.kind === it.kind);
+  take((it, a) => (strength(it.kind) && strength(a.kind)) || (cardio(it.kind) && cardio(a.kind)));
   return { planned: res, extra: left };
 }
 

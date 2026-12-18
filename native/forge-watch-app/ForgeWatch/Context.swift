@@ -70,10 +70,13 @@ struct LiftWorkout: Codable, Identifiable, Hashable {
     let name: String
     let mins: Int
     let exercises: [LiftExercise]
-    let sets: [LiftSet]
+    var sets: [LiftSet]
     var mirror: Bool? = nil      // started on the phone: both screens show the same session, live
     var restEnd: Double? = nil   // mirrored: the phone's rest timer (ms since 1970)
     var ended: Bool? = nil       // mirrored: finished on the phone
+    var discard: Bool? = nil     // mirrored: discarded on the phone (nothing logged) — not saved to Apple Health either
+    var next: String? = nil      // mirrored: the set the phone shows as current (its open block)
+    var last: String? = nil      // mirrored: the newest set done on either screen (the one a rating is for)
 }
 
 struct ForgeContext: Codable {

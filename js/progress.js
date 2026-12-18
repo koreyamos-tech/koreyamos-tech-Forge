@@ -40,21 +40,33 @@ export const epley = (load, reps) => (reps > 0 ? load * (1 + reps / 30) : 0);
 export function liftStats(sessions = [], bodyLb = 180, now = Date.now()) {
   const per = {};
   for (const s of [...sessions].filter((x) => !x.deleted).sort((a, b) => a.startedAt - b.startedAt)) {
+    // This session's bests per lift first, then compared with the records from before it — one line per record
+    // type with the session's best (not the first set that edged past), and a lift's first session sets the
+    // baseline without counting as records.
     const day = {};
     for (const [id, set] of workingSets(s)) {
       const ex = byId[id]; if (!ex || ex.timed) continue;
       const load = effLoad(ex, set.w, bodyLb), e = epley(load, set.reps);
-      const p = (per[id] ||= { id, name: ex.name, kind: ex.kind, load: ex.load, sessions: 0, series: [], best: null, heavy: null, reps: {}, prs: [] });
-      const d = (day[id] ||= { t: s.startedAt, e: 0, w: 0, reps: 0, vol: 0 });
+      const d = (day[id] ||= { ex, t: s.startedAt, e: 0, w: 0, reps: 0, vol: 0, heavy: null, repsAt: {} });
       d.vol += (set.w || 0) * set.reps;
       if (e > d.e) Object.assign(d, { e, w: set.w || 0, reps: set.reps });
-      // Records, in order: best estimated max, heaviest weight, most reps at a weight.
-      if (!p.best || e > p.best.e + 0.01) { if (p.best) p.prs.push({ t: s.startedAt, type: 'e1rm', text: `est. max ${Math.round(e)} lb`, from: Math.round(p.best.e) }); p.best = { e, w: set.w || 0, reps: set.reps, t: s.startedAt }; }
-      if (ex.load !== 'bw' && (!p.heavy || (set.w || 0) > p.heavy.w)) { if (p.heavy && set.w) p.prs.push({ t: s.startedAt, type: 'weight', text: `heaviest ${set.w} lb × ${set.reps}`, from: p.heavy.w }); p.heavy = { w: set.w || 0, reps: set.reps, t: s.startedAt }; }
-      const key = ex.load === 'bw' ? 'bw' : String(set.w || 0), prev = p.reps[key];
-      if (!prev || set.reps > prev.reps) { if (prev) p.prs.push({ t: s.startedAt, type: 'reps', text: `${set.reps} reps at ${ex.load === 'bw' ? 'bodyweight' : `${set.w} lb`}`, from: prev.reps }); p.reps[key] = { reps: set.reps, t: s.startedAt }; }
+      if (ex.load !== 'bw' && (!d.heavy || (set.w || 0) > d.heavy.w || ((set.w || 0) === d.heavy.w && set.reps > d.heavy.reps))) d.heavy = { w: set.w || 0, reps: set.reps };
+      const key = ex.load === 'bw' ? 'bw' : String(set.w || 0);
+      d.repsAt[key] = Math.max(d.repsAt[key] || 0, set.reps);
     }
-    for (const [id, d] of Object.entries(day)) { per[id].sessions++; per[id].series.push({ t: d.t, e1rm: Math.round(d.e), w: d.w, reps: d.reps, vol: d.vol }); }
+    for (const [id, d] of Object.entries(day)) {
+      const ex = d.ex;
+      const p = (per[id] ||= { id, name: ex.name, kind: ex.kind, load: ex.load, sessions: 0, series: [], best: null, heavy: null, reps: {}, prs: [] });
+      const first = !p.sessions;
+      // Records, in order: best estimated max, heaviest weight, most reps at a weight.
+      if (!p.best || d.e > p.best.e + 0.01) { if (!first) p.prs.push({ t: d.t, type: 'e1rm', text: `est. max ${Math.round(d.e)} lb`, from: Math.round(p.best.e) }); p.best = { e: d.e, w: d.w, reps: d.reps, t: d.t }; }
+      if (d.heavy && (!p.heavy || d.heavy.w > p.heavy.w)) { if (!first && d.heavy.w) p.prs.push({ t: d.t, type: 'weight', text: `heaviest ${d.heavy.w} lb × ${d.heavy.reps}`, from: p.heavy.w }); p.heavy = { ...d.heavy, t: d.t }; }
+      for (const [key, reps] of Object.entries(d.repsAt)) {
+        const prev = p.reps[key];
+        if (!prev || reps > prev.reps) { if (prev && !first) p.prs.push({ t: d.t, type: 'reps', text: `${reps} reps at ${ex.load === 'bw' ? 'bodyweight' : `${key} lb`}`, from: prev.reps }); p.reps[key] = { reps, t: d.t }; }
+      }
+      p.sessions++; p.series.push({ t: d.t, e1rm: Math.round(d.e), w: d.w, reps: d.reps, vol: d.vol });
+    }
   }
   const list = Object.values(per);
   for (const p of list) {
@@ -111,4 +123,31 @@ export function monthlyCardio(acts = [], { months = 6, now = Date.now() } = {}) 
   }
   for (const m of out) { const e = ef[m.month]; if (e?.length) { m.runEf = Math.round((e.reduce((a, b) => a + b, 0) / e.length) * 100) / 100; m.runN = e.length; } m.hrs = r1(m.hrs); }
   return out;
+}
+
+// ---------------------------------------------------------------- kept history
+// The app only fetches recent data (Strava 63 days, Tonal ~45), so Progress keeps what it has seen. `kept` and
+// `fresh` map a period key (day 'YYYY-MM-DD', week = its Monday, month 'YYYY-MM') to a value. Periods starting on
+// or after `cutoff` are inside the fetched window: the fresh value wins (a deleted workout drops out). Older ones
+// keep the larger of the two (`combine`). Returns { all, kept (trimmed, empties dropped), since (first day with data) }.
+const empty = (v) => v == null || v === 0 || (typeof v === 'object' && !Object.values(v).some((x) => x));
+const startOf = (k, period) => Date.parse((period === 'month' ? k + '-01' : k) + 'T00:00:00');
+const LIMIT = { day: 400, week: 60 * 7, month: 24 * 31 };
+export function mergeKept(kept = {}, fresh = {}, { cutoff, period = 'day', now = Date.now(), combine = (a, b) => Math.max(a || 0, b || 0) } = {}) {
+  const all = {}, out = {};
+  for (const k of new Set([...Object.keys(kept || {}), ...Object.keys(fresh || {})])) {
+    const t = startOf(k, period); if (!Number.isFinite(t)) continue;
+    const v = t >= cutoff ? fresh[k] : kept?.[k] == null ? fresh[k] : fresh[k] == null ? kept[k] : combine(kept[k], fresh[k]);
+    if (empty(v)) continue;
+    all[k] = typeof v === 'number' ? r1(v) : v;
+    if (t >= now - LIMIT[period] * DAY) out[k] = all[k];
+  }
+  const days = Object.keys(all).sort();
+  return { all, kept: out, since: days[0] || null };
+}
+export function combineMonth(a, b) {
+  if (!a) return b; if (!b) return a;
+  const mx = (x, y) => (x == null && y == null ? null : Math.max(x || 0, y || 0));
+  return { ride: mx(a.ride, b.ride), rideN: Math.max(a.rideN || 0, b.rideN || 0), runEf: (a.runN || 0) >= (b.runN || 0) ? a.runEf : b.runEf,
+    runN: Math.max(a.runN || 0, b.runN || 0), hrs: Math.max(a.hrs || 0, b.hrs || 0) };
 }

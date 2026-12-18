@@ -97,8 +97,11 @@ export function renderProgress(root, data, state = {}) {
   const last = P[P.length - 1] || { ctl: 0, atl: 0, tsb: 0 }, ago = P[Math.max(0, P.length - 29)] || last;
   const fw = G.formWord(last.tsb);
   const L = G.liftStats(data.sessions, data.bodyLb, now);
-  const vol = G.weeklyVolume({ gym: data.gymEntries, tonal: data.tonal }, { weeks: 12, now });
-  const months = G.monthlyCardio(data.acts, { months: 6, now });
+  const vol = data.vol || G.weeklyVolume({ gym: data.gymEntries, tonal: data.tonal }, { weeks: 12, now });
+  const months = data.months || G.monthlyCardio(data.acts, { months: 6, now });
+  // Fitness reads true only with ~6 weeks of history before the day shown (and 4 more for "in 4 wk").
+  const histWk = data.since ? Math.floor((now - Date.parse(data.since + 'T12:00:00')) / (7 * 864e5)) : 0;
+  const building = histWk < 10;
   const ftpS = G.thresholdSeries(data.fitLog, 'ftp', data.ftp, now), cpS = G.thresholdSeries(data.fitLog, 'cp', data.cp, now);
   const lift = L.main.find((p) => p.id === state.lift) || L.main[0];
   const sign = (v) => (v > 0 ? '+' : '') + Math.round(v);
@@ -106,11 +109,11 @@ export function renderProgress(root, data, state = {}) {
     <div class="card pg">
       <div class="fc-head"><span class="fc-title">Training load</span><span class="chips sm" id="pg-range">${[[42, '6 wk'], [90, '3 mo'], [180, '6 mo']].map(([d, t]) => `<button class="chip ${d === range ? 'on' : ''}" data-range="${d}">${t}</button>`).join('')}</span></div>
       <div class="pg-tiles">
-        <div class="pg-tile"><span>Fitness</span><b>${Math.round(last.ctl)}</b><em>${sign(last.ctl - ago.ctl)} in 4 wk</em></div>
+        <div class="pg-tile"><span>Fitness</span><b>${Math.round(last.ctl)}</b><em>${building ? `building · ${histWk} wk of data` : `${sign(last.ctl - ago.ctl)} in 4 wk`}</em></div>
         <div class="pg-tile"><span>Fatigue</span><b>${Math.round(last.atl)}</b><em>last 7 days</em></div>
         <div class="pg-tile f-${fw.k}"><span>Form</span><b>${sign(last.tsb)}</b><em>${esc(fw.text.split(' — ')[0])}</em></div>
       </div>
-      <p class="fine">${esc(fw.text)}. Fitness is your load over about 6 weeks, fatigue over about a week; form is fitness minus fatigue. Load comes from every ride, run, swim, gym session and Tonal workout (power, heart rate, sets and pounds) — the same numbers as the strain meter.</p>
+      <p class="fine">${esc(fw.text)}. Fitness is your load over about 6 weeks, fatigue over about a week; form is fitness minus fatigue. Load comes from every ride, run, swim, gym session and Tonal workout (power, heart rate, sets and pounds) — the same numbers as the strain meter.${building ? ` Fitness needs about 10 weeks of history to read true — Forge only has ${histWk} so far, so it reads low for now and fills in as you train (Forge keeps its own record from here on).` : ''}</p>
       <div id="pg-load"></div>
       <div class="pg-sub">Form</div>
       <div id="pg-form"></div>

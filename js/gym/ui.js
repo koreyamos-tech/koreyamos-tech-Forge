@@ -15,6 +15,7 @@ let H;                 // helpers from main.js
 let state = load();
 const ui = { split: 'auto', minutes: null, seed: 0, plan: null, planKey: '', eq: null };   // eq: equipment picked but not yet saved to a gym
 let live = safe(() => JSON.parse(localStorage.getItem(LIVE)), null);
+if (live) for (const b of live.blocks || []) for (const it of b.items) { live.seq ||= 0; if (it.u == null) it.u = 'x' + ++live.seq; it.done = (it.done || []).map((d, k) => d || { ...(it.plan[k] || { w: 0, reps: 0 }), rating: 'right', inferred: true }); }
 let tick = null;
 
 function load() {
@@ -471,12 +472,16 @@ function start(plan) {
   for (const b of blocks) for (const it of b.items) if (it.warmup) it.warm = G.warmups(byId[it.ex], it.plan[0].w).map((x) => ({ ...x, warmup: true }));
   live = { id: 'g' + Date.now(), name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes,
     startedAt: Date.now(), blocks, restEnd: null, restFor: null, focus: 0, notes: {} };
+  uids();
   // Korey: "make sure watch heart rate starts when starting strength session" + "phone and watch gym screens should
   // communicate real time": the same session opens on the watch (heart rate, sets, weights, ratings both ways).
   if (H.mirrorLift) { live.watch = true; H.mirrorLift.start(liftState()).catch((e) => { live && (live.watch = false); saveLive(); H.toast(`Watch: ${e.message || e}`); }); }
   saveLive(); openLive();
 }
 let syncT = null, quietSave = false;
+// Every exercise in the live session gets its own id (u): watch refs name it, so a swap, skip or added exercise on
+// the phone can't move a set the watch sent (or queued) onto another exercise.
+function uids() { if (!live) return; live.seq ||= 0; for (const b of live.blocks) for (const it of b.items) if (it.u == null) it.u = 'x' + ++live.seq; }
 function saveLive() {
   safe(() => (live ? localStorage.setItem(LIVE, JSON.stringify(live)) : localStorage.removeItem(LIVE)));
   // Every change on the phone goes to the watch (debounced), except edits that came from the watch itself.
@@ -486,7 +491,8 @@ function saveLive() {
 // ---------------------------------------------------------------- the phone session as the watch sees it
 // Same order as toWatchLift (warm-ups, then rounds), every set with a ref ("block.item.set", warm-ups "block.item.wN"),
 // what's done, and the rest timer. The watch shows it and sends back what's done/changed there by ref.
-function liftState({ ended = false } = {}) {
+function liftState({ ended = false, discard = false } = {}) {
+  uids();
   const p = profile(), exercises = [], idx = {}, sets = [];
   const exOf = (it) => {
     if (idx[it.ex] != null) return idx[it.ex];
@@ -496,7 +502,7 @@ function liftState({ ended = false } = {}) {
     return idx[it.ex];
   };
   live.blocks.forEach((b, bi) => {
-    b.items.forEach((it, ii) => (it.warm || []).forEach((w, k) => sets.push({ e: exOf(it), w: w.w, reps: w.reps, rest: 60, warm: true, ref: `${bi}.${ii}.w${k}`,
+    b.items.forEach((it, ii) => (it.warm || []).forEach((w, k) => sets.push({ e: exOf(it), w: w.w, reps: w.reps, rest: 60, warm: true, ref: `${it.u}.w${k}`,
       ...(k < (it.warmDone || 0) ? { d: { w: w.w, reps: w.reps, rating: 'right' } } : {}) })));
     const rounds = Math.max(0, ...b.items.map((i) => i.sets));
     for (let r = 0; r < rounds; r++) {
@@ -505,18 +511,29 @@ function liftState({ ended = false } = {}) {
         const pl = it.plan[r] || it.plan[it.plan.length - 1] || { w: 0, reps: it.lo || 8 }, d = it.done[r];
         const lastInRound = b.items.slice(ii + 1).every((o) => r >= o.sets);
         const rest = b.kind === 'single' ? it.rest : lastInRound ? b.rest : b.between;
-        sets.push({ e: exOf(it), w: byId[it.ex].load === 'bw' ? 0 : pl.w, reps: pl.reps, rest: Math.round(rest || 0), warm: false, ref: `${bi}.${ii}.${r}`,
+        sets.push({ e: exOf(it), w: byId[it.ex].load === 'bw' ? 0 : pl.w, reps: pl.reps, rest: Math.round(rest || 0), warm: false, ref: `${it.u}.${r}`,
           ...(d ? { d: { w: d.w, reps: d.reps, rating: G.rateKey(d.rating) } } : {}) });
       });
     }
   });
   if (sets.length) sets[sets.length - 1].rest = 0;
-  return { id: live.id, name: live.name, mins: live.minutes || 45, exercises, sets, mirror: true, restEnd: live.restEnd || null, ...(ended ? { ended: true } : {}) };
+  // next = the set the phone shows as current (its open block), last = the newest set done on either side — the
+  // watch shows the same set and rates the right one.
+  const fb = live.blocks[live.focus] && nextIn(live.blocks[live.focus]) ? live.focus : live.blocks.findIndex((b) => nextIn(b));
+  const n = fb >= 0 ? nextIn(live.blocks[fb]) : null;
+  let last = null, lastT = 0;
+  for (const b of live.blocks) for (const it of b.items) it.done.forEach((d, k) => { if (d && (d.t || 0) >= lastT) { lastT = d.t || 0; last = `${it.u}.${k}`; } });
+  return { id: live.id, name: live.name, mins: live.minutes || 45, exercises, sets, mirror: true, restEnd: live.restEnd || null,
+    ...(n ? { next: n.warm ? `${n.it.u}.w${n.k}` : `${n.it.u}.${n.k}` } : {}), ...(last ? { last } : {}),
+    ...(ended ? { ended: true } : {}), ...(discard ? { discard: true } : {}) };
 }
 const byRef = (ref) => {
-  const m = /^(\d+)\.(\d+)\.(w?)(\d+)$/.exec(ref || ''); if (!m || !live) return null;
-  const b = live.blocks[+m[1]], it = b?.items[+m[2]]; if (!it) return null;
-  return { b, it, ex: byId[it.ex], warm: !!m[3], k: +m[4], bi: +m[1], ii: +m[2] };
+  const m = /^(x\d+)\.(w?)(\d+)$/.exec(ref || ''); if (!m || !live) return null;
+  for (const [bi, b] of live.blocks.entries()) {
+    const ii = b.items.findIndex((it) => it.u === m[1]);
+    if (ii >= 0) { const it = b.items[ii]; return { b, it, ex: byId[it.ex], warm: !!m[2], k: +m[3], bi, ii }; }
+  }
+  return null;
 };
 // What the watch sends: heart rate every second, and (batched, in order) sets done, weight/rep changes and ratings.
 export function watchLiftEvent(m) {
@@ -532,11 +549,22 @@ export function watchLiftEvent(m) {
       for (const x of e.sets || []) { const t = byRef(x.ref); if (!t) continue; const p = t.warm ? t.it.warm?.[t.k] : t.it.plan[t.k]; if (p && !(t.warm ? t.k < (t.it.warmDone || 0) : t.it.done[t.k])) { p.w = +x.w; p.reps = +x.reps; changed = true; } }
     } else if (e.ev === 'done') {
       const t = byRef(e.ref); if (!t) continue;
-      if (t.warm) { if (t.k >= (t.it.warmDone || 0)) { t.it.warmDone = t.k + 1; startRest(t.b, t.it, true); changed = sync = true; } continue; }
-      if (t.it.done[t.k]) continue;
+      const at = +e.t || Date.now();
+      if (t.warm) { if (t.k >= (t.it.warmDone || 0) && t.k < (t.it.warm || []).length) { t.it.warmDone = t.k + 1; if (!m.final) startRest(t.b, t.it, true, at); changed = sync = true; } continue; }
+      if (t.k >= t.it.sets) continue;   // a set the phone removed meanwhile
+      const old = t.it.done[t.k];
+      if (old && !old.inferred) continue;
+      // An earlier set's message got lost (the phone app was reloading, or out of reach): fill it from the plan so the
+      // session has no gaps — the watch's own record replaces it if it arrives (finishFromWatch sends every set).
+      for (let j = t.it.done.length; j < t.k; j++) { const pl = t.it.plan[j] || { w: +e.w, reps: +e.reps }; t.it.done[j] = { w: t.ex.load === 'bw' ? 0 : pl.w, reps: pl.reps, rating: 'right', t: at, watch: true, inferred: true }; }
       t.it.plan[t.k] = { w: +e.w, reps: +e.reps };
-      t.it.done[t.k] = { w: t.ex.load === 'bw' ? 0 : +e.w, reps: +e.reps, rating: G.rateKey(e.rating), t: Date.now(), watch: true };
-      reAdjust(t.it, t.ex, t.bi, t.ii); startRest(t.b, t.it, false); changed = sync = true;
+      t.it.done[t.k] = { w: t.ex.load === 'bw' ? 0 : +e.w, reps: +e.reps, rating: G.rateKey(e.rating), t: at, watch: true };
+      reAdjust(t.it, t.ex, t.bi, t.ii); if (!m.final && !old) startRest(t.b, t.it, false, at); changed = sync = true;
+    } else if (e.ev === 'rest') {
+      // +30 s / −15 s / skip on the watch's rest screen.
+      live.restEnd = e.restEnd && e.restEnd > Date.now() ? +e.restEnd : null;
+      if (live.restEnd) live.restFor = Math.max(live.restFor || 0, (live.restEnd - Date.now()) / 1000);
+      live._cd = null; changed = true;
     } else if (e.ev === 'rate') {
       const t = byRef(e.ref); if (!t || t.warm || !t.it.done[t.k]) continue;
       t.it.done[t.k].rating = G.rateKey(e.rating); reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true;
@@ -584,7 +612,8 @@ function tickLive() {
   r.querySelector('.rt-bar i').style.width = `${Math.max(0, Math.min(100, (1 - left / live.restFor) * 100))}%`;
   if (left <= 3.2 && left > 0 && !live._cd?.[Math.ceil(left)]) { (live._cd ||= {})[Math.ceil(left)] = 1; H.beep(660, 0.08); }
   if (left <= 0) {
-    live.restEnd = null; live._cd = null; saveLive();
+    // Not sent to the watch: it ends the same rest on its own clock and gives its own alert.
+    live.restEnd = null; live._cd = null; quietSave = true; saveLive(); quietSave = false;
     H.beep(988, 0.25, 0.25); setTimeout(() => H.beep(1318, 0.3, 0.25), 260);
     try { navigator.vibrate?.([200, 100, 200]); } catch (e) {}
     H.say('Rest over. Next set.');
@@ -697,7 +726,7 @@ function onLiveClick(e) {
   if (a === 'rest-15') { live.restEnd -= 15000; saveLive(); return; }
   if (a === 'rest+30') { live.restEnd += 30000; live.restFor += 30; saveLive(); return; }
   if (a === 'rest-skip') { live.restEnd = null; saveLive(); tickLive(); return; }
-  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal)] }); live.focus = live.blocks.length - 1; saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
+  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
   const { b, it, ex, k, warm } = target(t);
   if (a === 'howto') { howToSheet(it.ex); return; }
   if (a === 'w-' || a === 'w+' || a === 'r-' || a === 'r+') {
@@ -729,7 +758,7 @@ function onLiveClick(e) {
         else if (repl) b.items[idx] = repl; else b.items.splice(idx, 1);
         if (!b.items.length) live.blocks.splice(live.blocks.indexOf(b), 1);
         live.notes[`${live.blocks.indexOf(b)}.${idx}`] = '';
-        H.closeSheet(); saveLive(); renderLive();
+        uids(); H.closeSheet(); saveLive(); renderLive();
       };
     });
   }
@@ -757,7 +786,7 @@ function reAdjust(it, ex, bi, ii) {
   for (let j = it.done.length; j < it.sets; j++) it.plan[j] = { w: nx.w, reps: nx.reps };
   live.notes[`${bi}.${ii}`] = it.done.length < it.sets && nx.note ? `Next set: ${nx.note}.` : '';
 }
-function startRest(b, it, warm) {
+function startRest(b, it, warm, at = Date.now()) {
   const idx = b.items.indexOf(it);
   const endOfRound = idx === b.items.length - 1 || b.items.slice(idx + 1).every((o) => o.done.length >= o.sets);
   const secs = warm ? 60 : b.kind === 'single' ? it.rest : endOfRound ? b.rest : b.between;
@@ -765,15 +794,18 @@ function startRest(b, it, warm) {
   const allDone = !live.blocks.some((x) => nextIn(x));
   if (allDone) { live.restEnd = null; return; }
   if (blockDone) { live.focus = live.blocks.findIndex((x) => nextIn(x)); live.auto = true; live._scroll = true; }
-  live.restFor = secs; live.restEnd = Date.now() + secs * 1000; live._cd = null;
+  // A set done on the watch while the phone was out of reach arrives late: its rest runs from when it was done.
+  const end = at + secs * 1000;
+  if (end <= Date.now() + 1000) { if (at < Date.now() - 5000) { live.restEnd = null; return; } }
+  live.restFor = secs; live.restEnd = end; live._cd = null;
 }
 
-function endOnWatch() { if (live?.watch && H.mirrorLift) { clearTimeout(syncT); H.mirrorLift.sync(liftState({ ended: true })).catch(() => {}); } }
+function endOnWatch(discard = false) { if (live?.watch && H.mirrorLift) { clearTimeout(syncT); H.mirrorLift.sync(liftState({ ended: true, discard })).catch(() => {}); } }
 function finish(opts = {}) {
   const n = G.workingSets(live).length;
   if (!n) {
     H.sheet(`<h2>No sets logged</h2><div class="desc">Discard this workout?</div><div class="btnrow"><button class="btn primary" data-discard>Discard</button><button class="btn" data-close>Keep going</button></div>`, (root) => {
-      root.onclick = (e) => { if (e.target.closest('[data-discard]')) { endOnWatch(); live = null; saveLive(); H.closeSheet(); closeLive(); H.onChange?.(); } };
+      root.onclick = (e) => { if (e.target.closest('[data-discard]')) { endOnWatch(true); live = null; saveLive(); H.closeSheet(); closeLive(); H.onChange?.(); } };
     });
     return;
   }
@@ -781,9 +813,11 @@ function finish(opts = {}) {
   const s = { ...live, endedAt: Date.now() };
   if (live.hrN >= 20) { s.avgHr = Math.round(live.hrSum / live.hrN); s.maxHr = live.hrMax; }
   if (opts.avgHr) { s.avgHr = opts.avgHr; s.maxHr = opts.maxHr || s.maxHr; }
+  delete s.seq;
   delete s.restEnd; delete s.restFor; delete s.focus; delete s.notes; delete s._cd; delete s.auto; delete s._scroll;
+  if (live.watch) s.mirrored = true;
   delete s.watch; delete s.hr; delete s.hrAt; delete s.hrN; delete s.hrSum; delete s.hrMax;
-  for (const b of s.blocks) for (const it of b.items) { it.done = it.done.filter(Boolean); delete it.warm; delete it.warmDone; }
+  for (const b of s.blocks) for (const it of b.items) { it.done = it.done.filter(Boolean).map(({ inferred, ...d }) => d); delete it.warm; delete it.warmDone; delete it.u; }
   s.summary = G.summarize(s, bodyLb(), sessions());
   state.sessions = [s, ...state.sessions];
   live = null; saveLive(); save();
@@ -797,18 +831,44 @@ function finish(opts = {}) {
 // applied, then the phone session finishes — one session, not two. Returns the session (or null if not ours).
 export function finishFromWatch(x) {
   if (live && x.id === live.id) {
-    watchLiftEvent({ events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating })) });
+    watchLiftEvent({ final: true, events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating, t: st.t })) });
     if (!G.workingSets(live).length) { live = null; saveLive(); closeLive(); H.onChange?.(); return { skipped: true }; }
     return finish({ fromWatch: true, avgHr: x.avgHr, maxHr: x.maxHr });
   }
   const s = state.sessions.find((y) => y.id === x.id);
-  if (s) { if (x.avgHr && !s.avgHr) { s.avgHr = x.avgHr; s.maxHr = x.maxHr || null; s.summary = G.summarize(s, bodyLb(), sessions().filter((y) => y.startedAt < s.startedAt)); save(); } return { skipped: true }; }
+  if (s) { if (x.avgHr) { s.avgHr = x.avgHr; s.maxHr = x.maxHr || null; s.summary = G.summarize(s, bodyLb(), sessions().filter((y) => y.startedAt < s.startedAt)); save(); } return { skipped: true }; }
   return null;
 }
-// Heart rate from the watch after the phone finished the session.
+// Heart rate from the watch after the phone finished the session. The watch measured the whole session (the phone
+// only saw the messages that reached it), so its numbers win.
 export function patchSessionHr({ id, avgHr, maxHr }) {
   const s = state.sessions.find((y) => y.id === id); if (!s || !avgHr) return;
-  if (!s.avgHr) { s.avgHr = avgHr; s.maxHr = maxHr || null; save(); H.onChange?.(); }
+  s.avgHr = avgHr; s.maxHr = maxHr || s.maxHr || null; s.summary = G.summarize(s, bodyLb(), sessions().filter((y) => y.startedAt < s.startedAt)); save(); H.onChange?.();
+}
+// A finished phone session that ran mirrored at the same time as this separate watch session.
+export function overlapsMirrored(x) {
+  const st = x.start || x.at - (x.secs || 0) * 1000;
+  return state.sessions.find((s) => s.mirrored && !s.deleted && s.startedAt < x.at && (s.endedAt || s.startedAt) > st - 5 * 60e3) || null;
+}
+// A strength workout done on the watch as its own session (it opened before the phone's start reached it) while
+// the phone runs one: its sets go into the phone's session by exercise, and its heart rate too — one session.
+export function mergeWatchSets(x) {
+  if (!live || !x.sets?.length || (x.start && x.start < live.startedAt - 15 * 60e3)) return null;
+  const events = [];
+  const claimed = new Set();
+  for (const st of x.sets) {
+    const exd = x.exercises?.[st.e]; if (!exd) continue;
+    for (const b of live.blocks) for (const it of b.items) {
+      if (it.ex !== exd.id || events.some((e) => e._st === st)) continue;
+      if (st.warm) { const k = (it.warm || []).findIndex((_, j) => j >= (it.warmDone || 0) && !claimed.has(`${it.u}.w${j}`)); if (k >= 0) { claimed.add(`${it.u}.w${k}`); events.push({ _st: st, id: live.id, ev: 'done', ref: `${it.u}.w${k}`, w: st.w, reps: st.reps, t: st.t }); } continue; }
+      let k = 0; while (k < it.sets && (it.done[k] || claimed.has(`${it.u}.${k}`))) k++;
+      if (k < it.sets) { claimed.add(`${it.u}.${k}`); events.push({ _st: st, id: live.id, ev: 'done', ref: `${it.u}.${k}`, w: st.w, reps: st.reps, rating: st.rating, t: st.t }); }
+    }
+  }
+  uids();
+  watchLiftEvent({ final: true, events: events.map(({ _st, ...e }) => e) });
+  if (x.avgHr && (live.hrN || 0) < 20) { live.hrN = 20; live.hrSum = x.avgHr * 20; live.hrMax = Math.max(live.hrMax || 0, x.maxHr || 0); saveLive(); }
+  return { merged: events.length };
 }
 
 export function showSummary(s, opts = {}) {

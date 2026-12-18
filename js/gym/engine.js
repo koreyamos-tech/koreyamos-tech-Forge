@@ -114,7 +114,7 @@ const DAY = 864e5;
 export const share = (s) => (s >= 0.9 ? 1 : s >= 0.5 ? 0.5 : 0);   // fractional set counting
 export function workingSets(session) {
   const out = [];
-  for (const b of session.blocks || []) for (const it of b.items) for (const s of it.done || []) if (!s.warmup && s.reps > 0) out.push([it.ex, s]);
+  for (const b of session.blocks || []) for (const it of b.items) for (const s of it.done || []) if (s && !s.warmup && s.reps > 0) out.push([it.ex, s]);
   return out;
 }
 export function muscleSets(session) {

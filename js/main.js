@@ -25,6 +25,7 @@ import * as RX from './runs.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet } from './calendar.js';
 import * as PG from './progress-ui.js';
+import * as PGM from './progress.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -407,7 +408,7 @@ function applyFtp(next, basis) {
   const old = settings.ftp;
   if (!next || next === old) return;
   settings.ftp = next;
-  noteFitness();
+  noteFitness({ ftp: old, cp: settings.cp });
   cyc().levels = C.adjustForFtp(cyc().levels, old, next);
   (cyc().ftpLog ||= []).unshift({ at: Date.now(), from: old, to: next, basis });
   cyc().ftpLog = cyc().ftpLog.slice(0, 20);
@@ -636,7 +637,9 @@ function openWorkout(w, opts = {}) {
 
 // ---------------------------------------------------------------- sheet / toast
 function sheet(html, bind) {
-  $('#sheet-body').innerHTML = html;
+  const body = $('#sheet-body');
+  body.onclick = null; body.onchange = null; body.oninput = null;   // a handler left by the previous sheet must not fire here
+  body.innerHTML = html;
   $('#sheet').hidden = false;
   bind?.($('#sheet-body'));
 }
@@ -1140,9 +1143,10 @@ function fillSettings() {
 function saveSettingsForm() {
   const f = $('#settings');
   const wasSim = settings.simulate;
+  const before = { ftp: settings.ftp, cp: settings.cp };
   settings.ftp = clamp(+f.ftp.value, 50, 600, settings.ftp);
   settings.cp = clamp(+f.cp.value, 50, 700, settings.cp);
-  noteFitness();
+  noteFitness(before);
   settings.weight = clamp(+f.weightLb.value / LB, 36, 180, settings.weight);
   Object.assign(settings, { autoPause: f.autoPause.checked, sounds: f.sounds.checked, voice: f.voice.checked, simulate: f.simulate.checked });
   settings.localEditAt = Date.now();
@@ -1472,7 +1476,7 @@ function todayContext() {
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
       const pick = chosen || alts[0] || null;
       if (pick) noteTonalSeen(pick.id, today);
-      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : 'You picked this focus in the calendar.') + (rc && tMax < 45 ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
+      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
     }
   }
   return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
@@ -1756,6 +1760,10 @@ function watchGymDone(x) {
   // A session started on the phone and mirrored on the watch, finished on the watch: one session, the phone's.
   const m = x.mirror || x.sets?.some((st) => st.ref) ? gym.finishFromWatch(x) : null;
   if (m?.skipped) return;
+  // A separate watch session (the phone's start reached the watch late) while the phone's session runs or just ran:
+  // its sets and heart rate join the phone's session instead of logging the workout twice.
+  if (!m && gym.hasLive()) { const g = gym.mergeWatchSets(x); if (g) { toast(`Watch sets added to your session on the phone (${g.merged})`); return; } }
+  if (!m) { const p = gym.overlapsMirrored(x); if (p) { gym.patchSessionHr({ id: p.id, avgHr: x.avgHr, maxHr: x.maxHr }); toast('Your watch workout matched the session you finished on the phone — heart rate added, not logged twice'); return; } }
   if (m) {
     if (x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + m.id, sport: 'strength', feel: x.feel, at: m.startedAt, name: m.name }, true); toast(`${m.name} finished on your watch — saved`); }
     else gym.showSessionAsk(m.id);
@@ -1848,7 +1856,7 @@ function recordFeel(f, quiet) {
 function effortFields(f) {
   if (f.feel === 'skip' || !f.avgHr || !f.secs) return {};
   const e = effortOf(f.sport, f);
-  return e ? { re: e.re, ...(e.ratio != null ? { reRatio: e.ratio, reVs: e.vs } : {}) } : {};
+  return e ? { re: e.re, ...(e.ratio != null ? { reRatio: e.ratio, reIf: e.intensity } : {}), ...(e.vs != null ? { reVs: e.vs } : {}) } : {};
 }
 // After a run: how well it matched the power target (±15%), heart-rate drift, and what Forge makes of it.
 function runCheckHtml(x) {
@@ -1925,10 +1933,14 @@ function hrBounds() {
   const seen = Math.max(0, ...history.map((h) => h.summary?.maxHr || 0));
   return { rest, max: settings.maxHr || Math.max(180, seen) };
 }
-// Relative effort for a ride or run, against his usual heart-rate-for-watts in that sport (last 10 with power).
+// Relative effort for a ride or run, against his usual heart-rate-for-watts in that sport at a similar intensity
+// (heart-rate load rises faster than power load as sessions get harder): median of the last 10 within ±0.1 IF.
 function effortOf(sport, x) {
   if (sport !== 'bike' && sport !== 'run') return null;
-  const past = fbState().filter((f) => f.sport === sport && f.reRatio).slice(-10).map((f) => f.reRatio).sort((a, b) => a - b);
+  const ifOf = (f) => (f.powerTss && f.secs ? Math.sqrt(f.powerTss / (f.secs / 3600) / 100) : f.reIf || null);
+  const cur = ifOf(x);
+  const past = fbState().filter((f) => f.sport === sport && f.reRatio && f.reIf && cur && Math.abs(f.reIf - cur) <= 0.1)
+    .slice(-10).map((f) => f.reRatio).sort((a, b) => a - b);
   const usual = past.length >= 4 ? past[Math.floor(past.length / 2)] : null;
   return SX.relativeEffort(x, { ...hrBounds(), usual });
 }
@@ -1945,30 +1957,36 @@ function effortHtml(e) {
     <p class="fine">${esc(e.text)}</p></div>`;
 }
 function strainWorkouts(dayIso = P.iso()) {
+  return strainByDay(Date.parse(dayIso + 'T00:00:00') - 864e5, dayIso)[dayIso] || [];
+}
+// Every workout from `from` on, as strain inputs, by local day (one pass — Progress asks for a year of days).
+function strainByDay(from, only = null) {
   const fb = fbState();
-  const feelFor = (key, sport, at) => (fb.find((f) => f.key === key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3))?.feel;
-  const same = (t) => !!t && P.iso(new Date(t)) === dayIso;
-  const out = [];
+  const byKey = new Map(fb.map((f) => [f.key, f]));
+  const feelFor = (key, sport, at) => (byKey.get(key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3))?.feel;
+  const out = {};
+  const dayOf = (t) => { if (!t || t < from) return null; const d = P.iso(new Date(t)); return only && d !== only ? null : d; };
+  const push = (d, w) => (out[d] ||= []).push(w);
   for (const h of allActivities()) {
-    if (!same(h.startedAt)) continue;
+    const d = dayOf(h.startedAt); if (!d) continue;
     const sport = actSport(h), key = actKey(h), x = h.summary || {};
     const w = { key, sport, name: h.name, at: h.startedAt, secs: x.secs || 0, avgHr: x.avgHr || null };
     if (h.source === 'gym') Object.assign(w, { sets: x.sets, volume: x.volume });
     else if (h.source === 'strava') { if (x.tssFrom === 'power') w.powerTss = x.tss; else if (x.tssFrom === 'relative effort') w.effort = x.tss; }
     else if (h.source !== 'forge-swim' && x.tss && (x.np || x.avgPower)) w.powerTss = x.tss;
     w.feel = feelFor(key, sport, h.startedAt);
-    out.push(w);
+    push(d, w);
   }
   for (const t of tonal.cached()?.workouts || []) {
-    const at = Date.parse(t.start); if (!same(at)) continue;
+    const at = Date.parse(t.start), d = dayOf(at); if (!d) continue;
     const key = 't' + (t.id || t.start);
-    out.push({ key, sport: 'strength', name: `Tonal · ${t.name || 'workout'}`, at, secs: t.durationSec || t.duration || 0, volume: t.volumeLb || 0, feel: feelFor(key, 'strength', at) });
+    push(d, { key, sport: 'strength', name: `Tonal · ${t.name || 'workout'}`, at, secs: t.durationSec || t.duration || 0, volume: t.volumeLb || 0, feel: feelFor(key, 'strength', at) });
   }
   // Runs recorded on the watch that haven't reached Strava (yet).
   for (const r of settings.runLog || []) {
-    if (!same(r.start) || out.some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
+    const d = dayOf(r.start); if (!d || (out[d] || []).some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
     const key = 'wr' + r.at;
-    out.push({ key, sport: 'run', name: r.name || 'Watch run', at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
+    push(d, { key, sport: 'run', name: r.name || 'Watch run', at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
       powerTss: watchRunTss(r), feel: feelFor(key, 'run', r.start) });
   }
   return out;
@@ -2088,7 +2106,7 @@ function weekParagraph(r) {
   if (keyRuns.length && P.weekKind(pl) === 'run') plan.push(`key runs: ${list(keyRuns)}`);
   const easyRides = days((i) => i.kind === 'bike' && i.role === 'E');
   if (easyRides.length && P.weekKind(pl) === 'run') plan.push(`easy ${home ? '' : 'BikeErg '}rides ${list(easyRides)} (aerobic work without the pounding)`);
-  const FOC = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'pull', pull: 'pull', Pull: 'pull', upper2: 'push', push: 'push', Push: 'push', full: 'full body', Full: 'full body' };
+  const FOC = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', Core: 'core', pull: 'pull', Pull: 'pull', upper2: 'push', push: 'push', Push: 'push', full: 'full body', Full: 'full body' };
   if (strength.length) plan.push(`strength ${strength.length}× (${list(strength.map((i) => `${day(i.date)} ${FOC[i.focus] || 'strength'}`))})`);
   if (plan.length) parts.push(`This week: ${list(plan)}.`);
   if (!home && r.raceInfo?.sports?.includes('swim')) parts.push('Offshore there’s no pool, so swims wait until you’re home — the bike and run carry the week.');
@@ -2278,7 +2296,7 @@ function addStrengthSheet() {
   // Suggestion: the least-trained area this week, and no legs the day before a key cardio session.
   const suggest = (day, where) => {
     const wk = P.itemsIn(pl, from, P.addDays(from, 6), settings.location).filter(isStr);
-    const n = { legs: wk.filter((i) => legsF(i.focus)).length, push: wk.filter((i) => /push|Push|upper2/.test(i.focus || '')).length, pull: wk.filter((i) => /pull|Pull|^upper$/.test(i.focus || '')).length };
+    const n = { legs: wk.filter((i) => legsF(i.focus)).length, push: wk.filter((i) => /push|Push|upper|full|Full/.test(i.focus || '')).length, pull: wk.filter((i) => /pull|Pull|^upper$|full|Full/.test(i.focus || '')).length };
     const keyNext = on(P.addDays(day, 1)).find((i) => KEY[i.role]);
     let k = n.pull <= n.push ? 'pull' : 'push';
     if (!keyNext && n.legs < 2) k = 'legs';
@@ -2311,7 +2329,9 @@ function addStrengthSheet() {
       if (t.dataset.day) {
         st.day = t.dataset.day;
         const loc = P.locationOn(pl, st.day, settings.location);
-        st.where = P.strengthOptions(pl, loc)[0] === 'tonal' || (!P.strengthOptions(pl, loc).length && loc === 'home') ? 'tonal' : 'gym';
+        // Same rule as the plan: offshore the gym, at home Tonal (when switched on there).
+        const opts = P.strengthOptions(pl, loc);
+        st.where = loc === 'hitch' ? (opts.includes('gym') || !opts.length ? 'gym' : opts[0]) : (opts.includes('tonal') || !opts.length ? 'tonal' : opts[0]);
         st.focus = suggest(st.day, st.where).id;
       } else if (t.dataset.where) { st.where = t.dataset.where; st.focus = suggest(st.day, st.where).id; }
       else if (t.dataset.focus) st.focus = t.dataset.focus;
@@ -2588,7 +2608,7 @@ function startPlanned(item) {
   if (item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) chooseWhere(w, null); return; }
   if (item.kind === 'bike') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
-    gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus, minutes: ui.todayRes?.[item.id]?.minutes || null });
+    gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus, minutes: ui.todayRes?.[item.id]?.minutes || (item.minutes ? Math.max(30, item.minutes) : null) });
     openTab('train'); setSport('strength');
     setTimeout(() => $('#gym-panel').scrollIntoView({ behavior: 'smooth' }), 50);
     return;
@@ -2682,28 +2702,43 @@ $('#cal-seg').addEventListener('click', (e) => {
 // Progress (Calendar → Progress): training load (fitness / fatigue / form), records, strength and cardio gains.
 // Daily load = the strain meter's load for every workout that day (js/strain.js), so the two always agree.
 function dailyLoads(days = 300) {
-  const byDay = {}, hb = hrBounds(), from = Date.now() - days * 864e5;
-  const dayOf = (t) => P.iso(new Date(t));
-  const dates = new Set();
-  for (const h of allActivities()) if (h.startedAt >= from) dates.add(dayOf(h.startedAt));
-  for (const t of tonal.cached()?.workouts || []) { const at = Date.parse(t.start); if (at >= from) dates.add(dayOf(at)); }
-  for (const r of settings.runLog || []) if (r.start >= from) dates.add(dayOf(r.start));
-  for (const d of dates) byDay[d] = strainWorkouts(d).reduce((a, w) => a + SX.workoutLoad(w, hb).load, 0);
+  const byDay = {}, hb = hrBounds();
+  for (const [d, list] of Object.entries(strainByDay(Date.now() - days * 864e5))) byDay[d] = list.reduce((a, w) => a + SX.workoutLoad(w, hb).load, 0);
   return byDay;
 }
-function noteFitness() {
-  const log = (settings.fitLog ||= []), last = log[log.length - 1];
+// FTP / CP history for Progress. `before` = the values just replaced: logged first when the log is empty, so the
+// first change shows as a step (from → to) and not as a flat line at the new value.
+function noteFitness(before) {
+  const log = (settings.fitLog ||= []);
+  if (!log.length && before && (before.ftp !== settings.ftp || before.cp !== settings.cp)) log.push({ at: Date.now() - 1, ftp: before.ftp, cp: before.cp });
+  const last = log[log.length - 1];
   if (last && last.ftp === settings.ftp && last.cp === settings.cp) return;
   log.push({ at: Date.now(), ftp: settings.ftp, cp: settings.cp });
   settings.fitLog = log.slice(-60);
 }
+// Strava is re-fetched for 63 days and Tonal for ~45, so Progress keeps its own record (settings.pgKeep, synced):
+// daily load, Tonal pounds per week and the monthly cardio bests. Inside the fetched window the fresh numbers win;
+// older days keep the larger of what was kept and what's still in the data.
 function progressData() {
   // FTP history also comes from accepted-FTP changes (ftpLog: newest first, {at, from, to}).
   const fit = [...(settings.fitLog || [])];
   for (const x of cyc().ftpLog || []) if (!fit.some((f) => Math.abs(f.at - x.at) < 60e3)) fit.push({ at: x.at, ftp: x.to }, { at: x.at - 1, ftp: x.from });
+  const now = Date.now(), cutoff = now - 40 * 864e5;
+  const acts = allActivities().map((h) => ({ ...h, sport: actSport(h) === 'strength' ? 'strength' : actSport(h) }));
+  const tonalW = tonal.cached()?.workouts || [];
+  const keep = settings.pgKeep || {};
+  const loads = PGM.mergeKept(keep.loads, dailyLoads(400), { cutoff, period: 'day', now });
+  const tonalWk = Object.fromEntries(PGM.weeklyVolume({ tonal: tonalW }, { weeks: 60, now }).map((w) => [w.week, w.tonal]));
+  const keptTonal = PGM.mergeKept(keep.tonal, tonalWk, { cutoff, period: 'week', now });
+  const monthsFresh = Object.fromEntries(PGM.monthlyCardio(acts, { months: 24, now }).map((m) => [m.month, { ride: m.ride, rideN: m.rideN, runEf: m.runEf, runN: m.runN, hrs: m.hrs }]));
+  const keptMonths = PGM.mergeKept(keep.months, monthsFresh, { cutoff, period: 'month', now, combine: PGM.combineMonth });
+  const next = { loads: loads.kept, tonal: keptTonal.kept, months: keptMonths.kept };
+  if (JSON.stringify(next) !== JSON.stringify(keep)) { settings.pgKeep = next; store.saveSettings(settings); sync.pushSettings(settings); }
+  const vol = PGM.weeklyVolume({ gym: gym.historyEntries() }, { weeks: 12, now }).map((w) => ({ ...w, tonal: Math.round(keptTonal.all[w.week] || 0) }));
+  const months = PGM.monthlyCardio([], { months: 6, now }).map((m) => ({ ...m, ...(keptMonths.all[m.month] || {}), label: m.label }));
   return {
-    loads: dailyLoads(), sessions: gym.allSessions(), bodyLb: gym.bodyWeightLb(), tonal: tonal.cached()?.workouts || [],
-    gymEntries: gym.historyEntries(), acts: allActivities().map((h) => ({ ...h, sport: actSport(h) === 'strength' ? 'strength' : actSport(h) })),
+    loads: loads.all, since: loads.since, sessions: gym.allSessions(), bodyLb: gym.bodyWeightLb(), tonal: tonalW,
+    gymEntries: gym.historyEntries(), acts, vol, months,
     fitLog: fit.sort((a, b) => a.at - b.at), ftp: settings.ftp, cp: settings.cp,
   };
 }

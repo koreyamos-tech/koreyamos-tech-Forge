@@ -51,5 +51,8 @@ ok(S.standing(5, { lo: 12, hi: 14 }).need > 0 && S.standing(13, { lo: 12, hi: 14
   ok(easy.k === 'low', `same watts at −10 bpm → room to push (${easy.vs}× usual)`);
   ok(S.relativeEffort({ secs: 3600, avgHr: 140 }, hb).k === 'hr', 'no power → heart-rate score only, no adjustment');
   ok(S.relativeEffort({ secs: 300, avgHr: 140, powerTss: 5 }, hb) === null, 'under 10 min → no score');
+  const first = S.relativeEffort({ secs: 3600, avgHr: 150, powerTss: 55 }, hb);
+  ok(first.k === 'new' && first.vs == null, 'no baseline yet → score shown, not judged (no vs, so no nudge)');
+  ok(Math.abs(first.intensity - Math.sqrt(0.55)) < 0.01, `intensity from TSS per hour (${first.intensity})`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
