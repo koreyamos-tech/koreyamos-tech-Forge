@@ -32,9 +32,11 @@ export const toWatchSwim = (w) => ({
 
 // What the watch needs, as compact JSON.
 // lift = today's gym workout in the watch's shape (gym.toWatchLift), or null.
-export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null, lift = null }) {
+// todayDate / days / swimDays: the next 7 days ('YYYY-MM-DD' → workout id) so the watch picks by its own date.
+export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null, lift = null, todayDate = null, days = null, swimDays = null }) {
   return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)),
-    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1, lift: lift || null });
+    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1, lift: lift || null,
+    ...(todayDate ? { todayDate } : {}), ...(days ? { days } : {}), ...(swimDays ? { swimDays } : {}) });
 }
 
 // Strength → "Do it on Apple Watch": the workout goes to the watch and Forge opens there in a strength workout.

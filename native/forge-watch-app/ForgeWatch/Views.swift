@@ -34,7 +34,7 @@ struct HomeView: View {
                 if let t = ctx.todayWorkout {
                     NavigationLink { StartView(workout: t) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("TODAY").font(.caption2).foregroundStyle(forgeOrange)
+                            Text(ctx.runDoneToday ? "TODAY · DONE ✓" : "TODAY").font(.caption2).foregroundStyle(ctx.runDoneToday ? .green : forgeOrange)
                             Text(t.name).font(.headline)
                             Text("\(t.mins) min · \(t.cat)").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -61,6 +61,10 @@ struct HomeView: View {
                     StrydRow()
                     Text(ctx.fromPhone ? "CP \(Int(ctx.ctx.cp)) W" : "Open Forge on your iPhone once to load your CP and workouts.")
                         .font(.caption2).foregroundStyle(.secondary)
+                    if let age = ctx.planAgeDays, age >= 6 {
+                        Text("Plan from \(age) days ago — open Forge on the iPhone when you can to load the next week. Runs still work.")
+                            .font(.caption2).foregroundStyle(.yellow)
+                    }
                 }
                 if let e = wm.error { Text(e).font(.caption2).foregroundStyle(.red) }
             }
@@ -129,7 +133,7 @@ struct RunPicker: View {
                 }
             }
             Section("Workouts") {
-                ForEach(ctx.ctx.workouts.filter { $0.id != ctx.ctx.today }) { w in
+                ForEach(ctx.ctx.workouts.filter { $0.id != ctx.todayRunId }) { w in
                     NavigationLink { ConfirmRun(workout: w, outdoor: outdoor) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(w.name).font(.headline)
@@ -435,7 +439,7 @@ struct SwimPicker: View {
             if let t = ctx.todaySwim {
                 NavigationLink { ConfirmSwim(swim: t) } label: { SwimRow(w: t, today: true) }
             }
-            ForEach((ctx.ctx.swims ?? []).filter { $0.id != ctx.ctx.todaySwim }) { w in
+            ForEach((ctx.ctx.swims ?? []).filter { $0.id != ctx.todaySwimId }) { w in
                 NavigationLink { ConfirmSwim(swim: w) } label: { SwimRow(w: w, today: false) }
             }
             NavigationLink { ConfirmSwim(swim: nil) } label: {

@@ -79,6 +79,17 @@ struct ForgeContext: Codable {
     var todaySwim: String? = nil
     var swimLevel: Int? = nil
     var lift: LiftWorkout? = nil
+    // The next 7 days from the phone ("YYYY-MM-DD" → workout id), so the watch picks today's run or swim by its own
+    // date even when the phone app hasn't been opened for days (Korey: the watch must start a run without the phone).
+    var todayDate: String? = nil
+    var days: [String: String]? = nil
+    var swimDays: [String: String]? = nil
+}
+
+// Local calendar date as the phone writes it ("YYYY-MM-DD").
+func localDay(_ d: Date = Date()) -> String {
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
+    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
 }
 
 // Pool length, picked on the watch before a swim and remembered.
@@ -111,14 +122,40 @@ final class ContextStore: ObservableObject {
         DispatchQueue.main.async { self.ctx = c; self.fromPhone = true }
     }
 
+    // Today's ids: from the 7-day plan by the watch's own date; the phone's single "today" only counts on the day it was sent.
+    var todayRunId: String? {
+        let d = localDay()
+        if let days = ctx.days { return days[d] }
+        return ctx.todayDate == nil || ctx.todayDate == d ? ctx.today : nil
+    }
+    var todaySwimId: String? {
+        let d = localDay()
+        if let days = ctx.swimDays { return days[d] }
+        return ctx.todayDate == nil || ctx.todayDate == d ? ctx.todaySwim : nil
+    }
+
     var todaySwim: SwimWorkout? {
-        guard let id = ctx.todaySwim else { return nil }
+        guard let id = todaySwimId else { return nil }
         return ctx.swims?.first { $0.id == id }
     }
 
     var todayWorkout: RunWorkout? {
-        guard let id = ctx.today else { return nil }
+        guard let id = todayRunId else { return nil }
         return ctx.workouts.first { $0.id == id }
+    }
+
+    // A run of 10 min or more finished on the watch today (so the home shows today's run as done).
+    var runDoneToday: Bool { UserDefaults.standard.string(forKey: "forge.runDoneDay") == localDay() }
+    func noteRunDone() {
+        UserDefaults.standard.set(localDay(), forKey: "forge.runDoneDay")
+        DispatchQueue.main.async { self.objectWillChange.send() }
+    }
+    // How old the phone's plan is, in days (0 = sent today), for the home screen hint.
+    var planAgeDays: Int? {
+        guard let s = ctx.todayDate else { return nil }
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = .current
+        guard let d = f.date(from: s) else { return nil }
+        return Calendar.current.dateComponents([.day], from: d, to: Calendar.current.startOfDay(for: Date())).day
     }
 }
 

@@ -412,6 +412,7 @@ extension WorkoutManager {
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["runDone": json])
         }
+        if s.time >= 600 { ContextStore.shared.noteRunDone() }
     }
 }
 

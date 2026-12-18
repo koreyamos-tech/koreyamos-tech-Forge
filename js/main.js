@@ -1506,7 +1506,28 @@ function syncWatch(planned) {
     const r = ui.todayRes[gymItem.item.id] || {};
     try { lift = gym.watchLiftFor({ profileId: gymItem.item.profile, split: r.focus, minutes: r.minutes }); } catch (e) { console.warn(e); }
   }
-  sendWatchContext(watchContext({ settings, runs, todayId, swims, todaySwim: todaySwim?.id || null, lift }));
+  // The next 7 days of runs and swims by date, so the watch can start today's run by itself when the phone app
+  // hasn't been opened (Korey: "the watch needs to start a run without having the phone app working").
+  const days = {}, swimDays = {};
+  const today = P.iso();
+  if (todayId && tw?.sport === 'run') days[today] = todayId;
+  if (todaySwim) swimDays[today] = todaySwim.id;
+  try {
+    const pl = gym.planState();
+    for (let i = 1; i < 7; i++) {
+      const d = P.addDays(today, i);
+      for (const item of P.itemsOn(pl, d, settings.location)) {
+        if (item.kind === 'run' && !days[d]) {
+          const w = workoutById(item.tri ? runFor(item, null).id : item.ref);
+          if (w?.sport === 'run') { days[d] = w.id; if (!runs.some((x) => x.id === w.id)) runs.push(w); }
+        } else if (item.kind === 'swim' && !swimDays[d]) {
+          const w = workoutById(item.ref);
+          if (w) { swimDays[d] = w.id; if (!swims.some((x) => x.id === w.id)) swims.push(w); }
+        }
+      }
+    }
+  } catch (e) { console.warn(e); }
+  sendWatchContext(watchContext({ settings, runs, todayId, swims, todaySwim: todaySwim?.id || null, lift, todayDate: today, days, swimDays }));
 }
 
 
