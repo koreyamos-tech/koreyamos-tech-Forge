@@ -38,7 +38,7 @@ struct SwimSummary {
     var done: Double { stepsTotal > 0 ? Double(stepsDone) / Double(stepsTotal) : 1 }
 }
 
-// A set done on the watch: weight, reps, how hard (Easy / Good / Hard / Failed — Good unless changed during the rest).
+// A set done on the watch: weight, reps, how hard (No more / Just right / Easy / Super easy — Just right unless changed during the rest).
 struct DoneSet: Hashable {
     let e: Int
     let w: Double
@@ -229,7 +229,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast
         efP = []; efH = []; runStart = Date()
-        liftIdx = 0; liftDone = []; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
+        liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
     func pause() { session?.pause() }
@@ -473,7 +473,7 @@ extension WorkoutManager {
     // Set done → it's logged and the rest timer starts on its own.
     func completeSet() {
         guard let s = liftSet else { return }
-        liftDone.append(DoneSet(e: s.e, w: s.w, reps: s.reps, rating: "good", t: Date().timeIntervalSince1970 * 1000, warm: s.isWarm))
+        liftDone.append(DoneSet(e: s.e, w: s.w, reps: s.reps, rating: "right", t: Date().timeIntervalSince1970 * 1000, warm: s.isWarm))
         liftIdx += 1
         if liftIdx >= liftSets.count {
             restEnd = nil
@@ -490,10 +490,32 @@ extension WorkoutManager {
         WKInterfaceDevice.current().play(.start)
     }
 
-    // How hard the last set was (optional, during the rest). Forge on the phone uses it for the next weights.
+    // How hard the last set was (optional, during the rest): No more / Just right / Easy / Super easy. Forge on the
+    // phone uses it for next time, and the rest of this exercise's sets move now (Korey: bigger moves from the rating):
+    // Super easy +2 steps (+3 at the top of the rep range), Easy +1 (+2), No more below the range −1 (−2), else −1 rep.
+    // Changing the rating undoes the earlier move first.
+    private var rateMove: [Int: (dw: Double, dr: Int)] = [:]
     func rateLast(_ k: String) {
         guard !liftDone.isEmpty else { return }
-        liftDone[liftDone.count - 1].rating = k
+        let di = liftDone.count - 1
+        let d = liftDone[di]
+        liftDone[di].rating = k
+        guard !d.warm, let exs = lift?.exercises, d.e < exs.count else { WKInterfaceDevice.current().play(.click); return }
+        let ex = exs[d.e]
+        let from = liftIdx - 1
+        if let old = rateMove[di] { carry(e: d.e, from: from, warm: false) { $0.w = max(0, $0.w - old.dw); $0.reps = max(1, $0.reps - old.dr) } }
+        let lo = ex.lo ?? 1, hi = ex.hi ?? 99
+        var dw = 0.0, dr = 0
+        if ex.bw {
+            dr = ex.timed ? (k == "xeasy" ? 20 : k == "easy" ? 10 : k == "max" ? -10 : 0) : (k == "xeasy" ? 4 : k == "easy" ? 2 : k == "max" ? -1 : 0)
+        } else {
+            let top = d.reps >= hi
+            let steps: Double = k == "xeasy" ? (top ? 3 : 2) : k == "easy" ? (top ? 2 : 1) : k == "max" && d.reps < lo ? (d.reps < lo - 2 ? -2 : -1) : 0
+            dw = steps * ex.step
+            if k == "max" && d.reps >= lo && !ex.timed { dr = -1 }
+        }
+        rateMove[di] = (dw, dr)
+        if dw != 0 || dr != 0 { carry(e: d.e, from: from, warm: false) { $0.w = max(0, $0.w + dw); $0.reps = max(1, $0.reps + dr) } }
         WKInterfaceDevice.current().play(.click)
     }
 

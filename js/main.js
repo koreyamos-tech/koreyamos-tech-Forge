@@ -439,11 +439,11 @@ function renderCycCard() {
   if (!el) return;
   if (ui.sport !== 'bike') { el.hidden = true; return; }
   const lv = C.currentLevels(cyc().levels);
-  const ph = C.phaseOn(P.iso(), cyc().plan);
+  const ph = ridePhase(P.iso());
   const f = ftpCheck();
   const ev = cyc().plan.event;
   const phaseTxt = ph.phase === 'Race week' ? `Race week — ${cyc().plan.eventName || 'event'}` :
-    `${ph.phase}${ph.week ? ` · week ${ph.week}` : ''}${ph.recovery ? ' · recovery week' : ''}${ev ? ` · ${ph.weeksToGo} wk to ${cyc().plan.eventName || 'your event'}` : ''}`;
+    `${ph.race ? T.PHASE_LABEL[ph.race] : ph.phase}${ph.week ? ` · week ${ph.week}` : ''}${ph.recovery ? ' · recovery week' : ''}${ev ? ` · ${ph.weeksToGo} wk to ${cyc().plan.eventName || 'your event'}` : ''}`;
   el.hidden = false;
   el.innerHTML = `
     <div class="cyc-h"><h3>Your cycling</h3><button class="chip" id="cyc-plan">${ev ? 'Event' : 'Set event'}</button></div>
@@ -482,8 +482,8 @@ function adaptiveRide(item, status, rd) {
   const hitch = P.locationOn(gym.planState(), item.date, settings.location) === 'hitch';
   const mins = hitch ? Math.round(compile(base || LIBRARY[0], 1).total / 60) : C.VOLUME_MIN[cyc().plan.volume || 'mid'].Q;
   const wd = new Date(item.date + 'T12:00:00').getDay();
-  const zone = C.qualityZone(item.date, { ...cyc().plan, tri: gym.planState().tri !== false }, wd >= 4 || wd === 0 ? 1 : 0);
-  const ph = C.phaseOn(item.date, cyc().plan);
+  const ph = ridePhase(item.date);
+  const zone = C.qualityZone(item.date, { ...cyc().plan, tri: gym.planState().tri !== false }, wd >= 4 || wd === 0 ? 1 : 0, ph);
   if (rundown(rd)) return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `Readiness ${rd.score} — very low`}: the quality ride becomes an easy spin. Levels don’t drop for this.` };
   // Readiness sets the starting point (green → stretch, amber → productive, red → achievable); "How did that feel?"
   // moves it a notch only once the answers have been consistent (T.biasNotch), recovery/taper weeks cap it.
@@ -2024,7 +2024,6 @@ function weekParagraph(r) {
   const parts = [];
   parts.push(`You’re ${r.ready.overall}% race-ready${r.weeksToGo != null ? ` with ${r.weeksToGo} weeks to go (${T.PHASE_LABEL[r.phase].toLowerCase()} phase)` : ''}: ${best.map(([k, v]) => `${k} ${v}%`).join(', ')}.`);
   if (best.length > 1 && best[0][1] > 0) parts.push(`${best[0][0][0].toUpperCase() + best[0][0].slice(1)} is your strongest leg.`);
-  if (weak.length) parts.push(`Biggest gaps: ${list(weak)}.`);
   const plan = [];
   if (home && swims.length) plan.push(`${swims.length} swim${swims.length > 1 ? 's' : ''} (${list(swims)}) at swim level ${sw.level} — ${T.SWIM_LEVELS[sw.level].label.toLowerCase()}, building to ${(r.raceInfo?.dist?.swim || 1900).toLocaleString()} m non-stop`);
   if (lr) plan.push(`a ${T.fmtMin(Math.round(compile(lr, 1).total / 60))} long ride on ${day(longRide.date)}${brick ? ' with a brick run after (change, then start the run)' : ''}`);
@@ -2048,6 +2047,17 @@ function raceCtx() {
   const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.now()) / (7 * 864e5) : null;
   return { type, R: T.raceOf(type), phase: T.phaseFor(wk, type), weeksToGo: wk };
 }
+// Ride phase on a date. With the race week on, it follows the race type's phases (same as the Race tab) and has no
+// scheduled recovery weeks (Korey: no deloads except the week before the race; readiness pushes, it doesn't coddle).
+const RIDE_PHASE = { base: 'Base', build: 'Build', specific: 'Specialty', taper: 'Specialty', race: 'Race week' };
+function ridePhase(date) {
+  if (gym.planState().tri === false) return C.phaseOn(date, cyc().plan);
+  const p = cyc().plan;
+  const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.parse(date + 'T12:00:00')) / (7 * 864e5) : null;
+  if (wk != null && wk < 0) return C.phaseOn(date, cyc().plan);
+  const ph = T.phaseFor(wk, raceType());
+  return { phase: RIDE_PHASE[ph], race: ph, week: null, recovery: false, taper: ph === 'taper' || ph === 'race', weeksToGo: wk == null ? null : Math.max(0, Math.round(wk)) };
+}
 function syncRaceToPlan() {
   const pl = gym.planState(), t = raceType();
   if ((pl.raceType || '703') !== t) gym.setPlan({ ...pl, raceType: t });
@@ -2058,11 +2068,34 @@ function triAnalysis() {
   return { r: T.analyze(acts, { ftp: settings.ftp, cp: settings.cp, raceDate: p.event || null, raceName: p.eventName || '', raceType: raceType(), where: whereNow(), swimLevel: swimState().level, bias: T.feedbackBias(fbState()) }), n: acts.length };
 }
 const raceLine = (r) => (r.weeksToGo != null ? `${r.weeksToGo} wk to ${esc(r.raceName || 'race day')} · ${T.PHASE_LABEL[r.phase]}` : 'Set your race date');
-function fixRow(id) {
-  const w = workoutById(id); if (!w) return '';
-  const dur = w.sport === 'swim' ? `${w.meters.toLocaleString()} m · ~${w.minutes} min` : fmtDur(compile(w, 1).total);
-  const label = w.sport === 'swim' ? 'See set' : w.brick === 'run' ? 'Start run' : w.sport === 'run' ? 'Start run' : 'Start ride';
-  return `<div class="fc-w"><div class="fc-open" data-tri-info="${w.id}" role="button" tabindex="0"><div class="fc-wn">${esc(w.name)} <span class="td-more">›</span></div><div class="meta">${dur}${w.brick === 'run' ? ' · after you change' : ''}</div></div><button class="btn primary sm" data-tri-start="${w.id}">${label}</button></div>`;
+// Which of this week's planned sessions work on a weak spot (Korey: weak spots with their own workout picks were
+// confusing next to Today — so they now point at the plan, which is already built from the same analysis).
+const COVER = {
+  'swim-none': (i) => i.kind === 'swim', 'swim-freq': (i) => i.kind === 'swim', 'swim-long': (i) => i.kind === 'swim' && /long/.test(i.ref || ''),
+  brick: (i) => i.role === 'brickR', 'bike-long': (i) => i.role === 'L' || i.role === 'brickB', 'bike-freq': (i) => i.kind === 'bike',
+  'run-long': (i) => i.role === 'runL', 'run-pace': (i) => i.role === 'runQ' || i.role === 'brickR', 'run-freq': (i) => i.kind === 'run', 'run-ef': (i) => i.role === 'runE' || i.role === 'runL',
+  volume: (i) => i.role === 'L' || i.role === 'runL',
+};
+let weekCache = { key: '', items: [] };
+function weekItems() {
+  const from = P.iso(), key = from + '|' + JSON.stringify(gym.planState()).length + '|' + settings.location + '|' + raceType();
+  if (weekCache.key !== key) weekCache = { key, items: P.itemsIn(gym.planState(), from, P.addDays(from, 6), settings.location) };
+  return weekCache.items;
+}
+function planWorkoutId(item) {
+  const rd = tonal.cachedReadiness()?.readiness || null;
+  if (item.date === P.iso() && ui.todayRes?.[item.id]?.ref) return ui.todayRes[item.id].ref;
+  if (item.kind === 'bike') return rideFor(item, null, rd?.status, rd).id;
+  if (item.kind === 'run') return runFor(item, rd).id;
+  return item.ref;
+}
+function coverHTML(c) {
+  const f = COVER[c.id]; if (!f) return '';
+  const day = (d) => (d === P.iso() ? 'Today' : P.parse(d).toLocaleDateString([], { weekday: 'short' }));
+  const hits = weekItems().filter(f).slice(0, 3).map((i) => ({ i, w: workoutById(planWorkoutId(i)) })).filter((x) => x.w);
+  if (!hits.length) return c.homeOnly && whereNow() !== 'home' ? '<div class="fc-cov mute">Swims wait until you’re home — no pool offshore.</div>'
+    : `<div class="fc-cov mute">Not in this week’s plan. <button class="linkbtn" data-tri-cal="${c.fix.join(',')}">Add it to the calendar</button></div>`;
+  return `<div class="fc-cov"><span class="mute">Your plan covers it:</span> ${hits.map(({ i, w }) => `<button class="linkbtn" data-tri-info="${w.id}">${day(i.date)} · ${esc(w.name)} ›</button>`).join(' ')}</div>`;
 }
 function checkHTML(c, full) {
   return `<div class="fc-item d-${c.disc}">
@@ -2070,8 +2103,7 @@ function checkHTML(c, full) {
     <div class="fc-t">${esc(c.title)}</div>
     <div class="fc-e">${esc(c.evidence)}</div>
     ${full ? `<div class="fc-why">${esc(c.why)}</div>` : ''}
-    ${c.fix.map(fixRow).join('')}
-    ${c.fix.length ? `<button class="linkbtn fc-cal" data-tri-cal="${c.fix.join(',')}">Add to calendar</button>` : ''}
+    ${coverHTML(c)}
   </div>`;
 }
 // Slider-style bars: how ready each leg is for the race (0–100%).
@@ -2092,7 +2124,7 @@ function renderFocus() {
     el.innerHTML = `<div class="fc-head"><span class="fc-title">${esc(T.raceOf(raceType()).short)} focus · ${WHERE_LABEL[whereNow()]}</span><button class="linkbtn" data-tri-go="race">${raceLine(r)}</button></div>
       <p class="fc-para">${esc(weekParagraph(r))}</p>
       ${readyBars(r)}
-      ${r.top.length ? r.top.map((c) => checkHTML(c, false)).join('') : `<div class="fc-e">No big gaps for this point of the season — keep the plan going.${r.onTrack.length ? ` On track: ${esc(r.onTrack.join(' · '))}.` : ''}</div>`}
+      ${r.top.length ? `<div class="fc-sub">Weak spots — and where this week’s plan works on them</div>${r.top.filter((c) => whereNow() === 'home' || !c.homeOnly).map((c) => checkHTML(c, false)).join('')}` : `<div class="fc-e">No big gaps for this point of the season — keep the plan going.${r.onTrack.length ? ` On track: ${esc(r.onTrack.join(' · '))}.` : ''}</div>`}
       <button class="linkbtn fc-more" data-tri-go="race">Full ${esc(T.raceOf(raceType()).short)} check ›</button>`;
   }
   bindTri(el);
@@ -2236,6 +2268,23 @@ function renderRaceTab() {
   bindTri(root);
 }
 
+// One line under the readiness row: which race and phase today's plan is built for, and what readiness does to it.
+// Korey: "use that data along with recovery but push, not baby" — green stretches, amber is full targets, red still
+// trains (bottom of the ranges); only very low readiness (< 35) or possible illness swaps a session for an easy one.
+function todayPlanLine(rd, triWeek) {
+  const bits = [];
+  if (triWeek) {
+    const rc = raceCtx();
+    bits.push(`<b>${esc(rc.R.short)}</b> · ${T.PHASE_LABEL[rc.phase]}${rc.weeksToGo != null ? ` · ${Math.max(0, Math.round(rc.weeksToGo))} wk to go` : ' · set your race date on the race tab'}`);
+  }
+  if (rd?.score != null) {
+    bits.push(rundown(rd) ? `${rd.ill ? 'possible illness' : 'very low readiness'} → easy versions today`
+      : rd.status === 'green' ? 'readiness good → <b>pushing</b>: stretch targets'
+      : rd.status === 'amber' ? 'readiness OK → full targets'
+      : 'readiness low → still the full session, at the bottom of each range');
+  }
+  return bits.length ? `<div class="td-plan">${bits.join(' · ')}</div>` : '';
+}
 function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, legsDue, pl } = todayContext();
@@ -2298,8 +2347,9 @@ function renderToday() {
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
     <div class="td-ready" role="button" tabindex="0" aria-label="Readiness details"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'} <span class="td-more">›</span></div>
+    ${todayPlanLine(rd, triWeek)}
     ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
-    <div class="note">${note ? note + ' ' : ''}Stryd plans your runs: if your Stryd calendar has a run today, do that in place of the ride.</div>`;
+    ${note ? `<div class="note">${note}</div>` : ''}`;
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
   el.querySelectorAll('[data-today-swim]').forEach((b) => (b.onclick = () => swimSheet(workoutById(b.dataset.todaySwim))));

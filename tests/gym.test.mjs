@@ -1,6 +1,6 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
-import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP } from '../js/gym/engine.js';
+import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel } from '../js/gym/engine.js';
 import { byId } from '../js/gym/exercises.js';
 
 let fails = 0;
@@ -73,5 +73,22 @@ ok(log.every((x) => x.w.estMin <= 47), 'sessions fit 45 min');
 const small = { ...profile, id: 'nights', equipment: ['dumbbells', 'bench'] };
 const ws = buildWorkout({ profile: small, goal: 'tri', split: 'lowerB', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, now: t0 + 200 * DAY });
 ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatMap((b) => b.items.map((i) => i.ex))})`);
+// ---------------------------------------------------------------- set ratings (Korey: No more / Just right / Easy / Super easy)
+{
+  ok(RATINGS.map((r) => r[1]).join('|') === 'No more|Just right|Easy|Super easy', 'four ratings in order');
+  ok(rateKey('good') === 'right' && rateKey('fail') === 'max' && rateLabel('hard') === 'No more', 'old ratings still read');
+  const ex = byId['db-bench'], item = { lo: 8, hi: 12, plan: [{ w: 50, reps: 10 }] }, B = 190;
+  const after = (rating, reps = 10) => adjustAfter(ex, item, { w: 50, reps, rating }, profile, B);
+  const xe = after('xeasy'), e = after('easy'), r = after('right'), m = after('max', 6), m2 = after('max', 9);
+  console.log('  50 lb × 10 →', { xeasy: xe.w, easy: e.w, right: r.w, 'max@6': m.w, 'max@9': m2.w });
+  ok(xe.w >= 60 && xe.w <= 65 && e.w >= 55 && e.w < xe.w, 'in-session: Super easy +10–15 lb, Easy +5 or more');
+  ok(r.w === 50 && m2.w === 50 && m.w < 50, 'Just right holds; No more holds in range, drops below it');
+  // Next session: double progression moves faster.
+  const sess = (rating, reps = 10) => [{ startedAt: Date.now() - 3 * DAY, blocks: [{ items: [{ ex: 'db-bench', done: [1, 2, 3].map(() => ({ w: 50, reps, rating })) }] }] }];
+  const next = (rating, reps) => suggest(ex, 8, 12, 2, exerciseStats(sess(rating, reps), B), profile, B);
+  const nx = next('xeasy', 10), ne = next('easy', 10), nr = next('right', 10), nrTop = next('right', 12), nm = next('max', 6);
+  console.log('  next session →', { xeasy: nx.w, easy: ne.w, right: `${nr.w}×${nr.reps}`, rightTop: nrTop.w, max: nm.w });
+  ok(nx.w >= 60 && ne.w >= 55 && nr.w === 50 && nr.reps === 11 && nrTop.w === 55 && nm.w < 50, 'next session: Super easy +2 steps, Easy +1, Just right +1 rep (or +5 lb at the top), No more below range drops');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

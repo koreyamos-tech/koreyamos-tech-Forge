@@ -465,7 +465,10 @@ label.row.inline input { width: 20px; height: 20px; accent-color: var(--ember); 
 .r-good { color: var(--good); border-color: rgba(53,208,127,.5); }
 .r-hard { color: var(--warn); border-color: rgba(245,197,66,.5); }
 .r-fail { color: var(--bad); border-color: rgba(255,90,82,.5); }
-i.r-easy, i.r-good, i.r-hard, i.r-fail { font-style: normal; font-size: 11.5px; }
+i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-style: normal; font-size: 11.5px; }
+.r-xeasy { color: #b18cff; border-color: rgba(177,140,255,.5); }
+.r-right { color: var(--good); border-color: rgba(53,208,127,.5); }
+.r-max { color: var(--bad); border-color: rgba(255,90,82,.5); }
 .li-acts { display: flex; gap: 14px; margin-top: 6px; }
 .lift-foot { margin-top: 6px; }
 .lift-foot .btn { flex: 1; }
@@ -751,3 +754,11 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail { font-style: normal; font-size: 11.5px; 
 .wk-pick .wcard { cursor: pointer; }
 .wk-pick [data-wp-use] { margin-top: 8px; width: 100%; padding: 9px 12px; font-size: 14px; }
 #run-pick { margin: 12px 0; }
+
+/* Today: race phase + what readiness does today. Weak spots: the planned sessions that cover them. */
+.td-plan { font-size: 13px; color: var(--mute); margin: -2px 0 8px; line-height: 1.4; }
+.td-plan b { color: var(--text, #fff); font-weight: 600; }
+.fc-sub { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--mute); margin: 12px 0 2px; }
+.fc-cov { font-size: 13px; margin-top: 6px; line-height: 1.7; }
+.fc-cov .linkbtn { display: inline; text-align: left; padding: 0; margin-right: 10px; }
+.fc-cov.mute, .fc-cov .mute { color: var(--mute); }

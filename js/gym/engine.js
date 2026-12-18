@@ -86,13 +86,21 @@ export const WHY = [
   ['Weights', 'Each set’s weight and reps, plus your rating, give an estimated max for that exercise. The next suggestion comes from that — so changing the weight or reps yourself teaches Forge too.'],
 ];
 
+// Set ratings (Korey: "No more, Just right, Easy and Super easy", and bigger weight moves from them).
+// Each maps to reps left in the tank (RIR), which feeds the estimated max. Older sessions keep their old keys.
 export const RATINGS = [
-  ['easy', 'Easy', '4+ more reps'],
-  ['good', 'Good', '2–3 left'],
-  ['hard', 'Hard', '0–1 left'],
-  ['fail', 'Failed', 'couldn’t finish'],
+  ['max', 'No more', '0 left'],
+  ['right', 'Just right', '1–3 left'],
+  ['easy', 'Easy', '4–5 left'],
+  ['xeasy', 'Super easy', '6+ left'],
 ];
-const RIR = { easy: 4, good: 2.5, hard: 0.5, fail: 0 };
+const RIR = { max: 0, right: 2, easy: 4.5, xeasy: 7, good: 2.5, hard: 0.5, fail: 0 };
+// Old keys → new meaning (good ≈ just right, hard / failed ≈ no more).
+export const rateKey = (r) => ({ good: 'right', hard: 'max', fail: 'max' }[r] || r || 'right');
+export const rateLabel = (r) => (RATINGS.find((x) => x[0] === rateKey(r)) || RATINGS[1])[1];
+const isMax = (x) => rateKey(x.rating) === 'max';
+const isEasy = (x) => rateKey(x.rating) === 'easy' || rateKey(x.rating) === 'xeasy';
+const isXeasy = (x) => rateKey(x.rating) === 'xeasy';
 
 export const DEFAULT_EQUIP = ['dumbbells', 'bench', 'incline', 'barbell', 'rack', 'ghd', 'cable', 'pullup'];
 export function defaultState() {
@@ -197,8 +205,9 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
   const s = stats[ex.id];
   if (ex.timed) {
     const last = s?.lastSets?.[0];
-    const secs = last ? Math.min(hi + 15, last.reps + (last.rating === 'easy' ? 10 : last.rating === 'fail' ? -10 : 0)) : Math.round((lo + hi) / 2);
-    const w = ex.load === 'bw' ? 0 : last ? bump(ex, last.w, profile, last.rating === 'easy' ? 1 : last.rating === 'fail' ? -1 : 0) : roundW(ex, (ex.start || 0.2) * bodyLb, profile, -1);
+    const dS = last ? (isXeasy(last) ? 20 : isEasy(last) ? 10 : isMax(last) ? -10 : 0) : 0;
+    const secs = last ? Math.min(hi + 20, last.reps + dS) : Math.round((lo + hi) / 2);
+    const w = ex.load === 'bw' ? 0 : last ? bump(ex, last.w, profile, isXeasy(last) ? 2 : isEasy(last) ? 1 : isMax(last) ? -1 : 0) : roundW(ex, (ex.start || 0.2) * bodyLb, profile, -1);
     return { w, reps: Math.max(10, secs), fresh: !s };
   }
   const mid = Math.round((lo + hi) / 2);
@@ -214,17 +223,21 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
   if (last.length && recentEnough && ex.load !== 'bw') {
     const implied = loadFor(s.est, Math.round((lo + hi) / 2), rir) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0);
     const sameRange = last[0].reps >= lo - 2 && last[0].reps <= hi + 3;
-    if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / lw < 0.2)) {
-      const ok = last.every((x) => x.rating !== 'hard' && x.rating !== 'fail');
-      const easy = last.some((x) => x.rating === 'easy');
+    if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / lw < 0.35)) {
+      const ok = !last.some(isMax);
+      const xeasy = last.some(isXeasy), easy = last.some(isEasy);
       const topped = last.every((x) => x.reps >= hi);
       const r0 = Math.min(...last.map((x) => x.reps));
-      if (ok && (topped || (easy && r0 >= hi - 1))) {
-        const w = bump(ex, lw, profile, 1);
+      // Bigger moves from the ratings: Super easy → 2–3 steps (or what the estimate says, up to +25%),
+      // Easy → 1–2 steps, Just right at the top of the range → 1 step, otherwise one more rep.
+      if (ok && (xeasy || easy || topped)) {
+        const steps = xeasy ? (topped ? 3 : 2) : easy ? (topped ? 2 : 1) : 1;
+        let w = bump(ex, lw, profile, steps);
+        if (xeasy && lw > 0) w = Math.min(Math.max(w, roundW(ex, implied, profile, -1)), roundW(ex, lw * 1.25, profile, -1));
         return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir), hi - 2)), why: 'up' };
       }
       if (ok) return { w: lw, reps: Math.max(lo, Math.min(hi, r0 + 1)), why: 'rep' };
-      if (last.some((x) => x.rating === 'fail') && r0 < lo) return { w: bump(ex, lw, profile, -1), reps: lo, why: 'down' };
+      if (r0 < lo) return { w: bump(ex, lw, profile, r0 < lo - 2 ? -2 : -1), reps: lo, why: 'down' };
       return { w: lw, reps: Math.max(lo, Math.min(hi, r0)), why: 'hold' };
     }
   }
@@ -237,8 +250,8 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
     }
     const lastR = last.length && recentEnough ? Math.min(...last.map((x) => x.reps)) : null;
     if (lastR != null && ex.load === 'bw') {
-      const ok = last.every((x) => x.rating !== 'hard' && x.rating !== 'fail');
-      return { w: 0, reps: Math.max(1, ok ? lastR + 1 : last.some((x) => x.rating === 'fail') ? lastR - 1 : lastR), why: ok ? 'rep' : 'hold' };
+      const ok = !last.some(isMax), add = last.some(isXeasy) ? 4 : last.some(isEasy) ? 2 : 1;
+      return { w: 0, reps: Math.max(1, ok ? lastR + add : lastR < lo ? lastR - 1 : lastR), why: ok ? 'rep' : 'hold' };
     }
     return { w: 0, reps: Math.max(Math.max(1, lo - 3), Math.min(hi + 5, r0)) };
   }
@@ -251,32 +264,34 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
 export function adjustAfter(ex, item, set, profile, bodyLb) {
   const { lo, hi } = item;
   let w = set.w, reps = item.plan?.[0]?.reps ?? Math.round((lo + hi) / 2);
-  const r = set.rating || 'good';
+  const r = rateKey(set.rating);
   if (ex.timed) {
-    if (r === 'easy') { if (ex.load === 'bw') reps = set.reps + 10; else w = bump(ex, set.w, profile, 1); }
-    else if (r === 'fail') { if (ex.load === 'bw') reps = Math.max(10, set.reps - 10); else w = bump(ex, set.w, profile, -1); }
-    else reps = set.reps;
-    return { w, reps, note: r === 'easy' ? 'Up a notch' : r === 'fail' ? 'Backed off' : '' };
+    const up = r === 'xeasy' ? 2 : r === 'easy' ? 1 : r === 'max' ? -1 : 0;
+    if (ex.load === 'bw') reps = Math.max(10, set.reps + up * 10); else { w = bump(ex, set.w, profile, up); reps = set.reps; }
+    return { w, reps, note: up > 0 ? (up > 1 ? 'Up two notches' : 'Up a notch') : up < 0 ? 'Backed off' : '' };
   }
   if (ex.load === 'bw') {
-    reps = r === 'easy' ? set.reps + 2 : r === 'good' ? set.reps : r === 'hard' ? Math.max(1, set.reps - 1) : Math.max(1, set.reps - 2);
-    return { w: 0, reps, note: r === 'easy' ? `+2 reps` : '' };
+    reps = r === 'xeasy' ? set.reps + 4 : r === 'easy' ? set.reps + 2 : r === 'right' ? set.reps : Math.max(1, set.reps - (set.reps < lo ? 2 : 1));
+    return { w: 0, reps, note: r === 'xeasy' ? '+4 reps' : r === 'easy' ? '+2 reps' : '' };
   }
+  // Weighted: the rating's reps-in-reserve say what this set implies you can lift for the middle of the range with
+  // ~2 left; Easy / Super easy jump to that (at least 1–3 steps, at most +25%), No more below the range drops to it.
+  const mid = Math.round((lo + hi) / 2), bwBase = ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0;
+  const implied = roundW(ex, loadFor(e1rm(effLoad(ex, set.w, bodyLb), set.reps, RIR[r] ?? 2), mid, 2) - bwBase, profile, -1);
   let note = '';
-  if (r === 'easy') {
-    const steps = set.reps >= hi ? 2 : 1;
-    w = bump(ex, set.w, profile, steps);
-    if (item.fresh) w = Math.max(w, roundW(ex, loadFor(e1rm(effLoad(ex, set.w, bodyLb), set.reps, 5), Math.round((lo + hi) / 2), 2) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0), profile, -1));
-    note = `+${w - set.w} lb — that looked easy`;
-    reps = Math.max(lo, Math.min(hi, set.reps));
-  } else if (r === 'good') {
+  if (r === 'xeasy' || r === 'easy') {
+    const steps = r === 'xeasy' ? (set.reps >= hi ? 3 : 2) : (set.reps >= hi ? 2 : 1);
+    w = Math.max(bump(ex, set.w, profile, steps), implied);
+    if (set.w > 0) w = Math.min(w, Math.max(bump(ex, set.w, profile, steps), roundW(ex, set.w * 1.25, profile, -1)));
+    note = `+${w - set.w} lb — that was ${r === 'xeasy' ? 'super easy' : 'easy'}`;
+    reps = Math.max(lo, Math.min(hi, w > set.w ? Math.min(set.reps, mid) : set.reps));
+  } else if (r === 'right') {
     if (set.reps >= hi + 2) { w = bump(ex, set.w, profile, 1); note = `+${w - set.w} lb — you’re above the rep range`; reps = Math.max(lo, hi - 2); }
     else reps = Math.max(lo, Math.min(hi, set.reps));
-  } else if (r === 'hard') {
-    reps = Math.max(lo, set.reps - (set.reps <= lo ? 0 : 1));
-    if (set.reps < lo) { w = bump(ex, set.w, profile, -1); note = 'Lighter so you stay in the rep range'; reps = lo; }
   } else {
-    w = bump(ex, set.w, profile, set.reps < lo - 2 ? -2 : -1); note = `${w - set.w} lb so the next set lands`; reps = Math.max(lo, Math.min(hi, set.reps + 1));
+    // No more: hold the weight if you were in the range (one rep fewer), else drop to what lands in the range.
+    if (set.reps >= lo) reps = Math.max(lo, set.reps - (set.reps > lo ? 1 : 0));
+    else { w = Math.min(bump(ex, set.w, profile, set.reps < lo - 2 ? -2 : -1), Math.max(0, implied)); note = `${w - set.w} lb so the next set lands in the range`; reps = lo; }
   }
   if (ex.load === 'bwplus' && w < 0) w = 0;
   return { w, reps, note };

@@ -133,7 +133,7 @@ export function addWatchSession(x) {
     const exd = x.exercises?.[st.e]; if (!exd || !byId[exd.id]) continue;
     let it = byEx[exd.id];
     if (!it) { it = byEx[exd.id] = { ex: exd.id, sets: 0, lo: exd.lo || 6, hi: exd.hi || 12, rir: 2, rest: 90, plan: [], done: [] }; items.push(it); }
-    const set = { w: byId[exd.id].load === 'bw' ? 0 : +st.w || 0, reps: Math.max(1, Math.round(+st.reps || 0)), rating: st.rating || 'good', t: st.t || x.at };
+    const set = { w: byId[exd.id].load === 'bw' ? 0 : +st.w || 0, reps: Math.max(1, Math.round(+st.reps || 0)), rating: G.rateKey(st.rating), t: st.t || x.at };
     it.done.push(set); it.plan.push({ w: set.w, reps: set.reps }); it.sets += 1;
   }
   if (!items.length) return null;
@@ -576,7 +576,7 @@ function liveItem(b, bi, it, ii, n) {
     const lab = warm ? `W${k + 1}` : String(k + 1);
     if (d) {
       return `<div class="sr done ${warm ? 'warm' : ''}"><span class="sn">${lab}</span><span class="sv">${ex.load === 'bw' ? '' : `${wDisp(ex, d.w)} × `}${repsDisp(ex, d.reps)}</span>
-        ${warm ? '<span class="rate">warm-up</span>' : `<button class="rate r-${d.rating || 'good'}" data-l="rerate" data-b="${bi}" data-i="${ii}" data-k="${k}">${(G.RATINGS.find((x) => x[0] === d.rating) || G.RATINGS[1])[1]}</button>`}</div>`;
+        ${warm ? '<span class="rate">warm-up</span>' : `<button class="rate r-${G.rateKey(d.rating)}" data-l="rerate" data-b="${bi}" data-i="${ii}" data-k="${k}">${G.rateLabel(d.rating)}</button>`}</div>`;
     }
     if (isCur(k, warm)) {
       const step = G.stepOf(ex, profile());
@@ -659,7 +659,7 @@ function onLiveClick(e) {
 
 function rateSheet(cb, current) {
   H.sheet(`<h2>How hard was that set?</h2><div class="desc">Be honest — this is how Forge picks your next weight.</div>
-    <div class="rate-grid">${G.RATINGS.map(([k, lab, sub]) => `<button class="rate-b r-${k} ${k === current ? 'on' : ''}" data-rate="${k}"><b>${lab}</b><span>${sub}</span></button>`).join('')}</div>`, (root) => {
+    <div class="rate-grid">${G.RATINGS.map(([k, lab, sub]) => `<button class="rate-b r-${k} ${current && k === G.rateKey(current) ? 'on' : ''}" data-rate="${k}"><b>${lab}</b><span>${sub}</span></button>`).join('')}</div>`, (root) => {
     root.onclick = (e) => { const r = e.target.closest('[data-rate]'); if (r) { H.closeSheet(); cb(r.dataset.rate); } };
   });
 }
@@ -717,7 +717,7 @@ export function showSummary(s, opts = {}) {
     <div class="t-row gs-sum"><div class="t-stat"><div class="k">Time</div><div class="v">${Math.round(sum.secs / 60)} min</div></div><div class="t-stat"><div class="k">Sets</div><div class="v">${sum.sets}</div></div><div class="t-stat"><div class="k">Lifted</div><div class="v">${sum.volume >= 1000 ? (sum.volume / 1000).toFixed(1) + 'k' : sum.volume} lb</div></div></div>
     ${sum.prs?.length ? `<div class="advice go">New bests (estimated max): ${sum.prs.map((p) => `${esc(byId[p.ex]?.name)} +${p.gain}%`).join(' · ')}</div>` : ''}
     <div class="gym-l">Muscles worked (hard sets)</div><div class="chips wrap">${musc.map(([m, v]) => `<span class="chip">${m} ${Number.isInteger(v) ? v : v.toFixed(1)}</span>`).join('')}</div>
-    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex]; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${d.rating}">${d.rating}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
+    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex]; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${G.rateKey(d.rating)}">${G.rateLabel(d.rating).toLowerCase()}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
     ${opts.ask && H.feelAsk ? H.feelAsk({ key: 'f' + s.id, sport: 'strength', name: s.name, at: s.startedAt }) : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-close>Done</button>${opts.canDelete ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete workout</button>' : ''}</div>`, (root) => {
     if (opts.ask) H.bindFeel?.(root, () => { const c = root.querySelector('.survey'); if (c) c.innerHTML = '<h3>Thanks — added to today’s strain</h3>'; });

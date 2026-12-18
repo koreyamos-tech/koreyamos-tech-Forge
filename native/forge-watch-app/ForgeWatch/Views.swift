@@ -601,7 +601,8 @@ struct SwimControls: View {
 func feelColor(_ k: String) -> Color {
     switch k {
     case "easy": return Color.blue
-    case "good": return Color.green
+    case "xeasy": return Color.purple
+    case "good", "right": return Color.green
     case "hard": return Color.orange
     default: return Color.red
     }
@@ -758,11 +759,14 @@ struct RestPanel: View {
                 if let n = wm.liftSet, let ex = wm.liftExercise(n) {
                     Text("Next: \(ex.name)\(ex.bw ? "" : " · \(fmtW(n.w))") × \(n.reps)").font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                 }
-                HStack(spacing: 3) {
-                    ForEach([("easy", "Easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Fail")], id: \.0) { k, t in
-                        Button(t) { wm.rateLast(k) }
-                            .font(.system(size: 10)).buttonStyle(.bordered)
-                            .tint(wm.liftDone.last?.rating == k ? feelColor(k) : .gray)
+                // Korey's set ratings: No more / Just right / Easy / Super easy (Forge moves the next weight from them).
+                ForEach([[("max", "No more"), ("right", "Just right")], [("easy", "Easy"), ("xeasy", "Super easy")]], id: \.first!.0) { row in
+                    HStack(spacing: 3) {
+                        ForEach(row, id: \.0) { k, t in
+                            Button { wm.rateLast(k) } label: { Text(t).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity) }
+                                .font(.system(size: 11)).buttonStyle(.bordered)
+                                .tint(wm.liftDone.last?.rating == k ? feelColor(k) : .gray)
+                        }
                     }
                 }
                 HStack {

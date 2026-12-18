@@ -301,8 +301,9 @@ const QZ_TRI = {
   Specialty: ['Sweet Spot', 'Threshold', 'Tempo', 'Sweet Spot'],
   'Race week': ['Tempo'],
 };
-export function qualityZone(date, cyc, qIdx) {
-  const ph = phaseOn(date, cyc);
+// phIn: a phase from the race plan (main.js ridePhase) — on the race week it replaces phaseOn (no recovery weeks).
+export function qualityZone(date, cyc, qIdx, phIn = null) {
+  const ph = phIn || phaseOn(date, cyc);
   if (ph.recovery || ph.taper && ph.weeksToGo === 0) return 'Endurance';
   const list = (cyc.tri ? QZ_TRI : QZ)[ph.phase] || QZ.Base;
   const wk = Math.floor(isoDay(date) / (7 * DAYMS));
