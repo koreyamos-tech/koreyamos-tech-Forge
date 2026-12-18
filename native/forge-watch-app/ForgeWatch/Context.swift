@@ -59,8 +59,11 @@ struct LiftSet: Codable, Hashable {
     var reps: Int
     let rest: Int          // seconds of rest after this set
     let warm: Bool?
+    var ref: String? = nil       // mirrored sessions: the phone's id for this set ("block.item.set", warm-ups "…w0")
+    var d: LiftSetDone? = nil    // mirrored sessions: already done (on the phone or here)
     var isWarm: Bool { warm ?? false }
 }
+struct LiftSetDone: Codable, Hashable { let w: Double; let reps: Int; let rating: String? }
 
 struct LiftWorkout: Codable, Identifiable, Hashable {
     let id: String
@@ -68,6 +71,9 @@ struct LiftWorkout: Codable, Identifiable, Hashable {
     let mins: Int
     let exercises: [LiftExercise]
     let sets: [LiftSet]
+    var mirror: Bool? = nil      // started on the phone: both screens show the same session, live
+    var restEnd: Double? = nil   // mirrored: the phone's rest timer (ms since 1970)
+    var ended: Bool? = nil       // mirrored: finished on the phone
 }
 
 struct ForgeContext: Codable {

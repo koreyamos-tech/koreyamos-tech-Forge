@@ -33,6 +33,34 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         DispatchQueue.main.async { self.pendingLift = r }
     }
 
+    // The phone's state of a mirrored strength session → the watch screen follows it.
+    private func parseLiftState(_ json: String) {
+        guard let d = json.data(using: .utf8), let w = try? JSONDecoder().decode(LiftWorkout.self, from: d) else { return }
+        DispatchQueue.main.async { self.lastLiftState = w; WorkoutManager.shared.applyLiftState(w) }
+    }
+
+    // Set done / weight changed / rating on the watch → the phone, in order. Queued while the phone is out of reach
+    // (in the locker) and sent when it's back, so nothing entered on the watch is lost.
+    var lastLiftState: LiftWorkout?   // newest phone state (it can arrive before the watch session has started)
+    private var liveQueue: [[String: Any]] = []
+    func sendLive(_ msg: [String: Any]) {
+        DispatchQueue.main.async {
+            self.liveQueue.append(msg)
+            if self.liveQueue.count > 300 { self.liveQueue.removeFirst(self.liveQueue.count - 300) }
+            self.flushLive()
+        }
+    }
+    private func flushLive() {
+        DispatchQueue.main.async {
+            let s = WCSession.default
+            guard s.activationState == .activated, s.isReachable, !self.liveQueue.isEmpty else { return }
+            let batch = self.liveQueue; self.liveQueue = []
+            s.sendMessage(["mode": "lift", "events": batch], replyHandler: nil) { _ in
+                DispatchQueue.main.async { self.liveQueue = batch + self.liveQueue }
+            }
+        }
+    }
+
     // Main thread only.
     func takeLift() -> LiftWorkout? {
         guard let r = pendingLift else { return nil }
@@ -72,12 +100,14 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         if let json = c["ctx"] as? String { ContextStore.shared.update(json: json) }
         if let st = c["start"] as? String { parseStart(st) }
         if let l = c["liftStart"] as? String { parseLift(l) }
+        if let st = c["liftSync"] as? String { parseLiftState(st) }
     }
 
     private func handle(_ m: [String: Any]) {
         if m["cmd"] as? String == "stopRide" { DispatchQueue.main.async { self.onStopRide?() } }
         if m["cmd"] as? String == "startRun", let st = m["start"] as? String { parseStart(st) }
         if m["cmd"] as? String == "startLift", let l = m["lift"] as? String { parseLift(l) }
+        if m["cmd"] as? String == "liftSync", let st = m["state"] as? String { parseLiftState(st) }
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -86,6 +116,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     }
     func sessionReachabilityDidChange(_ session: WCSession) {
         DispatchQueue.main.async { self.reachable = session.isReachable }
+        if session.isReachable { flushLive() }
     }
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) { load(applicationContext) }
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { handle(message) }

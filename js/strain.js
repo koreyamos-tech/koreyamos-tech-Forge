@@ -24,6 +24,28 @@ export function hrLoad(mins, avgHr, rest = 55, max = 185) {
   return mins * hrr * 0.64 * Math.exp(1.92 * hrr) * 0.6;
 }
 
+// Relative effort (Korey: "a relative effort after cardio workouts … and adjust a little off that"), like Strava's:
+// the heart-rate load of a ride or run (same units as TSS). Next to the power load it says what the workout cost:
+// ratio = heart-rate load ÷ power load. `usual` is his own typical ratio for that sport (median of recent ones), so a
+// watch that reads high or a max HR set a bit off doesn't skew it — only a change from his normal counts.
+// vs > 1.2 → cost more than usual for those watts (tired, hot, or the target's high); vs < 0.85 → cost less (room to push).
+export function relativeEffort({ secs, avgHr, powerTss } = {}, { rest = 55, max = 185, usual = null } = {}) {
+  const re = hrLoad((secs || 0) / 60, avgHr, rest, max);
+  if (re == null || (secs || 0) < 10 * 60) return null;
+  const ratio = powerTss ? Math.round((re / powerTss) * 100) / 100 : null;
+  const base = usual || 1;
+  const vs = ratio != null ? Math.round((ratio / base) * 100) / 100 : null;
+  const k = vs == null ? 'hr' : vs > 1.2 ? 'high' : vs < 0.85 ? 'low' : 'ok';
+  const pct = vs != null ? Math.round(Math.abs(vs - 1) * 100) : 0;
+  const text = {
+    hr: 'From heart rate only — no power to compare it with.',
+    high: `Heart rate worked ${pct}% harder than ${usual ? 'usual' : 'expected'} for these watts — tired, hot, or the target is a touch high. If it keeps happening Forge eases the next ones a little.`,
+    low: `Heart rate stayed ${pct}% lower than ${usual ? 'usual' : 'expected'} for these watts — there’s room to push. If it keeps happening Forge nudges the next ones up a little.`,
+    ok: `Heart rate matched the watts${usual ? ' like usual' : ''} — the effort was right where it should be.`,
+  }[k];
+  return { re: Math.round(re), ratio, vs, k, text };
+}
+
 // w: { sport: 'bike'|'run'|'swim'|'strength', secs, powerTss?, effort? (Strava relative effort), avgHr?, sets?, volume?, feel? }
 export function workoutLoad(w, { rest = 55, max = 185 } = {}) {
   const mins = (w.secs || 0) / 60;

@@ -137,5 +137,16 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(bk.filter((i) => i.kind === 'bike').length >= 5 && bk.some((i) => i.role === 'L'), 'bike event: mostly riding with a long ride');
   ok(week('703', 'home').filter((i) => i.keyDay).length === 2, 'leg days with key cardio are marked keyDay');
 }
+
+// Relative effort tips a workout's vote a little; it still takes 3 agreeing workouts to move anything.
+{
+  const DAY2 = 864e5, now2 = Date.now();
+  const mk = (n, vs) => Array.from({ length: n }, (_, i) => ({ key: 'e' + i, sport: 'bike', feel: 'good', at: now2 - (n - i) * DAY2, reVs: vs }));
+  ok(T.feedbackBias(mk(4, 1)).bike === 0, '"Good" rides with usual effort → no change');
+  ok(T.feedbackBias(mk(4, 1.3)).bike < 0, '"Good" rides that kept costing more heart rate than usual → eases a little');
+  ok(T.feedbackBias(mk(4, 0.8)).bike > 0, '"Good" rides with heart rate lower than usual → pushes a little');
+  ok(T.feedbackBias(mk(2, 1.3)).bike === 0, 'two high-effort rides alone change nothing');
+  ok(Math.abs(T.feedbackBias(mk(4, 1.3)).bike) <= 0.5, 'the nudge is small');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

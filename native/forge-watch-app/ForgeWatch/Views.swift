@@ -382,7 +382,7 @@ struct RideView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text("RIDE HR").font(.caption2.bold()).foregroundStyle(forgeOrange)
+            Text(wm.feedLabel).font(.caption2.bold()).foregroundStyle(forgeOrange)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(wm.hr.map(String.init) ?? "--").font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
                 Image(systemName: "heart.fill").foregroundStyle(.red)

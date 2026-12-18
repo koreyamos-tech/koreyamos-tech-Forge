@@ -19,9 +19,11 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         CAPPluginMethod(name: "stopRide", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startRun", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startLift", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftSync", returnType: CAPPluginReturnPromise),
     ]
 
     private let health = HKHealthStore()
+    private var lastLiftStart: (json: String, at: Date)?   // kept in the context while a mirrored session starts
     private var lastCtx: String?   // resent with a run request, because a new application context replaces the old one
 
     override public func load() {
@@ -90,6 +92,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         let lift = call.getString("lift") ?? "{}"
         let s = WCSession.default
         if WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled {
+            lastLiftStart = (lift, Date())
             var c: [String: Any] = ["liftStart": lift]
             if let x = lastCtx { c["ctx"] = x }
             try? s.updateApplicationContext(c)
@@ -102,6 +105,22 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
             if let err = err { call.reject(err.localizedDescription); return }
             call.resolve(["ok": ok])
         }
+    }
+
+    // liftSync({ state: JSON }) — a strength session running on the phone AND the watch (mirrored): the phone's latest
+    // state (every set, weights, what's done, the rest timer). Sent as a message when the watch is reachable, and
+    // always kept in the application context so a watch that was out of reach catches up when it wakes.
+    @objc func liftSync(_ call: CAPPluginCall) {
+        let state = call.getString("state") ?? "{}"
+        let s = WCSession.default
+        guard WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled else { call.resolve(["sent": false]); return }
+        if s.isReachable { s.sendMessage(["cmd": "liftSync", "state": state], replyHandler: nil, errorHandler: nil) }
+        var c: [String: Any] = ["liftSync": state]
+        if let x = lastCtx { c["ctx"] = x }
+        // A new context replaces the old one: keep the start request in it while the watch app may still be opening.
+        if let l = lastLiftStart, Date().timeIntervalSince(l.at) < 120 { c["liftStart"] = l.json }
+        try? s.updateApplicationContext(c)
+        call.resolve(["sent": true])
     }
 
     @objc func stopRide(_ call: CAPPluginCall) {

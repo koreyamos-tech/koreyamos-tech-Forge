@@ -36,4 +36,20 @@ ok(d.rows.length === 2 && d.rows[0].adds > d.rows[1].adds, `each workout adds le
 ok(Math.abs(d.rows.reduce((t, x) => t + x.adds, 0) - d.strain) < 0.15, 'contributions add up to the day');
 ok(['under', 'in', 'over'].includes(d.standing.state), 'standing: ' + d.standing.text);
 ok(S.standing(5, { lo: 12, hi: 14 }).need > 0 && S.standing(13, { lo: 12, hi: 14 }).state === 'in' && S.standing(17, { lo: 12, hi: 14 }).state === 'over', 'standing under / in / over');
+
+// Relative effort: heart-rate load vs the power load, against his usual.
+{
+  const hb = { rest: 55, max: 185 };
+  const steady = S.relativeEffort({ secs: 3600, avgHr: 135, powerTss: 50 }, hb);
+  console.log('  relative effort, hour at 135 bpm / 50 TSS:', steady);
+  ok(steady && steady.re > 30 && steady.re < 80, 'an endurance hour scores like its TSS');
+  const usual = steady.ratio;
+  ok(S.relativeEffort({ secs: 3600, avgHr: 135, powerTss: 50 }, { ...hb, usual }).k === 'ok', 'same watts, same heart rate → as usual');
+  const hard = S.relativeEffort({ secs: 3600, avgHr: 150, powerTss: 50 }, { ...hb, usual });
+  ok(hard.k === 'high' && hard.vs > 1.2, `same watts at +15 bpm → effort high (${hard.vs}× usual)`);
+  const easy = S.relativeEffort({ secs: 3600, avgHr: 125, powerTss: 50 }, { ...hb, usual });
+  ok(easy.k === 'low', `same watts at −10 bpm → room to push (${easy.vs}× usual)`);
+  ok(S.relativeEffort({ secs: 3600, avgHr: 140 }, hb).k === 'hr', 'no power → heart-rate score only, no adjustment');
+  ok(S.relativeEffort({ secs: 300, avgHr: 140, powerTss: 5 }, hb) === null, 'under 10 min → no score');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');

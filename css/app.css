@@ -795,3 +795,15 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .pc-tbtn { display: block; margin-top: 2px; }
 .pc-table { max-height: 220px; overflow: auto; margin-top: 4px; }
 .pc-empty { color: var(--mute); font-size: 13px; padding: 18px 0; text-align: center; }
+.fc-acts { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+.fc-acts .fc-more { margin: 0; }
+.sw-row { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.as-where { margin: 4px 0 6px; }
+.as-focus .hcard.on { border-color: var(--ember); background: rgba(255,106,43,.08); }
+.as-sug { color: var(--good); font-size: 12px; font-weight: 600; margin-left: 4px; }
+.as-warn { text-align: left; color: var(--warn); margin: 6px 0; }
+.re-card .fc-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2px; }
+.re-v { font-size: 26px; font-variant-numeric: tabular-nums; }
+.re-card .fine { text-align: left; margin: 4px 0 0; }
+.re-high .re-v { color: var(--warn); } .re-low .re-v { color: var(--good); }
+.lift-hr { color: #ff5a5f; font-variant-numeric: tabular-nums; }

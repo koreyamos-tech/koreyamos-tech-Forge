@@ -21,13 +21,16 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
             let wm = WorkoutManager.shared
             await wm.requestAuth()
             if workoutConfiguration.activityType == .traditionalStrengthTraining {
-                // Strength from the phone: the workout arrives within a few seconds (else today's from the context).
+                // Strength from the phone: "Do it on Apple Watch", or a session started on the phone that the watch
+                // mirrors set by set. The workout arrives within a few seconds (else today's from the context); if none
+                // does, heart rate still starts (saved to Apple Health as strength) — strength never runs without it.
                 var lift = PhoneLink.shared.takeLift()
                 for _ in 0..<16 where lift == nil {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     lift = PhoneLink.shared.takeLift()
                 }
                 if let l = lift ?? ContextStore.shared.ctx.lift { wm.beginLift(workoutConfiguration, lift: l) }
+                else { wm.beginHrFeed(workoutConfiguration, label: "STRENGTH HR") }
                 return
             }
             guard workoutConfiguration.activityType == .running else {

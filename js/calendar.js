@@ -80,7 +80,7 @@ function dayHTML(date, today, byDate, acts, plan) {
     const state = act ? 'done' : past ? 'missed' : '';
     return `<button class="cal-it k-${item.kind} ${state}" data-c="item" data-id="${esc(item.id)}">
       <span class="ci-k">${esc(d.kind)}</span><span class="ci-n">${esc(d.name)}</span>
-      <span class="ci-m">${act ? `✓ ${esc(act.name)}` : past ? 'missed' : esc(d.meta)}${item.added ? ' · added' : item.moved ? ' · moved' : ''}</span></button>`;
+      <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.added ? ' · added' : item.moved ? ' · moved' : ''}</span></button>`;
   });
   const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
       <span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-n">✓ ${esc(a.name)}</span><span class="ci-m">${esc(a.meta || '')}</span></button>`);

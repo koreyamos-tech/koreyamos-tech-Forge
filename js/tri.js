@@ -450,7 +450,7 @@ export function feedbackBias(fb = [], now = Date.now()) {
   const score = (list) => {
     const l = list.slice(-6);
     if (!l.length) return 0;
-    const s = l.map((f) => FEEL_SCORE[f.feel] + runAdj(f));
+    const s = l.map((f) => FEEL_SCORE[f.feel] + runAdj(f) + effortAdj(f));
     const up = s.filter((x) => x >= 0.5).length, down = s.filter((x) => x <= -0.25).length;
     let b = 0;
     if (up > down) b = Math.max(0, up - down - 2) * 0.25;
@@ -478,6 +478,14 @@ function runAdj(f) {
   }
   if (f.drift != null) { if (f.drift > 8) a -= 0.35; else if (f.drift < 3) a += 0.1; }
   return a;
+}
+// Relative effort (strain.relativeEffort): heart rate vs the watts, against his usual. Small on purpose — it tips a
+// workout's vote (a "Good" that cost much more than usual counts as hard-ish), and feedbackBias still needs 3 agreeing.
+export function effortAdj(f) {
+  if (f.reVs == null || (f.sport !== 'bike' && f.sport !== 'run')) return 0;
+  if (f.reVs > 1.2) return -0.5;
+  if (f.reVs < 0.85) return 0.3;
+  return 0;
 }
 // What a finished run says, in plain words (run summary on the phone, and after a watch run).
 export function runVerdict({ comp, under, over, drift, avgHr, cp } = {}) {

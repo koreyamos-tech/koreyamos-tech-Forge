@@ -49,6 +49,28 @@ export async function startWatchLift(lift) {
   await W.startLift({ lift: JSON.stringify({ at: Date.now(), lift }) });
 }
 
+// A strength session mirrored on phone + watch: the phone's state → the watch (message + application context).
+export async function syncWatchLift(state) {
+  const W = plugin();
+  if (!W?.liftSync) return false;
+  const r = await W.liftSync({ state: JSON.stringify(state) });
+  return !!r?.sent;
+}
+// From the watch during a mirrored strength session: { mode:'lift', hr } every second, and { mode:'lift', events:[…] }.
+export async function onWatchLift(cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  const sub = await W.addListener('live', (m) => { if (m.mode === 'lift') cb(m); });
+  return () => sub?.remove?.();
+}
+// Heart rate of a mirrored session the phone finished ({ liftHr: JSON {id, avgHr, maxHr} }).
+export async function onWatchLiftHr(cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  const sub = await W.addListener('info', (m) => { if (m.liftHr) { try { cb(JSON.parse(m.liftHr)); } catch (e) { /* bad JSON */ } } });
+  return () => sub?.remove?.();
+}
+
 // A strength workout finished on the watch ({ gymDone: JSON {at, start, secs, id, name, avgHr, maxHr, feel, exercises, sets} }).
 export async function onWatchGym(cb) {
   const W = plugin();
