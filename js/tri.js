@@ -466,15 +466,16 @@ export function feedbackBias(fb = [], now = Date.now()) {
 // Whole-notch choices (quality-ride tier) only move once the bias is nearly full: consistent feedback, not a hunch.
 export const biasNotch = (b) => (b >= 0.75 ? 1 : b <= -0.75 ? -1 : 0);
 
-// Runs recorded by Forge (watch or phone) also carry how they went against the power target (±15%) and heart-rate
+// Runs recorded by Forge (watch or phone) also carry how they went against the power target (±8%) and heart-rate
 // drift; that moves a run's score along with how it felt. Under target a lot = it was too hard to hold;
 // big drift = the effort cost more and more (too long or too hard); steady and on target = room to push.
 function runAdj(f) {
   if (f.sport !== 'run') return 0;
   let a = 0;
   if (f.comp != null) {
-    if (f.comp < 60 && (f.under || 0) > (f.over || 0)) a -= 0.5;
-    else if (f.comp >= 85) a += 0.15;
+    // The band is ±8% (was ±15%): a tighter band leaves fewer seconds on target, so the bars sit lower.
+    if (f.comp < 50 && (f.under || 0) > (f.over || 0)) a -= 0.5;
+    else if (f.comp >= 75) a += 0.15;
   }
   if (f.drift != null) { if (f.drift > 8) a -= 0.35; else if (f.drift < 3) a += 0.1; }
   return a;
@@ -491,10 +492,10 @@ export function effortAdj(f) {
 export function runVerdict({ comp, under, over, drift, avgHr, cp } = {}) {
   const lines = [];
   if (comp != null) {
-    if (comp >= 85) lines.push(`On target ${comp}% of the time — well paced.`);
+    if (comp >= 75) lines.push(`On target ${comp}% of the time — well paced.`);
     else if ((under || 0) >= (over || 0)) lines.push(`Under the target ${under}% of the time — if that was effort, not the treadmill speed, the target is a stretch right now; Forge eases a notch if it keeps happening.`);
     else lines.push(`Over the target ${over}% of the time — hold back to the range; going harder doesn't build the 70.3 engine faster and costs the next session.`);
-    if ((over || 0) >= 40 && (drift == null || drift < 5)) lines.push(`You held above target with steady heart rate — your CP${cp ? ` (${cp} W)` : ''} may be set too low. Check it in Settings.`);
+    if ((over || 0) >= 50 && (drift == null || drift < 5)) lines.push(`You held above target with steady heart rate — your CP${cp ? ` (${cp} W)` : ''} may be set too low. Check it in Settings.`);
   }
   if (drift != null) {
     if (drift > 8) lines.push(`Heart rate drifted ${drift}% (power per beat fell in the second half) — heat, fuel, or the run was long for your current fitness. Forge holds the long run where it is.`);

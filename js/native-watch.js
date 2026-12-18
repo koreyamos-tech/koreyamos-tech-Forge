@@ -108,7 +108,16 @@ export async function startWatchRun({ workout, outdoor, cp }) {
   await W.startRun({ start, outdoor: !!outdoor });
 }
 
-// Live numbers from a run on the watch ({ mode:'run', t, hr, power, speed, dist, name, target, step, left } or { ended }).
+// Pause / resume a run on the watch, or start it past the watch's Stryd check ('pause' | 'resume' | 'start').
+// Resolves false when the watch isn't in reach (or the app build is too old to know the command).
+export async function watchRunControl(cmd) {
+  const W = plugin();
+  if (!W?.runControl) return false;
+  try { return !!(await W.runControl({ cmd }))?.sent; } catch (e) { return false; }
+}
+
+// Live numbers from a run on the watch ({ mode:'run', t, hr, power, speed, dist, name, target, step, left },
+// { hold, stryd } while on the Stryd check, { paused } while paused, or { ended, cancelled? }).
 export async function onWatchRun(cb) {
   const W = plugin();
   if (!W) return () => {};

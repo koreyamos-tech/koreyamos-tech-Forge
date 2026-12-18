@@ -6,7 +6,7 @@ const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Co
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
-import { summarize, toTCX, zoneState, IN_ZONE_W, RUN_BAND, bandW } from './metrics.js';
+import { summarize, toTCX, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
@@ -17,7 +17,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
@@ -808,7 +808,7 @@ function renderRide() {
   const p = s.power3();
   $('#m-power').textContent = p;
   $('#m-target').textContent = s.workout.free ? '–' : watts;
-  // Korey's rules: bike within ±15 W of the target, run within ±15% of it, is "in the zone". Warm-ups and recoveries
+  // Korey's rules: bike within ±15 W of the target, run within ±8% of it, is "in the zone". Warm-ups and recoveries
   // (< 60% FTP/CP) and free runs aren't judged.
   const tol = bandW(s.sport, watts);
   const judged = s.state === 'running' && !s.workout.free && !s.workout.test && watts >= s.ref * 0.6;
@@ -818,10 +818,10 @@ function renderRide() {
   $('#g-status').textContent = z === 'in' ? 'In the zone' : z === 'under' ? `Push +${-diff} W` : z === 'over' ? `Ease off ${diff} W`
     : s.state === 'running' ? (s.sport === 'run' ? 'Run power' : 'Easy spin') : s.state === 'paused' ? 'Paused' : 'Ready';
   drawGauge(p, watts, s.ref, judged, tol);
-  // Runs: "Target 200 W ±15% · 170–230" so the range to stay in is readable at a glance.
+  // Runs: "Target 200 W ±8% · 184–216" so the range to stay in is readable at a glance.
   const gt = $('.g-tol');
   const runBand = s.sport === 'run' && judged;
-  gt.textContent = s.sport === 'run' ? (judged ? `· stay ${watts - tol}–${watts + tol}` : '±15%') : `±${IN_ZONE_W}`;
+  gt.textContent = s.sport === 'run' ? (judged ? `· stay ${watts - tol}–${watts + tol}` : `±${RUN_PCT}%`) : `±${IN_ZONE_W}`;
   gt.classList.toggle('run', runBand);
   $('#hero').classList.toggle('run-band', runBand);
   $('#m-hr').textContent = s.live.hr || '–';
@@ -833,7 +833,7 @@ function renderRide() {
   $('#m-left-u').textContent = `${Math.min(100, Math.round(s.elapsed / tot * 100))}% done`;
   $('#m-cad').textContent = s.live.cadence ? Math.round(s.live.cadence) : '–';
   $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.live.speed) : (s.dist / 1609.34).toFixed(2);
-  // Live "in zone" share of work seconds (3 s power; bike within ±15 W, run within ±15% of target).
+  // Live "in zone" share of work seconds (3 s power; bike within ±15 W, run within ±8% of target).
   for (; ui.comp.seen < s.samples.length; ui.comp.seen++) {
     const i = ui.comp.seen, x = s.samples[i];
     if (x.target < s.ref * 0.75) continue;
@@ -891,13 +891,13 @@ $('#ride-end').onclick = () => {
   msg.hidden = false;
   msg.innerHTML = `End workout?<div class="sub">${fmtDur(session.elapsed)} ridden</div>
     <div class="btnrow" style="justify-content:center;margin-top:12px">
-      <button class="btn primary" data-a="save">End &amp; save</button><button class="btn" data-a="keep">Keep going</button><button class="btn ghost" data-a="drop">Discard</button></div>`;
+      <button class="btn primary" data-a="save">Finish</button><button class="btn" data-a="keep">Keep going</button></div>
+    <div class="sub" style="margin-top:8px">Next: ✓ to save, 🗑 to discard</div>`;
   msg.onclick = (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     ui.confirmEnd = false; msg.onclick = null; msg.hidden = true;
     if (a === 'save') session.finish();
-    if (a === 'drop') { session.detach(); store.clearLive(); closeRide(); }
   };
 };
 
@@ -918,10 +918,47 @@ async function finishRide() {
       done: +Math.min(1, s.elapsed / s.compiled.total).toFixed(2), bias: s.bias, mode: s.mode };
   }
   closeRide();
-  store.clearLive();
-  if (s.samples.length < 60) { toast('Less than a minute recorded — not saved.'); return; }
+  if (s.samples.length < 60) { store.clearLive(); toast('Less than a minute recorded — not saved.'); return; }
   const ride = { id: s.id, name: s.workout.name, workoutId: s.workout.id, sport: s.sport, test: s.workout.test || null,
     startedAt: s.startedAt, ref: s.ref, device: s.primary?.kind || null, summary, samples: s.samples, steps: s.compiled.steps };
+  // Korey: "an overview screen of distance, average power, heart rate and mile pace with a check to upload and trash
+  // can to discard" (runs and rides). Nothing is saved until ✓; the live copy stays until then, so a closed app still
+  // offers it on the resume banner.
+  finishOverview(ride);
+}
+
+function finishOverview(ride) {
+  const el = $('#finish'), s = ride.summary, isRun = ride.sport === 'run';
+  const up = ui.stravaConnected && settings.stravaAuto !== false;
+  const mph = s.secs && s.distance ? (s.distance / s.secs * 2.23694).toFixed(1) : '–';
+  el.innerHTML = `<h2>${isRun ? 'Run' : 'Ride'} done</h2>
+    <div class="sub">${esc(ride.name)} · ${fmtDur(s.secs)}</div>
+    <div class="ft">
+      <div><b>${s.distance ? (s.distance / 1609.34).toFixed(2) : '0.00'}</b><span>${isRun ? 'miles' : 'miles (virtual)'}</span></div>
+      <div><b>${s.avgPower ?? '–'}</b><span>avg watts</span></div>
+      <div><b>${s.avgHr ?? '–'}</b><span>avg heart rate</span></div>
+      <div><b>${isRun ? (s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : mph}</b><span>${isRun ? 'avg pace /mi' : 'avg mph'}</span></div>
+    </div>
+    <div class="fb"><button class="trash" data-f="drop" aria-label="Discard">🗑</button><button class="keep" data-f="keep" aria-label="${up ? 'Save and upload to Strava' : 'Save'}">✓</button></div>
+    <div class="fl"><span data-fl="drop">Discard</span><span>${up ? 'Save &amp; upload' : 'Save'}</span></div>`;
+  el.hidden = false;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-f]');
+    if (!b) return;
+    if (b.dataset.f === 'drop') {
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); el.querySelector('[data-fl="drop"]').textContent = 'Tap again'; return; }
+      el.hidden = true; el.onclick = null; store.clearLive(); renderResume();
+      toast(`${isRun ? 'Run' : 'Ride'} discarded — nothing saved`);
+      return;
+    }
+    el.hidden = true; el.onclick = null;
+    keepRide(ride);
+  };
+}
+
+async function keepRide(ride) {
+  const summary = ride.summary;
+  store.clearLive(); renderResume();
   await store.putRide(ride);
   sync.pushRide(settings, ride);
   history = [{ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, summary: { ...summary, intervals: undefined } },
@@ -1044,7 +1081,7 @@ function showSummary(ride) {
     ${ftpCard(fc, 'sum-ftp')}
     <div class="stats">
       ${stat('Time', fmtDur(s.secs))}${stat('Avg W', s.avgPower)}${stat(isRun ? 'Norm. W' : 'NP', s.np)}${stat('IF', s.IF.toFixed(2))}
-      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat(isRun ? 'On target ±15%' : 'In zone ±15', s.compliance != null ? s.compliance + '%' : '–')}
+      ${stat(isRun ? 'RSS*' : 'TSS', s.tss)}${stat('Avg HR', s.avgHr)}${stat(isRun ? 'Miles' : 'Virtual mi', miles)}${stat(isRun ? `On target ±${RUN_PCT}%` : 'In zone ±15', s.compliance != null ? s.compliance + '%' : '–')}
       ${isRun ? stat('Avg pace', s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : stat('kJ', s.kj)}${stat('Best 5 min', s.best5)}
     </div>
     <div class="graph card"><canvas id="sum-graph"></canvas></div>
@@ -1774,11 +1811,41 @@ function runLiveSteps(box, m) {
   const t = box.querySelector('.st.now .t');
   if (t && m.left != null) t.textContent = fmtDur(Math.max(0, m.left));
 }
+const STRYD_SAY = { ok: 'Stryd connected ✓', connected: 'Stryd connected — take a few steps', connecting: 'Connecting to Stryd…',
+  searching: 'Looking for your Stryd — tap the pod', bluetoothOff: 'Bluetooth is off on the watch', off: 'Stryd not found yet' };
+// Pause / Resume / Start on the live card go to the watch (only while it's in reach).
+async function runCtl(cmd) {
+  const ok = await watchRunControl(cmd);
+  if (!ok) toast(watchLink() ? 'Watch not in reach — use the watch' : 'Use the watch');
+}
 function showRunLive(m) {
   const el = $('#run-live');
   if (!el) return;
   clearTimeout(runLiveT);
-  if (m.ended) { el.hidden = true; toast('Run saved on your watch to Apple Health'); return; }
+  if (m.ended) {
+    el.hidden = true;
+    toast(m.cancelled ? 'Run cancelled on the watch' : 'Run finished — tap ✓ on the watch to save it (🗑 discards)');
+    return;
+  }
+  if (!el.onclick) el.onclick = (e) => { const c = e.target.closest('[data-rl]')?.dataset.rl; if (c) runCtl(c); };
+  if (m.hold || m.paused) {
+    // Stryd check before the run, or paused: the watch says so once a second.
+    el.hidden = false;
+    el.style.borderColor = m.hold ? (m.stryd === 'ok' ? 'var(--good)' : 'var(--warn)') : 'var(--warn)';
+    if (!el.querySelector('.rl-main')) el.innerHTML = '<div class="rl-main"></div><div class="wsteps rl-steps" hidden></div>';
+    if (m.hold) el.querySelector('.rl-steps').hidden = true;
+    el.querySelector('.rl-main').innerHTML = m.hold
+      ? `<div class="rl-top"><span>⌚ ${esc(m.name || 'Run')}</span><span>ready</span></div>
+        <div class="rl-z" style="margin:10px 0">${STRYD_SAY[m.stryd] || 'Checking Stryd…'}${m.stryd === 'ok' && m.power != null ? ` · ${m.power} W` : ''}</div>
+        <div class="btnrow"><button class="btn primary" data-rl="start">Start run</button></div>
+        <div class="fine" style="margin:6px 0 0">Or tap Start on the watch.</div>`
+      : `<div class="rl-top"><span>⌚ ${esc(m.name || 'Run')}</span><span>${fmtDur(m.t || 0)}</span></div>
+        <div class="rl-p" style="color:var(--warn)">Paused</div>
+        <div class="rl-z">${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'} mi so far</div>
+        <div class="btnrow"><button class="btn primary" data-rl="resume">▶ Resume</button></div>`;
+    runLiveT = setTimeout(() => { el.hidden = true; }, 20e3);
+    return;
+  }
   ui.lastWatchRun = { t: m.t, name: m.name };
   const cp = settings.cp, p = m.power;
   const zc = p ? zoneColor(p / cp, 'run') : 'var(--line)';
@@ -1791,7 +1858,8 @@ function showRunLive(m) {
     : `<div class="rl-top"><span>⌚ ${m.name || 'Run'}${m.si != null && m.sn ? ` · step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
       <div class="rl-p" style="color:${zc}">${p ?? '–'}<small style="font-size:18px"> W</small></div>
       <div class="rl-z">${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}</div>
-      <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>`;
+      <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>
+      <div class="btnrow" style="margin-top:8px"><button class="btn" data-rl="pause">⏸ Pause</button></div>`;
   // No word from the watch for 20 s (phone locked, out of range): hide until it talks again.
   runLiveT = setTimeout(() => { el.hidden = true; }, m.waiting ? 45e3 : 20e3);
 }
@@ -1823,7 +1891,7 @@ function watchGymDone(x) {
   else gym.showSessionAsk(s.id);
   renderRateCard();
 }
-// A run finished on the watch: its numbers (on target ±15%, under/over, HR, drift) and "How did that feel?".
+// A run finished on the watch: its numbers (on target ±8%, under/over, HR, drift) and "How did that feel?".
 function watchRunDone(x) {
   if ((settings.runLog || []).some((r) => r.at === x.at)) return;
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
@@ -1905,12 +1973,12 @@ function effortFields(f) {
   const e = effortOf(f.sport, f);
   return e ? { re: e.re, ...(e.ratio != null ? { reRatio: e.ratio, reIf: e.intensity } : {}), ...(e.vs != null ? { reVs: e.vs } : {}) } : {};
 }
-// After a run: how well it matched the power target (±15%), heart-rate drift, and what Forge makes of it.
+// After a run: how well it matched the power target (±8%), heart-rate drift, and what Forge makes of it.
 function runCheckHtml(x) {
   const v = T.runVerdict(x);
   if (!v.lines.length) return '';
   return `<div class="card run-check"><h3>Run check</h3>
-    <div class="rc-grid">${x.comp != null ? `<div><b>${x.comp}%</b><span>on target ±15%</span></div><div><b>${x.under ?? 0}% / ${x.over ?? 0}%</b><span>under / over</span></div>` : ''}${x.avgHr ? `<div><b>${x.avgHr}</b><span>avg bpm</span></div>` : ''}${x.drift != null ? `<div><b>${x.drift > 0 ? '+' : ''}${x.drift}%</b><span>HR drift</span></div>` : ''}</div>
+    <div class="rc-grid">${x.comp != null ? `<div><b>${x.comp}%</b><span>on target ±${RUN_PCT}%</span></div><div><b>${x.under ?? 0}% / ${x.over ?? 0}%</b><span>under / over</span></div>` : ''}${x.avgHr ? `<div><b>${x.avgHr}</b><span>avg bpm</span></div>` : ''}${x.drift != null ? `<div><b>${x.drift > 0 ? '+' : ''}${x.drift}%</b><span>HR drift</span></div>` : ''}</div>
     ${v.lines.map((l) => `<p class="fine" style="margin:6px 0 0">${esc(l)}</p>`).join('')}</div>`;
 }
 function feelButtons(key) {
@@ -2458,7 +2526,7 @@ function renderRaceTab() {
         ${wk === 'run' ? '' : `<li><b>Quality rides</b> come from your cycling levels and the phase (Base → sweet spot, tempo, threshold · Build → threshold and sweet spot with some VO2 · Race-specific → sweet spot, threshold, tempo — no sprint work for endurance racing). Readiness sets the starting point: <b>green → a stretch</b> past your level, <b>amber → one step past</b>, <b>red → one you can finish</b> (still real work).</li>`}
         <li><b>Only very low readiness</b> (under 35) or possible illness swaps a ride or run for an easy one. Low readiness alone doesn’t cancel anything — you’ll be told to stay at the bottom of the range.</li>
         <li><b>${has('bike') && has('run') ? 'Long ride and long run' : has('run') ? 'The long run' : 'The long ride'}</b> grow${has('bike') && has('run') ? '' : 's'} from your longest recent one (${[has('bike') && '+20 min ride', has('run') && '+10 min run'].filter(Boolean).join(', ')} each time), capped at the phase target (${[has('bike') && `${T.fmtMin(Tg.bike.long)} ride`, has('run') && `${T.fmtMin(Tg.run.long)} run`].filter(Boolean).join(', ')} now).</li>
-        <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±15% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
+        <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±8% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
         <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%${RT.run ? `, ${RT.short} race power ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}%` : ''}.${has('bike') && has('run') ? ' Bricks are two separate workouts — ride, change, then start the run.' : ''}</li>
       </ul>
     </div>

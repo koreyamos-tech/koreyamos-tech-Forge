@@ -20,6 +20,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         CAPPluginMethod(name: "startRun", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startLift", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "liftSync", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "runControl", returnType: CAPPluginReturnPromise),
     ]
 
     private let health = HKHealthStore()
@@ -128,6 +129,17 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         if s.isReachable { s.sendMessage(["cmd": "liftSync", "state": state], replyHandler: nil, errorHandler: nil) }
         lastLiftSync = (state, Date(), state.contains("\"ended\":true"))
         try? pushContext()
+        call.resolve(["sent": true])
+    }
+
+    // runControl({ cmd: 'pause' | 'resume' | 'start' }) — the Run tab's live card driving a run on the watch
+    // (Start = past the watch's Stryd check). Only while the watch is in reach: a late pause would be wrong.
+    @objc func runControl(_ call: CAPPluginCall) {
+        let map = ["pause": "runPause", "resume": "runResume", "start": "runStart"]
+        guard let cmd = map[call.getString("cmd") ?? ""] else { call.reject("Unknown command"); return }
+        let s = WCSession.default
+        guard WCSession.isSupported(), s.activationState == .activated, s.isReachable else { call.resolve(["sent": false]); return }
+        s.sendMessage(["cmd": cmd], replyHandler: nil, errorHandler: nil)
         call.resolve(["sent": true])
     }
 

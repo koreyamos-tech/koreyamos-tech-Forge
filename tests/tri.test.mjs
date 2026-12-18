@@ -86,10 +86,10 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
 
 {
   const now = Date.now(), f = (feel, o, d) => ({ at: now - d * 864e5, sport: 'run', feel, ...o });
-  const under = (d) => f('good', { comp: 50, under: 45, over: 5, drift: 10 }, d), onT = (d) => f('good', { comp: 92, under: 4, over: 4, drift: 2 }, d);
+  const under = (d) => f('good', { comp: 40, under: 55, over: 5, drift: 10 }, d), onT = (d) => f('good', { comp: 92, under: 4, over: 4, drift: 2 }, d);
   ok(T.feedbackBias([under(1), under(2)], now).run === 0 && T.feedbackBias([under(1), under(2), under(3), under(4)], now).run === -0.5, 'good feel but under target + big drift, again and again → back off gradually');
   ok(T.feedbackBias([onT(1), onT(2), onT(3), f('easy', { comp: 90, drift: 1 }, 4)], now).run === 0.5, 'on target, low drift → push gradually');
-  ok(T.runVerdict({ comp: 50, under: 10, over: 40, drift: 3, cp: 240 }).lines.some((l) => /CP \(240 W\) may be set too low/.test(l)), 'over target with steady HR → CP may be low');
+  ok(T.runVerdict({ comp: 40, under: 10, over: 50, drift: 3, cp: 240 }).lines.some((l) => /CP \(240 W\) may be set too low/.test(l)), 'over target with steady HR → CP may be low');
 }
 // ---------------------------------------------------------------- race types (Korey: "what type of race … adjust workouts")
 {

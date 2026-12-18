@@ -3,6 +3,13 @@ import WatchKit
 
 let forgeOrange = Color(red: 1.0, green: 0.42, blue: 0.13)
 
+extension View {
+    // Double Tap (pinch twice, watchOS 11 on Series 9 / Ultra 2 and later) presses this button.
+    @ViewBuilder func doubleTapAction() -> some View {
+        if #available(watchOS 11.0, *) { self.handGestureShortcut(.primaryAction) } else { self }
+    }
+}
+
 struct RootView: View {
     @ObservedObject var wm = WorkoutManager.shared
 
@@ -202,12 +209,72 @@ struct RunView: View {
     @State private var page = 0
 
     var body: some View {
-        TabView(selection: $page) {
-            ControlsView().tag(0)
-            RunMetrics().tag(1)
-            if !wm.steps.isEmpty { RunStepsView().tag(2) }
+        if wm.holding {
+            StrydCheck()
+        } else {
+            TabView(selection: $page) {
+                ControlsView().tag(0)
+                RunMetrics().tag(1)
+                if !wm.steps.isEmpty { RunStepsView().tag(2) }
+            }
+            .onAppear { page = 1 }
         }
-        .onAppear { page = 1 }
+    }
+}
+
+// Before every run (Korey: "a Stryd pop before starting run on watch to show it's connected"): the pod's state, live
+// watts once data flows, and Start. Nothing is timed or recorded until Start (the workout session is only prepared).
+struct StrydCheck: View {
+    @ObservedObject var wm = WorkoutManager.shared
+    @ObservedObject var stryd = Stryd.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let ok = stryd.state == .connected && ctx.date.timeIntervalSince(stryd.lastData) < 3
+            let bad = stryd.state == .bluetoothOff
+            ScrollView {
+                VStack(spacing: 6) {
+                    Text(wm.workout?.name ?? "Free run").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Image(systemName: ok ? "checkmark.circle.fill" : bad ? "exclamationmark.triangle.fill" : "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 34))
+                        .foregroundStyle(ok ? Color.green : bad ? Color.red : Color.yellow)
+                        .symbolEffect(.pulse, isActive: !ok && !bad)
+                    Text(title(ok)).font(.headline).multilineTextAlignment(.center)
+                    Text(detail(ok)).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button { wm.startHeld() } label: {
+                        Label(ok ? "Start run" : "Start without Stryd", systemImage: "play.fill")
+                    }
+                    .tint(ok ? forgeOrange : .gray)
+                    .doubleTapAction()
+                    Button("Cancel") { wm.cancelHeld() }.font(.caption2)
+                }
+            }
+            .onChange(of: ok) { _, v in if v { WKInterfaceDevice.current().play(.success) } }
+        }
+    }
+
+    func title(_ ok: Bool) -> String {
+        if ok { return "Stryd connected" }
+        switch stryd.state {
+        case .connected: return "Stryd connected — no data yet"
+        case .connecting: return "Connecting to Stryd…"
+        case .bluetoothOff: return "Bluetooth is off"
+        default: return "Looking for your Stryd…"
+        }
+    }
+    func detail(_ ok: Bool) -> String {
+        let place = wm.outdoor ? "Outdoor · GPS + Stryd" : "Treadmill · Stryd pace"
+        if ok {
+            let w = stryd.power.map { "\($0) W" } ?? "– W"
+            let c = stryd.cadence.map { " · \($0) spm" } ?? ""
+            return "\(stryd.name.isEmpty ? "Stryd" : stryd.name) · \(w)\(c)\n\(place)"
+        }
+        switch stryd.state {
+        case .connected: return "Take a few steps — power shows here when it comes in."
+        case .bluetoothOff: return "Turn Bluetooth on: Settings → Bluetooth."
+        case .connecting: return "\(stryd.name.isEmpty ? "Stryd" : stryd.name) — keep it close to the watch."
+        default: return "Tap the pod or take a few steps to wake it."
+        }
     }
 }
 
@@ -223,19 +290,25 @@ struct RunMetrics: View {
         let step = wm.steps.isEmpty || wm.finishedPlan ? nil : wm.steps[wm.stepIndex]
         let band: Color = step == nil ? (p == nil ? .gray : zone.color) : stateColor
         VStack(spacing: 2) {
-            if let s = step {
-                // "3/9 Threshold   4:12" — which step you're on, of how many, and its time left; swipe left for the list.
-                HStack(spacing: 4) {
+            HStack(spacing: 4) {
+                if !wm.paused {   // the paused screen has Resume (and the Double Tap) instead
+                    Button { wm.pause() } label: {
+                        Image(systemName: "pause.fill").font(.system(size: 11, weight: .bold))
+                            .frame(width: 30, height: 20).background(Capsule().fill(Color.yellow.opacity(0.3)))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.yellow)
+                    .doubleTapAction()
+                    .accessibilityLabel("Pause run")
+                }
+                if let s = step {
+                    // "3/9 Threshold   4:12" — which step you're on, of how many, and its time left; swipe left for the list.
                     Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.caption2.bold().monospacedDigit()).foregroundStyle(forgeOrange)
                     Text(s.label.isEmpty ? "Step" : s.label).font(.caption2.bold()).lineLimit(1)
                     Spacer(minLength: 2)
                     Text(fmtTime(s.start + s.d - wm.elapsed)).font(.caption2.monospacedDigit())
-                }
-            } else {
-                HStack {
+                } else {
                     Text(wm.finishedPlan ? "Plan done — cool down" : fmtTime(wm.elapsed)).font(.caption2.monospacedDigit())
                     Spacer()
-                    if wm.paused { Text("PAUSED").font(.caption2.bold()).foregroundStyle(.yellow) }
                 }
             }
             ZStack {
@@ -264,6 +337,7 @@ struct RunMetrics: View {
             }
         }
         .padding(.horizontal, 4)
+        .overlay { if wm.paused { PausedOverlay() } }
     }
 
     var stateText: String {
@@ -320,14 +394,36 @@ struct StepRow: View {
     }
 }
 
-// Where 3 s power sits against the ±15 % target band (green), on a scale of target ±30 %.
+// Paused (header ⏸, Double Tap, the controls page or the phone): the run's clock, distance and steps stop.
+struct PausedOverlay: View {
+    @ObservedObject var wm = WorkoutManager.shared
+    @State private var confirm = false
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("PAUSED").font(.headline).foregroundStyle(.yellow)
+            Text(fmtTime(wm.elapsed)).font(.title3.monospacedDigit())
+            Button { wm.resume() } label: { Label("Resume", systemImage: "play.fill").font(.headline) }
+                .tint(.green)
+                .doubleTapAction()
+            Button("End run", role: .destructive) { confirm = true }.font(.caption2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.88))
+        .confirmationDialog("End this run?", isPresented: $confirm) {
+            Button("End run", role: .destructive) { wm.end() }
+            Button("Keep going", role: .cancel) {}
+        }
+    }
+}
+
+// Where 3 s power sits against the ±8 % target band (green), on a scale of target ±20 %.
 struct BandBar: View {
     let power: Double?
     let target: Double
     var body: some View {
         GeometryReader { g in
             let w = g.size.width
-            let x = { (v: Double) -> Double in min(w, max(0, (v / self.target - 0.7) / 0.6 * w)) }
+            let x = { (v: Double) -> Double in min(w, max(0, (v / self.target - 0.8) / 0.4 * w)) }
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.15))
                 Capsule().fill(Color.green.opacity(0.55)).frame(width: x(target * (1 + runBand)) - x(target * (1 - runBand))).offset(x: x(target * (1 - runBand)))
@@ -367,7 +463,7 @@ struct ControlsView: View {
             StrydRow()
         }
         .confirmationDialog("End this run?", isPresented: $confirm) {
-            Button("End and save", role: .destructive) { wm.end() }
+            Button("End run", role: .destructive) { wm.end() }
             Button("Keep going", role: .cancel) {}
         }
     }
@@ -404,23 +500,46 @@ struct RideView: View {
 struct SummaryView: View {
     let s: RunSummary
     @ObservedObject var wm = WorkoutManager.shared
+    @State private var trash = false
 
+    // Korey: "an overview screen of distance, average power, heart rate and mile pace with a check to upload and
+    // trash can to discard run". ✓ saves it to Apple Health and sends it to Forge on the iPhone; 🗑 keeps nothing.
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(s.name).font(.headline)
-                row("Time", fmtTime(s.time))
-                row("Distance", String(format: "%.2f mi", s.miles))
-                if let p = s.avgPower { row("Avg power", "\(p) W") }
-                if let h = s.avgHr { row("Avg HR", "\(h) bpm") }
-                if let z = s.inZone { row("On target ±15%", "\(z)%") }
+            VStack(spacing: 6) {
+                Text(s.name).font(.headline).lineLimit(2).multilineTextAlignment(.center)
+                Text(fmtTime(s.time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                    GridRow { tile(String(format: "%.2f", s.miles), "miles"); tile(fmtPace(s.speed), "/mi pace") }
+                    GridRow { tile(s.avgPower.map(String.init) ?? "--", "avg W"); tile(s.avgHr.map(String.init) ?? "--", "avg ♥") }
+                }
+                HStack(spacing: 14) {
+                    Button { trash = true } label: { Image(systemName: "trash.fill").font(.title3) }
+                        .tint(.red).accessibilityLabel("Discard run")
+                    Button { wm.keepRun(true) } label: { Image(systemName: "checkmark").font(.title3.bold()) }
+                        .tint(.green).accessibilityLabel("Save run")
+                }
+                .padding(.top, 2)
+                Text("✓ saves to Apple Health and sends it to Forge on your iPhone").font(.system(size: 10))
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if let z = s.inZone { row("On target ±8%", "\(z)%") }
                 if let u = s.under, let o = s.over { row("Under / over", "\(u)% / \(o)%") }
                 if let d = s.drift { row("HR drift", String(format: "%+.1f%%", d)) }
-                Text("Your iPhone shows the run check and asks how it felt.").font(.caption2).foregroundStyle(.secondary)
-                Text(s.saved ? "Saved to Apple Health." : "").font(.caption2).foregroundStyle(.secondary)
-                Button("Done") { wm.summary = nil }.tint(forgeOrange)
             }
         }
+        .confirmationDialog("Discard this run?", isPresented: $trash) {
+            Button("Discard", role: .destructive) { wm.keepRun(false) }
+            Button("Keep it", role: .cancel) {}
+        } message: { Text("It won't be saved to Apple Health or sent to Forge.") }
+    }
+
+    func tile(_ v: String, _ k: String) -> some View {
+        VStack(spacing: 0) {
+            Text(v).font(.system(.title3, design: .rounded).bold().monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
+            Text(k).font(.system(size: 10)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
     }
 
     func row(_ k: String, _ v: String) -> some View {

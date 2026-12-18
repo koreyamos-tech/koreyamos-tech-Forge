@@ -108,6 +108,14 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         if m["cmd"] as? String == "startRun", let st = m["start"] as? String { parseStart(st) }
         if m["cmd"] as? String == "startLift", let l = m["lift"] as? String { parseLift(l) }
         if m["cmd"] as? String == "liftSync", let st = m["state"] as? String { parseLiftState(st) }
+        // Pause / Resume / Start (from the Stryd check) on the phone's live card for a watch run.
+        if let c = m["cmd"] as? String, ["runPause", "runResume", "runStart"].contains(c) {
+            DispatchQueue.main.async {
+                let wm = WorkoutManager.shared
+                guard wm.mode == .run else { return }
+                if c == "runStart" { wm.startHeld() } else if c == "runPause" { wm.pause() } else { wm.resume() }
+            }
+        }
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {

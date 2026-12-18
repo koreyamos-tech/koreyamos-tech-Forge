@@ -8,8 +8,8 @@ import WatchKit
 enum Mode { case run, ride, swim, lift }
 enum TargetState { case inZone, under, over }
 
-// Korey's rule for runs: within ±15 % of the power target (3 s power) is "in zone".
-let runBand = 0.15
+// Korey's rule for runs: within ±8 % of the power target (3 s power) is "in zone" (was ±15 % until Dec 2026).
+let runBand = 0.08
 
 struct RunSummary {
     let name: String
@@ -17,11 +17,13 @@ struct RunSummary {
     let miles: Double
     let avgPower: Int?
     let avgHr: Int?
-    let inZone: Int?      // % of work time within ±15 % of target
+    let inZone: Int?      // % of work time within ±8 % of target
     let under: Int?       // % of work time below the band
     let over: Int?        // % of work time above the band
     let drift: Double?    // heart-rate drift %: power per beat, first half vs second half (needs 20 min)
     let saved: Bool
+    // Average pace in m/s (distance over moving time), for the "/mi" on the finish screen.
+    var speed: Double? { time > 0 && miles > 0 ? miles * 1609.344 / time : nil }
 }
 
 struct SwimSummary {
@@ -72,6 +74,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     @Published var mode: Mode?
     @Published var paused = false
+    // A run waits in a prepared session (sensors warm, nothing recorded) on the Stryd check until Start is tapped.
+    @Published var holding = false
+    @Published var outdoor = false
+    // The finished run waits for ✓ (save to Apple Health + send to the phone) or 🗑 (discard).
+    private var runBuilder: HKLiveWorkoutBuilder?
+    private var runCollected = false
+    private var runChoice: Bool?
     @Published var elapsed: Double = 0
     @Published var hr: Int?
     @Published var power3: Int?          // 3-second average, like Forge
@@ -231,12 +240,17 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if m != .swim { swim = nil }
             if m != .lift { lift = nil; liftSets = [] }
             feedSaves = false; feedLabel = "RIDE HR"; endedByPhone = false; discardNext = false; lastRef = nil
-            if m == .run { Stryd.shared.start() }
-            let start = Date()
-            s.startActivity(with: start)
-            b.beginCollection(withStart: start) { _, _ in }
+            outdoor = cfg.locationType == .outdoor
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
-            WKInterfaceDevice.current().play(.start)
+            if m == .run {
+                // Stryd check first (Korey: "a Stryd pop before starting run … to show it's connected"): the session is
+                // only prepared, so nothing is timed or recorded until Start.
+                Stryd.shared.start()
+                holding = true
+                s.prepare()
+                return
+            }
+            go(s, b)
         } catch {
             self.error = error.localizedDescription
         }
@@ -244,7 +258,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     private func reset() {
         elapsed = 0; hr = nil; power3 = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
-        finishedPlan = false; summary = nil; error = nil; paused = false
+        finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast
@@ -252,10 +266,52 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
-    func pause() { session?.pause() }
+    private func go(_ s: HKWorkoutSession, _ b: HKLiveWorkoutBuilder) {
+        let start = Date()
+        runStart = start
+        s.startActivity(with: start)
+        b.beginCollection(withStart: start) { _, _ in }
+        WKInterfaceDevice.current().play(.start)
+    }
+
+    // Start tapped on the Stryd check (or on the phone).
+    func startHeld() {
+        guard holding, let s = session, let b = builder else { return }
+        holding = false
+        go(s, b)
+    }
+
+    // Back out of the Stryd check: nothing was recorded, nothing is saved or sent.
+    func cancelHeld() {
+        guard holding, let s = session else { return }
+        holding = false
+        timer?.invalidate(); timer = nil
+        Stryd.shared.stop()
+        s.end()
+        session = nil; builder = nil
+        PhoneLink.shared.send(["mode": "run", "ended": true, "cancelled": true])
+        mode = nil
+    }
+
+    func pause() { if !holding { session?.pause() } }
     func resume() { session?.resume() }
 
+    // ✓ or 🗑 on the finish screen of a run.
+    func keepRun(_ save: Bool) {
+        guard let sum = summary, runChoice == nil else { return }
+        runChoice = save
+        if save { sendRun(sum); WKInterfaceDevice.current().play(.success) }
+        summary = nil
+        applyRunChoice()
+    }
+    private func applyRunChoice() {
+        guard let b = runBuilder, runCollected, let save = runChoice else { return }
+        runBuilder = nil
+        if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
+    }
+
     func end() {
+        if holding { cancelHeld(); return }
         guard let s = session, let b = builder, let m = mode else { return }
         timer?.invalidate(); timer = nil
         let save = (m != .ride || feedSaves) && !discardNext   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
@@ -285,13 +341,18 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: save)
+                saved: false)
             summary = sum
             Stryd.shared.stop()
-            sendRun(sum)
+            // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard).
+            runBuilder = b; runCollected = false; runChoice = nil
         }
         s.end()
         b.endCollection(withEnd: Date()) { _, _ in
+            if m == .run {
+                DispatchQueue.main.async { self.runCollected = true; self.applyRunChoice() }
+                return
+            }
             if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
         }
         session = nil; builder = nil
@@ -302,7 +363,25 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     // MARK: every second
     private func tick() {
-        guard let m = mode, !paused else { lastTick = nil; return }
+        guard let m = mode else { lastTick = nil; return }
+        if m == .run && (holding || paused) {
+            // The phone's live card shows the Stryd check / "Paused" (and offers Start / Resume).
+            lastTick = nil
+            var msg: [String: Any] = ["mode": "run", "t": Int(elapsed), "name": workout?.name ?? "Free run"]
+            if holding {
+                let st = Stryd.shared
+                msg["hold"] = true
+                msg["stryd"] = st.state == .connected && Date().timeIntervalSince(st.lastData) < 3 ? "ok" : st.state.rawValue
+                if let p = st.power { msg["power"] = p }
+            } else {
+                msg["paused"] = true
+                msg["dist"] = Int(distance.rounded())
+                if !steps.isEmpty && !finishedPlan { msg["si"] = stepIndex; msg["sn"] = steps.count }
+            }
+            PhoneLink.shared.send(msg)
+            return
+        }
+        guard !paused else { lastTick = nil; return }
         let now = Date()
         let dt = min(5, lastTick.map { now.timeIntervalSince($0) } ?? 1)
         lastTick = now

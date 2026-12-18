@@ -820,3 +820,20 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .td-feel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; font-size: 13.5px; color: var(--mute); }
 .td-feel span { flex-basis: 100%; }
 .td-feel em { font-style: normal; opacity: .75; }
+
+/* Finish overview (✓ save & upload / 🗑 discard) after a ride or run */
+.finish { position: fixed; inset: 0; z-index: 40; background: rgba(12,13,15,.97); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; padding: calc(var(--safe-t) + 16px) 20px 24px; text-align: center; }
+.finish h2 { margin: 0 0 2px; font-size: 22px; }
+.finish .sub { color: var(--mute); font-size: 14px; margin-bottom: 18px; }
+.finish .ft { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; max-width: 420px; }
+.finish .ft div { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 8px; }
+.finish .ft b { display: block; font-size: 30px; font-variant-numeric: tabular-nums; }
+.finish .ft span { color: var(--mute); font-size: 13px; }
+.finish .fb { display: flex; gap: 40px; margin-top: 26px; }
+.finish .fb button { width: 76px; height: 76px; border-radius: 50%; border: 0; font-size: 34px; color: #fff; cursor: pointer; }
+.finish .fb .keep { background: var(--good); }
+.finish .fb .trash { background: #3a1f1f; color: var(--bad); border: 2px solid var(--bad); }
+.finish .fb .trash.armed { background: var(--bad); color: #fff; }
+.finish .fl { display: flex; gap: 40px; margin-top: 6px; color: var(--mute); font-size: 13px; }
+.finish .fl span { width: 76px; }

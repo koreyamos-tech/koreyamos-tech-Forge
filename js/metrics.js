@@ -27,8 +27,9 @@ export function bestAvg(powers, win) {
 // samples: [{ t, power, target, hr, cadence, speed, dist, step }]
 // "In the zone": within ±15 W of the target (Korey's rule), judged on 3-second power so single-pedal-stroke spikes don't count.
 export const IN_ZONE_W = 15;
-// Runs (Korey's rule): within ±15% of the power target (a % of CP), also judged on 3-second power.
-export const RUN_BAND = 0.15;
+// Runs (Korey's rule): within ±8% of the power target (a % of CP), also judged on 3-second power (±15% until Dec 2026).
+export const RUN_BAND = 0.08;
+export const RUN_PCT = Math.round(RUN_BAND * 100);
 export const bandW = (sport, target) => (sport === 'run' ? Math.max(5, Math.round((target || 0) * RUN_BAND)) : IN_ZONE_W);
 export function zoneState(power, target, tol = IN_ZONE_W) {
   if (!target) return 'free';
@@ -37,7 +38,7 @@ export function zoneState(power, target, tol = IN_ZONE_W) {
 }
 
 // tol (watts): compliance = share of work seconds whose 3 s power is within ±tol of target. Without it (runs):
-// within ±15% of target (RUN_BAND). Also: share of work seconds under / over the band, and heart-rate drift
+// within ±RUN_BAND of target. Also: share of work seconds under / over the band, and heart-rate drift
 // (aerobic decoupling: power per heartbeat in the first vs second half; > 5% = the effort cost more as it went on).
 export function summarize(samples, ref, steps, tol) {
   const p = samples.map((s) => s.power || 0);
