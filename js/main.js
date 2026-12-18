@@ -552,7 +552,7 @@ function renderList() {
   const strength = ui.sport === 'strength';
   $('#gym-panel').hidden = !strength;
   $('#chips').hidden = strength; $('#list').hidden = strength;
-  if (strength) { renderCycCard(); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
+  if (strength) { renderCycCard(); gym.setRaceDate(cyc().plan.event); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
   const items = LIBRARY.filter((w) => w.sport === ui.sport)
     .filter((w) => ui.cat === 'All' || (ui.cat === '≤45 min' ? compile(w, 1).total <= 45 * 60 : w.cat === ui.cat));
   const cats = ['All', ...CATEGORIES.filter((c) => LIBRARY.some((w) => w.sport === ui.sport && w.cat === c)), '≤45 min'];
@@ -1421,6 +1421,7 @@ function rideFor(item, plan, status, rd) {
 }
 
 function todayContext() {
+  gym.setRaceDate(cyc().plan.event);   // strength deloads only in the week before the race
   const tc = tonal.cached();
   const rd = tonal.cachedReadiness()?.readiness || null;
   const today = P.iso();
@@ -1965,6 +1966,9 @@ function runFor(item, rd) {
 // Why each strength day on the 70.3 week is what it is (gym split / Tonal focus).
 const STRENGTH_WHY = {
   lower: 'Heavy legs: 3 × 4–6 squats, deadlifts/RDLs and split squats, 2 reps in reserve, jumps first. Makes cycling and running cheaper. Lift after today’s endurance session.',
+  lowerA: 'Legs A — heavy: jumps first, then 4 × 4–6 on a squat and a hinge (the block’s main lifts — same for about two hitches so the weight can go up), then rotating single-leg/hamstring, calf and core work. Makes cycling and running cheaper. Lift after today’s endurance session.',
+  lowerB: 'Legs B — power + single-leg: two jump exercises, then single-leg strength and a different hinge from Tuesday — never the same lifts as Legs A. Builds the spring and stability for running.',
+  push: 'Push + core: presses at 8–12 reps, shoulders, triceps and core — posture late in the run. Accessories change every session. Keep legs out of it; the long ride is tomorrow.',
   Legs: 'Heavy legs: a strength class (heavier, fewer reps) is picked over HIIT/burn classes — heavy lifting makes cycling and running cheaper without adding bulk, high-rep burn just adds fatigue. Lift after today’s endurance session.',
   pull: 'Pull + core: rows, pull-ups/pulldowns — the swim muscles — and core for holding position on the bike.',
   Pull: 'Pull + core: back and core — the swim muscles and position on the bike.',
@@ -2210,7 +2214,7 @@ function renderToday() {
         <div class="actions"><button class="btn primary" data-today-swim="${sw.id}">See the set</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
     }
     if (item.kind === 'gym') {
-      return { legs: r.focus === 'lower', html: `<div class="kind">Gym · ${r.profileName}</div>
+      return { legs: /^lower/.test(r.focus || ''), html: `<div class="kind">Gym · ${r.profileName}</div>
         <div class="name">${gym.splitLabel(r.focus)} ${tap}</div>
         <div class="meta">${r.minutes} min · built from your equipment and last weights</div>
         <div class="why">${r.why}</div>

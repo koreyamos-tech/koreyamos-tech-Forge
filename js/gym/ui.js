@@ -9,7 +9,7 @@ const safe = (fn, d) => { try { return fn(); } catch (e) { return d; } };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const restTxt = (s) => (s >= 60 ? `${Math.floor(s / 60)}${s % 60 ? ':' + String(s % 60).padStart(2, '0') : ''} min` : `${s} s`);
-const DUR = [20, 30, 45, 60, 75, 90];
+const DUR = [30, 45, 60, 75, 90];   // never under 30 min (Korey: strength can shrink to 30, no shorter)
 
 let H;                 // helpers from main.js
 let state = load();
@@ -70,7 +70,7 @@ function legDaysAgo() {
 }
 export function suggestion(pid) {
   const p = state.profiles.find((x) => x.id === pid) || profile();
-  const minutes = ui.minutes || p.minutes || 45;
+  const minutes = Math.max(30, ui.minutes || p.minutes || 45);
   const c = G.chooseSplit({ fatigue: H.fatigue(), sessions: sessions(), goal: state.prefs.goal, minutes, status: H.readiness()?.status, legDaysAgo: legDaysAgo() });
   return { ...c, minutes, profile: p, label: G.SPLITS[c.split].label, goal: G.GOALS[state.prefs.goal].label };
 }
@@ -115,8 +115,8 @@ export function watchLiftFor({ profileId, split, minutes } = {}) {
   const p = state.profiles.find((x) => x.id === profileId) || stored();
   const sug = suggestion(p.id);
   const sp = split && G.SPLITS[split] ? split : sug.split;
-  const plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split: sp, minutes: minutes || p.minutes || 45, fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
-    bodyLb: bodyLb(), easy: !split && sug.easy, seed: new Date().toDateString() + ui.seed });
+  const plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split: sp, minutes: Math.max(30, minutes || p.minutes || 45), fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
+    bodyLb: bodyLb(), easy: !split && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
   return toWatchLift(plan, { profile: p });
 }
 // The workout on the Strength screen right now (for "Do it on Apple Watch").
@@ -168,18 +168,20 @@ export function prepare({ profile: pid, split, minutes } = {}) {
   ui.split = split && G.SPLITS[split] ? split : 'auto';
   ui.minutes = minutes || null;
 }
+// The race date (Race tab): strength's only deload is the 7 days before it.
+export function setRaceDate(d) { ui.raceDate = d || null; }
 export const splitLabel = (k) => G.SPLITS[k]?.label || k;
 export const SPLIT_KEYS = Object.keys(G.SPLITS);
 
 function currentPlan(force) {
   const p = profile();
-  const minutes = ui.minutes || p.minutes || 45;
+  const minutes = Math.max(30, ui.minutes || p.minutes || 45);
   const sug = suggestion();
   const split = ui.split === 'auto' ? sug.split : ui.split;
-  const key = [p.id, p.equipment.join(','), state.prefs.goal, split, minutes, ui.seed, state.prefs.exclude.join(','), sessions().length].join('|');
+  const key = [p.id, p.equipment.join(','), state.prefs.goal, split, minutes, ui.seed, state.prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
   if (!force && ui.plan && ui.planKey === key) return { plan: ui.plan, sug };
   ui.plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split, minutes, fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
-    bodyLb: bodyLb(), easy: ui.split === 'auto' && sug.easy, seed: new Date().toDateString() + ui.seed });
+    bodyLb: bodyLb(), easy: ui.split === 'auto' && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
   ui.planKey = key;
   return { plan: ui.plan, sug };
 }
@@ -187,7 +189,7 @@ function currentPlan(force) {
 export function renderBuilder(el) {
   if (!el) return;
   const p = profile();
-  const minutes = ui.minutes || p.minutes || 45;
+  const minutes = Math.max(30, ui.minutes || p.minutes || 45);
   const { plan, sug } = currentPlan();
   const stats = G.exerciseStats(sessions(), bodyLb());
   const chip = (on, attrs, label) => `<button class="chip ${on ? 'on' : ''}" ${attrs}>${label}</button>`;
@@ -215,7 +217,8 @@ export function renderBuilder(el) {
       ${ui.split === 'auto' ? `<div class="gym-why">${esc(sug.reason)}</div>` : ''}
     </div>
     <div class="card gym-plan">
-      <div class="gp-head"><div><b>${G.SPLITS[plan.split].label}</b> · ${G.GOALS[plan.goal].label}${plan.easy ? ' · lighter' : ''}<div class="meta">${plan.blocks.reduce((a, b) => a + b.items.length, 0)} exercises · about ${plan.estMin} min</div></div>
+      <div class="gp-head"><div><b>${G.SPLITS[plan.split].label}</b> · ${G.GOALS[plan.goal].label}${plan.easy ? ' · lighter' : ''}<div class="meta">${plan.blocks.reduce((a, b) => a + b.items.length, 0)} exercises · about ${plan.estMin} min</div>
+        ${plan.block ? `<div class="meta">${plan.scheme ? `${G.SCHEMES[plan.scheme].label} day · ` : ''}gym week ${plan.block.week} of 4 in this block — ★ main lifts stay till the block ends, the rest change every session${plan.deload ? ' · <b>race week: lighter</b>' : ''}</div>` : ''}</div>
         <button class="chip" data-g="reshuffle">↻ New mix</button></div>
       ${plan.blocks.length ? plan.blocks.map((b, bi) => blockHTML(b, bi, stats)).join('') : '<div class="empty">Nothing fits this equipment and focus. Add equipment or pick another focus.</div>'}
       <div class="btnrow"><button class="btn ghost" data-g="add">+ Add exercise</button></div>
@@ -289,7 +292,7 @@ function blockHTML(b, bi, stats) {
     const tag = it.fresh ? '<span class="gtag new">first time · first set calibrates</span>'
       : st?.lastSets?.length ? `<span class="gtag">last: ${esc(st.lastSets.filter((x) => !x.warmup).slice(0, 1).map((x) => `${ex.load === 'bw' ? '' : x.w + ' lb × '}${x.reps}`).join(''))}</span>` : '';
     return `<div class="gp-item">
-      <div class="gp-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${esc(ex.name)}</div>
+      <div class="gp-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${it.anchor ? '<span title="Main lift for this block">★ </span>' : ''}${esc(ex.name)}</div>
       <div class="gp-meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi}`} · ${wDisp(ex, p0.w)} × ${repsDisp(ex, p0.reps)}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}${it.warmup ? ' · warm-up sets included' : ''}</div>
       ${tag}
       <button class="howto-b" data-g="howto" data-ex="${it.ex}" aria-label="How to do ${esc(ex.name)}">▶ How to do it · 3D</button>
@@ -431,7 +434,7 @@ function editProfile(p, el, isNew) {
       <label class="stack">Name<input name="name" value="${esc(p.name)}" maxlength="40"></label>
       ${isNew ? `<div class="gym-l">Equipment</div>
       <div class="gym-eq">${EQUIPMENT.map(([k, lab]) => `<label class="row inline"><input type="checkbox" name="eq" value="${k}" ${has(k) ? 'checked' : ''}> ${lab}</label>`).join('')}</div>` : '<div class="gym-why">Pick equipment on the Strength screen.</div>'}
-      <label>Usual session length <span class="unit">minutes</span><input name="minutes" type="number" inputmode="numeric" min="15" max="120" value="${p.minutes}"></label>
+      <label>Usual session length <span class="unit">minutes</span><input name="minutes" type="number" inputmode="numeric" min="30" max="120" value="${p.minutes}"></label>
       <label>Lightest dumbbell <span class="unit">lb</span><input name="dbMin" type="number" inputmode="numeric" min="1" max="50" value="${p.dbMin}"></label>
       <label>Heaviest dumbbell <span class="unit">lb</span><input name="dbMax" type="number" inputmode="numeric" min="10" max="200" value="${p.dbMax}"></label>
       <label>Dumbbell jumps <span class="unit">lb between sizes</span><input name="dbStep" type="number" inputmode="decimal" min="1" max="10" step="0.5" value="${p.dbStep}"></label>
@@ -448,7 +451,7 @@ function editProfile(p, el, isNew) {
       const f = root.querySelector('form');
       const num = (n, a, b, d) => { const v = +f[n].value; return Number.isFinite(v) && v >= a && v <= b ? v : d; };
       const np = { ...p, name: f.name.value.trim() || p.name, equipment: isNew ? [...f.querySelectorAll('[name=eq]:checked')].map((x) => x.value) : p.equipment,
-        minutes: num('minutes', 15, 120, p.minutes), dbMin: num('dbMin', 1, 50, p.dbMin), dbMax: num('dbMax', 10, 200, p.dbMax), dbStep: num('dbStep', 1, 10, p.dbStep),
+        minutes: num('minutes', 30, 120, p.minutes), dbMin: num('dbMin', 1, 50, p.dbMin), dbMax: num('dbMax', 10, 200, p.dbMax), dbStep: num('dbStep', 1, 10, p.dbStep),
         cableStep: num('cableStep', 1, 25, p.cableStep), barStep: num('barStep', 1, 20, p.barStep) };
       state.profiles = isNew ? [...state.profiles, np] : state.profiles.map((x) => (x.id === p.id ? np : x));
       if (isNew) ui.eq = null;

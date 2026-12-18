@@ -14,6 +14,12 @@
 //    (Rønnestad & Mujika 2014; Llanos-Lagos et al. 2024); concurrent training barely blunts size/strength but hurts
 //    explosive strength, so plyometrics come first and volume stays modest (Schumann et al. 2022).
 //  • Short sessions: pairing non-competing exercises saves time without hurting the work (Robbins et al. 2010).
+//  • Variety (Korey: "I don't want the same thing over and over"): planned variation grows and strengthens as well as a
+//    fixed menu, while random every-session swaps of the main lifts can cost strength (Fonseca 2014; Kassiano 2022);
+//    varying exercises keeps motivation up with no loss of gains (Baz-Valle 2019). So: main lifts ("anchors") stay for
+//    a block of 4 GYM weeks (≈ two offshore hitches — Tonal weeks at home don't count) so they can progress, then rotate
+//    to another lift of the same pattern; everything else rotates every session. Rep schemes undulate across the week
+//    (Williams 2017; Grgic 2017; Moesgaard 2022). The only deload is race week — less volume, same lifts (Bell 2023).
 import { EXERCISES, byId, canDo } from './exercises.js';
 
 export const MUSCLES = ['Chest', 'Shoulders', 'Back', 'Biceps', 'Triceps', 'Forearms', 'Abs', 'Obliques', 'Glutes', 'Quads', 'Hamstrings', 'Calves'];
@@ -22,7 +28,7 @@ export const GOALS = {
   muscle: { label: 'Build muscle', big: { rep: [6, 10], rir: 2, sets: 3, rest: 150 }, compound: { rep: [8, 12], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 1, sets: 3, rest: 75 }, weekly: 14, weeklyMax: 20, perSession: 8 },
   strength: { label: 'Strength', big: { rep: [3, 6], rir: 2, sets: 4, rest: 210 }, compound: { rep: [5, 8], rir: 2, sets: 3, rest: 150 }, iso: { rep: [8, 12], rir: 2, sets: 2, rest: 75 }, weekly: 10, weeklyMax: 16, perSession: 8 },
   tri: { label: '70.3', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 2, sets: 2, rest: 60 }, weekly: 8, weeklyMax: 14, perSession: 6 },
-  endurance: { label: 'Endurance & Hyrox', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 2, sets: 2, rest: 60 }, weekly: 8, weeklyMax: 14, perSession: 6, finisher: true },
+  endurance: { label: 'Endurance', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 2, sets: 2, rest: 60 }, weekly: 8, weeklyMax: 14, perSession: 6 },
 };
 
 export const SPLITS = {
@@ -32,11 +38,41 @@ export const SPLITS = {
     slots: ['hpush', 'vpull', 'vpush|hpush', 'hpull', 'lateral', 'biceps', 'triceps', 'fly', 'reardelt', 'core'] },
   lower: { label: 'Lower body', muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
     slots: ['squat', 'hinge', 'lunge', 'hamcurl', 'quadiso|squat', 'calf', 'hinge', 'core'] },
+  // The 70.3 week's two leg days are different sessions (never the same lifts on both): Tue heavy bilateral,
+  // Thu jumps + single-leg strength. Picked by the calendar only (auto: false keeps them out of chooseSplit).
+  lowerA: { label: 'Legs A · heavy', auto: false, muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
+    slots: ['squat', 'hinge', 'lunge|hamcurl', 'calf', 'core'] },
+  lowerB: { label: 'Legs B · power + single-leg', auto: false, muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
+    slots: ['lunge', 'hinge', 'hamcurl', 'quadiso|squat', 'calf', 'core|carry'] },
   push: { label: 'Push', muscles: ['Chest', 'Shoulders', 'Triceps'],
     slots: ['hpush', 'vpush', 'hpush', 'lateral', 'triceps', 'fly', 'triceps', 'core'] },
   pull: { label: 'Pull', muscles: ['Back', 'Biceps'],
     slots: ['vpull', 'hpull', 'vpull|hpull', 'reardelt', 'biceps', 'biceps', 'core', 'carry'] },
 };
+const LEGS = new Set(['lower', 'lowerA', 'lowerB']);
+const family = (k) => (LEGS.has(k) ? 'legs' : k);
+
+// Rep schemes by day on the 70.3 / endurance goals — undulating across the week instead of one scheme every day.
+export const SCHEMES = {
+  heavy: { label: 'Heavy', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [5, 6], rir: 2, sets: 3, rest: 150 }, iso: { rep: [8, 12], rir: 2, sets: 2, rest: 75 } },
+  power: { label: 'Power + single-leg', big: { rep: [3, 5], rir: 3, sets: 3, rest: 150 }, compound: { rep: [6, 8], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 12], rir: 2, sets: 2, rest: 60 } },
+  strhyp: { label: 'Strength + size', big: { rep: [6, 8], rir: 2, sets: 3, rest: 150 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 1, sets: 2, rest: 60 } },
+  hyp: { label: 'Size', big: { rep: [8, 12], rir: 2, sets: 3, rest: 120 }, compound: { rep: [8, 12], rir: 2, sets: 3, rest: 90 }, iso: { rep: [12, 15], rir: 1, sets: 2, rest: 60 } },
+};
+export const SPLIT_SCHEME = { lowerA: 'heavy', lowerB: 'power', pull: 'strhyp', push: 'hyp', upper: 'strhyp', lower: 'heavy' };
+
+// Blocks count GYM weeks, not calendar weeks: Korey is two weeks offshore (gym) then two weeks home (Tonal), so a
+// calendar block would split across Tonal stints. A gym week = a week (Mon–Sun) with 2+ gym sessions. Four gym weeks
+// (≈ two hitches) make a block — main lifts hold for the block, then rotate. Home weeks don't move the count, so each
+// hitch picks up where the last one stopped. No scheduled deload weeks (Korey: not until the week before the race) —
+// see `raceWeek` in buildWorkout; a low-readiness day still gets a lighter session (`easy`).
+const weekKey = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+export function blockOf(sessions = [], now = Date.now()) {
+  const cur = weekKey(now), per = new Map();
+  for (const s of sessions) { const k = weekKey(s.startedAt); if (k < cur) per.set(k, (per.get(k) || 0) + 1); }
+  const idx = [...per.values()].filter((n) => n >= 2).length;
+  return { n: Math.floor(idx / 4), week: (idx % 4) + 1, gymWeeks: idx };
+}
 
 export const WHY = [
   ['Sets per week', '10–20 hard sets per muscle per week. More keeps helping, with diminishing returns — Forge aims for the middle and stops adding once a muscle has had its week (Schoenfeld 2017; Pelland 2024/25).'],
@@ -44,7 +80,8 @@ export const WHY = [
   ['Reps', 'Anything from about 5 to 30 reps builds muscle when it’s close to failure. Big lifts sit at 6–10, isolation at 10–20 so joints stay happy (Schoenfeld 2017, 2021).'],
   ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). Short sessions pair small exercises back-to-back instead (Robbins 2010).'],
   ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
-  ['Endurance & Hyrox', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh, volume stays modest, and a Hyrox-style finisher is added when time allows (Schumann 2022).'],
+  ['Endurance', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh and volume stays modest (Schumann 2022). No HIIT circuits in the gym — there’s no room offshore.'],
+  ['Variety', 'Main lifts stay the same for a 4-week block so you can add weight, then switch to another lift of the same kind; everything else changes every session, the two leg days never share a lift, and the same session never repeats within 6 weeks. Blocks count gym weeks only (about two hitches) — Tonal weeks at home don’t use them up, so each hitch carries on where the last stopped. Each day has its own rep scheme (heavy legs Tue, jumps + single-leg Thu, 6–8-rep pulls Mon, 8–12-rep pushes Fri), and the only lighter week is the one before your race — fewer sets, same lifts; strength never stops (Fonseca 2014; Kassiano 2022; Baz-Valle 2019; Grgic 2017; Bell 2023).'],
   ['70.3', 'Heavy legs twice a week — 3 × 4–6 reps of squats, deadlifts/RDLs and split squats, 2 reps left in the tank — makes cycling and running cheaper (better economy) without adding bulk (Rønnestad & Mujika 2014; Blagrove 2018; Llanos-Lagos 2024). Jumps go first while fresh. Upper days lean on pulling (rows, pull-ups, pulldowns) for the swim and on core for holding position on the bike and late in the run. Lift after the endurance session, or 6 h+ apart, and keep heavy legs 48 h away from the long ride and long run.'],
   ['Weights', 'Each set’s weight and reps, plus your rating, give an estimated max for that exercise. The next suggestion comes from that — so changing the weight or reps yourself teaches Forge too.'],
 ];
@@ -262,6 +299,7 @@ export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minu
     let sc = per.reduce((a, b) => a + b, 0) / per.length;
     if (Math.min(...sp.muscles.map(ready)) < 50) sc *= 0.35;
     if (last && last.split === k && Date.now() - last.startedAt < 2 * DAY) sc *= 0.6;
+    if (sp.auto === false) sc = -1;
     if (k === 'full' && minutes <= 30) sc *= 1.15;
     return { k, sc, sp };
   }).sort((a, b) => b.sc - a.sc);
@@ -279,54 +317,113 @@ export function setSeconds(ex, reps, rest) {
   return work * (ex.uni ? 2 : 1) + rest + 15;
 }
 
-export function buildWorkout({ profile, goal = 'muscle', split, minutes, fatigue = {}, sessions = [], prefs = {}, bodyLb = 180, easy = false, seed = '' }) {
+// The block's main lift for a slot: the lifts that fit (big lifts first), in a fixed order, stepped one along each block —
+// so it changes every 4 weeks, never repeats two blocks running (when there's a choice), and is never the same lift as
+// another day's anchor in the same block (`taken`).
+export function anchorFor(cands, key, n, taken = new Set()) {
+  const bigs = cands.filter((e) => e.kind === 'big'), mid = cands.filter((e) => e.kind !== 'iso' && (e.load !== 'bw' || e.pattern === 'hamcurl'));
+  const pool = (bigs.length >= 2 ? bigs : mid.length >= 2 ? mid : cands).slice().sort((x, y) => hash(key + x.id) - hash(key + y.id));
+  for (let k = 0; k < pool.length; k++) { const e = pool[(n + k) % pool.length]; if (!taken.has(e.id)) return e; }
+  return null;
+}
+
+export function buildWorkout(opts) {
+  // Never the exact same session as one in the last 6 weeks: rebuild with fresh accessories (anchors stay) if it is.
+  const recentSigs = new Set((opts.sessions || []).filter((s) => (opts.now || Date.now()) - s.startedAt < 42 * DAY).map(sigOf));
+  let w, avoid = new Set();
+  for (let k = 0; k < 4; k++) {
+    w = buildOnce({ ...opts, avoid, seed: (opts.seed || '') + (k ? `#${k}` : '') });
+    if (!recentSigs.has(sigOf(w))) break;
+    avoid = new Set([...avoid, ...w.blocks.flatMap((b) => b.items.filter((i) => !i.anchor).map((i) => i.ex))]);   // steer the others elsewhere
+  }
+  return w;
+}
+export const sigOf = (w) => (w.blocks || []).flatMap((b) => b.items.map((i) => i.ex)).sort().join(',');
+
+function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, sessions = [], prefs = {}, bodyLb = 180, easy = false, seed = '', now = Date.now(), raceDate = null, scheme: schemeIn, avoid = new Set() }) {
   const cfg = GOALS[goal];
   const sp = SPLITS[split];
   const eq = profile.equipment || [];
   const stats = exerciseStats(sessions, bodyLb);
   const wk = weekSets(sessions);
   const used = new Set(), perSession = {};
-  const budget = minutes * 60 - 120;            // ~2 min to get set up
+  let budget = minutes * 60 - 120;              // ~2 min to get set up
   const short = minutes <= 45;
   let spent = 0;
   const items = [];
-  const recent = [...sessions].sort((a, b) => b.startedAt - a.startedAt).slice(0, 8);
-  const usedRecently = (id) => recent.filter((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id))).length;
+  // Same kind of day, newest first (legs days count together), and what the other leg day did this week.
+  const fam = family(split);
+  const sameType = [...sessions].filter((s) => family(s.split) === fam).sort((a, b) => b.startedAt - a.startedAt);
+  const inLast = (id, n) => sameType.slice(0, n).some((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id)));
+  const usedSince = (id, days) => sessions.some((s) => now - s.startedAt < days * DAY && (s.blocks || []).some((b) => b.items.some((i) => i.ex === id)));
+  const otherLegDay = LEGS.has(split) ? sessions.filter((s) => LEGS.has(s.split) && s.split !== split && now - s.startedAt < 6 * DAY) : [];
+  const onOtherLegDay = (id) => otherLegDay.some((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id)));
+  // Rep scheme for the day (70.3 / endurance), and the block's deload week.
+  const periodized = goal === 'tri' || goal === 'endurance';
+  const scheme = schemeIn || (periodized ? SPLIT_SCHEME[split] : null);
+  const tiers = scheme ? SCHEMES[scheme] : cfg;
+  const blk = blockOf(sessions, now);
+  // The only planned deload: the last 7 days before the race (fewer sets, same lifts, a rep more in reserve) — strength
+  // is kept, never dropped (Rønnestad 2010: one heavy session a week keeps the gains).
+  const raceT = raceDate ? Date.parse(raceDate + 'T23:59:59') : NaN;
+  const isDeload = raceT - now >= 0 && raceT - now <= 7 * DAY;
+  if (isDeload) budget *= 0.75;   // race week: less total work, not just fewer sets per lift
+  const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(prefs.exclude || []).includes(ex.id)
+    && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
+    && (ex.pattern !== 'power' || periodized) && ex.pattern !== 'hyrox');   // no HIIT / Hyrox stations offshore (Korey: no space)
+  // Anchors: the first two lifting slots of the day keep one lift for the whole block. The other leg day's anchors
+  // are taken first so Tue and Thu never share a main lift.
+  const anchorsOf = (sk) => {
+    const out = [], taken = new Set();
+    if (sk === 'lowerB') for (const a of anchorsOf('lowerA')) if (a) taken.add(a.id);
+    const list = SPLITS[sk].slots.filter((x) => x !== 'power').slice(0, 2);
+    list.forEach((slot, i) => { const a = anchorFor(fits(slot.split('|')), `${profile.id}|${sk}|${i}`, blk.n, taken); out.push(a); if (a) taken.add(a.id); });
+    return out;
+  };
+  const anchors = periodized || goal === 'strength' || goal === 'muscle' ? anchorsOf(split) : [];
+  const otherAnchors = split === 'lowerA' ? anchorsOf('lowerB') : split === 'lowerB' ? anchorsOf('lowerA') : [];
 
   let slots = [...sp.slots];
-  if ((goal === 'endurance' || goal === 'tri') && (split === 'lower' || split === 'full')) slots = ['power', ...slots];
+  if (periodized && (LEGS.has(split) || split === 'full')) slots = ['power', ...slots];
+  if (periodized && split === 'lowerB') slots = ['power', ...slots];   // Legs B: two jump exercises first
+  let liftSlot = 0;
 
   for (const slot of slots) {
     const pats = slot.split('|');
-    const cands = EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !used.has(ex.id)
-      && !(prefs.exclude || []).includes(ex.id) && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
-      && (ex.pattern !== 'power' || goal === 'endurance' || goal === 'tri') && (ex.pattern !== 'hyrox' || goal !== 'tri'));
+    const cands = fits(pats).filter((ex) => !used.has(ex.id));
     if (!cands.length) continue;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
+    const ai = slot === 'power' ? -1 : liftSlot++;
+    const anchor = ai >= 0 && ai < 2 ? anchors[ai] : null;
     const scored = cands.map((ex) => {
-      let s = 1 + hash(seed + ex.id) * 0.35;
+      let s = 1 + hash(seed + ex.id) * 0.6;
+      if (anchor) return { ex, s: ex.id === anchor.id ? 99 : s - 5 };
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
       const main = items.length < 3;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
       if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load
-      if (stats[ex.id] && Date.now() - stats[ex.id].lastT < 28 * DAY) s += 0.5;      // stick with lifts you're progressing
-      if (usedRecently(ex.id) >= 6) s -= 0.5;                                      // …but rotate after a block
+      // Rotate: not in the last 2 sessions of this kind, rarely in the last 4, a nudge for ones not done in 6 weeks.
+      if (inLast(ex.id, 2)) s -= 3; else if (inLast(ex.id, 4)) s -= 1;
+      if (!usedSince(ex.id, 42)) s += 0.3;
+      if (avoid.has(ex.id)) s -= 4;
+      if (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id)) s -= 5;   // never the same lift on both leg days
       if ((prefs.favorite || []).includes(ex.id)) s += 1;
       for (const m of prim(ex)) { if ((fatigue[m] || 0) > 60) s -= 1; if ((wk[m] || 0) >= cfg.weeklyMax) s -= 2; }
       if (ex.uni && short) s -= 0.2;
       return { ex, s };
     }).sort((a, b) => b.s - a.s);
     const ex = scored[0].ex;
-    if (scored[0].s < 0) continue;
-    const tier = ex.kind === 'big' ? cfg.big : ex.kind === 'compound' ? cfg.compound : cfg.iso;
+    // Rotation penalties only reorder; they don't drop a slot that has nothing fresher (small gyms).
+    if (scored[0].s < -6) continue;
+    const tier = ex.kind === 'big' ? tiers.big : ex.kind === 'compound' ? tiers.compound : tiers.iso;
     const [lo, hi] = ex.rep && ex.kind === 'iso' ? ex.rep : ex.rep && (ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
     let sets = tier.sets + (items.length === 0 && goal === 'muscle' && ex.kind !== 'iso' ? 1 : 0);
-    if (easy) sets = Math.max(2, sets - 1);
+    if (easy || isDeload) sets = Math.max(2, sets - 1);
     // Per-session ceiling per muscle (direct sets).
     const room = Math.min(...prim(ex).map((m) => cfg.perSession - (perSession[m] || 0)), 99);
     sets = Math.min(sets, room);
     if (sets < 2) continue;
-    const rir = Math.min(3, tier.rir + (easy ? 1 : 0));
+    const rir = Math.min(3, tier.rir + (easy || isDeload ? 1 : 0));
     const rest = ex.pattern === 'power' ? 120 : tier.rest;
     const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb);
     const pairable = short && (ex.kind === 'iso' || (minutes <= 35 && ex.kind === 'compound'));
@@ -340,7 +437,7 @@ export function buildWorkout({ profile, goal = 'muscle', split, minutes, fatigue
     spent += cost;
     used.add(ex.id);
     for (const m of prim(ex)) perSession[m] = (perSession[m] || 0) + sets;
-    items.push({ ex: ex.id, sets, lo, hi, rir, rest, warmup: !!warm, fresh: !!sug.fresh, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] });
+    items.push({ ex: ex.id, sets, lo, hi, rir, rest, warmup: !!warm, fresh: !!sug.fresh, anchor: !!anchor && anchor.id === ex.id, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] });
   }
 
   // Blocks: pair small exercises back-to-back in short sessions.
@@ -369,25 +466,7 @@ export function buildWorkout({ profile, goal = 'muscle', split, minutes, fatigue
   }
   for (const b of blocks) if (b.items.length === 1) b.kind = 'single';
 
-  // Endurance & Hyrox finisher when there's time left.
-  const left = minutes * 60 - estimate({ blocks });
-  if (cfg.finisher && left >= 6 * 60 && !easy) {
-    const fin = ['hyrox', 'lunge', 'carry', 'core'].map((p) => EXERCISES.find((ex) => ex.pattern === p && canDo(ex, eq) && !used.has(ex.id) && !(prefs.exclude || []).includes(ex.id))).filter(Boolean).slice(0, 3);
-    if (fin.length >= 2) {
-      const rounds = left >= 10 * 60 ? 3 : 2;
-      blocks.push({ kind: 'circuit', rest: 90, between: 15, items: fin.map((ex) => {
-        const [lo, hi] = ex.timed ? ex.rep : ex.rep || [10, 15];
-        const sug = suggest(ex, lo, hi, 3, stats, profile, bodyLb);
-        return { ex: ex.id, sets: rounds, lo, hi, rir: 3, rest: 90, plan: Array.from({ length: rounds }, () => ({ w: sug.w, reps: sug.reps })), done: [], fresh: !!sug.fresh };
-      }) });
-    }
-  }
-  const fin = blocks[blocks.length - 1];
-  if (fin?.kind === 'circuit') {
-    while (over() && fin.items[0].sets > 2) for (const it of fin.items) { it.sets -= 1; it.plan.length = it.sets; }
-    if (over()) blocks.pop();
-  }
-  return { goal, split, minutes, easy, blocks, estMin: Math.round(estimate({ blocks }) / 60) };
+  return { goal, split, minutes, easy, scheme, deload: !!isDeload, block: blk, blocks, estMin: Math.round(estimate({ blocks }) / 60) };
 }
 
 export function estimate(w) {

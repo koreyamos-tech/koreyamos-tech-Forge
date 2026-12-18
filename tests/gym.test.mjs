@@ -1,0 +1,77 @@
+// Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
+// Run: node tests/gym.test.mjs
+import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP } from '../js/gym/engine.js';
+import { byId } from '../js/gym/exercises.js';
+
+let fails = 0;
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const DAY = 864e5;
+const profile = { id: 'days', equipment: [...DEFAULT_EQUIP, 'kettlebell', 'box'], minutes: 45, dbMin: 5, dbMax: 100, dbStep: 5, cableStep: 10, barStep: 5 };
+const t0 = new Date(2027, 0, 4, 18).getTime();   // a Monday evening
+const DAYS = [[0, 'pull'], [1, 'lowerA'], [3, 'lowerB'], [4, 'push']];
+const sessions = [], log = [];
+for (let wk = 0; wk < 24; wk++) {
+  const offshore = Math.floor(wk / 2) % 2 === 0;       // 2 weeks gym, 2 weeks home (Tonal — no gym sessions)
+  if (!offshore) continue;
+  for (const [d, split] of DAYS) {
+    const now = t0 + (wk * 7 + d) * DAY;
+    const w = buildWorkout({ profile, goal: 'tri', split, minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, seed: new Date(now).toDateString(), now });
+    const blk = blockOf(sessions, now);
+    log.push({ wk, d, split, now, w, blk, ids: w.blocks.flatMap((b) => b.items.map((i) => i.ex)), anchors: w.blocks.flatMap((b) => b.items.filter((i) => i.anchor).map((i) => i.ex)) });
+    sessions.push({ startedAt: now, split, blocks: w.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((p) => ({ w: p.w, reps: p.reps, rating: 'good' })) })) })) });
+  }
+}
+const all = log.flatMap((x) => x.ids);
+ok(!all.some((id) => byId[id].pattern === 'hyrox') && log.every((x) => x.w.blocks.every((b) => b.kind !== 'circuit')), 'no HIIT / Hyrox circuits offshore');
+// Tue and Thu of the same week never share a lift.
+const shared = [];
+for (const a of log.filter((x) => x.split === 'lowerA')) {
+  const b = log.find((x) => x.split === 'lowerB' && x.wk === a.wk);
+  const s = a.ids.filter((id) => b.ids.includes(id) && byId[id].pattern !== 'power');
+  if (s.length) shared.push(`wk${a.wk}: ${s}`);
+}
+ok(!shared.length, `leg days never share a lift (power jumps aside) ${shared.slice(0, 3)}`);
+// Anchors: steady within a block, different in the next block.
+const byBlock = {};
+for (const x of log.filter((x) => x.split === 'lowerA')) (byBlock[x.blk.n] ||= []).push(x.anchors.join('+'));
+console.log('Legs A main lifts by block:', Object.entries(byBlock).map(([n, a]) => `${n}: ${[...new Set(a)].join(' / ')}`).join(' | '));
+ok(Object.values(byBlock).every((a) => new Set(a).size === 1), 'main lifts stay the same within a block');
+const seq = Object.keys(byBlock).sort((a, b) => a - b).map((n) => byBlock[n][0]);
+ok(seq.every((a, i) => i === 0 || a !== seq[i - 1]), `main lifts change every block (${seq.join(' → ')})`);
+// Block counts gym weeks only: 24 calendar weeks, 12 of them offshore → 3 blocks.
+ok(Object.keys(byBlock).length === 3, `blocks count gym weeks, not home weeks (${Object.keys(byBlock).length} blocks in 12 gym weeks)`);
+// No scheduled deload weeks — only the week before the race is lighter (Korey).
+const sets = (w) => w.blocks.reduce((a, b) => a + b.items.reduce((c, i) => c + i.sets, 0), 0);
+ok(log.every((x) => !x.w.deload), 'no deload weeks in normal training');
+{ const now = t0 + 300 * DAY, race = new Date(now + 4 * DAY), rd = `${race.getFullYear()}-${String(race.getMonth() + 1).padStart(2, '0')}-${String(race.getDate()).padStart(2, '0')}`;
+  const o = { profile, goal: 'tri', split: 'lowerA', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, seed: 'x', now };
+  const normal = buildWorkout(o), rw = buildWorkout({ ...o, raceDate: rd }), far = buildWorkout({ ...o, raceDate: '2099-01-01' });
+  ok(rw.deload && sets(rw) < sets(normal) && rw.blocks.length >= 3, `race week: lighter but still strength (${sets(normal)} → ${sets(rw)} sets)`);
+  ok(!far.deload, 'race far away: no deload'); }
+// Accessories rotate: a non-anchor lift isn't repeated in back-to-back sessions of the same kind.
+let rep = 0, chk = 0;
+for (const split of ['pull', 'push', 'lowerA', 'lowerB']) {
+  const xs = log.filter((x) => x.split === split);
+  for (let i = 1; i < xs.length; i++) { const prev = new Set(xs[i - 1].ids); for (const id of xs[i].ids) if (!xs[i].anchors.includes(id) && byId[id].pattern !== 'power' && byId[id].pattern !== 'core') { chk++; if (prev.has(id)) rep++; } }
+}
+ok(rep / chk < 0.15, `accessories rotate session to session (${rep}/${chk} repeats)`);
+// Never the identical session within 6 weeks.
+const dup = log.filter((x, i) => log.some((y, j) => j < i && x.now - y.now < 42 * DAY && sigOf(y.w) === sigOf(x.w)));
+if (dup.length) console.log('dups:', dup.map((x) => `wk${x.wk} ${x.split}: ${x.ids}`));
+ok(!dup.length, `no identical session within 6 weeks (${dup.length})`);
+// Rep schemes differ by day.
+const sch = Object.fromEntries(DAYS.map(([, s]) => [s, log.find((x) => x.split === s).w.scheme]));
+ok(sch.lowerA === 'heavy' && sch.lowerB === 'power' && sch.pull === 'strhyp' && sch.push === 'hyp', `rep scheme per day ${JSON.stringify(sch)}`);
+const firstA = log.find((x) => x.split === 'lowerA').w.blocks.flatMap((b) => b.items).find((i) => i.anchor);
+ok(firstA.lo === 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA.lo}–${firstA.hi})`);
+ok(log.filter((x) => x.split === 'lowerB').every((x) => x.ids.filter((id) => byId[id].pattern === 'power').length >= 1), 'Legs B starts with jumps');
+// Variety overall: how many different exercises in 12 gym weeks.
+console.log('different exercises used:', new Set(all).size, 'of', Object.keys(byId).length);
+ok(new Set(all).size >= 35, 'lots of different exercises across 12 gym weeks');
+ok(log.every((x) => x.w.estMin <= 47), 'sessions fit 45 min');
+// Small gym (nights: dumbbells + bench only) still builds full sessions.
+const small = { ...profile, id: 'nights', equipment: ['dumbbells', 'bench'] };
+const ws = buildWorkout({ profile: small, goal: 'tri', split: 'lowerB', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, now: t0 + 200 * DAY });
+ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatMap((b) => b.items.map((i) => i.ex))})`);
+console.log(fails ? `${fails} FAILED` : 'ALL PASS');
+process.exit(fails ? 1 : 0);

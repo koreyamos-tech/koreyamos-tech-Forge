@@ -59,13 +59,14 @@ const RIDES = {
 // Slots: S:<focus> strength · Q quality ride (adaptive) · E easy ride · L long ride · swim/swimQ/swimL ·
 //        runE / runQ / runL · brickB / brickR.
 const TRI = {
-  home: [['S:upper', 'swim'], ['Q', 'S:lower'], ['E', 'swimQ'], ['runQ', 'S:lower'], ['S:upper2', 'swimL'], ['L', 'brickR'], ['runL']],
-  hitch: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower'], ['S:upper2'], ['brickB', 'brickR'], ['runL']],
+  home: [['S:upper', 'swim'], ['Q', 'S:lower'], ['E', 'swimQ'], ['runQ', 'S:lower2'], ['S:upper2', 'swimL'], ['L', 'brickR'], ['runL']],
+  hitch: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2'], ['brickB', 'brickR'], ['runL']],
 };
 const TRI_REF = { swim: 'tri:swim-tech:auto', swimQ: 'tri:swim-aer:auto', swimL: 'tri:swim-long:auto', runE: 'tri:run-easy:40', runQ: 'tri:run-race:auto', runL: 'tri:run-long:auto',
   L: 'tri:bike-long:auto', brickB: 'tri:brick-bike:60', brickR: 'tri:brick-run:20' };
 // Strength focus per slot: gym split / Tonal focus.
-const TRI_FOCUS = { lower: ['lower', 'Legs'], upper: ['pull', 'Pull'], upper2: ['upper', 'Push'] };
+// Offshore the two leg days are different sessions (Tue heavy = lowerA, Thu jumps + single-leg = lowerB) and Fri is push.
+const TRI_FOCUS = { lower: ['lowerA', 'Legs'], lower2: ['lowerB', 'Legs'], upper: ['pull', 'Pull'], upper2: ['push', 'Push'] };
 const GYM_ROT = ['lower', 'upper', 'full'];
 const TONAL_ROT = ['Legs', 'Push', 'Pull'];
 
