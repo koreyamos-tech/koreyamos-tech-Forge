@@ -940,21 +940,30 @@ function finishOverview(ride) {
       <div><b>${isRun ? (s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : mph}</b><span>${isRun ? 'avg pace /mi' : 'avg mph'}</span></div>
     </div>
     <div class="fb"><button class="trash" data-f="drop" aria-label="Discard">🗑</button><button class="keep" data-f="keep" aria-label="${up ? 'Save and upload to Strava' : 'Save'}">✓</button></div>
-    <div class="fl"><span data-fl="drop">Discard</span><span>${up ? 'Save &amp; upload' : 'Save'}</span></div>`;
+    <div class="fl"><span data-fl="drop">Discard</span><span>${up ? 'Save &amp; upload' : 'Save'}</span></div>
+    <div class="fine" id="fin-auto" style="margin-top:14px"></div>`;
   el.hidden = false;
+  // Korey: "auto save the run if I forget to tap check" — saved after FINISH_AUTO, or as soon as the app is left.
+  const until = Date.now() + FINISH_AUTO;
+  const done = () => { clearInterval(tick); document.removeEventListener('visibilitychange', away); el.hidden = true; el.onclick = null; };
+  const save = (auto) => { done(); keepRide(ride); if (auto) toast(`${isRun ? 'Run' : 'Ride'} saved automatically`); };
+  const away = () => { if (document.hidden) save(true); };
+  const show = () => { const left = Math.max(0, until - Date.now()); $('#fin-auto').textContent = `Saves by itself in ${fmtDur(Math.ceil(left / 1000))}`; if (!left) save(true); };
+  const tick = setInterval(show, 1000); show();
+  document.addEventListener('visibilitychange', away);
   el.onclick = (e) => {
     const b = e.target.closest('[data-f]');
     if (!b) return;
     if (b.dataset.f === 'drop') {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); el.querySelector('[data-fl="drop"]').textContent = 'Tap again'; return; }
-      el.hidden = true; el.onclick = null; store.clearLive(); renderResume();
+      done(); store.clearLive(); renderResume();
       toast(`${isRun ? 'Run' : 'Ride'} discarded — nothing saved`);
       return;
     }
-    el.hidden = true; el.onclick = null;
-    keepRide(ride);
+    save(false);
   };
 }
+const FINISH_AUTO = 180e3;
 
 async function keepRide(ride) {
   const summary = ride.summary;
@@ -1824,7 +1833,7 @@ function showRunLive(m) {
   clearTimeout(runLiveT);
   if (m.ended) {
     el.hidden = true;
-    toast(m.cancelled ? 'Run cancelled on the watch' : 'Run finished — tap ✓ on the watch to save it (🗑 discards)');
+    toast(m.cancelled ? 'Run cancelled on the watch' : 'Run finished — ✓ on the watch saves it (it saves by itself in 3 min)');
     return;
   }
   if (!el.onclick) el.onclick = (e) => { const c = e.target.closest('[data-rl]')?.dataset.rl; if (c) runCtl(c); };
@@ -3209,7 +3218,11 @@ if (/strava=connected/.test(location.search) || location.hash === '#settings') {
 async function pullSync() {
   const r = await sync.pull(settings, history);
   noteLoaded('sync', r.ok !== false);
-  history = r.history; renderHistory(); renderToday();
+  // A workout saved while the pull was on its way (✓ on the finish screen) isn't in its list: keep it.
+  const got = new Set(r.history.map((h) => h.id)), fresh = history.filter((h) => !got.has(h.id));
+  history = fresh.length ? [...fresh, ...r.history].sort((a, b) => b.startedAt - a.startedAt) : r.history;
+  if (fresh.length) store.saveHistory(history);
+  renderHistory(); renderToday();
   if (r.settingsChanged) { fillSettings(); renderList(); }
   if (bodyMod) renderBody();
 }

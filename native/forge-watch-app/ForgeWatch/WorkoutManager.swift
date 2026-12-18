@@ -78,9 +78,14 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var holding = false
     @Published var outdoor = false
     // The finished run waits for ✓ (save to Apple Health + send to the phone) or 🗑 (discard).
+    // Until then the session is only paused, not ended — so watchOS keeps Forge running even with the wrist down or
+    // another app open — and it saves by itself after `autoSaveAfter` (Korey: "auto save the run if I forget").
+    private var runSession: HKWorkoutSession?
     private var runBuilder: HKLiveWorkoutBuilder?
-    private var runCollected = false
     private var runChoice: Bool?
+    private var autoSaveTimer: Timer?
+    @Published var autoSaveAt: Date?
+    let autoSaveAfter: TimeInterval = 180
     @Published var elapsed: Double = 0
     @Published var hr: Int?
     @Published var power3: Int?          // 3-second average, like Forge
@@ -300,14 +305,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func keepRun(_ save: Bool) {
         guard let sum = summary, runChoice == nil else { return }
         runChoice = save
+        autoSaveTimer?.invalidate(); autoSaveTimer = nil; autoSaveAt = nil
         if save { sendRun(sum); WKInterfaceDevice.current().play(.success) }
         summary = nil
-        applyRunChoice()
-    }
-    private func applyRunChoice() {
-        guard let b = runBuilder, runCollected, let save = runChoice else { return }
-        runBuilder = nil
-        if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
+        guard let s = runSession, let b = runBuilder else { return }
+        runSession = nil; runBuilder = nil
+        // Paused since End, so the time on the finish screen isn't counted as running time.
+        s.end()
+        b.endCollection(withEnd: Date()) { _, _ in
+            if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
+        }
     }
 
     func end() {
@@ -344,16 +351,18 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 saved: false)
             summary = sum
             Stryd.shared.stop()
-            // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard).
-            runBuilder = b; runCollected = false; runChoice = nil
-        }
-        s.end()
-        b.endCollection(withEnd: Date()) { _, _ in
-            if m == .run {
-                DispatchQueue.main.async { self.runCollected = true; self.applyRunChoice() }
-                return
+            // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard), and
+            // saves by itself if neither is tapped. The session is paused (not ended) meanwhile so Forge stays running.
+            runSession = s; runBuilder = b; runChoice = nil
+            s.pause()
+            autoSaveAt = Date().addingTimeInterval(autoSaveAfter)
+            autoSaveTimer?.invalidate()
+            autoSaveTimer = Timer.scheduledTimer(withTimeInterval: autoSaveAfter, repeats: false) { [weak self] _ in self?.keepRun(true) }
+        } else {
+            s.end()
+            b.endCollection(withEnd: Date()) { _, _ in
+                if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
             }
-            if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
         }
         session = nil; builder = nil
         if m == .run || m == .ride { PhoneLink.shared.send(["mode": m == .run ? "run" : feedSaves ? "lift" : "ride", "ended": true]) }
@@ -454,7 +463,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     // MARK: HKWorkoutSessionDelegate
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
-        DispatchQueue.main.async { self.paused = toState == .paused }
+        // Only the live session drives "paused" (a finished run waits paused on its finish screen).
+        DispatchQueue.main.async { if workoutSession === self.session { self.paused = toState == .paused } }
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {

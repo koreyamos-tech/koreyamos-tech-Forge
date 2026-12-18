@@ -520,6 +520,12 @@ struct SummaryView: View {
                         .tint(.green).accessibilityLabel("Save run")
                 }
                 .padding(.top, 2)
+                if let at = wm.autoSaveAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text("Saves by itself in \(fmtTime(max(0, at.timeIntervalSince(ctx.date))))")
+                            .font(.caption2.monospacedDigit()).foregroundStyle(.green)
+                    }
+                }
                 Text("✓ saves to Apple Health and sends it to Forge on your iPhone").font(.system(size: 10))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let z = s.inZone { row("On target ±8%", "\(z)%") }
