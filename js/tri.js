@@ -20,13 +20,63 @@ export const TARGETS = {
 };
 export const PHASE_LABEL = { base: 'Base', build: 'Build', specific: 'Race-specific', taper: 'Taper', race: 'Race week' };
 
-export function phaseFor(weeksToGo) {
+// Race types (Korey: "create a race target date and what type of race and have you adjust workouts to best prepare").
+// dist: metres. spec: race-specific phase targets (base ≈ 70%, build ≈ 85% of them). weeks: how far out each phase
+// starts (taper, specific, build). bike / run: race-day intensity as fractions of FTP / CP — coaching rules of thumb
+// for age-groupers, starting points to refine in training. week: which weekly pattern the calendar uses (plan.js).
+const tg = (swim, bike, run, brick, hrs) => ({ swim: { n: swim[0], long: swim[1] }, bike: { n: bike[0], long: bike[1] }, run: { n: run[0], long: run[1] }, brick, hrs });
+export const RACES = {
+  sprint:   { label: 'Sprint triathlon', short: 'Sprint', sports: ['swim', 'bike', 'run'], dist: { swim: 750, bike: 20000, run: 5000 }, week: 'tri',
+    spec: tg([2, 900], [3, 75], [3, 50], 1, 6), weeks: [1, 6, 12], bike: [0.88, 0.93], run: [0.95, 1.0] },
+  olympic:  { label: 'Olympic triathlon', short: 'Olympic', sports: ['swim', 'bike', 'run'], dist: { swim: 1500, bike: 40000, run: 10000 }, week: 'tri',
+    spec: tg([3, 1700], [3, 120], [3, 75], 1, 7.5), weeks: [1.5, 8, 16], bike: [0.83, 0.88], run: [0.9, 0.95] },
+  703:      { label: '70.3 (half Ironman)', short: '70.3', sports: ['swim', 'bike', 'run'], dist: { swim: 1900, bike: 90000, run: 21097 }, week: 'tri',
+    spec: TARGETS.specific, weeks: [2.5, 12, 20], bike: [0.76, 0.8], run: [0.82, 0.87] },
+  ironman:  { label: 'Ironman (full)', short: 'Ironman', sports: ['swim', 'bike', 'run'], dist: { swim: 3800, bike: 180000, run: 42195 }, week: 'tri',
+    spec: tg([3, 3600], [3, 330], [3, 150], 1, 13), weeks: [3, 14, 24], bike: [0.68, 0.73], run: [0.75, 0.8] },
+  duathlon: { label: 'Duathlon (run–bike–run)', short: 'Duathlon', sports: ['bike', 'run'], dist: { bike: 40000, run: 15000 }, week: 'du',
+    spec: tg([0, 0], [3, 120], [4, 75], 1, 7), weeks: [1.5, 8, 14], bike: [0.83, 0.88], run: [0.9, 0.95] },
+  '5k':     { label: '5K run', short: '5K', sports: ['run'], dist: { run: 5000 }, week: 'run',
+    spec: tg([0, 0], [1, 60], [5, 60], 0, 5), weeks: [1, 6, 12], run: [1.03, 1.06] },
+  '10k':    { label: '10K run', short: '10K', sports: ['run'], dist: { run: 10000 }, week: 'run',
+    spec: tg([0, 0], [1, 60], [5, 75], 0, 5.5), weeks: [1, 8, 14], run: [0.98, 1.01] },
+  half:     { label: 'Half marathon', short: 'Half', sports: ['run'], dist: { run: 21097 }, week: 'run',
+    spec: tg([0, 0], [1, 60], [5, 110], 0, 6.5), weeks: [2, 10, 16], run: [0.9, 0.94] },
+  marathon: { label: 'Marathon', short: 'Marathon', sports: ['run'], dist: { run: 42195 }, week: 'run',
+    spec: tg([0, 0], [1, 60], [5, 180], 0, 8), weeks: [3, 12, 20], run: [0.83, 0.88] },
+  bike:     { label: 'Long bike event (century / gran fondo)', short: 'Bike event', sports: ['bike'], dist: { bike: 160000 }, week: 'bike',
+    spec: tg([0, 0], [4, 300], [1, 40], 0, 9), weeks: [1.5, 10, 16], bike: [0.65, 0.72] },
+};
+export const raceOf = (k) => RACES[k] || RACES[703];
+const scaleT = (t, f) => ({ swim: { n: t.swim.n, long: Math.round(t.swim.long * f / 100) * 100 }, bike: { n: t.bike.n, long: Math.round(t.bike.long * f / 5) * 5 },
+  run: { n: t.run.n, long: Math.round(t.run.long * f / 5) * 5 }, brick: t.brick * (f < 0.8 ? 0.5 : 1), hrs: Math.round(t.hrs * f * 2) / 2 });
+// Targets for a race type and phase (taper and race week are judged against race-specific).
+export function targetsFor(type, phase) {
+  const R = raceOf(type);
+  if (R === RACES[703]) return TARGETS[phase === 'taper' || phase === 'race' ? 'specific' : phase] || TARGETS.base;
+  return phase === 'base' ? scaleT(R.spec, 0.7) : phase === 'build' ? scaleT(R.spec, 0.85) : R.spec;
+}
+
+export function phaseFor(weeksToGo, type = 703) {
+  const [taper, spec, build] = raceOf(type).weeks;
   if (weeksToGo == null) return 'base';
   if (weeksToGo < 1) return 'race';
-  if (weeksToGo < 2.5) return 'taper';
-  if (weeksToGo <= 12) return 'specific';
-  if (weeksToGo <= 20) return 'build';
+  if (weeksToGo < taper) return 'taper';
+  if (weeksToGo <= spec) return 'specific';
+  if (weeksToGo <= build) return 'build';
   return 'base';
+}
+
+// How long strength sessions should be (Korey: "strength can be shortened to 30 min if needed to concentrate on cardio
+// workouts for the race but no shorter … strength shall never be eliminated"). Race-specific / taper weeks of a long
+// race, or a day that also carries a key cardio session late in the build, trim strength toward 30 min — never below.
+export function strengthMinutes(base, { type = 703, phase = 'base', keyDay = false } = {}) {
+  const long = ['703', 'ironman', 'half', 'marathon', 'bike'].includes(String(type));
+  let m = base || 45;
+  if (phase === 'race' || phase === 'taper') m = Math.min(m, 30);
+  else if (phase === 'specific') m = Math.min(m, keyDay || long ? 30 : 40);
+  else if (phase === 'build' && keyDay && long) m = Math.min(m, 40);
+  return Math.max(30, m);
 }
 
 const secsOf = (a) => a.summary?.secs || 0;
@@ -47,13 +97,14 @@ export function findBricks(acts) {
   return out;
 }
 
-export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName = '', where = 'home', now = Date.now(), swimLevel = 1, bias = {} } = {}) {
+export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName = '', raceType = 703, where = 'home', now = Date.now(), swimLevel = 1, bias = {} } = {}) {
+  const RT = raceOf(raceType), has = (s) => RT.sports.includes(s), km = (m) => `${+(m / 1000).toFixed(1)} km`;
   const since = now - WINDOW_DAYS * DAY, longSince = now - LONG_DAYS * DAY, wk = WINDOW_DAYS / 7;
   const recent = acts.filter((a) => a.startedAt >= since && a.startedAt <= now);
   const longWin = acts.filter((a) => a.startedAt >= longSince && a.startedAt <= now);
   const weeksToGo = raceDate ? (Date.parse(raceDate + 'T12:00:00') - now) / (7 * DAY) : null;
-  const phase = phaseFor(weeksToGo == null ? null : Math.round(weeksToGo));
-  const T = TARGETS[phase === 'taper' || phase === 'race' ? 'specific' : phase];
+  const phase = phaseFor(weeksToGo == null ? null : weeksToGo, raceType);
+  const T = targetsFor(raceType, phase);
 
   const disc = {};
   for (const s of ['swim', 'bike', 'run']) {
@@ -73,7 +124,7 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
   // Running intensity (Stryd power through Strava): any run averaging ≥ 82% of CP counts as race pace or harder.
   const powered = recent.filter((a) => a.sport === 'run' && (a.summary?.np || a.summary?.avgPower));
   const pw = (a) => a.summary.np || a.summary.avgPower;
-  const racePaceRuns = cp ? powered.filter((a) => pw(a) / cp >= 0.82).length : 0;
+  const racePaceRuns = cp ? powered.filter((a) => pw(a) / cp >= (RT.run?.[0] || 0.82) - 0.02).length : 0;
   const runShare = powered.length && cp ? Math.round(median(powered.map((a) => pw(a) / cp)) * 100) : null;
   // Efficiency (power per heartbeat) on runs: last 3 weeks vs the 5 before.
   const ef = (from, to) => median(acts.filter((a) => a.sport === 'run' && a.summary?.avgHr && (a.summary?.avgPower || a.summary?.np) && a.startedAt >= from && a.startedAt < to)
@@ -91,41 +142,41 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
   // A swim level you've moved past counts as your longest non-stop swim (Strava swims don't say how far you went without stopping).
   const swLv = Math.max(1, Math.min(10, Math.round(swimLevel) || 1)), swCan = swLv > 1 ? SWIM_LEVELS[swLv - 1].cont : 0;
   if (swCan > sw.longM) sw.longM = swCan;
-  if (!sw.n) add({ id: 'swim-none', disc: 'swim', homeOnly: true, sev: 1, title: 'No swims in 6 weeks', evidence: 'Strava shows no swims since ' + new Date(since).toLocaleDateString([], { month: 'short', day: 'numeric' }) + '.',
-    why: 'The 1.9 km swim is where a race can end before it starts. Two short swims a week build feel for the water faster than one long one.', fix: ['tri:swim-tech:auto'] });
+  if (!has('swim')) { /* no swim in this race */ } else if (!sw.n) add({ id: 'swim-none', disc: 'swim', homeOnly: true, sev: 1, title: 'No swims in 6 weeks', evidence: 'Strava shows no swims since ' + new Date(since).toLocaleDateString([], { month: 'short', day: 'numeric' }) + '.',
+    why: 'The swim is where a race can end before it starts. Two short swims a week build feel for the water faster than one long one.', fix: ['tri:swim-tech:auto'] });
   else {
     if (sw.perWk < T.swim.n) add({ id: 'swim-freq', disc: 'swim', homeOnly: true, sev: 0.8 * (1 - sw.perWk / T.swim.n), title: `Swimming ${sw.perWk}× a week`, evidence: `${sw.n} swims in 6 weeks; aim for ${T.swim.n} a week.`,
       why: 'Swim skill fades fast — frequency beats length.', fix: ['tri:swim-aer:auto'] });
     if (sw.longM < T.swim.long) { const next = Math.min(T.swim.long, Math.max(1000, Math.round((sw.longM + 300) / 100) * 100));
-      add({ id: 'swim-long', disc: 'swim', homeOnly: true, sev: 0.8 * (1 - sw.longM / T.swim.long), title: `Longest swim ${sw.longM} m`, evidence: `Race swim is 1,900 m; build to ${T.swim.long.toLocaleString()} m continuous.`,
+      add({ id: 'swim-long', disc: 'swim', homeOnly: true, sev: 0.8 * (1 - sw.longM / T.swim.long), title: `Longest swim ${sw.longM} m`, evidence: `Race swim is ${RT.dist.swim?.toLocaleString()} m; build to ${T.swim.long.toLocaleString()} m continuous.`,
         why: 'Knowing you can swim the whole distance without stopping keeps race-morning nerves down.', fix: ['tri:swim-long:auto'] }); }
   }
   // ---- bike
   const bk = disc.bike;
-  if (bk.longMin < T.bike.long) { const next = Math.min(T.bike.long, Math.max(90, r5(bk.longMin + 20)));
+  if (has('bike') && bk.longMin < T.bike.long) { const next = Math.min(T.bike.long, Math.max(90, r5(bk.longMin + 20)));
     add({ id: 'bike-long', disc: 'bike', sev: 0.9 * (1 - bk.longMin / T.bike.long), title: bk.longMin ? `Longest ride ${fmtMin(bk.longMin)}` : 'No rides lately',
-      evidence: `The 90 km bike takes most people 2½–3½ h. Build your long ride toward ${fmtMin(T.bike.long)}.`,
-      why: 'Long rides train the body to burn fat, eat on the move and stay in position — the 60–75 min rides you do now don’t get there.', fix: [`tri:bike-long:${next}`] }); }
-  if (bk.perWk < T.bike.n) add({ id: 'bike-freq', disc: 'bike', sev: 0.6 * (1 - bk.perWk / T.bike.n), title: `Riding ${bk.perWk}× a week`, evidence: `${bk.n} rides in 6 weeks; aim for ${T.bike.n} a week.`,
-    why: 'The bike is the longest leg; a third weekly ride is the biggest single fitness gain for the whole race.', fix: ['tri:bike-race:75'] });
+      evidence: `${RT.dist.bike ? `The ${km(RT.dist.bike)} bike` : 'Riding'} — build your long ride toward ${fmtMin(T.bike.long)}.`,
+      why: 'Long rides train the body to burn fat, eat on the move and stay in position.', fix: [`tri:bike-long:${next}`] }); }
+  if (has('bike') && bk.perWk < T.bike.n) add({ id: 'bike-freq', disc: 'bike', sev: 0.6 * (1 - bk.perWk / T.bike.n), title: `Riding ${bk.perWk}× a week`, evidence: `${bk.n} rides in 6 weeks; aim for ${T.bike.n} a week.`,
+    why: 'More riding is the biggest single fitness gain for the bike leg.', fix: ['tri:bike-race:75'] });
   // ---- run
   const rn = disc.run;
-  if (rn.longMin < T.run.long) { const next = Math.min(T.run.long, Math.max(50, r5(rn.longMin + 10)));
+  if (has('run') && rn.longMin < T.run.long) { const next = Math.min(T.run.long, Math.max(50, r5(rn.longMin + 10)));
     add({ id: 'run-long', disc: 'run', sev: 0.9 * (1 - rn.longMin / T.run.long), title: rn.longMin ? `Longest run ${fmtMin(rn.longMin)}` : 'No runs lately',
-      evidence: `The 21.1 km run comes after 3 h on the bike. Build your long run toward ${fmtMin(T.run.long)}, about 10 min more each week.`,
-      why: 'Run durability — holding form and power late — is what the half-marathon off the bike asks for.', fix: [`tri:run-long:${next}`] }); }
-  if (rn.perWk < T.run.n) add({ id: 'run-freq', disc: 'run', sev: 0.6 * (1 - rn.perWk / T.run.n), title: `Running ${rn.perWk}× a week`, evidence: `${rn.n} runs in 6 weeks; aim for ${T.run.n} a week.`,
+      evidence: `${RT.dist.run ? `The ${km(RT.dist.run)} run${has('bike') ? ' comes after the bike' : ''}` : 'Running'}. Build your long run toward ${fmtMin(T.run.long)}, about 10 min more each week.`,
+      why: 'Run durability — holding form and power late — is what race day asks for.', fix: [`tri:run-long:${next}`] }); }
+  if (has('run') && rn.perWk < T.run.n) add({ id: 'run-freq', disc: 'run', sev: 0.6 * (1 - rn.perWk / T.run.n), title: `Running ${rn.perWk}× a week`, evidence: `${rn.n} runs in 6 weeks; aim for ${T.run.n} a week.`,
     why: 'Frequent easy running builds durability with little injury risk.', fix: ['tri:run-easy:40'] });
-  if (powered.length >= 3 && !racePaceRuns) add({ id: 'run-pace', disc: 'run', sev: 0.45 * early, title: 'No race-pace running', evidence: `Your runs average ${runShare}% of CP (Stryd); none at the ~82–87% you’ll race at.`,
+  if (has('run') && powered.length >= 3 && !racePaceRuns) add({ id: 'run-pace', disc: 'run', sev: 0.45 * early, title: 'No race-pace running', evidence: `Your runs average ${runShare}% of CP (Stryd); none at the ~${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}% you’ll race at.`,
     why: 'A little running at race power teaches the pace and makes it feel normal on the day.', fix: ['tri:run-race:50'] });
   if (efChange != null && efChange <= -5) add({ id: 'run-ef', disc: 'run', sev: 0.35, title: 'Running efficiency slipping', evidence: `Power per heartbeat on runs is down ${-efChange}% vs the weeks before (Stryd + heart rate).`,
     why: 'Usually fatigue, heat or poor sleep. Keep runs easy for a week and check sleep and readiness.', fix: ['tri:run-easy:40'] });
   // ---- bricks
-  if (bricksPerWk < T.brick) add({ id: 'brick', disc: 'brick', sev: 0.7 * (1 - bricksPerWk / T.brick) * brickW, title: bricks.length ? `${bricks.length} brick${bricks.length > 1 ? 's' : ''} in 6 weeks` : 'No brick workouts',
+  if (T.brick && bricksPerWk < T.brick) add({ id: 'brick', disc: 'brick', sev: 0.7 * (1 - bricksPerWk / T.brick) * brickW, title: bricks.length ? `${bricks.length} brick${bricks.length > 1 ? 's' : ''} in 6 weeks` : 'No brick workouts',
     evidence: `Nothing in 6 weeks had a run within an hour of a ride. Aim for ${T.brick >= 1 ? 'one a week' : 'one every two weeks'}.`,
     why: 'Running on tired cycling legs feels wrong until you practise it. Ride first, change, then run — two separate workouts.', fix: ['tri:brick-bike:60', 'tri:brick-run:20'] });
   // ---- overall volume (Race tab only — no single workout fixes it)
-  if (hrsWk < T.hrs) add({ id: 'volume', disc: 'all', sev: 0.4 * (1 - hrsWk / T.hrs), title: `${hrsWk} h a week of swim/bike/run`, evidence: `${PHASE_LABEL[phase]} phase usually runs ${T.hrs}+ h a week (strength not counted).`,
+  if (hrsWk < T.hrs) add({ id: 'volume', disc: 'all', sev: 0.4 * (1 - hrsWk / T.hrs), title: `${hrsWk} h a week of endurance training`, evidence: `${PHASE_LABEL[phase]} phase usually runs ${T.hrs}+ h a week (strength not counted).`,
     why: 'Add time gradually — about 10% a week — mostly as easy aerobic work.', fix: [] });
 
   checks.sort((a, b) => b.sev - a.sev);
@@ -137,12 +188,12 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
     if (top.length === 3) break;
   }
   const onTrack = [];
-  if (sw.n && sw.perWk >= T.swim.n) onTrack.push(`Swimming ${sw.perWk}× a week`);
-  if (bk.longMin >= T.bike.long) onTrack.push(`Long ride ${fmtMin(bk.longMin)}`);
-  if (rn.longMin >= T.run.long) onTrack.push(`Long run ${fmtMin(rn.longMin)}`);
-  if (bk.perWk >= T.bike.n) onTrack.push(`Riding ${bk.perWk}× a week`);
-  if (rn.perWk >= T.run.n) onTrack.push(`Running ${rn.perWk}× a week`);
-  if (bricksPerWk >= T.brick && bricks.length) onTrack.push(`${bricks.length} bricks`);
+  if (has('swim') && sw.n && sw.perWk >= T.swim.n) onTrack.push(`Swimming ${sw.perWk}× a week`);
+  if (has('bike') && bk.longMin >= T.bike.long) onTrack.push(`Long ride ${fmtMin(bk.longMin)}`);
+  if (has('run') && rn.longMin >= T.run.long) onTrack.push(`Long run ${fmtMin(rn.longMin)}`);
+  if (has('bike') && bk.perWk >= T.bike.n) onTrack.push(`Riding ${bk.perWk}× a week`);
+  if (has('run') && rn.perWk >= T.run.n) onTrack.push(`Running ${rn.perWk}× a week`);
+  if (T.brick && bricksPerWk >= T.brick && bricks.length) onTrack.push(`${bricks.length} bricks`);
   if (efChange != null && efChange >= 3) onTrack.push(`Run efficiency up ${efChange}%`);
 
   // How ready each leg is right now (0–100): half how often you train it, half your longest session vs the target;
@@ -153,7 +204,10 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
     bike: Math.round(100 * (0.5 * part(bk.perWk, T.bike.n) + 0.5 * part(bk.longMin, T.bike.long))),
     run: Math.round(100 * (0.4 * part(rn.perWk, T.run.n) + 0.4 * part(rn.longMin, T.run.long) + 0.2 * part(bricksPerWk, T.brick))),
   };
-  ready.overall = Math.round(0.15 * ready.swim + 0.5 * ready.bike + 0.35 * ready.run);
+  if (!T.brick) ready.run = Math.round(100 * (0.5 * part(rn.perWk, T.run.n) + 0.5 * part(rn.longMin, T.run.long)));
+  const wts = RT.week === 'tri' ? { swim: 0.15, bike: 0.5, run: 0.35 } : RT.week === 'du' ? { swim: 0, bike: 0.55, run: 0.45 } : RT.week === 'run' ? { swim: 0, bike: 0, run: 1 } : { swim: 0, bike: 1, run: 0 };
+  for (const k of ['swim', 'bike', 'run']) if (!has(k)) ready[k] = null;
+  ready.overall = Math.round(wts.swim * (ready.swim || 0) + wts.bike * (ready.bike || 0) + wts.run * (ready.run || 0));
   // The next step for each long session: a little past your longest recent one, capped at the phase target.
   const next = {
     // Feedback moves these: rides/runs that felt easy lately add 15/10 min, hard or unfinished ones take it off.
@@ -161,19 +215,26 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
     'run-long': Math.min(T.run.long + 10, Math.max(40, r5(rn.longMin + 10 + Math.round(10 * (bias.run || 0))))),
     'swim-long': Math.min(T.swim.long, Math.max(1000, Math.round((sw.longM + 300) / 100) * 100)),
     'run-race': phase === 'specific' || phase === 'taper' ? 60 : 50,
+    'run-int': 50,
   };
+  // Taper: long sessions shrink (≈ 60% in the taper weeks, 40% in race week) — keep the intensity, drop the volume.
+  const shrink = phase === 'taper' ? 0.6 : phase === 'race' ? 0.4 : 1;
+  if (shrink < 1) for (const k of ['bike-long', 'run-long']) next[k] = Math.max(k === 'bike-long' ? 60 : 30, r5(next[k] * shrink));
+  if (shrink < 1) { next['run-race'] = 40; next['run-int'] = 40; }
   return {
-    next, ready, phase, weeksToGo: weeksToGo == null ? null : Math.max(0, Math.round(weeksToGo)), raceDate, raceName, where, targets: T, disc, bricks, bricksPerWk, hrsWk,
+    next, ready, phase, weeksToGo: weeksToGo == null ? null : Math.max(0, Math.round(weeksToGo)), raceDate, raceName, raceType: String(raceType), raceInfo: RT, where, targets: T, disc, bricks, bricksPerWk, hrsWk,
     run: { powered: powered.length, racePaceRuns, medianPctCp: runShare, efChange }, checks, top, onTrack,
-    race: raceTargets({ ftp, cp }),
+    race: raceTargets({ ftp, cp, type: raceType }),
   };
 }
 
 // Race-day starting points: bike 76–80% FTP (a typical age-group 70.3 intensity), run 82–87% CP off the bike.
-export function raceTargets({ ftp, cp }) {
+export function raceTargets({ ftp, cp, type = 703 }) {
+  const R = raceOf(type);
   return {
-    bike: ftp ? [Math.round(ftp * 0.76), Math.round(ftp * 0.8)] : null,
-    run: cp ? [Math.round(cp * 0.82), Math.round(cp * 0.87)] : null,
+    bike: ftp && R.bike ? [Math.round(ftp * R.bike[0]), Math.round(ftp * R.bike[1])] : null,
+    run: cp && R.run ? [Math.round(cp * R.run[0]), Math.round(cp * R.run[1])] : null,
+    bikePct: R.bike || null, runPct: R.run || null,
   };
 }
 
@@ -292,9 +353,23 @@ export const WHY = {
   'run-easy': 'Easy running adds aerobic volume and keeps your legs used to impact without costing recovery for the key sessions.',
   swim: 'The swim is the shortest leg but the one that can end your day. Frequent short swims build feel for the water and confidence faster than occasional long ones; the level moves up as it gets comfortable.',
 };
+// The same purposes for the other race types (Korey can pick any race on the Race tab).
+function whyFor(kind, R, pace) {
+  if (R === RACES[703]) return WHY[kind];
+  const b = R.bike ? `${Math.round(R.bike[0] * 100)}–${Math.round(R.bike[1] * 100)}% FTP` : '', r = R.run ? `${Math.round(R.run[0] * 100)}–${Math.round(R.run[1] * 100)}% CP` : '';
+  return {
+    'bike-long': `Long steady rides build the aerobic engine and fat-burning for the ${R.short}${b ? `; the race-power blocks late teach you to hold ${b} when you’re already tired` : ''}. Practise eating and drinking here.`,
+    'bike-race': `Time at race power (${b}) so it feels normal on race day and you learn to hold it smooth and seated.`,
+    'brick-bike': WHY['brick-bike'], 'brick-run': WHY['brick-run'],
+    'run-long': `The long run builds the durability to keep form and power late in the ${R.short}${pace ? '; the race-power finish rehearses holding pace tired' : ''}.`,
+    'run-race': `Blocks at ${R.short} race power (${r}) teach the pace you’ll hold, so it feels controlled on race day rather than a guess.`,
+    'run-easy': WHY['run-easy'],
+  }[kind];
+}
 export function resolve(id, opts = {}) {
   const w = resolveRaw(id, opts);
-  if (w && !w.why) w.why = WHY[String(id).split(':')[1]] || (w.sport === 'swim' ? WHY.swim : '');
+  const kind = String(id).split(':')[1];
+  if (w && !w.why) w.why = (opts.raceType ? whyFor(kind, raceOf(opts.raceType), true) : WHY[kind]) || (w.sport === 'swim' ? WHY.swim : '');
   return w;
 }
 function resolveRaw(id, opts = {}) {
@@ -304,43 +379,50 @@ function resolveRaw(id, opts = {}) {
   // ':auto' = the next step from the analysis (opts.next), else the defaults below.
   const min = arg === 'auto' ? +(opts.next?.[kind] || 0) : +arg || 0;
   const base = { id, generated: true, tri: true };
+  // Race type (opts.raceType): names and race intensities follow it; 70.3 is the default.
+  const RT = raceOf(opts.raceType), nm = RT.short, mid = (r, d) => (r ? +((r[0] + r[1]) / 2).toFixed(3) : d);
+  const bP = mid(RT.bike, 0.78), rP = mid(RT.run, 0.85), rp = `${nm} race power`, rpr = `${nm} run power`;
+  const pctTxt = (r) => (r ? `${Math.round(r[0] * 100)}–${Math.round(r[1] * 100)}%` : '');
   if (kind === 'bike-long') {
-    const m = Math.max(60, Math.min(240, min || 120)), main = m - 15;
-    const late = m >= 90 ? [S(main - 40, 0.68, 'Endurance'), S(15, 0.78, '70.3 race power'), S(10, 0.66, 'Easy'), S(15, 0.78, '70.3 race power')] : [S(main, 0.68, 'Endurance')];
-    return { ...base, sport: 'bike', cat: 'Endurance', name: `70.3 long ride ${fmtMin(m)}`,
+    const cap = ['ironman', 'bike'].includes(String(opts.raceType)) ? 360 : 240;
+    const m = Math.max(60, Math.min(cap, min || 120)), main = m - 15, bp = Math.min(bP, 0.8);
+    const late = m >= 90 ? [S(main - 40, 0.68, 'Endurance'), S(15, bp, rp), S(10, 0.66, 'Easy'), S(15, bp, rp)] : [S(main, 0.68, 'Endurance')];
+    return { ...base, sport: 'bike', cat: 'Endurance', name: `${nm} long ride ${fmtMin(m)}`,
       desc: 'Steady Zone 2 with race-power blocks late, when you’re tired — like race day. Eat and drink every 20 minutes as you would racing.',
       steps: [R(10, 0.5, 0.68, 'Warm-up'), ...late, R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'bike-race') {
     const m = Math.max(55, min || 75), blocks = Math.max(2, Math.min(4, Math.round((m - 15) / 20)));
-    return { ...base, sport: 'bike', cat: 'Tempo', name: `70.3 race power ${blocks}×15`,
-      desc: 'Practise the power you’ll race at (76–80% FTP) — smooth, seated, aero if you can.',
-      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...rep(blocks, [S(15, 0.78, '70.3 race power'), S(5, 0.6, 'Easy')]), R(5, 0.6, 0.45, 'Cool-down')] };
+    return { ...base, sport: 'bike', cat: bP >= 0.86 ? 'Sweet Spot' : 'Tempo', name: `${nm} race power ${blocks}×15`,
+      desc: `Practise the power you’ll race at (${pctTxt(RT.bike || [0.76, 0.8])} FTP) — smooth, seated, aero if you can.`,
+      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...rep(blocks, [S(15, bP, rp), S(5, 0.6, 'Easy')]), R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'brick-bike') {
     const m = Math.max(45, min || 60);
     return { ...base, sport: 'bike', cat: 'Tempo', name: `Brick part 1 · ride ${m} min`, brick: 'bike',
       desc: 'Finish at race power, then change and start Brick part 2 on the treadmill — aim to be running within 15 minutes.',
-      steps: [R(10, 0.5, 0.68, 'Warm-up'), S(m - 30, 0.7, 'Endurance'), S(15, 0.78, '70.3 race power'), S(5, 0.72, 'Hold steady — run next')] };
+      steps: [R(10, 0.5, 0.68, 'Warm-up'), S(m - 30, 0.7, 'Endurance'), S(15, bP, rp), S(5, 0.72, 'Hold steady — run next')] };
   }
   if (kind === 'brick-run') {
     const m = Math.max(10, min || 20);
     return { ...base, sport: 'run', cat: 'Tempo', name: `Brick part 2 · run ${m} min`, brick: 'run',
       desc: 'Straight off the bike: the first minutes feel odd — short quick steps, settle, then hold race power.',
-      steps: [S(5, 0.78, 'Find your legs'), S(m - 5, 0.85, '70.3 run power')] };
+      steps: [S(5, Math.min(0.8, rP - 0.05), 'Find your legs'), S(m - 5, rP, rpr)] };
   }
   if (kind === 'run-long') {
     const m = Math.max(40, Math.min(180, min || 75));
-    const tail = m >= 60 ? [S(m - 25, 0.77, 'Steady'), S(10, 0.84, 'Race power — stay relaxed')] : [S(m - 15, 0.77, 'Steady')];
-    return { ...base, sport: 'run', cat: 'Endurance', name: `70.3 long run ${fmtMin(m)}`,
+    const tail = m >= 60 ? [S(m - 25, 0.77, 'Steady'), S(10, Math.min(rP, 0.88), 'Race power — stay relaxed')] : [S(m - 15, 0.77, 'Steady')];
+    return { ...base, sport: 'run', cat: 'Endurance', name: `${nm} long run ${fmtMin(m)}`,
       desc: 'Distance builder. Easy and patient; the last 10 minutes at race power teach you to hold form tired.',
       steps: [R(10, 0.6, 0.76, 'Warm-up'), ...tail, S(5, 0.65, 'Cool-down')] };
   }
   if (kind === 'run-race') {
-    const m = Math.max(40, min || 50), blocks = Math.max(2, Math.min(4, Math.round((m - 15) / 12))), wu = Math.max(8, m - 5 - 12 * blocks);
-    return { ...base, sport: 'run', cat: 'Tempo', name: `70.3 run power ${blocks}×10`,
-      desc: 'Race power (82–87% CP) in 10-minute blocks with short easy jogs.',
-      steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(blocks, [S(10, 0.85 + 0.02 * (opts.bias?.run || 0), '70.3 run power'), S(2, 0.7, 'Easy')]), S(5, 0.65, 'Cool-down')] };
+    // Faster races get shorter reps with more rest: 5K pace 4 min / 2 min, 10K 6 / 2, slower races 10 / 2.
+    const len = rP >= 1.02 ? 4 : rP >= 0.95 ? 6 : 10, gap = 2, maxN = rP >= 1.02 ? 6 : rP >= 0.95 ? 5 : 4;
+    const m = Math.max(40, min || 50), blocks = Math.max(2, Math.min(maxN, Math.round((m - 15) / (len + gap)))), wu = Math.max(8, m - 5 - (len + gap) * blocks);
+    return { ...base, sport: 'run', cat: rP >= 0.95 ? 'Threshold' : 'Tempo', name: `${nm} run power ${blocks}×${len}`,
+      desc: `Race power (${pctTxt(RT.run || [0.82, 0.87])} CP) in ${len}-minute blocks with short easy jogs.`,
+      steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(blocks, [S(len, +(rP + 0.02 * (opts.bias?.run || 0)).toFixed(3), rpr), S(gap, 0.7, 'Easy')]), S(5, 0.65, 'Cool-down')] };
   }
   if (kind === 'run-easy') {
     const m = Math.max(20, min || 40);

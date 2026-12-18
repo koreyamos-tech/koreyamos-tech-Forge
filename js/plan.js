@@ -62,6 +62,29 @@ const TRI = {
   home: [['S:upper', 'swim'], ['Q', 'S:lower'], ['E', 'swimQ'], ['runQ', 'S:lower2'], ['S:upper2', 'swimL'], ['L', 'brickR'], ['runL']],
   hitch: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2'], ['brickB', 'brickR'], ['runL']],
 };
+// Other race types (plan.raceType, chosen on the Race tab) use the same slots with a week built for that race:
+// duathlon = the tri week without swims (two runs in their place); run races = 5 runs (easy, intervals, race pace,
+// easy, long) + one easy ride; a long bike event = two quality rides, steady rides, a long ride, one easy run.
+// Strength stays 4× in every one of them (Korey: "strength shall never be eliminated").
+const DU = {
+  home: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2', 'runE'], ['L', 'brickR'], ['runL']],
+  hitch: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2'], ['brickB', 'brickR'], ['runL']],
+};
+const RUNW = {
+  home: [['S:upper', 'runE'], ['runI', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2', 'runE'], ['E'], ['runL']],
+  hitch: [['S:upper', 'runE'], ['runI', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2', 'runE'], ['E'], ['runL']],
+};
+const BIKEW = {
+  home: [['S:upper', 'E'], ['Q', 'S:lower'], ['E'], ['Q', 'S:lower2'], ['S:upper2'], ['L'], ['runE']],
+  hitch: [['S:upper', 'E'], ['Q', 'S:lower'], ['E'], ['Q', 'S:lower2'], ['S:upper2'], ['L'], ['runE']],
+};
+const WEEKS = { tri: TRI, du: DU, run: RUNW, bike: BIKEW };
+const WEEK_OF = { sprint: 'tri', olympic: 'tri', 703: 'tri', ironman: 'tri', duathlon: 'du', '5k': 'run', '10k': 'run', half: 'run', marathon: 'run', bike: 'bike' };
+export const weekKind = (plan) => WEEK_OF[plan?.raceType] || 'tri';
+// Fast run races get VO2 intervals on Tuesday; longer ones threshold (rx: ids from runs.js).
+const RUN_INT = { '5k': 'rx:vo2:0:45', '10k': 'rx:vo2:0:50', half: 'rx:threshold:0:50', marathon: 'rx:threshold:0:55' };
+// Key cardio sessions: strength on the same day is trimmed toward 30 min late in a build (tri.strengthMinutes).
+export const KEY_ROLES = ['Q', 'L', 'runQ', 'runI', 'runL', 'brickB'];
 const TRI_REF = { swim: 'tri:swim-tech:auto', swimQ: 'tri:swim-aer:auto', swimL: 'tri:swim-long:auto', runE: 'tri:run-easy:40', runQ: 'tri:run-race:auto', runL: 'tri:run-long:auto',
   L: 'tri:bike-long:auto', brickB: 'tri:brick-bike:60', brickR: 'tri:brick-run:20' };
 // Strength focus per slot: gym split / Tonal focus.
@@ -78,7 +101,9 @@ export function autoItems(plan, date, fallback) {
   const hitch = hitchOn(plan, date);
   const out = [];
   if (plan.tri !== false) {
-    for (const slot of TRI[loc][wd]) {
+    const W = WEEKS[weekKind(plan)][loc][wd];
+    const key = W.some((x) => KEY_ROLES.includes(x));
+    for (const slot of W) {
       const id = `${date}:${slot}`;
       if (slot.startsWith('S:')) {
         if (!opts.length) continue;
@@ -86,14 +111,15 @@ export function autoItems(plan, date, fallback) {
         // Home = Tonal, offshore = the gym (no alternating on the 70.3 week).
         const kind = loc === 'hitch' ? (opts.includes('gym') ? 'gym' : opts[0]) : (opts.includes('tonal') ? 'tonal' : opts[0]);
         out.push(kind === 'gym'
-          ? { id, date, kind, focus: gymF, fixedFocus: true, profile: hitch?.shift === 'nights' ? 'nights' : 'days', auto: true }
-          : { id, date, kind, focus: tonalF, fixedFocus: true, auto: true });
+          ? { id, date, kind, focus: gymF, fixedFocus: true, profile: hitch?.shift === 'nights' ? 'nights' : 'days', keyDay: key, auto: true }
+          : { id, date, kind, focus: tonalF, fixedFocus: true, keyDay: key, auto: true });
       } else if (slot === 'Q' || slot === 'E') {
         const list = RIDES[loc][slot];
         out.push({ id, date, kind: 'bike', ref: slot === 'Q' ? list[wk % list.length] : list[0], quality: slot === 'Q', role: slot, auto: true });
       } else {
         const kind = slot.startsWith('swim') ? 'swim' : slot === 'L' || slot === 'brickB' ? 'bike' : 'run';
-        out.push({ id, date, kind, ref: TRI_REF[slot], role: slot, tri: true, auto: true });
+        const ref = slot === 'runI' ? RUN_INT[plan.raceType] || 'rx:threshold:0:50' : TRI_REF[slot];
+        out.push({ id, date, kind, ref, role: slot, tri: true, auto: true });
       }
     }
     return out;

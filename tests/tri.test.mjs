@@ -91,5 +91,49 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(T.feedbackBias([onT(1), onT(2), onT(3), f('easy', { comp: 90, drift: 1 }, 4)], now).run === 0.5, 'on target, low drift → push gradually');
   ok(T.runVerdict({ comp: 50, under: 10, over: 40, drift: 3, cp: 240 }).lines.some((l) => /CP \(240 W\) may be set too low/.test(l)), 'over target with steady HR → CP may be low');
 }
+// ---------------------------------------------------------------- race types (Korey: "what type of race … adjust workouts")
+{
+  const P = await import('../js/plan.js');
+  ok(Object.keys(T.RACES).length >= 10 && T.raceOf('nope') === T.RACES[703], 'race table; unknown type → 70.3');
+  ok(T.phaseFor(13, 703) === 'build' && T.phaseFor(13, 'ironman') === 'specific' && T.phaseFor(7, '5k') === 'build' && T.phaseFor(5, '5k') === 'specific', 'phase windows follow the race type');
+  ok(T.phaseFor(2.7, 'ironman') === 'taper' && T.phaseFor(2.7, 703) === 'specific' && T.phaseFor(0.5, 'sprint') === 'race', 'taper length follows the race type');
+  ok(JSON.stringify(T.targetsFor(703, 'build')) === JSON.stringify(T.TARGETS.build), '70.3 targets unchanged');
+  ok(T.targetsFor('ironman', 'specific').bike.long === 330 && T.targetsFor('ironman', 'base').bike.long < 330, 'Ironman long ride target 5.5 h, less in base');
+  // Strength: shorter late in the build, never below 30 min, never zero.
+  const mins = [];
+  for (const type of Object.keys(T.RACES)) for (const ph of ['base', 'build', 'specific', 'taper', 'race']) for (const kd of [true, false]) for (const base of [30, 45, 60, 90]) mins.push(T.strengthMinutes(base, { type, phase: ph, keyDay: kd }));
+  ok(Math.min(...mins) === 30, `strength never under 30 min (min ${Math.min(...mins)})`);
+  ok(T.strengthMinutes(60, { type: 703, phase: 'base', keyDay: true }) === 60 && T.strengthMinutes(60, { type: 703, phase: 'build', keyDay: true }) === 40 && T.strengthMinutes(60, { type: 703, phase: 'specific' }) === 30, 'strength 60 → 40 (build key day) → 30 (race-specific)');
+  ok(T.strengthMinutes(60, { type: '5k', phase: 'specific', keyDay: false }) === 40 && T.strengthMinutes(60, { type: '5k', phase: 'build', keyDay: true }) === 60, 'short races keep more strength');
+  // Analysis: run race → no swim / bike / brick checks; ready = run only.
+  const r5 = T.analyze(acts, { ftp: 250, cp: 260, raceDate: '2027-03-01', raceType: '5k', now });
+  ok(!r5.checks.some((c) => /swim|bike|brick/.test(c.id)) && r5.ready.swim == null && r5.ready.overall === r5.ready.run, '5K: run-only checks and readiness');
+  ok(r5.race.bike == null && r5.race.run[0] === Math.round(260 * 1.03), '5K race power 103–106% CP');
+  const rIM = T.analyze(acts, { ftp: 250, cp: 260, raceDate: '2027-06-01', raceType: 'ironman', now });
+  ok(rIM.race.bike[1] === Math.round(250 * 0.73) && /180 km/.test(rIM.checks.find((c) => c.id === 'bike-long')?.evidence || ''), 'Ironman: bike 68–73% FTP, 180 km bike');
+  // Workouts follow the race type.
+  const w5 = T.resolve('tri:run-race:50', { raceType: '5k' });
+  ok(/5K run power \d×4/.test(w5.name) && w5.steps.some((s) => s.p >= 1.04), `5K race-pace reps are short and hard (${w5.name})`);
+  const wIM = T.resolve('tri:bike-long:300', { raceType: 'ironman' }), w70 = T.resolve('tri:bike-long:300', {});
+  ok(Math.round(compile(wIM, 1).total / 60) === 300 && Math.round(compile(w70, 1).total / 60) === 240 && /Ironman long ride/.test(wIM.name), 'Ironman long ride may go to 5 h, 70.3 capped at 4 h');
+  ok(/Marathon/.test(T.resolve('tri:run-race:60', { raceType: 'marathon' }).why), 'why text names the race');
+  // Taper: long sessions shrink.
+  const far = T.analyze(acts, { raceDate: '2027-04-01', raceType: 703, now }), tap = T.analyze(acts, { raceDate: '2026-12-30', raceType: 703, now });
+  ok(tap.phase === 'taper' && tap.next['run-long'] < far.next['run-long'], `taper shortens the long run (${far.next['run-long']} → ${tap.next['run-long']})`);
+  // Calendar week per race type; strength 4× in every one.
+  const pl = (raceType, loc = 'home') => ({ ...P.defaultPlan(), raceType, locOverride: {} , hitches: [] });
+  const week = (raceType, loc) => { const out = []; for (let i = 0; i < 7; i++) { const d = P.addDays('2026-12-14', i); out.push(...P.autoItems(pl(raceType), d, loc)); } return out; };
+  for (const [type, loc] of [['703', 'home'], ['marathon', 'home'], ['5k', 'hitch'], ['bike', 'home'], ['duathlon', 'hitch']]) {
+    const w = week(type, loc), str = w.filter((i) => i.kind === 'gym' || i.kind === 'tonal');
+    ok(str.length === 4, `${type} ${loc}: strength 4× a week`);
+  }
+  const mar = week('marathon', 'home');
+  ok(mar.filter((i) => i.kind === 'run').length === 5 && !mar.some((i) => i.kind === 'swim') && mar.some((i) => i.ref === 'rx:threshold:0:55'), 'marathon week: 5 runs, threshold intervals, no swims');
+  ok(week('5k', 'home').some((i) => i.ref === 'rx:vo2:0:45'), '5K week: VO2 intervals');
+  ok(!week('duathlon', 'home').some((i) => i.kind === 'swim') && week('duathlon', 'home').some((i) => i.role === 'brickR'), 'duathlon: no swims, keeps the brick');
+  const bk = week('bike', 'home');
+  ok(bk.filter((i) => i.kind === 'bike').length >= 5 && bk.some((i) => i.role === 'L'), 'bike event: mostly riding with a long ride');
+  ok(week('703', 'home').filter((i) => i.keyDay).length === 2, 'leg days with key cardio are marked keyDay');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

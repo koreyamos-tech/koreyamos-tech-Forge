@@ -1437,6 +1437,10 @@ function todayContext() {
   ui.todayRes = {};
   ui.todaySlot = {};
   const swap = settings.todaySwap?.date === today ? settings.todaySwap : {};
+  // Race build: strength is trimmed toward 30 min on key cardio days late in the build — never shorter, never dropped.
+  const rc = pl.tri !== false ? raceCtx() : null;
+  const sMin = (base, item) => (rc ? T.strengthMinutes(base, { type: rc.type, phase: rc.phase, keyDay: !!item.keyDay }) : base);
+  const shortNote = (base, m) => (m < base ? ` Kept to ${m} min (${T.PHASE_LABEL[rc.phase].toLowerCase()} for your ${rc.R.short}) so the cardio work gets your best legs — strength is never dropped.` : '');
   for (const { item, act } of planned) {
     if (item.kind === 'bike' || item.kind === 'run') {
       const r = item.kind === 'bike' ? rideFor(item, plan, rd?.status, rd) : runFor(item, rd);
@@ -1449,18 +1453,21 @@ function todayContext() {
         : { ref: planRef, why: r.reason };
     } else if (item.kind === 'gym') {
       const sg = gym.suggestion(item.profile);
-      ui.todayRes[item.id] = item.auto && !item.fixedFocus ? { focus: sg.split, why: sg.reason, minutes: sg.minutes, profileName: sg.profile.name }
-        : { focus: item.focus, why: item.fixedFocus ? STRENGTH_WHY[item.focus] || '70.3 week: strength 4× a week.' : 'You picked this focus in the calendar.', minutes: sg.minutes, profileName: sg.profile.name };
+      const m = sMin(sg.minutes, item), extra = rc ? shortNote(sg.minutes, m) : '';
+      ui.todayRes[item.id] = item.auto && !item.fixedFocus ? { focus: sg.split, why: sg.reason + extra, minutes: m, profileName: sg.profile.name }
+        : { focus: item.focus, why: (item.fixedFocus ? STRENGTH_WHY[item.focus] || 'Race week: strength 4× a week.' : 'You picked this focus in the calendar.') + extra, minutes: m, profileName: sg.profile.name };
     } else if (item.kind === 'tonal') {
       const auto = item.auto && !item.fixedFocus;
       const group = auto ? plan.strength.group : item.focus;
       const offered = Object.values(ui.todayRes).map((x) => x.pick?.id).filter(Boolean);
+      const tMax = rc ? sMin(45, item) : null;
       const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light,
-        { heavy: !!item.fixedFocus && group === 'Legs', skip: offered, seen: settings.tonalSeen || {}, day: today });
+        { heavy: !!item.fixedFocus && group === 'Legs', skip: offered, seen: settings.tonalSeen || {}, day: today,
+          ...(rc ? { minMin: 28, maxMin: tMax < 45 ? tMax + 5 : 45 } : {}) });
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
       const pick = chosen || alts[0] || null;
       if (pick) noteTonalSeen(pick.id, today);
-      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: auto ? plan.strength.reason : item.fixedFocus ? STRENGTH_WHY[group] || '70.3 week: strength 4× a week.' : 'You picked this focus in the calendar.' };
+      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? STRENGTH_WHY[group] || 'Race week: strength 4× a week.' : 'You picked this focus in the calendar.') + (rc && tMax < 45 ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
     }
   }
   return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
@@ -1769,10 +1776,10 @@ const swimState = () => settings.swim || (settings.swim = { level: 1, credit: 0,
 let triCache = { at: 0, key: '', opts: null };
 function triOpts() {
   const acts = allActivities(), fb = fbState();
-  const key = [acts.length, acts[0]?.startedAt, fb.length, fb.at?.(-1)?.at, swimState().level, whereNow(), cyc().plan.event].join('|');
+  const key = [acts.length, acts[0]?.startedAt, fb.length, fb.at?.(-1)?.at, swimState().level, whereNow(), cyc().plan.event, raceType()].join('|');
   if (triCache.opts && triCache.key === key && Date.now() - triCache.at < 60e3) return triCache.opts;
-  triCache = { at: Date.now(), key, opts: { swimLevel: swimState().level } };   // guards against re-entry while analysing
-  triCache.opts = { swimLevel: swimState().level, bias: T.feedbackBias(fb), next: triAnalysis().r.next };
+  triCache = { at: Date.now(), key, opts: { swimLevel: swimState().level, raceType: raceType() } };   // guards against re-entry while analysing
+  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), next: triAnalysis().r.next };
   return triCache.opts;
 }
 // Swims recorded with Forge on the watch (or logged by hand) count like any other workout.
@@ -1956,11 +1963,12 @@ function runFor(item, rd) {
   const b = T.feedbackBias(fbState()).run;
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
   const why = {
-    runQ: `Race-power blocks at ${+(85 + 2 * b).toFixed(1)}% CP${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes 70.3 run pace feel normal.`,
+    runQ: `Race-power blocks at ${+((T.raceOf(raceType()).run ? (T.raceOf(raceType()).run[0] + T.raceOf(raceType()).run[1]) * 50 : 85) + 2 * b).toFixed(1)}% CP${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.`,
+    runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.`,
     runL: `Long run: 10 min past your longest recent run${fbTxt(`, plus ${Math.round(10 * b)} because runs have kept feeling easy`, `, minus ${Math.round(-10 * b)} because runs have kept feeling hard`)}, capped at the phase target.`,
     runE: 'Easy run: time on your feet without stress (no pool offshore, so this replaces Monday’s swim).',
     brickR: 'Brick part 2: after the ride, change and get on the treadmill — a separate workout, start it when you’re set up.',
-  }[item.role] || 'From your 70.3 week.';
+  }[item.role] || `From your ${T.raceOf(raceType()).short} week.`;
   return { id: item.ref, reason: why + (rd?.status === 'red' ? ' Readiness is low — still do it, at the bottom of each range.' : '') };
 }
 // Why each strength day on the 70.3 week is what it is (gym split / Tonal focus).
@@ -1989,21 +1997,21 @@ function weekParagraph(r) {
   const swims = days((i) => i.kind === 'swim');
   const longRide = items.find((i) => i.kind === 'bike' && i.role === 'L'), brick = items.find((i) => i.role === 'brickR'), longRun = items.find((i) => i.role === 'runL');
   const lr = longRide && workoutById(longRide.ref), ln = longRun && workoutById(longRun.ref);
-  const best = Object.entries(r.ready).filter(([k]) => k !== 'overall').sort((a, b) => b[1] - a[1]);
+  const best = Object.entries(r.ready).filter(([k, v]) => k !== 'overall' && v != null).sort((a, b) => b[1] - a[1]);
   const weak = r.top.filter((c) => home || !c.homeOnly).map((c) => c.title.toLowerCase());
   const sw = swimState();
   const parts = [];
   parts.push(`You’re ${r.ready.overall}% race-ready${r.weeksToGo != null ? ` with ${r.weeksToGo} weeks to go (${T.PHASE_LABEL[r.phase].toLowerCase()} phase)` : ''}: ${best.map(([k, v]) => `${k} ${v}%`).join(', ')}.`);
-  if (best[0][1] > 0) parts.push(`${best[0][0][0].toUpperCase() + best[0][0].slice(1)} is your strongest leg.`);
+  if (best.length > 1 && best[0][1] > 0) parts.push(`${best[0][0][0].toUpperCase() + best[0][0].slice(1)} is your strongest leg.`);
   if (weak.length) parts.push(`Biggest gaps: ${list(weak)}.`);
   const plan = [];
-  if (home && swims.length) plan.push(`${swims.length} swim${swims.length > 1 ? 's' : ''} (${list(swims)}) at swim level ${sw.level} — ${T.SWIM_LEVELS[sw.level].label.toLowerCase()}, building to 1,900 m non-stop`);
+  if (home && swims.length) plan.push(`${swims.length} swim${swims.length > 1 ? 's' : ''} (${list(swims)}) at swim level ${sw.level} — ${T.SWIM_LEVELS[sw.level].label.toLowerCase()}, building to ${(r.raceInfo?.dist?.swim || 1900).toLocaleString()} m non-stop`);
   if (lr) plan.push(`a ${T.fmtMin(Math.round(compile(lr, 1).total / 60))} long ride on ${day(longRide.date)}${brick ? ' with a brick run after (change, then start the run)' : ''}`);
   else if (brick) plan.push(`a brick on ${day(brick.date)} (ride, change, then run)`);
   if (ln) plan.push(`a ${T.fmtMin(Math.round(compile(ln, 1).total / 60))} long run on ${day(longRun.date)}`);
   if (strength.length) plan.push(`strength ${strength.length}× (${list(days((i) => i.kind === 'gym' || i.kind === 'tonal'))}${legs.length ? `; heavy legs ${list(legs)}` : ''})`);
   if (plan.length) parts.push(`This week: ${list(plan)}.`);
-  if (!home) parts.push('Offshore there’s no pool, so swims wait until you’re home — the bike and run carry the week.');
+  if (!home && r.raceInfo?.sports?.includes('swim')) parts.push('Offshore there’s no pool, so swims wait until you’re home — the bike and run carry the week.');
   const fb = T.feedbackBias(fbState());
   if (fb.all > 0) parts.push(`Workouts have kept feeling easy, so Forge is pushing ${fb.all >= 0.75 ? 'a notch' : 'a little'} harder — it builds up slowly, no big jumps.`);
   else if (fb.all < 0) parts.push(`Workouts have kept feeling hard, so Forge has eased ${fb.all <= -0.75 ? 'a notch' : 'a little'} — keep telling it how they feel.`);
@@ -2012,10 +2020,21 @@ function weekParagraph(r) {
 
 // ---------------------------------------------------------------- 70.3: weak spots from Strava (Stryd runs, rides, swims) + Forge
 const DISC = { swim: 'Swim', bike: 'Bike', run: 'Run', brick: 'Brick', all: 'Overall' };
+// Race type (Race tab): '703' unless Korey picks another. Mirrored into the calendar plan so its week follows the race.
+const raceType = () => (T.RACES[cyc().plan.raceType] ? String(cyc().plan.raceType) : '703');
+function raceCtx() {
+  const p = cyc().plan, type = raceType();
+  const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.now()) / (7 * 864e5) : null;
+  return { type, R: T.raceOf(type), phase: T.phaseFor(wk, type), weeksToGo: wk };
+}
+function syncRaceToPlan() {
+  const pl = gym.planState(), t = raceType();
+  if ((pl.raceType || '703') !== t) gym.setPlan({ ...pl, raceType: t });
+}
 function triAnalysis() {
   const acts = allActivities().filter((a) => a.sport === 'bike' || a.sport === 'run' || a.sport === 'swim');
   const p = cyc().plan;
-  return { r: T.analyze(acts, { ftp: settings.ftp, cp: settings.cp, raceDate: p.event || null, raceName: p.eventName || '', where: whereNow(), swimLevel: swimState().level, bias: T.feedbackBias(fbState()) }), n: acts.length };
+  return { r: T.analyze(acts, { ftp: settings.ftp, cp: settings.cp, raceDate: p.event || null, raceName: p.eventName || '', raceType: raceType(), where: whereNow(), swimLevel: swimState().level, bias: T.feedbackBias(fbState()) }), n: acts.length };
 }
 const raceLine = (r) => (r.weeksToGo != null ? `${r.weeksToGo} wk to ${esc(r.raceName || 'race day')} · ${T.PHASE_LABEL[r.phase]}` : 'Set your race date');
 function fixRow(id) {
@@ -2037,7 +2056,7 @@ function checkHTML(c, full) {
 // Slider-style bars: how ready each leg is for the race (0–100%).
 function readyBars(r) {
   const bar = (k, label) => `<div class="tb"><span class="tb-n">${label}</span><div class="tb-track" role="meter" aria-label="${label} ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${r.ready[k]}"><i style="width:${r.ready[k]}%;--w:${Math.max(1, r.ready[k])}"></i><b style="left:${r.ready[k]}%"></b></div><span class="tb-v">${r.ready[k]}%</span></div>`;
-  return `<div class="tri-ready"><div class="tr-h"><span>70.3 ready</span><b>${r.ready.overall}%</b></div>${bar('swim', 'Swim')}${bar('bike', 'Bike')}${bar('run', 'Run')}</div>`;
+  return `<div class="tri-ready"><div class="tr-h"><span>${esc(r.raceInfo?.short || '70.3')} ready</span><b>${r.ready.overall}%</b></div>${['swim', 'bike', 'run'].filter((k) => r.ready[k] != null).map((k) => bar(k, k[0].toUpperCase() + k.slice(1))).join('')}</div>`;
 }
 function renderFocus() {
   renderRateCard();
@@ -2045,15 +2064,15 @@ function renderFocus() {
   const { r, n } = triAnalysis();
   el.hidden = false;
   if (!n) {
-    el.innerHTML = `<div class="fc-head"><span class="fc-title">70.3 focus</span></div>
+    el.innerHTML = `<div class="fc-head"><span class="fc-title">${esc(T.raceOf(raceType()).short)} focus</span></div>
       <div class="fc-e">Connect Strava in Settings — Forge reads your Stryd runs, rides and swims there to find your weak spots.</div>
       <div class="btnrow"><button class="btn" data-tri-go="settings">Open Settings</button></div>`;
   } else {
-    el.innerHTML = `<div class="fc-head"><span class="fc-title">70.3 focus · ${WHERE_LABEL[whereNow()]}</span><button class="linkbtn" data-tri-go="race">${raceLine(r)}</button></div>
+    el.innerHTML = `<div class="fc-head"><span class="fc-title">${esc(T.raceOf(raceType()).short)} focus · ${WHERE_LABEL[whereNow()]}</span><button class="linkbtn" data-tri-go="race">${raceLine(r)}</button></div>
       <p class="fc-para">${esc(weekParagraph(r))}</p>
       ${readyBars(r)}
       ${r.top.length ? r.top.map((c) => checkHTML(c, false)).join('') : `<div class="fc-e">No big gaps for this point of the season — keep the plan going.${r.onTrack.length ? ` On track: ${esc(r.onTrack.join(' · '))}.` : ''}</div>`}
-      <button class="linkbtn fc-more" data-tri-go="race">Full 70.3 check ›</button>`;
+      <button class="linkbtn fc-more" data-tri-go="race">Full ${esc(T.raceOf(raceType()).short)} check ›</button>`;
   }
   bindTri(el);
 }
@@ -2115,6 +2134,13 @@ function calendarSheet(ids) {
     };
   });
 }
+// The Race tab's button shows the race type (70.3, Marathon, …).
+function raceTabLabel() {
+  const b = document.querySelector('[data-view="race"]'); if (!b) return;
+  const t = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+  if (t) t.textContent = T.raceOf(raceType()).short;
+  const h = document.querySelector('#view-race > h2.h'); if (h) h.textContent = T.raceOf(raceType()).short;
+}
 function renderRaceTab() {
   const root = $('#race'); if (!root) return;
   const { r, n } = triAnalysis();
@@ -2124,60 +2150,68 @@ function renderRaceTab() {
   const row = (k, name, line1, v, t, line2) => `<div class="rc-row"><div class="rc-n">${name}</div><div class="rc-d"><div>${line1}</div>${bar(v, t)}<div class="meta">${line2}</div></div></div>`;
   const home = whereNow() === 'home';
   const checks = r.checks.filter((c) => c.sev >= 0.1 && (home || !c.homeOnly));
+  const RT = T.raceOf(raceType()), has = (k) => RT.sports.includes(k), wk = RT.week;
+  const [tpW, spW, bdW] = RT.weeks, wkTxt = (x) => `${x} wk`;
+  const distTxt = ['swim', 'bike', 'run'].filter(has).map((k) => `${k[0].toUpperCase() + k.slice(1)} ${RT.dist[k] >= 1000 ? `${+(RT.dist[k] / 1000).toFixed(1)} km` : `${RT.dist[k]} m`}`).join(' · ');
+  const sm = (ph, key) => T.strengthMinutes(60, { type: raceType(), phase: ph, keyDay: key });
   root.innerHTML = `
     <div class="card">
       <div class="fc-head"><span class="fc-title">Race</span><span class="meta">${r.weeksToGo != null ? `${r.weeksToGo} weeks · ${T.PHASE_LABEL[r.phase]}` : 'No date yet · Base'}</span></div>
-      <label class="field"><span>Race name</span><input id="race-name" value="${esc(p.eventName || '')}" placeholder="e.g. IRONMAN 70.3 Gulf Coast"></label>
+      <label class="field"><span>Race type</span><select id="race-type">${Object.entries(T.RACES).map(([k, x]) => `<option value="${k}" ${k === raceType() ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>Race name</span><input id="race-name" value="${esc(p.eventName || '')}" placeholder="e.g. ${RT === T.RACES[703] ? 'IRONMAN 70.3 Gulf Coast' : esc(RT.label)}"></label>
       <label class="field"><span>Race date</span><input id="race-date" type="date" value="${p.event || ''}"></label>
       <div class="btnrow"><button class="btn primary" id="race-save">Save</button>${p.event ? '<button class="btn ghost" id="race-clear">Remove date</button>' : ''}</div>
-      <p class="fine">Forge counts back from race day: Base → Build (20 wk out) → Race-specific (12 wk) → Taper (2 wk). Your cycling plan uses the same date. Swim 1.9 km · bike 90 km · run 21.1 km.</p>
+      <p class="fine">${esc(RT.label)}: ${distTxt}. Forge counts back from race day: Base → Build (${wkTxt(bdW)} out) → Race-specific (${wkTxt(spW)}) → Taper (${tpW < 1.5 ? 'last week' : wkTxt(tpW)}) → Race week. Long sessions shrink in the taper; intensity stays. Your cycling plan uses the same date.</p>
+      <p class="fine"><b>Strength</b> stays 4× a week all the way to race day. Late in the build it gets shorter on key cardio days so the race sessions get your best legs: ${sm('build', true) < 60 ? `about ${sm('build', true)} min in Build, ` : ''}${sm('specific', true)} min in Race-specific, ${sm('taper', false)} min in the taper — <b>never under 30, never dropped</b>. Lighter lifting (fewer sets) only in the last 7 days.</p>
     </div>
     ${n ? `<div class="card">
       ${readyBars(r)}
       <div class="fc-head" style="margin-top:12px"><span class="fc-title">Last 6 weeks vs ${T.PHASE_LABEL[r.phase === 'taper' || r.phase === 'race' ? 'specific' : r.phase].toLowerCase()} targets</span></div>
-      ${row('swim', 'Swim', `${D.swim.perWk}× a week · longest ${D.swim.longM ? D.swim.longM.toLocaleString() + ' m' : '—'}`, Math.min(D.swim.perWk / Tg.swim.n, D.swim.longM / Tg.swim.long), 1, `Target ${Tg.swim.n}× a week · ${Tg.swim.long.toLocaleString()} m continuous${home ? '' : ' · pool at home only'}`)}
-      ${row('bike', 'Bike', `${D.bike.perWk}× a week · ${D.bike.hrsWk} h · longest ${T.fmtMin(D.bike.longMin)}`, Math.min(D.bike.perWk / Tg.bike.n, D.bike.longMin / Tg.bike.long), 1, `Target ${Tg.bike.n}× a week · long ride ${T.fmtMin(Tg.bike.long)}`)}
-      ${row('run', 'Run', `${D.run.perWk}× a week · ${D.run.hrsWk} h · longest ${T.fmtMin(D.run.longMin)}`, Math.min(D.run.perWk / Tg.run.n, D.run.longMin / Tg.run.long), 1, `Target ${Tg.run.n}× a week · long run ${T.fmtMin(Tg.run.long)}${r.run.medianPctCp ? ` · runs average ${r.run.medianPctCp}% CP` : ''}`)}
-      ${row('brick', 'Bricks', `${r.bricks.length} in 6 weeks`, r.bricksPerWk, Tg.brick, `Target ${Tg.brick >= 1 ? 'one a week' : 'one every two weeks'} · a run within an hour of a ride`)}
-      <div class="meta" style="margin-top:6px">${r.hrsWk} h a week swim/bike/run (strength not counted).</div>
+      ${has('swim') ? row('swim', 'Swim', `${D.swim.perWk}× a week · longest ${D.swim.longM ? D.swim.longM.toLocaleString() + ' m' : '—'}`, Math.min(D.swim.perWk / Tg.swim.n, D.swim.longM / Tg.swim.long), 1, `Target ${Tg.swim.n}× a week · ${Tg.swim.long.toLocaleString()} m continuous${home ? '' : ' · pool at home only'}`) : ''}
+      ${has('bike') ? row('bike', 'Bike', `${D.bike.perWk}× a week · ${D.bike.hrsWk} h · longest ${T.fmtMin(D.bike.longMin)}`, Math.min(D.bike.perWk / Tg.bike.n, D.bike.longMin / Tg.bike.long), 1, `Target ${Tg.bike.n}× a week · long ride ${T.fmtMin(Tg.bike.long)}`) : ''}
+      ${has('run') ? row('run', 'Run', `${D.run.perWk}× a week · ${D.run.hrsWk} h · longest ${T.fmtMin(D.run.longMin)}`, Math.min(D.run.perWk / Tg.run.n, D.run.longMin / Tg.run.long), 1, `Target ${Tg.run.n}× a week · long run ${T.fmtMin(Tg.run.long)}${r.run.medianPctCp ? ` · runs average ${r.run.medianPctCp}% CP` : ''}`) : ''}
+      ${Tg.brick ? row('brick', 'Bricks', `${r.bricks.length} in 6 weeks`, r.bricksPerWk, Tg.brick, `Target ${Tg.brick >= 1 ? 'one a week' : 'one every two weeks'} · a run within an hour of a ride`) : ''}
+      <div class="meta" style="margin-top:6px">${r.hrsWk} h a week of endurance training (strength not counted) · target about ${Tg.hrs} h.</div>
     </div>
     <h3 class="lib-h">Weak spots${home ? '' : ` · ${WHERE_LABEL[whereNow()]}`}</h3>
     <div class="card focus">${checks.length ? checks.map((c) => checkHTML(c, true)).join('') : '<div class="fc-e">Nothing stands out — keep building.</div>'}</div>
     ${r.onTrack.length ? `<div class="card"><div class="fc-title">On track</div><div class="fc-e">${esc(r.onTrack.join(' · '))}</div></div>` : ''}` : '<div class="card"><div class="fc-e">Connect Strava in Settings to see how your training lines up with the race.</div></div>'}
     <div class="card">
       <div class="fc-title">Race-day starting points</div>
-      <div class="rc-row"><div class="rc-n">Bike</div><div class="rc-d">${r.race.bike ? `<b>${r.race.bike[0]}–${r.race.bike[1]} W</b> · 76–80% of FTP ${settings.ftp} W` : 'Set your FTP'}</div></div>
-      <div class="rc-row"><div class="rc-n">Run</div><div class="rc-d">${r.race.run ? `<b>${r.race.run[0]}–${r.race.run[1]} W</b> · 82–87% of CP ${settings.cp} W (Stryd)` : 'Set your CP'}</div></div>
+      ${RT.bike ? `<div class="rc-row"><div class="rc-n">Bike</div><div class="rc-d">${r.race.bike ? `<b>${r.race.bike[0]}–${r.race.bike[1]} W</b> · ${Math.round(RT.bike[0] * 100)}–${Math.round(RT.bike[1] * 100)}% of FTP ${settings.ftp} W` : 'Set your FTP'}</div></div>` : ''}
+      ${RT.run ? `<div class="rc-row"><div class="rc-n">Run</div><div class="rc-d">${r.race.run ? `<b>${r.race.run[0]}–${r.race.run[1]} W</b> · ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}% of CP ${settings.cp} W (Stryd)` : 'Set your CP'}</div></div>` : ''}
       <p class="fine">Starting points, not rules — check them in brick runs and adjust. Hot days and hilly courses call for the low end.</p>
     </div>
-    <div class="card">
+    ${has('swim') ? `<div class="card">
       <div class="fc-head"><span class="fc-title">Swim level</span><span class="meta">${swimState().level} of 10 · ${esc(T.SWIM_LEVELS[swimState().level].label)}</span></div>
       <div class="lvl-steps">${Array.from({ length: 10 }, (_, i) => `<i class="${i < swimState().level ? 'on' : ''}"></i>`).join('')}</div>
       <p class="fine">Level 1 is 25 m at a time with long rests; level 10 swims 1,900 m without stopping. Freestyle, breaststroke and sidestroke only. It moves slowly, one level at a time: two “Too easy”s (or one plus a “Good”, or three “Good”s) move you up; one “Couldn’t finish” just repeats the level — it only steps back after two (or one plus a “Hard”).</p>
       <div class="btnrow"><button class="btn ghost sm" id="swim-down">− Level</button><button class="btn ghost sm" id="swim-up">+ Level</button></div>
-    </div>
+    </div>` : ''}
     <div class="card">
       <div class="fc-title">How Forge picks your rides and runs</div>
       <ul class="why-list">
-        <li><b>The week</b> is fixed so the key sessions land fresh: quality ride Tue, race-power run Thu, long ride + brick run Sat, long run Sun; heavy legs Tue and Thu (after the endurance session, 48 h before the weekend), pull Mon, push Fri. Strength 4× a week.</li>
-        <li><b>Quality rides</b> come from your cycling levels and the phase (Base → sweet spot, tempo, threshold · Build → threshold and sweet spot with some VO2 · Race-specific → sweet spot, threshold, tempo — a 70.3 is one long steady effort, so no sprint work). Readiness sets the starting point: <b>green → a stretch</b> past your level, <b>amber → one step past</b>, <b>red → one you can finish</b> (still real work).</li>
+        <li><b>The week</b> is fixed so the key sessions land fresh: ${wk === 'run' ? 'intervals Tue, race-pace run Thu, long run Sun, easy runs Mon and Fri, an easy ride Wed and Sat' : wk === 'bike' ? 'quality rides Tue and Thu, long ride Sat, steady rides Mon and Wed, an easy run Sun' : `quality ride Tue, race-power run Thu, long ride + brick run Sat, long run Sun${wk === 'du' ? ', easy runs where the swims would be' : ''}`}; heavy legs Tue and Thu (after the endurance session, 48 h before the weekend), pull Mon, push Fri. Strength 4× a week.</li>
+        <li><b>Quality rides</b> come from your cycling levels and the phase (Base → sweet spot, tempo, threshold · Build → threshold and sweet spot with some VO2 · Race-specific → sweet spot, threshold, tempo — no sprint work for endurance racing). Readiness sets the starting point: <b>green → a stretch</b> past your level, <b>amber → one step past</b>, <b>red → one you can finish</b> (still real work).</li>
         <li><b>Only very low readiness</b> (under 35) or possible illness swaps a ride or run for an easy one. Low readiness alone doesn’t cancel anything — you’ll be told to stay at the bottom of the range.</li>
         <li><b>Long ride and long run</b> grow from your longest recent one (+20 min ride, +10 min run each time), capped at the phase target (${T.fmtMin(Tg.bike.long)} ride, ${T.fmtMin(Tg.run.long)} run now).</li>
         <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±15% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
-        <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%, race power 82–87%. Bricks are two separate workouts — ride, change, then start the run.</li>
+        <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%${RT.run ? `, ${RT.short} race power ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}%` : ''}.${has('bike') && has('run') ? ' Bricks are two separate workouts — ride, change, then start the run.' : ''}</li>
       </ul>
     </div>
-    <div class="card"><label class="toggle"><input type="checkbox" id="tri-week" ${gym.planState().tri !== false ? 'checked' : ''}> <span>Calendar follows the 70.3 week</span></label>
+    <div class="card"><label class="toggle"><input type="checkbox" id="tri-week" ${gym.planState().tri !== false ? 'checked' : ''}> <span>Calendar follows the ${esc(RT.short)} week</span></label>
       <p class="fine">Off goes back to the plain cycling + strength week.</p></div>
     <p class="fine">From Strava (Stryd runs, Zwift/TrainerRoad rides, swims), Forge rides and swims on your watch, merged so each workout counts once. FTP and CP come from Settings.</p>`;
-  $('#race-save').onclick = () => {
-    p.eventName = $('#race-name').value.trim(); p.event = $('#race-date').value || null;
-    saveCyc(); renderRaceTab(); renderToday(); renderCycCard(); toast(p.event ? 'Race saved' : 'Saved');
+  const saveRace = (msg) => {
+    p.eventName = $('#race-name').value.trim(); p.event = $('#race-date').value || null; p.raceType = $('#race-type').value;
+    triCache.at = 0; saveCyc(); syncRaceToPlan(); raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); toast(msg);
   };
+  $('#race-save').onclick = () => saveRace(p.event || $('#race-date').value ? 'Race saved' : 'Saved');
+  $('#race-type').onchange = () => saveRace(`Training for: ${T.raceOf($('#race-type').value).label}`);
   $('#race-clear')?.addEventListener('click', () => { p.event = null; saveCyc(); renderRaceTab(); renderToday(); renderCycCard(); });
   const lv = (d) => { const st = swimState(); st.level = Math.max(1, Math.min(10, st.level + d)); st.credit = 0; triCache.at = 0; saveCyc(); renderRaceTab(); renderFocus(); toast(`Swim level ${st.level}`); };
-  $('#swim-up').onclick = () => lv(1); $('#swim-down').onclick = () => lv(-1);
-  $('#tri-week').onchange = (e) => { gym.setPlan({ ...gym.planState(), tri: e.target.checked }); renderToday(); renderCalendarTab(); toast(e.target.checked ? 'Calendar follows the 70.3 week' : 'Back to the cycling + strength week'); };
+  if ($('#swim-up')) { $('#swim-up').onclick = () => lv(1); $('#swim-down').onclick = () => lv(-1); }
+  $('#tri-week').onchange = (e) => { gym.setPlan({ ...gym.planState(), tri: e.target.checked }); renderToday(); renderCalendarTab(); toast(e.target.checked ? `Calendar follows the ${RT.short} week` : 'Back to the cycling + strength week'); };
   bindTri(root);
 }
 
@@ -2237,7 +2271,7 @@ function renderToday() {
   const hasRide = planned.some(({ item }) => item.kind === 'bike');
   let note = '';
   if (!slots.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
-  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the 70.3.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the race.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   if (!hasStrength && strengthOn && legsDue) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
   el.hidden = false;
   el.innerHTML = `
@@ -2340,7 +2374,7 @@ function startPlanned(item) {
   if (item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) chooseWhere(w, null); return; }
   if (item.kind === 'bike') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
-    gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus });
+    gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus, minutes: ui.todayRes?.[item.id]?.minutes || null });
     openTab('train'); setSport('strength');
     setTimeout(() => $('#gym-panel').scrollIntoView({ behavior: 'smooth' }), 50);
     return;
@@ -2683,6 +2717,7 @@ gym.init({
   },
 });
 // The 70.3 week lifts for the race: heavy 4–6-rep legs, 6–10-rep upper body (goal '70.3', set once; change it any time).
+try { syncRaceToPlan(); raceTabLabel(); } catch (e) { console.warn(e); }
 if (gym.planState().tri !== false && gym.goalOnce('tri', 'triGoalSet')) setTimeout(() => toast('Strength goal set to 70.3 — heavy legs, 4–6 reps'), 1500);
 syncLocationToPlan();
 markWhere();

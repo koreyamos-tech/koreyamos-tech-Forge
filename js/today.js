@@ -73,7 +73,9 @@ export function pickTonal(list, done, light, opts) { return pickTonalList(list, 
 //  • classes done 4–8 weeks ago or suggested 1–3 weeks ago, and coaches seen lately, sink a little;
 //  • ties rotate by day (a stable hash of date + class), so the order changes from day to day but not within a day.
 // `skip` = class ids offered elsewhere today; `seen` = { classId: 'YYYY-MM-DD' last suggested }; `day` = today's date.
-export function pickTonalList(list, done, light, { heavy = false, skip = [], seen = {}, day = '' } = {}) {
+// `minMin` / `maxMin` (race weeks): Korey's strength floor is 30 min, so classes under ~28 min are left out, and late in
+// a race build Forge prefers shorter classes (≤ 35 min) to save the legs for the key cardio sessions.
+export function pickTonalList(list, done, light, { heavy = false, skip = [], seen = {}, day = '', minMin = null, maxMin = null } = {}) {
   if (!Array.isArray(list) || !list.length) return [];
   const now = day ? Date.parse(day + 'T12:00:00') : Date.now();
   const ago = (t) => (Number.isFinite(t) ? (now - t) / 864e5 : Infinity);
@@ -86,7 +88,9 @@ export function pickTonalList(list, done, light, { heavy = false, skip = [], see
   const seenAgo = (w) => (seen[w.id] ? ago(Date.parse(seen[w.id] + 'T12:00:00')) : Infinity);
   const isToday = (w) => !!day && seen[w.id] === day;
   const lvl = { BEGINNER: 1, INTERMEDIATE: 2, ADVANCED: 3 };
-  const fits = list.filter((w) => !skip.includes(w.id) && w.min >= (light ? 10 : 22) && w.min <= (light ? 25 : 45));
+  const lo = minMin ?? (light ? 10 : 22), hi = Math.max(lo + 5, maxMin ?? (light ? 25 : 45));
+  let fits = list.filter((w) => !skip.includes(w.id) && w.min >= lo && w.min <= hi);
+  if (!fits.length && maxMin != null) fits = list.filter((w) => !skip.includes(w.id) && w.min >= lo && w.min <= 45);
   let pool = fits.filter((w) => isToday(w) || ((doneAgo.get(String(w.title).toLowerCase()) ?? Infinity) > 28 && seenAgo(w) > 7));
   if (pool.length < 3) pool = fits.filter((w) => (doneAgo.get(String(w.title).toLowerCase()) ?? Infinity) > 14);   // small library: relax
   if (!pool.length) pool = fits;
