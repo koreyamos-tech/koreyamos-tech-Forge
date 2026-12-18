@@ -201,6 +201,7 @@ struct RunView: View {
         TabView(selection: $page) {
             ControlsView().tag(0)
             RunMetrics().tag(1)
+            if !wm.steps.isEmpty { RunStepsView().tag(2) }
         }
         .onAppear { page = 1 }
     }
@@ -219,9 +220,11 @@ struct RunMetrics: View {
         let band: Color = step == nil ? (p == nil ? .gray : zone.color) : stateColor
         VStack(spacing: 2) {
             if let s = step {
-                HStack {
-                    Text(s.label.isEmpty ? "Step \(wm.stepIndex + 1)" : s.label).font(.caption2.bold()).lineLimit(1)
-                    Spacer()
+                // "3/9 Threshold   4:12" — which step you're on, of how many, and its time left; swipe left for the list.
+                HStack(spacing: 4) {
+                    Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.caption2.bold().monospacedDigit()).foregroundStyle(forgeOrange)
+                    Text(s.label.isEmpty ? "Step" : s.label).font(.caption2.bold()).lineLimit(1)
+                    Spacer(minLength: 2)
                     Text(fmtTime(s.start + s.d - wm.elapsed)).font(.caption2.monospacedDigit())
                 }
             } else {
@@ -264,6 +267,52 @@ struct RunMetrics: View {
     }
     var stateColor: Color {
         switch wm.targetState { case .inZone: return .green; case .under: return Color(red: 0.25, green: 0.55, blue: 0.95); case .over: return forgeOrange }
+    }
+}
+
+// Swipe left from the run screen: every step of the workout — the current one lit with its time left, done ones
+// faded, the rest with their length and target — kept scrolled to the current step.
+struct RunStepsView: View {
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        let cur = wm.finishedPlan ? wm.steps.count : wm.stepIndex
+        let left = wm.steps.dropFirst(cur + 1).count
+        ScrollViewReader { proxy in
+            List {
+                Section(header: Text(wm.finishedPlan ? "All steps done" : "Step \(cur + 1) of \(wm.steps.count) · \(left) to go")) {
+                    ForEach(Array(wm.steps.enumerated()), id: \.offset) { i, s in
+                        StepRow(step: s, index: i, current: i == cur, done: i < cur, left: s.start + s.d - wm.elapsed)
+                            .id(i)
+                            .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(i == cur ? forgeOrange.opacity(0.35) : Color(white: 0.13)))
+                    }
+                }
+            }
+            .onAppear { proxy.scrollTo(max(0, cur - 1), anchor: .top) }
+            .onChange(of: wm.stepIndex) { _, i in withAnimation { proxy.scrollTo(max(0, i - 1), anchor: .top) } }
+        }
+    }
+}
+
+struct StepRow: View {
+    let step: LiveStep
+    let index: Int
+    let current: Bool
+    let done: Bool
+    let left: Double
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Zones.of(step.pct).color).frame(width: 4)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(step.label.isEmpty ? "Step \(index + 1)" : step.label).font(.caption.bold()).lineLimit(1)
+                Text(step.to != step.from ? "\(Int(step.from))→\(Int(step.to)) W" : "\(Int(step.from)) W")
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 2)
+            Text(current ? fmtTime(left) : fmtTime(step.d)).font((current ? Font.body.bold() : Font.caption).monospacedDigit())
+            if done { Image(systemName: "checkmark").font(.caption2).foregroundStyle(.green) }
+        }
+        .opacity(done ? 0.45 : 1)
     }
 }
 

@@ -24,7 +24,7 @@ export class Session extends Emitter {
     this.mode = 'erg';             // 'erg' (trainer holds the target) | 'slope' (you ride a hill; grade %)
     this.grade = 0;
     this.live = { power: 0, cadence: 0, hr: null, speed: 0 };
-    this.p3 = [];                  // last 3 s power for display smoothing
+    this.pw = [];                  // [time, watts] of every power reading in the last few seconds → 3 s average
     this.dist = 0;
     this._zeroSince = null;
     this._lastTarget = null;
@@ -57,7 +57,7 @@ export class Session extends Emitter {
     const src = this.primary;
     this._offs = [];
     if (src) this._offs.push(src.on('data', (d) => {
-      if (d.power != null) this.live.power = d.power;
+      if (d.power != null) { this.live.power = d.power; this._notePower(d.power); }
       if (d.cadence != null && !this._ownCad()) this.live.cadence = d.cadence;
       if (d.speed != null) this.live.speed = d.speed;
       if (d.distance != null) this.live.deviceDist = d.distance;
@@ -139,7 +139,24 @@ export class Session extends Emitter {
     this.emit('state', this.state);
   }
 
-  power3() { return this.p3.length ? Math.round(this.p3.reduce((a, b) => a + b, 0) / this.p3.length) : 0; }
+  // Shown power = a true 3-second average (Korey: "use 3 second average on updating watts as shown power"), time-weighted
+  // over every reading the trainer / PM5 / Stryd sent — each value counts for as long as it stood — in ERG and Slope,
+  // riding or paused. A PM5 sends one number per stroke and a KICKR about 4 a second, so a plain mean of readings
+  // would lean towards whichever sends more often.
+  _notePower(p, now = Date.now()) {
+    this.pw.push([now, Math.max(0, p)]);
+    while (this.pw.length > 2 && this.pw[1][0] <= now - 3000) this.pw.shift();
+  }
+  power3(now = Date.now()) {
+    const pw = this.pw, from = now - 3000;
+    if (!pw.length) return Math.round(this.live.power || 0);
+    let sum = 0, dur = 0;
+    for (let i = 0; i < pw.length; i++) {
+      const a = Math.max(pw[i][0], from), b = i + 1 < pw.length ? pw[i + 1][0] : now;
+      if (b > a) { sum += pw[i][1] * (b - a); dur += b - a; }
+    }
+    return Math.round(dur > 0 ? sum / dur : pw[pw.length - 1][1]);
+  }
 
   _applyTarget(force) {
     const { watts } = this.targetNow();
@@ -192,7 +209,6 @@ export class Session extends Emitter {
     const { step, watts } = targetAt(this.compiled, Math.min(sec, this.compiled.total - 0.001));
     const target = this.workout.test ? watts : Math.round(watts * this.bias / 100);
     const power = Math.max(0, Math.round(this.live.power || 0));
-    this.p3.push(power); if (this.p3.length > 3) this.p3.shift();
     let speed;
     if (this.sport === 'bike') {
       speed = this.trainer?.kind === 'pm5' && this.live.speed ? this.live.speed : virtualSpeed(power, this.settings.weight, this.mode === 'slope' ? this.grade : 0);

@@ -163,6 +163,24 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
 .metric .v { font-size: 26px; font-weight: 720; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .metric .u { color: var(--mute); font-size: 11px; }
 .graph { padding: 6px; min-height: 90px; }
+/* The whole workout beside the graph, Zwift-style: every step with its time and target; the current one is lit and
+   counts down, done ones fade. */
+.wk-row { display: flex; gap: 8px; min-height: 90px; min-width: 0; }
+.wk-row .graph { flex: 1; min-width: 0; }
+.wsteps { position: relative; width: 42%; max-width: 260px; flex: none; padding: 4px; overflow-y: auto; overscroll-behavior: contain; font-variant-numeric: tabular-nums; }
+.wsteps[hidden] { display: none; }
+.rl-steps { width: auto; max-width: none; max-height: 190px; margin-top: 10px; background: rgba(255,255,255,.03); border-radius: 12px; }
+.wsteps .sh { display: flex; justify-content: space-between; color: var(--mute); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; padding: 2px 4px 4px; position: sticky; top: -4px; background: var(--card); z-index: 1; }
+.wsteps .st { display: grid; grid-template-columns: 4px 1fr auto; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 7px; font-size: 12.5px; line-height: 1.3; }
+.wsteps .st > div { display: flex; gap: 5px; align-items: baseline; min-width: 0; white-space: nowrap; }
+.wsteps .st i { align-self: stretch; border-radius: 2px; }
+.wsteps .st .l { color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wsteps .st b { font-weight: 650; }
+.wsteps .st .t { text-align: right; white-space: nowrap; }
+.wsteps .st.done { opacity: .38; }
+.wsteps .st.now { background: color-mix(in srgb, var(--ember) 22%, transparent); outline: 1px solid color-mix(in srgb, var(--ember) 55%, transparent); }
+.wsteps .st.now .t { font-weight: 750; color: var(--text); }
+.wsteps .st.now .l { color: var(--text); }
 .graph canvas { width: 100%; height: 100%; display: block; min-height: 80px; }
 .ctrls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
 .ctrls .seg.mode { margin: 0; }
@@ -187,8 +205,33 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
   .gauge-wrap { max-width: min(600px, 58vh); width: 100%; }
   .metrics { grid-column: 2; grid-row: 1; grid-template-columns: repeat(3, 1fr); align-content: start; }
   .metric .v { font-size: 34px; }
-  .graph { grid-column: 2; grid-row: 2; }
+  .wk-row { grid-column: 2; grid-row: 2; }
   .ctrls, .mode-tip { grid-column: 1 / span 2; }
+}
+/* Phone on its side (Korey: "phone screen needs to be able to run horizontal also" … "main power meter needs to be
+   central"): numbers + controls on the left, the power gauge and interval clock in the middle, graph + step list on
+   the right — all on one screen, nothing to scroll. */
+@media (orientation: landscape) and (max-height: 520px) {
+  #ride .ride-top { padding-top: max(4px, var(--safe-t, 0px)); padding-bottom: 4px; }
+  #ride .icon { width: 34px; height: 34px; }
+  .ride-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 6px;
+    padding: 6px max(10px, env(safe-area-inset-right)) calc(6px + var(--safe-b)) max(10px, env(safe-area-inset-left)); overflow: hidden; }
+  .hero { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; justify-content: space-between; min-height: 0; padding-top: 2px; }
+  .gauge-wrap { width: 100%; max-width: min(100%, calc((100vh - 190px) * 1.2)); }
+  .interval { padding: 4px 12px 8px; }
+  .int-remain { font-size: clamp(30px, 9vh, 44px); }
+  .int-next { font-size: 12px; }
+  .metrics { grid-column: 1; grid-row: 1; grid-template-columns: repeat(2, 1fr); gap: 5px; align-content: start; }
+  .metric { padding: 4px 8px; border-radius: 10px; }
+  .metric .k { font-size: 9.5px; } .metric .v { font-size: 20px; } .metric .u { display: none; }
+  .ctrls { grid-column: 1; grid-row: 2; gap: 6px; }
+  .ctrls .btn.round { width: 36px; height: 36px; }
+  .ctrls .wide { padding: 9px; font-size: 15px; min-width: 0; flex: 1 1 100%; }
+  .ctrls .btn.ghost { padding: 8px 10px; }
+  .wk-row { grid-column: 3; grid-row: 1 / span 2; min-height: 0; flex-direction: column; gap: 6px; }
+  .wk-row .graph { flex: 1 1 42%; min-height: 0; } .graph canvas { min-height: 0; }
+  .wk-row .wsteps { width: auto; max-width: none; flex: 1 1 58%; min-height: 0; }
+  .mode-tip { display: none; }
 }
 #ride .ride-title > div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15.5px; }
 @media (max-height: 700px) and (orientation: portrait) {

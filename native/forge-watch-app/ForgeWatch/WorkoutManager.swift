@@ -308,6 +308,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 let s = steps[stepIndex]
                 msg["step"] = s.label
                 msg["left"] = Int((s.start + s.d - elapsed).rounded())
+                msg["si"] = stepIndex          // so the phone can show "Step 3 of 9" and light it in the step list
+                msg["sn"] = steps.count
             }
         }
         PhoneLink.shared.send(msg)

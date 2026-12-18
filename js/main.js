@@ -744,6 +744,37 @@ function drawGauge(power, target, ref, judged, tol = IN_ZONE_W) {
   $('#g-needle').setAttribute('transform', `translate(${G.cx} ${G.cy}) rotate(${d.toFixed(1)})`);
 }
 
+// Every step of the workout beside the graph (Zwift-style): time and target for each, the current one lit with its
+// countdown, done ones faded, the list kept scrolled so the current step sits near the top. Built once per workout.
+function renderSteps(s, step, scale) {
+  const el = $('#ride-steps');
+  if (!el) return;
+  const st = s.compiled.steps;
+  if (s.workout.free || st.length < 2) { el.hidden = true; return; }
+  el.hidden = false;
+  const unit = s.sport === 'run' ? 'CP' : 'FTP';
+  if (ui.stepsFor !== s || ui.stepsScale !== scale) {
+    ui.stepsFor = s; ui.stepsScale = scale; ui.stepsAt = -1;
+    const tgt = (x) => `${Math.round(x.from * scale)}${x.to !== x.from ? `→${Math.round(x.to * scale)}` : ''} W`;
+    el.innerHTML = `<div class="sh"><span id="st-n"></span><span>${st.length} steps</span></div>` + st.map((x) =>
+      `<div class="st" data-i="${x.i}" title="${esc(x.label || '')} · ${Math.round(((x.pct + x.pct2) / 2) * 100)}% ${unit}"><i style="background:${zoneColor((x.pct + x.pct2) / 2, s.sport)}"></i>`
+      + `<div><b>${tgt(x)}</b>${x.label ? `<span class="l">${esc(x.label)}</span>` : ''}</div><span class="t" data-d="${x.d}">${fmtDur(x.d)}</span></div>`).join('');
+  }
+  if (ui.stepsAt !== step.i) {
+    ui.stepsAt = step.i;
+    el.querySelectorAll('.st').forEach((r) => {
+      const i = +r.dataset.i;
+      r.classList.toggle('done', i < step.i); r.classList.toggle('now', i === step.i);
+      if (i !== step.i) r.querySelector('.t').textContent = fmtDur(+r.querySelector('.t').dataset.d);
+    });
+    $('#st-n').textContent = `Step ${step.i + 1} of ${st.length}`;
+    const row = el.querySelector(`.st[data-i="${Math.max(0, step.i - 1)}"]`);
+    if (row) el.scrollTop = row.offsetTop - el.querySelector('.sh').offsetHeight - 4;
+  }
+  const now = el.querySelector('.st.now .t');
+  if (now) now.textContent = fmtDur(Math.ceil(Math.max(0, step.start + step.d - s.elapsed)));
+}
+
 function renderRide() {
   if (!session) return;
   const s = session;
@@ -757,7 +788,7 @@ function renderRide() {
   iz.textContent = s.workout.test ? '' : `${Math.round(((step.pct + step.pct2) / 2) * 100)}% ${s.sport === 'run' ? 'CP' : 'FTP'}`;
   iz.style.background = zoneColor((step.pct + step.pct2) / 2, s.sport);
   if (s.workout.free) {
-    const fp = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
+    const fp = s.power3();
     iz.textContent = fp ? runZone(fp / s.ref) : 'Zones';
     iz.style.background = fp ? zoneColor(fp / s.ref, 'run') : 'var(--line)';
   }
@@ -766,7 +797,8 @@ function renderRide() {
     ? `Up next · ${next.label || ''} <b>${fmtDur(next.d)}</b> at <b>${Math.round(next.from * scale)}${next.to !== next.from ? `→${Math.round(next.to * scale)}` : ''} W</b>`
     : 'Last interval — finish strong';
   $('#int-bar').style.width = `${Math.min(100, ((s.elapsed - step.start) / step.d) * 100)}%`;
-  const p = s.state === 'running' ? s.power3() : Math.round(s.live.power || 0);
+  renderSteps(s, step, scale);
+  const p = s.power3();
   $('#m-power').textContent = p;
   $('#m-target').textContent = s.workout.free ? '–' : watts;
   // Korey's rules: bike within ±15 W of the target, run within ±15% of it, is "in the zone". Warm-ups and recoveries
@@ -1610,6 +1642,7 @@ async function goWatch(w, outdoor) {
   closeSheet();
   try {
     await startWatchRun({ workout: w && !w.free ? w : null, outdoor, cp: settings.cp });
+    ui.watchRunW = w && !w.free ? w : null;
     toast(`Starting on your watch — ${w && !w.free ? w.name : 'free run'}${outdoor ? ' (outdoor)' : ' (treadmill)'}`);
     showRunLive({ name: w && !w.free ? w.name : 'Free run', waiting: true });
   } catch (e) {
@@ -1633,6 +1666,29 @@ async function goWatch(w, outdoor) {
 
 // Live numbers from a run on the watch, on the Run tab (and a toast when it ends).
 let runLiveT;
+// The run's steps under the live numbers — the one the watch is on lit with its time left (m.si / m.left), done ones
+// faded. Uses the workout the phone sent; a run started from the watch itself is found by name.
+function runLiveSteps(box, m) {
+  const w = [ui.watchRunW, ...LIBRARY.filter((x) => x.sport === 'run')].find((x) => x && x.name === m.name);
+  if (!w || m.waiting || m.si == null) { if (!m.waiting) box.hidden = true; if (m.waiting && w) ui.rlSteps = null; return; }
+  const c = compile(w, settings.cp);
+  if (c.steps.length < 2) { box.hidden = true; return; }
+  box.hidden = false;
+  if (ui.rlSteps !== w.id) {
+    ui.rlSteps = w.id; ui.rlAt = -1;
+    box.innerHTML = `<div class="sh"><span class="rl-sn"></span><span>${c.steps.length} steps</span></div>` + c.steps.map((x) =>
+      `<div class="st" data-i="${x.i}"><i style="background:${zoneColor((x.pct + x.pct2) / 2, 'run')}"></i><div><b>${x.from}${x.to !== x.from ? `→${x.to}` : ''} W</b>${x.label ? `<span class="l">${esc(x.label)}</span>` : ''}</div><span class="t" data-d="${x.d}">${fmtDur(x.d)}</span></div>`).join('');
+  }
+  if (ui.rlAt !== m.si) {
+    ui.rlAt = m.si;
+    box.querySelectorAll('.st').forEach((r) => { const i = +r.dataset.i; r.classList.toggle('done', i < m.si); r.classList.toggle('now', i === m.si); if (i !== m.si) r.querySelector('.t').textContent = fmtDur(+r.querySelector('.t').dataset.d); });
+    box.querySelector('.rl-sn').textContent = `Step ${m.si + 1} of ${c.steps.length} · ${c.steps.length - m.si - 1} to go`;
+    const row = box.querySelector(`.st[data-i="${Math.max(0, m.si - 1)}"]`);
+    if (row) box.scrollTop = row.offsetTop - box.querySelector('.sh').offsetHeight - 4;
+  }
+  const t = box.querySelector('.st.now .t');
+  if (t && m.left != null) t.textContent = fmtDur(Math.max(0, m.left));
+}
 function showRunLive(m) {
   const el = $('#run-live');
   if (!el) return;
@@ -1644,8 +1700,10 @@ function showRunLive(m) {
   const tgt = m.target ? `${Math.round(m.target * (1 - RUN_BAND))}–${Math.round(m.target * (1 + RUN_BAND))} W` : '';
   el.hidden = false;
   el.style.borderColor = zc;
-  el.innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
-    : `<div class="rl-top"><span>⌚ ${m.name || 'Run'}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
+  if (!el.querySelector('.rl-main')) el.innerHTML = '<div class="rl-main"></div><div class="wsteps rl-steps" hidden></div>';
+  runLiveSteps(el.querySelector('.rl-steps'), m);
+  el.querySelector('.rl-main').innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
+    : `<div class="rl-top"><span>⌚ ${m.name || 'Run'}${m.si != null && m.sn ? ` · step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
       <div class="rl-p" style="color:${zc}">${p ?? '–'}<small style="font-size:18px"> W</small></div>
       <div class="rl-z">${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}</div>
       <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>`;
