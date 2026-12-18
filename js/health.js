@@ -339,7 +339,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status];
     head.append(
       el('div', { class: 'ring', style: `--c:${color};--p:${r.score ?? 0}` }, [el('span', { text: r.score ?? '…' })]),
-      el('div', {}, [el('div', { class: 'r-title', text: `Readiness · ${r.date === localKey() ? 'today' : fmtDate(r.date)}${r.stale ? ' · not updated today' : ''}` }), el('div', { class: 'r-label', text: r.label })]),
+      el('div', {}, [el('div', { class: 'r-title', text: `Readiness · ${r.date === localKey() ? 'today' : fmtDate(r.date)}${r.stale ? ' · not updated today' : ''}` }), el('div', { class: 'r-label', text: r.label }), ...(r.note ? [el('div', { class: 'r-from', text: r.note })] : [])]),
       el('div', { class: 'r-reasons' }, (r.reasons || []).map((x) => el('div', { text: x }))));
   } else {
     head.append(el('div', { class: 'r-reasons' }, [el('b', { text: 'No Apple Health data yet.' }), el('div', { text: native ? 'Tap Sync Apple Health. The first time, iPhone asks what Forge may read — tap Turn On All, then Allow. Forge pulls in the last 60 days.' : 'Set up the Forge Health Shortcut once (Settings → Apple Health). After that, one tap here pulls in the last 60 days.' })]));

@@ -82,13 +82,13 @@ export function target({ planned = 0, readiness = null } = {}) {
     why = sick ? 'Rest day and your body’s run down — gentle movement only.' : 'Rest day — walk, stretch, easy movement.';
   } else if (sick) {
     mid = Math.min(8, strainOf(planned));
-    why = r.ill ? 'Possible illness — keep today light whatever the plan says.' : `Readiness ${r.score} is very low — keep today light.`;
+    why = r.ill ? 'Possible illness — keep today light whatever the plan says.' : (r.manual ? `${r.tag} — keep today light.` : `Readiness ${r.score} is very low — keep today light.`);
   } else {
     const f = r.status === 'green' ? 1.1 : r.status === 'amber' ? 0.95 : r.status === 'red' ? 0.8 : 1;
     mid = strainOf(planned * f);
-    why = r.status === 'green' ? `Readiness ${r.score} — ready to push: 10% past today’s plan.`
-      : r.status === 'amber' ? `Readiness ${r.score} — middling: about today’s plan.`
-      : r.status === 'red' ? `Readiness ${r.score} — low: today’s plan at the easy end.`
+    why = r.status === 'green' ? `${r.tag || `Readiness ${r.score}`} — ready to push: 10% past today’s plan.`
+      : r.status === 'amber' ? `${r.tag || `Readiness ${r.score}`} — middling: about today’s plan.`
+      : r.status === 'red' ? `${r.tag || `Readiness ${r.score}`} — low: today’s plan at the easy end.`
       : 'Today’s plan (no readiness reading yet).';
   }
   const lo = Math.max(0, Math.round((mid - 1) * 10) / 10), hi = Math.min(MAX, Math.round((mid + 1) * 10) / 10);

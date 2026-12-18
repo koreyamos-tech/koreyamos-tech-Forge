@@ -138,6 +138,10 @@
       <div class="card" id="health-setup">
         <h3>Apple Health</h3>
         <p class="help-p" id="health-native" hidden>Forge reads your HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO₂ max straight from Apple Health — no Shortcut needed. It syncs when you open the app (at most every 2 hours) or when you tap the button. The first time, iPhone asks what Forge may read: tap <b>Turn On All</b>, then <b>Allow</b>.</p>
+        <div class="wake-times">
+          <p class="help-p"><b>When readiness updates.</b> It uses the sleep that ends at your wake-up time — offshore nights not before 4:30 PM, offshore days not before 4:30 AM, at home as soon as last night's sleep is in Apple Health. Apple doesn't let apps read your Sleep Schedule, so set your wake-up times here.</p>
+          <div class="row inline"><label class="stack">Offshore nights — wake up<input type="time" id="wake-nights" value="16:30"></label><label class="stack">Offshore days — wake up<input type="time" id="wake-days" value="04:30"></label></div>
+        </div>
         <div id="health-status"><p class="help-p">Readiness and the Health tab use your HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO₂ max. An iPhone Shortcut called <b>Forge Health</b> reads them from Apple Health and sends them to your relay.</p></div>
         <div class="btnrow"><button class="btn primary" id="health-sync">Sync now</button><button class="btn ghost" id="health-copykey">Copy relay key</button></div>
         <details class="steps">

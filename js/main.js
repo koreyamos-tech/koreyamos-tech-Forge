@@ -24,6 +24,7 @@ import * as T from './tri.js';
 import * as RX from './runs.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
+import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
 
@@ -487,7 +488,7 @@ function adaptiveRide(item, status, rd) {
   const wd = new Date(item.date + 'T12:00:00').getDay();
   const ph = ridePhase(item.date);
   const zone = C.qualityZone(item.date, { ...cyc().plan, tri: gym.planState().tri !== false }, wd >= 4 || wd === 0 ? 1 : 0, ph);
-  if (rundown(rd)) return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `Readiness ${rd.score} — very low`}: the quality ride becomes an easy spin. Levels don’t drop for this.` };
+  if (rundown(rd)) return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `${rdTag(rd)}${rd.manual ? '' : ' — very low'}`}: the quality ride becomes an easy spin. Levels don’t drop for this.` };
   // Readiness sets the starting point (green → stretch, amber → productive, red → achievable); "How did that feel?"
   // moves it a notch only once the answers have been consistent (T.biasNotch), recovery/taper weeks cap it.
   const TIERS = ['achievable', 'productive', 'stretch'];
@@ -1218,6 +1219,38 @@ function renderTonal(err) {
   $('#tonal-refresh').onclick = () => { loadTonal(true); loadReadiness(); };
 }
 
+// Readiness comes from the sleep that ends at the shift's wake time (js/readiness.js): offshore nights 4:30 pm,
+// offshore days 4:30 am (settings.wake), home as soon as the night's sleep is in Apple Health.
+function wakeMode(date = P.iso()) {
+  const pl = gym.planState();
+  if (P.locationOn(pl, date, settings.location) !== 'hitch') return 'home';
+  return P.shiftOn(pl, date) || (settings.shift === 'nights' ? 'nights' : 'days');
+}
+// Korey: "if no data is collected … have a suggestion for easy, normal, hard as optional" — with no Apple Health data for
+// today the Today card offers Easy / Normal / Hard (settings.feelToday); the pick stands in for readiness until data arrives.
+const FEEL_PICK = {
+  easy: { score: 30, status: 'red', label: 'Easy day — your pick', tag: 'You picked an easy day' },
+  normal: { score: 65, status: 'amber', label: 'Normal day — your pick', tag: 'You picked a normal day' },
+  hard: { score: 82, status: 'green', label: 'Hard day — your pick', tag: 'You picked a hard day' },
+};
+tonal.setReadinessPicker((b) => {
+  const r = RD.pickReadiness(b, { now: new Date(), mode: wakeMode(), wake: settings.wake || {} });
+  const f = settings.feelToday;
+  if (r?.none && f?.date === r.target && FEEL_PICK[f.pick]) return { ...r, ...FEEL_PICK[f.pick], none: false, manual: f.pick, reasons: ['No Apple Health data today — you picked how hard to go'] };
+  return r;
+});
+// Today's wake time as a timestamp (null at home).
+function wakeGateAt() {
+  const g = RD.gateFor(wakeMode(), settings.wake || {}); if (!g) return null;
+  const [h, m] = g.split(':').map(Number), d = new Date(); d.setHours(h, m, 0, 0); return d.getTime();
+}
+let gateTimer;
+function scheduleGate() {
+  clearTimeout(gateTimer);
+  const t = wakeGateAt();
+  if (t && t > Date.now() && t - Date.now() < 20 * 3600e3) gateTimer = setTimeout(() => { renderReady(); autoSyncHealth(); }, t - Date.now() + 60e3);
+}
+
 function renderReady(err) {
   try { renderToday(); } catch (e) { console.warn(e); }
   const card = $('#ready-card');
@@ -1226,12 +1259,14 @@ function renderReady(err) {
   const r = d && d.readiness;
   if (!settings.relayUrl || (!r && !err)) { card.hidden = true; return; }
   card.hidden = false;
+  scheduleGate();
   if (!r) { card.innerHTML = `<div class="r-note">Readiness: ${err}</div>`; return; }
-  const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status];
+  const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
   card.innerHTML = `
-    <div class="ring" style="--c:${color};--p:${r.score ?? 0}"><span>${r.score ?? '…'}</span></div>
+    <div class="ring" style="--c:${color};--p:${r.manual ? 0 : r.score ?? 0}"><span>${r.manual ? '✋' : r.score ?? (r.none ? '–' : '…')}</span></div>
     <div class="r-title">Readiness · Apple Health${r.stale ? ' · not updated today' : ''}</div>
     <div class="r-label">${r.label}</div>
+    ${r.note ? `<div class="r-from">${esc(r.note)}</div>` : ''}
     <div class="r-reasons">${(r.reasons || []).map((x) => `<div>${x}</div>`).join('')}</div>
     ${err ? `<div class="r-note">Showing saved data — ${err}</div>` : '<div class="r-note">Tap for trends — HRV, sleep, resting HR and more ›</div>'}`;
 }
@@ -1289,11 +1324,21 @@ function setupNativeHealthCard() {
   $('#health-sync').textContent = lastHealthSync() ? 'Sync now' : 'Connect Apple Health';
 }
 // Opening the app syncs Apple Health quietly, at most every 2 hours, once it has been connected.
+// Also right after the wake time (the sleep that counts has just ended), and every 15 min while that sleep hasn't arrived.
 function autoSyncHealth() {
-  if (nativeHealth() && settings.relayUrl && settings.relayKey && lastHealthSync() && Date.now() - lastHealthSync() > 2 * 3600e3) syncHealth({ quiet: true });
+  if (!nativeHealth() || !settings.relayUrl || !settings.relayKey || !lastHealthSync()) return;
+  const last = lastHealthSync(), now = Date.now(), gate = wakeGateAt();
+  const rdy = tonal.cachedReadiness()?.readiness;
+  const due = now - last > 2 * 3600e3 || (gate && now >= gate && last < gate) || ((rdy?.none || rdy?.manual || rdy?.noSleep) && now - last > 15 * 60e3);
+  if (due) syncHealth({ quiet: true });
 }
 setupNativeHealthCard();
 $('#health-sync').onclick = () => syncHealth();
+for (const k of ['nights', 'days']) {
+  const inp = $(`#wake-${k}`);
+  inp.value = settings.wake?.[k] || RD.DEFAULT_WAKE[k];
+  inp.onchange = () => { if (!/^\d{2}:\d{2}$/.test(inp.value)) return; settings.wake = { ...(settings.wake || {}), [k]: inp.value }; store.saveSettings(settings); renderReady(); toast(`Offshore ${k}: readiness from the sleep ending ${RD.fmtClock(inp.value)}`); };
+}
 $('#health-copykey').onclick = async () => {
   if (!settings.relayKey) { toast('Save your relay key in Tonal connection first'); return; }
   try { await navigator.clipboard.writeText(settings.relayKey); toast('Relay key copied — paste it into the Shortcut header'); }
@@ -1421,11 +1466,12 @@ async function loadStrava(force) {
 // ---------------------------------------------------------------- Today's plan
 // Today follows the calendar (what's planned, where you are, which strength options are switched on);
 // the details — which ride, which Tonal class, which gym focus — still adapt to readiness and muscle recovery.
+const rdTag = (rd) => rd.tag || `Readiness ${rd.score}`;
 function rundown(rd) { return !!rd && (rd.ill || (rd.score != null && rd.score < 35)); }
 function rideFor(item, plan, status, rd) {
   if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${rundown(rd) ? ' Readiness is very low — an easy spin may serve you better today.' : ''}` };
   if (item.quality) return adaptiveRide(item, status, rd);
-  if (rundown(rd) && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness' : `Readiness ${rd.score}`} — the planned ride becomes an easy spin.` };
+  if (rundown(rd) && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness' : rdTag(rd)} — the planned ride becomes an easy spin.` };
   if (item.tri) { const w = workoutById(item.ref); return { id: item.ref, reason: item.role === 'brickB' ? 'Brick part 1 — finish at race power, then change and run.' : `Long ride — ${w ? T.fmtMin(Math.round(compile(w, 1).total / 60)) : ''}: 20 min past your longest recent ride${((b) => b > 0 ? ` plus ${Math.round(15 * b)} because rides have kept feeling easy` : b < 0 ? ` minus ${Math.round(-15 * b)} because rides have kept feeling hard` : '')(T.feedbackBias(settings.fb).bike)}, capped at the phase target.${status === 'red' ? ' Readiness is low — ride it, but keep the race-power blocks at the low end.' : ''}` }; }
   return { id: item.ref, reason: item.role === 'R' ? 'Easy spin — loosens the legs and adds aerobic time without stress.' : item.role === 'L' ? 'Long steady ride — the bread and butter of endurance.' : 'Steady aerobic ride for distance.' };
 }
@@ -2040,7 +2086,7 @@ function renderStrain() {
 // ---------------------------------------------------------------- runs: readiness and feedback
 function runFor(item, rd) {
   if (!item.tri) return { id: item.ref, reason: 'From your calendar.' };
-  if (rundown(rd) && item.role !== 'runE') return { id: 'tri:run-easy:30', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `Readiness ${rd.score} — very low`}: today’s run becomes 30 min easy.` };
+  if (rundown(rd) && item.role !== 'runE') return { id: 'tri:run-easy:30', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `${rdTag(rd)}${rd.manual ? '' : ' — very low'}`}: today’s run becomes 30 min easy.` };
   const b = T.feedbackBias(fbState()).run;
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
   const why = {
@@ -2442,9 +2488,9 @@ function todayPlanLine(rd, triWeek) {
     bits.push(`<b>${esc(rc.R.short)}</b> · ${T.PHASE_LABEL[rc.phase]}${rc.weeksToGo != null ? ` · ${Math.max(0, Math.round(rc.weeksToGo))} wk to go` : ' · set your race date on the race tab'}`);
   }
   if (rd?.score != null) {
-    bits.push(rundown(rd) ? `${rd.ill ? 'possible illness' : 'very low readiness'} → easy versions today`
-      : rd.status === 'green' ? 'readiness good → <b>pushing</b>: stretch targets'
-      : rd.status === 'amber' ? 'readiness OK → full targets'
+    bits.push(rundown(rd) ? `${rd.manual ? 'you picked easy' : rd.ill ? 'possible illness' : 'very low readiness'} → easy versions today`
+      : rd.status === 'green' ? `${rd.manual ? 'you picked hard' : 'readiness good'} → <b>pushing</b>: stretch targets`
+      : rd.status === 'amber' ? `${rd.manual ? 'you picked normal' : 'readiness OK'} → full targets`
       : 'readiness low → still the full session, at the bottom of each range');
   }
   return bits.length ? `<div class="td-plan">${bits.join(' · ')}</div>` : '';
@@ -2513,7 +2559,8 @@ function renderToday() {
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
-    <div class="td-ready" role="button" tabindex="0" aria-label="Readiness details"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'} <span class="td-more">›</span></div>
+    <div class="td-ready" role="button" tabindex="0" aria-label="Readiness details"><span class="dot" style="background:${dot}"></span>${rd?.manual ? esc(rd.label) : rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.noSleep ? ' <span style="color:var(--mute)">(no sleep recorded — HRV and resting HR only)</span>' : ''}` : rd?.none ? 'No Apple Health data for today yet' : 'No readiness yet — plan uses your muscle recovery'} <span class="td-more">›</span></div>
+    ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today — how hard? <em>(optional)</em></span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
     ${todayPlanLine(rd, triWeek)}
     ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('')}
     ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso()))}</div><div class="name">No training planned</div>
@@ -2523,6 +2570,14 @@ function renderToday() {
     ${note ? `<div class="note">${note}</div>` : ''}`;
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
+  el.querySelectorAll('[data-feel]').forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    const k = b.dataset.feel, cur = settings.feelToday;
+    settings.feelToday = cur?.pick === k && cur.date === rd?.target ? null : { date: rd?.target || P.iso(), pick: k };
+    store.saveSettings(settings);
+    renderReady(); try { renderStrain(); } catch (x) {}
+    toast(settings.feelToday ? `${FEEL_PICK[k].label.split(' —')[0]} — today’s workouts adjusted` : 'Back to the plan as written');
+  }));
   el.querySelectorAll('[data-nogo-add]').forEach((b) => (b.onclick = () => { const o = sug[+b.dataset.nogoAdd]; gym.setPlan(o.apply(gym.planState())); toast(`Added ${o.name}`); renderToday(); renderCalendarTab(); }));
   el.querySelectorAll('[data-today-swim]').forEach((b) => (b.onclick = () => swimSheet(workoutById(b.dataset.todaySwim))));
   el.querySelector('.td-ready').onclick = () => openTab('health');

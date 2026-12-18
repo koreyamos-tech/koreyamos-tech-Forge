@@ -79,7 +79,14 @@ export function ago(iso) {
 
 // ---------------- Apple Health readiness (same relay) ----------------
 const RCACHE = 'forge.readiness.v1';
-export const cachedReadiness = () => safe(() => JSON.parse(localStorage.getItem(RCACHE)), null);
+// Which sleep counts depends on the shift and the time of day (js/readiness.js), so it's picked on every read.
+let pickR = null;
+export const setReadinessPicker = (fn) => { pickR = fn; };
+export const cachedReadiness = () => {
+  const b = safe(() => JSON.parse(localStorage.getItem(RCACHE)), null);
+  if (!b || !pickR) return b;
+  try { return { ...b, readiness: pickR(b) || b.readiness }; } catch (e) { return b; }
+};
 export async function fetchReadiness(settings) {
   if (!settings.relayUrl || !settings.relayKey) throw new Error('Add your relay in Settings');
   const r = await fetch(`${settings.relayUrl.replace(/\/+$/, '')}/readiness?days=120`, { headers: { 'X-Forge-Key': settings.relayKey } });
