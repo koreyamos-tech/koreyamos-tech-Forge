@@ -517,6 +517,12 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .cal-it.missed .ci-n { text-decoration: line-through; }
 .cal-it.extra { background: rgba(53,208,127,.06); }
 .cal-rest { color: var(--mute); font-size: 13.5px; padding: 8px 2px; }
+.cal-rest.nogo { color: #c9b98a; }
+.cal-day.nogo { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0 6px, transparent 6px 12px); }
+.cal-it.ghost { opacity: .5; border-left-style: dashed; background: transparent; border: 1px dashed var(--line); border-left: 3px dashed var(--mute); }
+.cal-comp { display: grid; gap: 4px; }
+.cal-comp .meta { font-size: 13px; }
+.today-nogo .sug { margin-top: 6px; }
 .cal-add { width: 32px; height: 32px; border-radius: 9px; border: 1px dashed var(--line); color: var(--mute); font-size: 20px; line-height: 1; }
 .cal-foot { justify-content: center; margin-top: 4px; }
 .cal-days .chip { padding: 7px 11px; }

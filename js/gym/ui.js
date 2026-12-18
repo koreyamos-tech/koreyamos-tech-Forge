@@ -46,9 +46,13 @@ async function relay(path, body) {
   return r.json();
 }
 async function push() { try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: false }); } } catch (e) {} }
+// Did the last pull reach the relay (or is there no relay)? Missed-session checks wait for it.
+let pullOkFlag = false;
+export const pullOk = () => pullOkFlag;
 export async function pull() {
   try {
     const remote = await relay('/forge/gym');
+    pullOkFlag = true;
     if (!remote?.sessions) { if (state.sessions.length || state.profilesAt) push(); return false; }
     const before = JSON.stringify(state);
     state = G.mergeState(state, remote);

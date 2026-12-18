@@ -23,7 +23,7 @@ import * as P from './plan.js';
 import * as T from './tri.js';
 import * as RX from './runs.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-import { renderCalendar, setupSheet } from './calendar.js';
+import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
 
@@ -1311,11 +1311,11 @@ async function loadReadiness() {
 }
 
 async function loadTonal(fresh = false) {
-  if (!settings.relayUrl || !settings.relayKey) { renderTonal(); return; }
+  if (!settings.relayUrl || !settings.relayKey) { renderTonal(); noteLoaded('tonal'); return; }
   const c = tonal.cached();
-  if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); return; }
+  if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); noteLoaded('tonal'); return; }
   renderTonal();
-  try { await tonal.fetchTonal(settings, { fresh }); renderTonal(); }
+  try { await tonal.fetchTonal(settings, { fresh }); renderTonal(); noteLoaded('tonal', !tonal.cached()?.stale); }
   catch (e) { renderTonal(e.message); }
 }
 
@@ -1406,11 +1406,12 @@ async function renderStrava() {
 }
 
 async function loadStrava(force) {
-  if (!settings.relayUrl || !settings.relayKey) return;
+  if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
     if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; }
-    if (!ui.stravaConnected) return;
+    if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
+    noteLoaded('strava');
     renderHistory(); renderToday(); if (bodyMod) renderBody();
     if ($('#view-health').classList.contains('active')) renderHealthTab();
     if ($('#view-race').classList.contains('active')) renderRaceTab();
@@ -2306,7 +2307,7 @@ function addStrengthSheet() {
   const st = { day: null, where: null, focus: null, min: 45 };
   const draw = (b) => {
     const tg = (x, v) => (x === v ? 'on' : '');
-    let html = `<div class="chips wrap">${days.map((d) => { const has = on(d).filter(isStr).length; return `<button class="chip ${tg(st.day, d)}" data-day="${d}">${lab(d)}${has ? ' · has strength' : ''}</button>`; }).join('')}</div>`;
+    let html = `<div class="chips wrap">${days.map((d) => { const has = on(d).filter(isStr).length; return `<button class="chip ${tg(st.day, d)}" data-day="${d}">${lab(d)}${has ? ' · has strength' : P.isNoGo(pl, d, settings.location) ? ' · no-go day' : ''}</button>`; }).join('')}</div>`;
     if (st.day) {
       const loc = P.locationOn(pl, st.day, settings.location), sug = suggest(st.day, st.where);
       const busy = on(st.day).filter((i) => !isStr(i)).map((i) => workoutById(i.ref)?.name).filter(Boolean);
@@ -2337,7 +2338,7 @@ function addStrengthSheet() {
       else if (t.dataset.focus) st.focus = t.dataset.focus;
       else if (t.dataset.min) st.min = +t.dataset.min;
       else if (t.id === 'as-add') {
-        const prof = P.hitchOn(pl, st.day)?.shift === 'nights' ? 'nights' : 'days';
+        const prof = P.shiftOn(pl, st.day) === 'nights' ? 'nights' : 'days';
         const item = st.where === 'gym' ? { kind: 'gym', focus: st.focus, profile: prof, minutes: st.min } : { kind: 'tonal', focus: st.focus, minutes: st.min };
         gym.setPlan(P.addItem(gym.planState(), { date: st.day, ...item }));
         closeSheet(); toast(`${ADD_FOCUS[st.where].find((x) => x[0] === st.focus)[1]} · ${st.min} min added — ${lab(st.day)}`);
@@ -2503,18 +2504,26 @@ function renderToday() {
   const hasStrength = planned.some(({ item }) => item.kind === 'gym' || item.kind === 'tonal');
   const hasRide = planned.some(({ item }) => item.kind === 'bike');
   let note = '';
-  if (!slots.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
+  // No-go day (travel / shift swap / offshore Tuesday): say why, and offer what fits if there's time.
+  const nogo = P.isNoGo(pl, P.iso(), settings.location) && !slots.some((x) => !x.done);
+  const sug = nogo ? noGoSuggest(P.iso()) : [];
+  if (!nogo && !slots.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
   else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the race.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
-  if (!hasStrength && strengthOn && legsDue) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
+  if (!nogo && !hasStrength && strengthOn && legsDue) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
     <div class="td-ready" role="button" tabindex="0" aria-label="Readiness details"><span class="dot" style="background:${dot}"></span>${rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.stale ? ' <span style="color:var(--mute)">(from an earlier day — tap Sync Apple Health on the Health tab)</span>' : ''}` : 'No readiness yet — plan uses your muscle recovery'} <span class="td-more">›</span></div>
     ${todayPlanLine(rd, triWeek)}
-    ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('') || '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
+    ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('')}
+    ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso()))}</div><div class="name">No training planned</div>
+      <div class="meta">This week's sessions are on the other days. If you do have time, these fit best:</div>
+      ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
+    : slots.length ? '' : '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
     ${note ? `<div class="note">${note}</div>` : ''}`;
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
+  el.querySelectorAll('[data-nogo-add]').forEach((b) => (b.onclick = () => { const o = sug[+b.dataset.nogoAdd]; gym.setPlan(o.apply(gym.planState())); toast(`Added ${o.name}`); renderToday(); renderCalendarTab(); }));
   el.querySelectorAll('[data-today-swim]').forEach((b) => (b.onclick = () => swimSheet(workoutById(b.dataset.todaySwim))));
   el.querySelector('.td-ready').onclick = () => openTab('health');
   renderFocus();
@@ -2662,10 +2671,61 @@ function planOptions(kind, loc, date) {
     return [...made, ...list.map((w) => ({ name: w.name, meta: `${w.cat} · ${fmtDur(compile(w, 1).total)}`, patch: { kind, ref: w.id } }))];
   }
   if (kind === 'gym') {
-    const prof = P.hitchOn(gym.planState(), date || P.iso())?.shift === 'nights' ? 'nights' : 'days';
+    const prof = P.shiftOn(gym.planState(), date || P.iso()) === 'nights' ? 'nights' : 'days';
     return gym.SPLIT_KEYS.map((k) => ({ name: gym.splitLabel(k), meta: 'Built from your gym equipment', patch: { kind, focus: k, profile: prof } }));
   }
   return Object.keys(P.TONAL_FOCUS).map((g) => ({ name: `${g} session`, meta: 'Tonal · coach-led class', patch: { kind: 'tonal', focus: g } }));
+}
+
+// No-go day (travel / shift swap / offshore Tuesday): nothing is planned, but if Korey has time these fit best —
+// a key session missed earlier this week that the plan let go, an easy spin, or a short upper-body session.
+function noGoSuggest(date) {
+  const pl = gym.planState(), fb = settings.location, out = [];
+  const loc = P.locationOn(pl, date, fb), mon = P.mondayOf(date), today = P.iso();
+  const madeUp = new Set(P.itemsIn(pl, mon, P.addDays(mon, 13), fb).filter((i) => i.madeUp).map((i) => `${i.id}@${i.madeUp}`));
+  if (today > mon) {
+    const acts = actsByDate(mon, today);
+    for (let d = mon; d < today && out.length < 1; d = P.addDays(d, 1)) {
+      for (const { item, act } of P.matchDay(P.itemsOn(pl, d, fb), acts[d] || []).planned) {
+        if (act || madeUp.has(`${item.id}@${d}`) || !(P.KEY_ROLES.includes(item.role) || item.quality)) continue;
+        if (item.kind === 'swim' && loc === 'hitch') continue;
+        const day = P.parse(d).toLocaleDateString([], { weekday: 'long' });
+        out.push({ name: `Catch up ${day}'s ${P.sessionName(item)}`, meta: `You missed it and nothing replaced it — the most useful thing to do today`, apply: (p) => P.moveItem(p, item, date) });
+        break;
+      }
+    }
+  }
+  out.push({ name: `Easy ${loc === 'hitch' ? 'BikeErg' : 'KICKR'} spin · 40 min`, meta: 'Loosens the legs after travel; costs no recovery', apply: (p) => P.addItem(p, { date, kind: 'bike', ref: 'b-recovery-40' }) });
+  const opts = P.strengthOptions(pl, loc);
+  const where = loc === 'hitch' ? (opts.includes('gym') || !opts.length ? 'gym' : opts[0]) : (opts.includes('tonal') || !opts.length ? 'tonal' : opts[0]);
+  const prof = P.shiftOn(pl, date) === 'nights' ? 'nights' : 'days';
+  out.push(where === 'gym'
+    ? { name: 'Gym upper body · 30 min', meta: 'Push + pull, legs stay fresh for the key sessions', apply: (p) => P.addItem(p, { date, kind: 'gym', focus: 'upper', profile: prof, minutes: 30 }) }
+    : { name: 'Tonal core · 30 min', meta: 'Short, easy on the legs', apply: (p) => P.addItem(p, { date, kind: 'tonal', focus: 'Core', minutes: 30 }) });
+  return out;
+}
+
+// Once a day, once the finished workouts have loaded, missed sessions of the last few days are looked at:
+// key ones move to the best free day, easy ones are let go (P.compensate). Runs only when Strava/Tonal loaded
+// cleanly — offshore Wi-Fi drops would otherwise make done workouts look missed.
+const loaded = { strava: false, tonal: false, sync: false, gym: false };
+function noteLoaded(k, ok = true) {
+  if (!ok) return;
+  loaded[k] = true;
+  if (Object.values(loaded).every(Boolean)) runCompensate();
+}
+function runCompensate() {
+  const today = P.iso(), pl = gym.planState();
+  if (pl.comp?.ran === today || session) return;
+  const fb = settings.location;
+  const r = P.compensate(pl, { today, fallback: fb, acts: actsByDate(P.addDays(today, -8), today), raceDate: cyc().plan.event || null });
+  r.plan.comp.ran = today;
+  gym.setPlan(r.plan);
+  if (r.notes.length) {
+    const moved = r.notes.filter((n) => /moved to|turned up/.test(n));
+    toast(moved.length ? `Plan adjusted: ${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more on the Calendar)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
+    renderToday(); renderCalendarTab();
+  }
 }
 
 const calCtx = {
@@ -2675,6 +2735,7 @@ const calCtx = {
   acts: actsByDate,
   describe,
   options: (kind, loc, date) => planOptions(kind, loc, date),
+  noGoSuggest,
   onStart: startPlanned,
   onOpenAct: (a) => openActivity(a.h, a.tonal),
   sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
@@ -2753,10 +2814,10 @@ function syncLocationToPlan() {
   if (!pl.hitches.length) return;
   const today = P.iso();
   const loc = P.locationOn(pl, today, settings.location);
-  if (settings.locAutoFor === today + loc) return;
-  settings.locAutoFor = today + loc;
-  const hz = P.hitchOn(pl, today);
-  if (hz?.shift && hz.shift !== settings.shift) { settings.shift = hz.shift; markWhere(); }
+  const sh = P.shiftOn(pl, today);
+  if (settings.locAutoFor === today + loc + (sh || '')) return;
+  settings.locAutoFor = today + loc + (sh || '');
+  if (sh && sh !== settings.shift) { settings.shift = sh; markWhere(); }
   if (loc !== settings.location) {
     settings.location = loc; store.saveSettings(settings);
     markWhere();
@@ -2772,7 +2833,7 @@ function renderPlanSettings() {
   const nx = P.hitchOn(pl, today) || pl.hitches.find((h) => h.start > today);
   const fmt = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sw = (loc) => P.strengthOptions(pl, loc).map((k) => P.KIND_LABEL[k]).join(' + ') || 'off';
-  box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}` : 'No offshore dates entered — the plan uses the Home/Hitch switch on the Train tab.'}</p>`;
+  box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}${nx.swapAt ? ` → ${P.shiftOn(pl, nx.swapAt)}` : ''}` : 'No offshore dates entered — the plan uses the Home/Hitch switch on the Train tab.'}</p>`;
 }
 $('#plan-setup').onclick = () => setupSheet(calCtx);
 
@@ -3020,17 +3081,19 @@ if (/strava=connected/.test(location.search) || location.hash === '#settings') {
 }
 async function pullSync() {
   const r = await sync.pull(settings, history);
+  noteLoaded('sync', r.ok !== false);
   history = r.history; renderHistory(); renderToday();
   if (r.settingsChanged) { fillSettings(); renderList(); }
   if (bodyMod) renderBody();
 }
 pullSync();
-gym.pull();
+gym.pull().then(() => noteLoaded('gym', gym.pullOk()));
 renderPlanSettings();
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
-  pullSync(); gym.pull(); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
+  for (const k of Object.keys(loaded)) loaded[k] = false;   // a new day's make-up check waits for fresh data
+  pullSync(); gym.pull().then(() => noteLoaded('gym', gym.pullOk())); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
 });
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
 if (location.hash === '#calendar') openTab('calendar');

@@ -17,13 +17,13 @@ export function renderCalendar(root, ctx) {
   const to = P.addDays(from, ui.weeks * 7 - 1);
   const items = P.itemsIn(plan, from, to, C.fallback());
   const acts = C.acts(from, today);
-  const byDate = {};
-  for (const it of items) (byDate[it.date] ||= []).push(it);
+  const byDate = {}, ghosts = {};
+  for (const it of items) { (byDate[it.date] ||= []).push(it); if (it.madeUp) (ghosts[it.madeUp] ||= []).push(it); }
   const weeks = [];
   for (let w = 0; w < ui.weeks; w++) {
     const mon = P.addDays(from, w * 7);
     const days = [];
-    for (let d = 0; d < 7; d++) days.push(dayHTML(P.addDays(mon, d), today, byDate, acts, plan));
+    for (let d = 0; d < 7; d++) days.push(dayHTML(P.addDays(mon, d), today, byDate, acts, plan, ghosts));
     const sun = P.addDays(mon, 6);
     const off = [mon, P.addDays(mon, 3), sun].some((d) => P.locationOn(plan, d, C.fallback()) === 'hitch');
     weeks.push(`<div class="cal-week"><div class="cal-wh"><b>${fmtDay(mon, { month: 'short', day: 'numeric' })} – ${fmtDay(sun, { month: P.parse(sun).getMonth() === P.parse(mon).getMonth() ? undefined : 'short', day: 'numeric' })}</b>${weekNote(plan, mon, sun, off)}</div>${days.join('')}</div>`);
@@ -36,6 +36,7 @@ export function renderCalendar(root, ctx) {
         <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
       <button class="btn ghost small" data-c="setup">Offshore dates &amp; equipment</button>
     </div>
+    ${compCard(plan, today)}
     ${weeks.join('')}
     <div class="btnrow cal-foot"><button class="btn ghost" data-c="more">Show ${ui.weeks < 13 ? '4 more weeks' : 'fewer weeks'}</button><button class="btn ghost" data-c="reset">Undo my changes from today on</button></div>
     <p class="fine">Strength days follow your switches: ${['home', 'hitch'].map((l) => `${l === 'home' ? 'home' : 'offshore'} → ${P.strengthOptions(plan, l).map((k) => P.KIND_LABEL[k]).join(' + ') || 'none'}`).join(', ')}. Today’s ride adjusts to your readiness; Stryd still plans your runs.</p>`;
@@ -55,20 +56,44 @@ export function renderCalendar(root, ctx) {
 
 function save(p) { C.setPlan(p); C.onChange(); }
 
+// What the plan changed by itself for missed sessions (P.compensate), the last week of it.
+function compCard(plan, today) {
+  const log = (plan.comp?.log || []).filter((x) => x.at >= P.addDays(today, -6));
+  if (!log.length) return '';
+  const moved = log.filter((x) => /moved to|turned up/.test(x.text)), gone = log.filter((x) => !moved.includes(x));
+  const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
+  return `<div class="card cal-comp"><b>Plan adjusted for missed sessions</b>${moved.map(line).join('')}
+    ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
+}
+const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');
+// Why a no-go day has nothing on it.
+export function noGoWhy(plan, date) {
+  const h = P.hitchOn(plan, date);
+  if (!h) return P.hitchOn(plan, P.addDays(date, 1)) ? 'Travel to work' : 'Travel home';
+  if (h.start === date) return 'Travel to work';
+  if (h.end === date) return 'Travel home';
+  if (h.swapAt && P.addDays(h.swapAt, -1) === date) return `Shift swap to ${shiftName(P.shiftOn(plan, h.swapAt))}`;
+  return 'Offshore rest day';
+}
+
 function weekNote(plan, mon, sun, off) {
   const h = plan.hitches.find((x) => x.start <= sun && x.end >= mon);
-  return off && h ? `<span class="cal-off">Offshore · ${h.shift === 'nights' ? 'nights' : 'days'}</span>` : '';
+  if (!off || !h) return '';
+  const a = P.shiftOn(plan, h.start > mon ? h.start : mon), b = P.shiftOn(plan, h.end < sun ? h.end : sun);
+  return `<span class="cal-off">Offshore · ${a === b ? shiftName(a) : `${shiftName(a)} → ${shiftName(b)}`}</span>`;
 }
 function nextHitchText(plan, today) {
   const cur = P.hitchOn(plan, today);
-  if (cur) return `On hitch until ${fmtDay(cur.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${cur.shift === 'nights' ? 'night' : 'day'} shift`;
+  if (cur) return `On hitch until ${fmtDay(cur.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${P.shiftOn(plan, today) === 'nights' ? 'night' : 'day'} shift${cur.swapAt > today ? `, ${shiftName(P.shiftOn(plan, cur.swapAt))} from ${fmtDay(cur.swapAt, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}`;
   const nx = plan.hitches.find((h) => h.start > today);
   return nx ? `Next hitch ${fmtDay(nx.start, { weekday: 'short', month: 'short', day: 'numeric' })} – ${fmtDay(nx.end, { month: 'short', day: 'numeric' })}` : 'No upcoming hitch entered.';
 }
 
-function dayHTML(date, today, byDate, acts, plan) {
+function dayHTML(date, today, byDate, acts, plan, ghosts) {
   const past = date < today, isToday = date === today;
   const off = P.locationOn(plan, date, C.fallback()) === 'hitch';
+  const nogo = P.isNoGo(plan, date, C.fallback());
+  const wd = (d) => fmtDay(d, { weekday: 'short' });
   const its = byDate[date] || [];
   const done = past || isToday ? (acts[date] || []) : [];
   const m = P.matchDay(its, done);
@@ -80,14 +105,17 @@ function dayHTML(date, today, byDate, acts, plan) {
     const state = act ? 'done' : past ? 'missed' : '';
     return `<button class="cal-it k-${item.kind} ${state}" data-c="item" data-id="${esc(item.id)}">
       <span class="ci-k">${esc(d.kind)}</span><span class="ci-n">${esc(d.name)}</span>
-      <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.added ? ' · added' : item.moved ? ' · moved' : ''}</span></button>`;
+      <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.madeUp ? ` · made up from ${wd(item.madeUp)}` : item.added ? ' · added' : item.moved ? ' · moved' : item.noGoFrom ? ` · moved off ${wd(item.noGoFrom)}` : ''}</span></button>`;
   });
   const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
       <span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-n">✓ ${esc(a.name)}</span><span class="ci-m">${esc(a.meta || '')}</span></button>`);
-  const empty = !rows.length && !extras.length ? `<div class="cal-rest">${past ? '—' : 'Rest'}</div>` : '';
-  return `<div class="cal-day ${off ? 'off' : ''} ${isToday ? 'today' : ''} ${past ? 'past' : ''}">
+  // A missed session the plan moved: a faded line where it was.
+  const gone = (ghosts[date] || []).filter((it) => !planned.some((x) => x.item.id === it.id)).map((it) => `<div class="cal-it ghost"><span class="ci-k">${esc(P.KIND_LABEL[it.kind] || '')}</span><span class="ci-n">${esc(P.sessionName(it))}</span><span class="ci-m">missed → moved to ${wd(it.date)}</span></div>`);
+  const empty = nogo && !rows.length ? `<div class="cal-rest nogo">${esc(noGoWhy(plan, date))} · no training planned${past ? '' : ' — + adds one if you have time'}</div>`
+    : !rows.length && !extras.length && !gone.length ? `<div class="cal-rest">${past ? '—' : 'Rest'}</div>` : '';
+  return `<div class="cal-day ${off ? 'off' : ''} ${nogo ? 'nogo' : ''} ${isToday ? 'today' : ''} ${past ? 'past' : ''}">
     <div class="cal-d"><span>${fmtDay(date, { weekday: 'short' })}</span><b>${P.parse(date).getDate()}</b>${isToday ? '<em>Today</em>' : ''}</div>
-    <div class="cal-its">${rows.join('')}${extras.join('')}${empty}</div>
+    <div class="cal-its">${rows.join('')}${gone.join('')}${extras.join('')}${empty}</div>
     ${past ? '' : `<button class="cal-add" data-c="add" data-date="${date}" aria-label="Add a workout on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}">+</button>`}
   </div>`;
 }
@@ -110,7 +138,7 @@ function itemSheet(item) {
   const opts = C.options(item.kind, loc, item.date);
   const canStart = item.date <= P.addDays(today, 0) && item.date >= P.addDays(today, -1);
   C.sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${esc(d.kind)} · ${fmtDay(item.date, { weekday: 'long', month: 'short', day: 'numeric' })}${loc === 'hitch' ? ' · offshore' : ''}</div>
-    <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}</div>
+    <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}${item.madeUp ? `<br>Made up for the session you missed on ${fmtDay(item.madeUp, { weekday: 'long' })}.` : item.noGoFrom && !item.moved ? `<br>Moved off ${fmtDay(item.noGoFrom, { weekday: 'long' })} (${esc(noGoWhy(C.plan(), item.noGoFrom).toLowerCase())}).` : ''}</div>
     ${item.date >= today ? `<div class="btnrow">${canStart || item.date === today ? `<button class="btn primary" data-s="start">${item.kind === 'tonal' ? 'Show on Today' : 'Start'}</button>` : ''}<button class="btn" data-s="today" ${item.date === today ? 'hidden' : ''}>Do it today</button></div>
     <div class="gym-l">Move to</div><div class="chips wrap cal-days">${dayChoices(item.date)}</div>
     ${opts.length ? `<div class="gym-l">Change to</div><div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>` : ''}
@@ -132,9 +160,13 @@ function itemSheet(item) {
 function addSheet(date) {
   const loc = P.locationOn(C.plan(), date, C.fallback());
   const kinds = [...P.strengthOptions(C.plan(), loc), 'bike', 'run', ...(loc === 'home' ? ['swim'] : [])];
+  const nogo = P.isNoGo(C.plan(), date, C.fallback());
+  const sug = nogo ? C.noGoSuggest(date) : [];
   const render = (kind) => {
     const opts = C.options(kind, loc, date);
     return `<h2>Add on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
+      ${nogo ? `<div class="desc">${esc(noGoWhy(C.plan(), date))} — a no-go day, so nothing is planned. If you have time, these fit best:</div>
+      <div class="list cal-opts">${sug.map((o, i) => `<button class="card wcard sug" data-sug="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div><div class="gym-l">Or pick anything</div>` : ''}
       <div class="seg small" id="cal-kind">${kinds.map((k) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${P.KIND_LABEL[k]}</button>`).join('')}</div>
       ${P.strengthOptions(C.plan(), loc).length ? '' : `<div class="desc">Strength is switched off ${loc === 'hitch' ? 'offshore' : 'at home'} — turn it on under Offshore dates &amp; equipment.</div>`}
       <div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>
@@ -145,6 +177,8 @@ function addSheet(date) {
     root.onclick = (e) => {
       const k = e.target.closest('[data-k]');
       if (k) { kind = k.dataset.k; root.innerHTML = render(kind); return; }
+      const sg = e.target.closest('[data-sug]');
+      if (sg) { const o = sug[+sg.dataset.sug]; save(o.apply(C.plan())); C.closeSheet(); C.toast(`Added ${o.name}`); return; }
       const op = e.target.closest('[data-opt]');
       if (op) { const o = C.options(kind, loc, date)[+op.dataset.opt]; save(P.addItem(C.plan(), { date, kind, ...o.patch })); C.closeSheet(); C.toast(`Added ${o.name}`); }
     };
@@ -163,14 +197,18 @@ export function setupSheet(ctx) {
       <div class="cal-modes"><div><b>At home</b>${sw('home', 'tonal')}${sw('home', 'gym')}</div><div><b>Offshore</b>${sw('hitch', 'tonal')}${sw('hitch', 'gym')}</div></div>
       <div class="desc">Switch one off and the calendar stops planning it there. Both on: they alternate.</div>
       <div class="gym-l">Hitches</div>
-      <div class="cal-hitches">${plan.hitches.filter((h) => h.end >= P.addDays(today, -30)).map((h) => `<div class="cal-h"><span>${fmtDay(h.start, { weekday: 'short', month: 'short', day: 'numeric' })} → ${fmtDay(h.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${h.shift === 'nights' ? 'nights' : 'days'}</span><button class="chip" data-delh="${h.id}" aria-label="Delete this hitch">✕</button></div>`).join('') || '<div class="desc">None yet.</div>'}</div>
+      <div class="cal-hitches">${plan.hitches.filter((h) => h.end >= P.addDays(today, -30)).map((h) => `<div class="cal-h"><span>${fmtDay(h.start, { weekday: 'short', month: 'short', day: 'numeric' })} → ${fmtDay(h.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${h.swapAt ? `${shiftName(h.shift)} → ${shiftName(P.shiftOn(plan, h.swapAt))} (swap ${fmtDay(P.addDays(h.swapAt, -1), { weekday: 'short', month: 'short', day: 'numeric' })})` : shiftName(h.shift)}</span><button class="chip" data-delh="${h.id}" aria-label="Delete this hitch">✕</button></div>`).join('') || '<div class="desc">None yet.</div>'}</div>
       <form class="form inner cal-hform" onsubmit="return false">
         <label class="stack">First day offshore<input type="date" name="start" value="${P.addDays(today, 1)}"></label>
         <div class="gym-l">Length</div>
         <div class="chips wrap" id="cal-len">${[7, 14, 21, 28].map((n) => `<button type="button" class="chip ${n === 14 ? 'on' : ''}" data-len="${n}">${n} days</button>`).join('')}</div>
         <div class="gym-l">Shift</div>
-        <div class="seg small" id="cal-shift"><button type="button" data-shift="days" class="on">Days</button><button type="button" data-shift="nights">Nights</button></div>
+        <div class="seg small" id="cal-shift"><button type="button" data-shift="days" class="on">Days</button><button type="button" data-shift="nights">Nights</button><button type="button" data-shift="nights>days">Nights → days</button><button type="button" data-shift="days>nights">Days → nights</button></div>
+        <div class="desc">A swap happens on the no-go day nearest the middle of the hitch.</div>
       </form>
+      <div class="gym-l">No-training days offshore</div>
+      <div class="chips" id="cal-nogo">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => `<button type="button" class="chip ${P.noGoDays(plan).includes(i) ? 'on' : ''}" data-nogo="${i}">${n}</button>`).join('')}</div>
+      <div class="desc">Nothing is planned on these days while offshore, or on the travel day before / after a hitch when it falls on one. Their sessions move to the best other day that week. At home they're normal days. You can still add a workout with +.</div>
       <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-addh>Add hitch</button><button class="btn" data-close>Done</button></div>
       <p class="fine">Offshore days use your gym (“Offshore · days” or “· nights”, set up on Train → Strength) and the BikeErg. Days outside a hitch are home days.</p>`;
   };
@@ -186,12 +224,19 @@ export function setupSheet(ctx) {
       if (l) { len = +l.dataset.len; root.querySelectorAll('[data-len]').forEach((x) => x.classList.toggle('on', x === l)); return; }
       const s = e.target.closest('[data-shift]');
       if (s) { shift = s.dataset.shift; root.querySelectorAll('[data-shift]').forEach((x) => x.classList.toggle('on', x === s)); return; }
+      const ng = e.target.closest('[data-nogo]');
+      if (ng) {
+        const p = structuredClone(C.plan()), i = +ng.dataset.nogo, cur = P.noGoDays(p);
+        p.noGo = { ...(p.noGo || {}), hitch: cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i].sort() };
+        save(p); ng.classList.toggle('on', p.noGo.hitch.includes(i)); return;
+      }
       const dh = e.target.closest('[data-delh]');
       if (dh) { save(P.removeHitch(C.plan(), dh.dataset.delh)); root.innerHTML = draw(); len = 14; shift = 'days'; return; }
       if (e.target.closest('[data-addh]')) {
         const start = root.querySelector('[name=start]').value;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) { C.toast('Pick the first day offshore'); return; }
-        save(P.addHitch(C.plan(), { start, end: P.addDays(start, len - 1), shift }));
+        const end = P.addDays(start, len - 1), [first, then] = shift.split('>');
+        save(P.addHitch(C.plan(), { start, end, shift: first, swapAt: then ? P.swapDayFor(C.plan(), start, end) : undefined }));
         C.toast(`Hitch added: ${fmtDay(start, { month: 'short', day: 'numeric' })} – ${fmtDay(P.addDays(start, len - 1), { month: 'short', day: 'numeric' })}`);
         root.innerHTML = draw(); len = 14; shift = 'days';
       }

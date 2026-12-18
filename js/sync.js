@@ -40,7 +40,7 @@ export async function pushSettings(s) {
 
 // Returns { history, settingsChanged }.
 export async function pull(s, history) {
-  if (!ok(s)) return { history, settingsChanged: false };
+  if (!ok(s)) return { history, settingsChanged: false, ok: true };
   let settingsChanged = false;
   try {
     const remote = await call(s, '/forge/settings');
@@ -51,12 +51,13 @@ export async function pull(s, history) {
       await pushSettings(s);
     }
   } catch (e) {}
-  let merged = history;
+  let merged = history, ridesOk = false;
   try {
     const list = await call(s, '/forge/rides');
     const have = new Set(history.map((h) => h.id));
     merged = [...history, ...list.filter((h) => !have.has(h.id))].sort((a, b) => b.startedAt - a.startedAt);
     store.saveHistory(merged);
+    ridesOk = true;
     // Upload rides recorded here that the relay doesn't have yet (including ones from before sync existed).
     const remoteIds = new Set(list.map((h) => h.id));
     const toPush = [...new Set([...pending(), ...history.filter((h) => !remoteIds.has(h.id)).map((h) => h.id)])];
@@ -65,5 +66,5 @@ export async function pull(s, history) {
       if (ride) await pushRide(s, ride); else setPending(pending().filter((x) => x !== id));
     }
   } catch (e) {}
-  return { history: merged, settingsChanged };
+  return { history: merged, settingsChanged, ok: ridesOk };
 }
