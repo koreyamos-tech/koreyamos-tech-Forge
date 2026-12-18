@@ -94,6 +94,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var restWarned = false
     // Strength
     @Published var lift: LiftWorkout?
+    // Weight / rep change made to the remaining sets by each rated set (rateLast), so a re-rate can undo it.
+    fileprivate var rateMove: [Int: (dw: Double, dr: Int)] = [:]
     @Published var liftSets: [LiftSet] = []      // the plan, as adjusted on the watch
     @Published var liftIdx = 0
     @Published var liftDone: [DoneSet] = []
@@ -494,7 +496,6 @@ extension WorkoutManager {
     // phone uses it for next time, and the rest of this exercise's sets move now (Korey: bigger moves from the rating):
     // Super easy +2 steps (+3 at the top of the rep range), Easy +1 (+2), No more below the range −1 (−2), else −1 rep.
     // Changing the rating undoes the earlier move first.
-    private var rateMove: [Int: (dw: Double, dr: Int)] = [:]
     func rateLast(_ k: String) {
         guard !liftDone.isEmpty else { return }
         let di = liftDone.count - 1
