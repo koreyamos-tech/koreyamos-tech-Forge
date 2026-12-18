@@ -67,8 +67,9 @@ function compCard(plan, today) {
 }
 const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');
 // Why a no-go day has nothing on it.
-export function noGoWhy(plan, date) {
+export function noGoWhy(plan, date, fallback = C?.fallback?.()) {
   const h = P.hitchOn(plan, date);
+  if (!h && P.locationOn(plan, date, fallback) === 'hitch') return 'Offshore rest day';   // no hitch dates: the Offshore switch
   if (!h) return P.hitchOn(plan, P.addDays(date, 1)) ? 'Travel to work' : 'Travel home';
   if (h.start === date) return 'Travel to work';
   if (h.end === date) return 'Travel home';
@@ -138,7 +139,7 @@ function itemSheet(item) {
   const opts = C.options(item.kind, loc, item.date);
   const canStart = item.date <= P.addDays(today, 0) && item.date >= P.addDays(today, -1);
   C.sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${esc(d.kind)} · ${fmtDay(item.date, { weekday: 'long', month: 'short', day: 'numeric' })}${loc === 'hitch' ? ' · offshore' : ''}</div>
-    <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}${item.madeUp ? `<br>Made up for the session you missed on ${fmtDay(item.madeUp, { weekday: 'long' })}.` : item.noGoFrom && !item.moved ? `<br>Moved off ${fmtDay(item.noGoFrom, { weekday: 'long' })} (${esc(noGoWhy(C.plan(), item.noGoFrom).toLowerCase())}).` : ''}</div>
+    <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}${item.madeUp ? `<br>Made up for the session you missed on ${fmtDay(item.madeUp, { weekday: 'long' })}.` : item.noGoFrom && !item.moved && P.isNoGo(C.plan(), item.noGoFrom, C.fallback()) ? `<br>Moved off ${fmtDay(item.noGoFrom, { weekday: 'long' })} (${esc(noGoWhy(C.plan(), item.noGoFrom).toLowerCase())}).` : ''}</div>
     ${item.date >= today ? `<div class="btnrow">${canStart || item.date === today ? `<button class="btn primary" data-s="start">${item.kind === 'tonal' ? 'Show on Today' : 'Start'}</button>` : ''}<button class="btn" data-s="today" ${item.date === today ? 'hidden' : ''}>Do it today</button></div>
     <div class="gym-l">Move to</div><div class="chips wrap cal-days">${dayChoices(item.date)}</div>
     ${opts.length ? `<div class="gym-l">Change to</div><div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>` : ''}

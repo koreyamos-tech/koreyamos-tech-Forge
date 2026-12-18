@@ -50,6 +50,7 @@ async function push() { try { const m = await relay('/forge/gym', state); if (m?
 let pullOkFlag = false;
 export const pullOk = () => pullOkFlag;
 export async function pull() {
+  pullOkFlag = false;
   try {
     const remote = await relay('/forge/gym');
     pullOkFlag = true;

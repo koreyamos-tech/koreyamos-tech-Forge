@@ -56,6 +56,25 @@ for (const rt of ['703', '10k', 'bike', 'duathlon']) {
   const late = P.compensate(r.plan, { today: '2027-01-14', fallback: 'home', acts: { '2027-01-13': wed.map((i) => ({ kind: i.kind, name: 'x' })) } });
   const back = P.itemsIn(late.plan, '2027-01-13', '2027-01-20', 'home');
   ok(back.find((i) => i.id === q.id)?.date === '2027-01-13' && P.itemsOn(late.plan, moved.date, 'home').length === P.itemsOn(plan, moved.date, 'home').length && late.notes.some((n) => /turned up/.test(n)), 'a session that turns up late is put back');
+  // Late again: the make-up day (Fri) has passed with nothing done, then Wednesday's ride turns up — still put back.
+  const late2 = P.compensate(r.plan, { today: '2027-01-16', fallback: 'home', acts: { '2027-01-13': wed.map((i) => ({ kind: i.kind, name: 'x' })), '2027-01-14': P.itemsOn(r.plan, '2027-01-14', 'home').map((i) => ({ kind: i.kind, name: 'x' })) } });
+  ok(P.itemsIn(late2.plan, '2027-01-13', '2027-01-13', 'home').some((i) => i.id === q.id) && !late2.notes.some((n) => /already a make-up/.test(n)), 'a make-up whose day has passed is still put back when the session turns up');
+  // Moving a make-up yourself gives back what it replaced.
+  const before15 = P.itemsOn(plan, moved.date, 'home').length;
+  const mv = P.moveItem(r.plan, moved, '2027-01-17');
+  ok(P.itemsOn(mv, moved.date, 'home').length === before15 && !P.itemsIn(mv, '2027-01-17', '2027-01-17', 'home').find((i) => i.id === q.id)?.madeUp, 'moving a make-up brings back the session it replaced');
+  ok(P.itemsOn(P.removeItem(r.plan, moved), moved.date, 'home').length === before15, 'removing a make-up brings back the session it replaced');
+  // Something already done today: a make-up never goes onto today (it would take that session's place and its tick).
+  {
+    const hp = { ...P.defaultPlan(), raceType: '703', since: '2027-02-01' };
+    const tue = P.itemsOn(hp, '2027-02-02', 'home'), wedI = P.itemsOn(hp, '2027-02-03', 'home');
+    const qq = tue.find((i) => i.quality);
+    const a2 = { '2027-02-02': tue.filter((i) => i !== qq).map((i) => ({ kind: i.kind, name: 'x' })), '2027-02-03': wedI.filter((i) => i.kind === 'bike').map(() => ({ kind: 'bike', name: 'Easy spin 6am' })) };
+    const r5 = P.compensate(hp, { today: '2027-02-03', fallback: 'home', acts: a2 });
+    const where = P.itemsIn(r5.plan, '2027-02-03', '2027-02-09', 'home').find((i) => i.id === qq.id);
+    console.log('  done-today case:', r5.notes);
+    ok(qq && wedI.some((i) => i.kind === 'bike') && (!where || where.date !== '2027-02-03'), 'nothing is made up onto today once a workout is done today');
+  }
   // An easy session is let go.
   const easyDay = week(plan, '2027-01-11').find((x) => x.items.some((i) => i.role === 'E' || i.role === 'runE'));
   const e = easyDay.items.find((i) => i.role === 'E' || i.role === 'runE');

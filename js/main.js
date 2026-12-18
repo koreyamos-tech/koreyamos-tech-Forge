@@ -1198,10 +1198,10 @@ function renderTonal(err) {
   card.hidden = false;
   if (!ins) { card.innerHTML = `<div class="t-head"><span class="t-title">Tonal</span></div><div class="${err ? 'err' : 't-last'}">${err ? `Couldn’t reach Tonal: ${err}` : 'Loading your strength work…'}</div>`; return; }
   // Whole-body readiness outranks Tonal's "legs are fresh".
-  const rs = tonal.cachedReadiness()?.readiness?.status;
+  const rdy = tonal.cachedReadiness()?.readiness, rs = rdy?.status;
   if (ins.advice?.level === 'go' && (rs === 'red' || rs === 'amber')) {
     ins.advice = rs === 'red'
-      ? { level: 'easy', text: `Legs are fresh on Tonal (${ins.legReady}%), but your body is run down today — keep it easy.` }
+      ? { level: 'easy', text: rdy.manual ? `Legs are fresh on Tonal (${ins.legReady}%), but you picked an easy day — keep it easy.` : `Legs are fresh on Tonal (${ins.legReady}%), but your body is run down today — keep it easy.` }
       : { level: 'easy', text: `Legs are fresh on Tonal (${ins.legReady}%). Readiness is normal — train as planned.` };
   }
   const vol = ins.week.volume >= 1000 ? `${(ins.week.volume / 1000).toFixed(1)}k` : ins.week.volume;
@@ -1329,7 +1329,7 @@ function autoSyncHealth() {
   if (!nativeHealth() || !settings.relayUrl || !settings.relayKey || !lastHealthSync()) return;
   const last = lastHealthSync(), now = Date.now(), gate = wakeGateAt();
   const rdy = tonal.cachedReadiness()?.readiness;
-  const due = now - last > 2 * 3600e3 || (gate && now >= gate && last < gate) || ((rdy?.none || rdy?.manual || rdy?.noSleep) && now - last > 15 * 60e3);
+  const due = now - last > 2 * 3600e3 || (gate && now >= gate && last < gate) || ((rdy?.none || rdy?.manual || rdy?.noSleep || rdy?.pending) && now - last > 15 * 60e3);
   if (due) syncHealth({ quiet: true });
 }
 setupNativeHealthCard();
@@ -1361,7 +1361,7 @@ async function loadTonal(fresh = false) {
   if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); noteLoaded('tonal'); return; }
   renderTonal();
   try { await tonal.fetchTonal(settings, { fresh }); renderTonal(); noteLoaded('tonal', !tonal.cached()?.stale); }
-  catch (e) { renderTonal(e.message); }
+  catch (e) { renderTonal(e.message); noteLoaded('tonal', !homeLately()); }
 }
 
 const clamp = (v, a, b, d) => (Number.isFinite(v) && v >= a && v <= b ? v : d);
@@ -2563,7 +2563,7 @@ function renderToday() {
     ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today — how hard? <em>(optional)</em></span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
     ${todayPlanLine(rd, triWeek)}
     ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('')}
-    ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso()))}</div><div class="name">No training planned</div>
+    ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso(), settings.location))}</div><div class="name">No training planned</div>
       <div class="meta">This week's sessions are on the other days. If you do have time, these fit best:</div>
       ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
     : slots.length ? '' : '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
@@ -2769,9 +2769,13 @@ function noteLoaded(k, ok = true) {
   loaded[k] = true;
   if (Object.values(loaded).every(Boolean)) runCompensate();
 }
+// Tonal only matters for home days: when it can't be reached and the last few days were offshore, don't wait for it.
+function homeLately() { const pl = gym.planState(), t = P.iso(); for (let i = 0; i <= 4; i++) if (P.locationOn(pl, P.addDays(t, -i), settings.location) === 'home') return true; return false; }
+let compT;
 function runCompensate() {
   const today = P.iso(), pl = gym.planState();
-  if (pl.comp?.ran === today || session) return;
+  if (pl.comp?.ran === today) return;
+  if (session) { clearTimeout(compT); compT = setTimeout(runCompensate, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   const r = P.compensate(pl, { today, fallback: fb, acts: actsByDate(P.addDays(today, -8), today), raceDate: cyc().plan.event || null });
   r.plan.comp.ran = today;

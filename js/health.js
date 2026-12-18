@@ -336,9 +336,9 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   const r = data?.readiness;
   const head = el('div', { class: 'card ready hh-ready' });
   if (r) {
-    const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status];
+    const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
     head.append(
-      el('div', { class: 'ring', style: `--c:${color};--p:${r.score ?? 0}` }, [el('span', { text: r.score ?? '…' })]),
+      el('div', { class: 'ring', style: `--c:${color};--p:${r.manual ? 0 : r.score ?? 0}` }, [el('span', { text: r.manual ? '✋' : r.score ?? (r.none ? '–' : '…') })]),
       el('div', {}, [el('div', { class: 'r-title', text: `Readiness · ${r.date === localKey() ? 'today' : fmtDate(r.date)}${r.stale ? ' · not updated today' : ''}` }), el('div', { class: 'r-label', text: r.label }), ...(r.note ? [el('div', { class: 'r-from', text: r.note })] : [])]),
       el('div', { class: 'r-reasons' }, (r.reasons || []).map((x) => el('div', { text: x }))));
   } else {

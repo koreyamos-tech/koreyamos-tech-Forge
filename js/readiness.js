@@ -29,25 +29,46 @@ export function pickReadiness(body, { now = new Date(), mode = 'home', wake = {}
   if (!rows.length) return body?.readiness || null;
   const gate = gateFor(mode, wake);
   const T = targetDay(now, gate);
-  // T's sleep: row T, or a sleep that ended in T's evening (the relay files it under T + 1 with a negative wake).
-  const isT = (r) => r.date === T || (r.date === addDays(T, 1) && r.wake < 0);
-  let idx = rows.findIndex((r) => isT(r) && hasSleep(r));
-  // Korey: "if sleep isn't read just use health readings" — that day's HRV / resting HR / breathing without sleep.
-  const noSleep = idx < 0;
-  if (noSleep) idx = rows.findIndex((r) => r.date === T && (r.hrv != null || r.rhr != null));
+  const today = iso(now), h = now.getHours();
+  // Home has no set wake time: until this morning's sleep is in (and before 10 am) yesterday's reading stands.
+  const homeWait = !gate && h < 10;
+  return pickFor(rows, T, { now, gate, mode, homeWait, today });
+}
+
+// A sleep's own day: the relay files a sleep that ended after 6 pm under the next day, with a negative wake.
+const sleepDate = (r) => (r.wake != null && r.wake < 0 ? addDays(r.date, -1) : r.date);
+function pickFor(rows, T, { now, gate, mode, homeWait, today }) {
   const shift = mode === 'nights' ? 'night shift' : mode === 'days' ? 'day shift' : '';
+  const day = (d) => (d === today ? 'today' : d === addDays(today, -1) ? 'yesterday' : new Date(`${d}T12:00`).toLocaleDateString('en-US', { weekday: 'short' }));
+  let idx = rows.findIndex((r) => hasSleep(r) && sleepDate(r) === T);
+  let noSleep = false, pending = false;
+  if (idx < 0 && homeWait) {
+    // Not up yet / sleep not synced: yesterday's reading, and keep checking.
+    const prev = pickFor(rows, addDays(T, -1), { now, gate, mode, homeWait: false, today });
+    if (prev && !prev.none) return { ...prev, pending: true, target: T, note: `Today's sleep isn't in yet — showing ${day(prev.from)}'s` };
+    pending = true;
+  }
   if (idx < 0) {
-    // Nothing for today at all: no score — Today offers Easy / Normal / Hard instead.
-    return { date: T, score: null, status: 'none', none: true, label: 'No Apple Health data for today yet', reasons: [], target: T, gate, mode,
-      note: gate && T !== iso(now) ? `Nothing from the sleep that ended ${fmtClock(gate)} yesterday` : `Nothing from ${gate ? `the sleep that ends ${fmtClock(gate)}` : "last night's sleep"} yet — sync Apple Health, or pick how hard to go on Today` };
+    // Korey: "if sleep isn't read just use health readings" — that day's HRV / resting HR without sleep.
+    idx = rows.findIndex((r) => r.date === T && !hasSleep(r) && (r.hrv != null || r.rhr != null));
+    noSleep = idx >= 0;
+  }
+  if (idx < 0) {
+    return { date: T, score: null, status: 'none', none: true, pending, label: 'No Apple Health data for today yet', reasons: [], target: T, gate, mode,
+      note: `Nothing from ${gate ? `the sleep that ends ${fmtClock(gate)}` : "last night's sleep"} yet — sync Apple Health, or pick how hard to go on Today` };
   }
   const row = rows[idx];
-  const s = scoreDay(rows, idx, true);
-  const day = (d) => (d === iso(now) ? 'today' : d === addDays(iso(now), -1) ? 'yesterday' : new Date(`${d}T12:00`).toLocaleDateString('en-US', { weekday: 'short' }));
+  let s = scoreDay(rows, idx, true);
+  // Awake readings against an asleep baseline read low: without sleep the score can't, on its own, turn sessions
+  // into easy ones (illness warning signs still can).
+  if (noSleep && s.score != null && !s.ill) {
+    const score = Math.max(40, Math.min(85, s.score));
+    const status = score >= 75 ? 'green' : score >= 55 ? 'amber' : 'red';
+    s = { ...s, score, status, label: { green: 'Primed — a good day for hard intervals', amber: 'Normal — train as planned', red: 'Run down — keep it easy or rest' }[status] };
+  }
   const ended = row.wake != null ? ` ${fmtClock(`${Math.floor(((row.wake % 1440) + 1440) % 1440 / 60)}:${pad(((row.wake % 60) + 60) % 60)}`)}` : '';
-  const sleepDay = row.wake != null && row.wake < 0 ? addDays(row.date, -1) : row.date;
-  let note = noSleep ? `No sleep recorded ${day(row.date) === 'today' ? 'last night' : `for ${day(row.date)}`} — from your HRV and resting heart rate only` : `From the sleep that ended ${day(sleepDay)}${ended}`;
-  if (gate && T !== iso(now)) note += ` · next after ${fmtClock(gate)} (${shift})`;
+  let note = noSleep ? `No sleep recorded ${T === today ? 'last night' : `for ${day(T)}`} — from your HRV and resting heart rate only (less certain)` : `From the sleep that ended ${day(sleepDate(row))}${ended}`;
+  if (gate && T !== today) note += ` · next after ${fmtClock(gate)} (${shift})`;
   return { ...s, today: row, from: row.date, target: T, noSleep, gate, mode, note, stale: false };
 }
 

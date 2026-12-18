@@ -109,13 +109,15 @@ const TONAL_ROT = ['Legs', 'Push', 'Pull'];
 
 // Auto items for one date (before your edits): the week's pattern, with a no-go day's sessions moved to the best
 // other day of that week (key sessions first; an easy session with no room left is let go).
-const weekCache = new WeakMap();
+// Cached by what the weeks depend on (gym.planState() hands out a fresh object on every call). Items are copied out
+// so a caller changing one can't change the cache.
+const weekCache = new Map();
 export function autoItems(plan, date, fallback) {
   const sig = JSON.stringify([fallback, plan.hitches, plan.modes, plan.locOverride, plan.noGo, plan.tri, plan.raceType]);
-  let c = weekCache.get(plan);
-  if (!c || c.sig !== sig) weekCache.set(plan, (c = { sig, weeks: {} }));
+  let c = weekCache.get(sig);
+  if (!c) { if (weekCache.size > 6) weekCache.delete(weekCache.keys().next().value); weekCache.set(sig, (c = {})); }
   const mon = mondayOf(date);
-  return (c.weeks[mon] ||= weekAuto(plan, mon, fallback))[date] || [];
+  return ((c[mon] ||= weekAuto(plan, mon, fallback))[date] || []).map((it) => ({ ...it }));
 }
 function weekAuto(plan, mon, fallback) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i));
@@ -135,7 +137,7 @@ function weekAuto(plan, mon, fallback) {
     const it = queue.shift();
     const r = bestDay(plan, it, open, { ...edge, ...out }, fallback, it.date, { swapStrength: true });
     if (!r) continue;
-    const x = fitTo({ ...it, date: r.date, autoDate: r.date, noGoFrom: it.date }, plan, r.date, fallback);
+    const x = fitTo({ ...it, date: r.date, autoDate: r.date, noGoFrom: it.noGoFrom || (blocked.includes(it.date) ? it.date : undefined) }, plan, r.date, fallback);
     if (!x) continue;
     if (r.replace) { out[r.date] = out[r.date].filter((y) => y !== r.replace); queue.push(r.replace); queue.sort((a, b) => prio(a) - prio(b)); }
     out[r.date].push(x);
@@ -286,10 +288,16 @@ export const itemsOn = (plan, date, fallback) => itemsIn(plan, date, date, fallb
 
 // ---------------------------------------------------------------- editing (each returns a new plan)
 const clone = (p) => structuredClone(p);
+// A make-up you move or remove yourself stops being a make-up: the session it took the place of comes back.
+function release(p, id) {
+  for (const [k, e] of Object.entries(p.edits)) if (e.replacedBy === id) { const { removed, replacedBy, ...rest } = e; if (Object.values(rest).some((v) => v !== undefined)) p.edits[k] = rest; else delete p.edits[k]; }
+  p.added = p.added.map((a) => { if (a.replacedBy !== id) return a; const { removed, replacedBy, ...rest } = a; return rest; });
+}
 export function moveItem(plan, item, date) {
   const p = clone(plan);
-  if (item.added) p.added = p.added.map((a) => (a.id === item.id ? { ...a, date } : a));
-  else p.edits[item.id] = { ...p.edits[item.id], date: date === (item.origin || item.autoDate || item.id.split(':')[0]) ? undefined : date, madeUp: undefined };
+  if (item.madeUp) release(p, item.id);
+  if (item.added) p.added = p.added.map((a) => { if (a.id !== item.id) return a; const { madeUp, before, ...rest } = a; return { ...rest, date }; });
+  else p.edits[item.id] = { ...p.edits[item.id], date: date === (item.origin || item.autoDate || item.id.split(':')[0]) ? undefined : date, madeUp: undefined, before: undefined };
   if (p.edits[item.id] && !Object.values(p.edits[item.id]).some((v) => v !== undefined)) delete p.edits[item.id];
   return p;
 }
@@ -301,6 +309,7 @@ export function changeItem(plan, item, patch) {
 }
 export function removeItem(plan, item) {
   const p = clone(plan);
+  if (item.madeUp) release(p, item.id);
   if (item.added) p.added = p.added.filter((a) => a.id !== item.id);
   else p.edits[item.id] = { ...p.edits[item.id], removed: true };
   return p;
@@ -361,8 +370,9 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   const notes = [];
   const from = [addDays(today, -lookback), p.since || '0000-00-00'].sort()[1];
   // A made-up session whose original day now shows it done (the activity arrived late) goes back where it was.
-  for (const it of itemsIn(p, today, addDays(today, 7), fallback)) {
+  for (const it of itemsIn(p, addDays(today, -lookback - 6), addDays(today, 7), fallback)) {
     if (!it.madeUp || it.madeUp >= today) continue;
+    if (it.date < today && matchDay(itemsOn(p, it.date, fallback), acts[it.date] || []).planned.some((x) => x.item.id === it.id && x.act)) continue;
     const { extra } = matchDay(itemsOn(p, it.madeUp, fallback), acts[it.madeUp] || []);
     if (!matchDay([it], extra).planned[0].act) continue;
     p = undoMakeUp(p, it);
@@ -374,7 +384,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
       const key = `${item.id}@${d}`;
       if (act || p.comp.done[key]) continue;
       p.comp.done[key] = today;
-      const r = makeUp(p, item, d, { today, fallback, raceDate });
+      const r = makeUp(p, item, d, { today, fallback, raceDate, doneToday: (acts[today] || []).length > 0 });
       p = r.plan; notes.push(r.note);
     }
   }
@@ -383,7 +393,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   p.comp.log = [...notes.map((text) => ({ at: today, text })), ...p.comp.log].slice(0, 12);
   return { plan: p, notes };
 }
-function makeUp(p, item, d, { today, fallback, raceDate }) {
+function makeUp(p, item, d, { today, fallback, raceDate, doneToday }) {
   const name = sessionName(item), was = `${wdName(d)}'s ${name}`;
   const keep = (note) => ({ plan: p, note });
   if (item.madeUp) return keep(`${cap(was)} (already a make-up) was missed too — let go; the plan carries on.`);
@@ -399,7 +409,7 @@ function makeUp(p, item, d, { today, fallback, raceDate }) {
   if (nx && dayNum(nx.date) - dayNum(today) <= (LONG.includes(item.role) ? 5 : 3) && !isStr(item)) return keep(`${cap(was)} was missed — the next one is ${wdDate(nx.date)}, so it isn't doubled up.`);
   if (nx && isStr(item) && dayNum(nx.date) - dayNum(today) <= (isLegs(item) ? 3 : 1)) return keep(`${cap(was)} was missed — the next ${isLegs(item) ? 'leg' : 'upper-body'} session is ${nx.date === today ? 'today' : nx.date === addDays(today, 1) ? 'tomorrow' : wdDate(nx.date)}.`);
   const days = [];
-  for (let x = today; x <= horizon && (!nx || x < addDays(nx.date, -1) || isStr(item)); x = addDays(x, 1)) if (!isNoGo(p, x, fallback)) days.push(x);
+  for (let x = today; x <= horizon && (!nx || x < addDays(nx.date, -1) || isStr(item)); x = addDays(x, 1)) if (!isNoGo(p, x, fallback) && !(x === today && doneToday)) days.push(x);
   const out = {};
   for (const y of itemsIn(p, addDays(today, -1), addDays(horizon, 1), fallback)) (out[y.date] ||= []).push(y);
   // Never a leg day next to another leg day.

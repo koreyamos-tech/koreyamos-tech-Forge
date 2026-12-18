@@ -17,10 +17,14 @@ const part10 = { date: '2027-01-10', hrv: 20, rhr: 70 };   // HRV from the eveni
 let r = R.pickReadiness(body([full10]), { now: at('2027-01-10T07:10'), mode: 'home' });
 ok(r.from === '2027-01-10' && !r.noSleep, 'home: today once the sleep has synced');
 r = R.pickReadiness(body([part10]), { now: at('2027-01-10T05:00'), mode: 'home' });
+ok(r.from === '2027-01-09' && r.pending && /isn't in yet/.test(r.note), `home 5 am, sleep not in yet: yesterday's stands (${r.note})`);
+r = R.pickReadiness(body(), { now: at('2027-01-10T00:30'), mode: 'home' });
+ok(r.from === '2027-01-09' && !r.none, 'home just after midnight: yesterday\'s, not "no data"');
+r = R.pickReadiness(body([part10]), { now: at('2027-01-10T10:30'), mode: 'home' });
 ok(r.from === '2027-01-10' && r.noSleep && /No sleep recorded last night — from your HRV and resting heart rate only/.test(r.note) && !r.reasons.some((x) => /^Sleep/.test(x)), `home, sleep not read: today's HRV + resting HR (${r.note})`);
-ok(r.score < R.pickReadiness(body([full10]), { now: at('2027-01-10T07:10'), mode: 'home' }).score, 'low HRV / high resting HR still lower the score without sleep');
+ok(r.score < R.pickReadiness(body([full10]), { now: at('2027-01-10T07:10'), mode: 'home' }).score && r.score >= 40, `low HRV / high resting HR lower the score without sleep, but not into easy-only territory (${r.score})`);
 ok(r.score !== 12, 'the relay\'s own pick is replaced');
-r = R.pickReadiness(body(), { now: at('2027-01-10T07:00'), mode: 'home' });
+r = R.pickReadiness(body(), { now: at('2027-01-10T10:30'), mode: 'home' });
 ok(r.none && r.score == null && r.status === 'none', 'home, nothing at all for today: no score (Today offers Easy / Normal / Hard)');
 
 // Offshore nights: wake 4:30 pm.
@@ -37,6 +41,10 @@ ok(r.none && /Nothing from the sleep that ends 4:30 PM yet/.test(r.note), `night
 r = R.pickReadiness(body([{ date: '2027-01-11', hrv: 50, rhr: 53, sleep: 7, wake: -330 }]), { now: at('2027-01-10T19:00'), mode: 'nights' });
 ok(r.from === '2027-01-11' && !r.noSleep && /ended today 6:30 PM/.test(r.note), `a sleep ending 6:30 pm counts for today (${r.note})`);
 
+// Yesterday evening's sleep (filed under today, negative wake) is not today's day sleep.
+r = R.pickReadiness(body([{ date: '2027-01-10', hrv: 50, rhr: 53, sleep: 7, wake: -350 }]), { now: at('2027-01-10T17:00'), mode: 'nights' });
+ok(r.from !== '2027-01-10' || r.noSleep || r.none, `a sleep that ended yesterday 6:10 pm isn't today's (${r.note})`);
+ok(r.none || r.noSleep, 'so it counts as not synced yet (keeps re-syncing)');
 // Offshore days: wake 4:30 am.
 const d10 = { ...full10, wake: 270 };
 ok(R.pickReadiness(body([d10]), { now: at('2027-01-10T04:00'), mode: 'days' }).from === '2027-01-09', 'days before 4:30 am: last night\'s not read yet');
