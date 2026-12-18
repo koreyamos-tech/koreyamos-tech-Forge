@@ -58,6 +58,8 @@ export async function pull() {
 }
 
 // ---------------------------------------------------------------- for the rest of Forge
+export const allSessions = () => sessions();
+export const bodyWeightLb = () => bodyLb();
 export function historyEntries() { return sessions().map((s) => G.historyEntry(s, bodyLb())); }
 // Gym sessions in the shape Today's plan understands ({ name, start, muscles:[{group,value}] }).
 export function asTonalLike() {

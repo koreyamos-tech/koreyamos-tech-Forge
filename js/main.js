@@ -24,6 +24,7 @@ import * as T from './tri.js';
 import * as RX from './runs.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet } from './calendar.js';
+import * as PG from './progress-ui.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -406,6 +407,7 @@ function applyFtp(next, basis) {
   const old = settings.ftp;
   if (!next || next === old) return;
   settings.ftp = next;
+  noteFitness();
   cyc().levels = C.adjustForFtp(cyc().levels, old, next);
   (cyc().ftpLog ||= []).unshift({ at: Date.now(), from: old, to: next, basis });
   cyc().ftpLog = cyc().ftpLog.slice(0, 20);
@@ -1138,6 +1140,7 @@ function saveSettingsForm() {
   const wasSim = settings.simulate;
   settings.ftp = clamp(+f.ftp.value, 50, 600, settings.ftp);
   settings.cp = clamp(+f.cp.value, 50, 700, settings.cp);
+  noteFitness();
   settings.weight = clamp(+f.weightLb.value / LB, 36, 180, settings.weight);
   Object.assign(settings, { autoPause: f.autoPause.checked, sounds: f.sounds.checked, voice: f.voice.checked, simulate: f.simulate.checked });
   settings.localEditAt = Date.now();
@@ -2533,9 +2536,41 @@ async function openActivity(h, tw) {
 $('#cal-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
   ui.calView = b.dataset.v; $$('#cal-seg button').forEach((x) => x.classList.toggle('on', x === b));
-  $('#calendar').hidden = ui.calView !== 'plan'; $('#history').hidden = ui.calView === 'plan';
-  renderCalendarTab();
+  $('#calendar').hidden = ui.calView !== 'plan'; $('#history').hidden = ui.calView !== 'list'; $('#progress').hidden = ui.calView !== 'progress';
+  renderCalendarTab(); renderProgressTab();
 });
+// Progress (Calendar → Progress): training load (fitness / fatigue / form), records, strength and cardio gains.
+// Daily load = the strain meter's load for every workout that day (js/strain.js), so the two always agree.
+function dailyLoads(days = 300) {
+  const byDay = {}, hb = hrBounds(), from = Date.now() - days * 864e5;
+  const dayOf = (t) => P.iso(new Date(t));
+  const dates = new Set();
+  for (const h of allActivities()) if (h.startedAt >= from) dates.add(dayOf(h.startedAt));
+  for (const t of tonal.cached()?.workouts || []) { const at = Date.parse(t.start); if (at >= from) dates.add(dayOf(at)); }
+  for (const r of settings.runLog || []) if (r.start >= from) dates.add(dayOf(r.start));
+  for (const d of dates) byDay[d] = strainWorkouts(d).reduce((a, w) => a + SX.workoutLoad(w, hb).load, 0);
+  return byDay;
+}
+function noteFitness() {
+  const log = (settings.fitLog ||= []), last = log[log.length - 1];
+  if (last && last.ftp === settings.ftp && last.cp === settings.cp) return;
+  log.push({ at: Date.now(), ftp: settings.ftp, cp: settings.cp });
+  settings.fitLog = log.slice(-60);
+}
+function progressData() {
+  // FTP history also comes from accepted-FTP changes (ftpLog: newest first, {at, from, to}).
+  const fit = [...(settings.fitLog || [])];
+  for (const x of cyc().ftpLog || []) if (!fit.some((f) => Math.abs(f.at - x.at) < 60e3)) fit.push({ at: x.at, ftp: x.to }, { at: x.at - 1, ftp: x.from });
+  return {
+    loads: dailyLoads(), sessions: gym.allSessions(), bodyLb: gym.bodyWeightLb(), tonal: tonal.cached()?.workouts || [],
+    gymEntries: gym.historyEntries(), acts: allActivities().map((h) => ({ ...h, sport: actSport(h) === 'strength' ? 'strength' : actSport(h) })),
+    fitLog: fit.sort((a, b) => a.at - b.at), ftp: settings.ftp, cp: settings.cp,
+  };
+}
+function renderProgressTab() {
+  if (!$('#view-calendar').classList.contains('active') || ui.calView !== 'progress') return;
+  try { PG.renderProgress($('#progress'), progressData(), ui.progress || (ui.progress = {})); } catch (e) { console.warn(e); $('#progress').innerHTML = '<div class="card fine">Progress could not be drawn.</div>'; }
+}
 
 // With hitch dates entered, Forge flips Home/Hitch (KICKR/BikeErg) for you once a day.
 function syncLocationToPlan() {
@@ -2699,7 +2734,7 @@ $('#tabs').addEventListener('click', (e) => {
   renderPills();
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
   if (b.dataset.view === 'health') renderHealthTab();
-  if (b.dataset.view === 'calendar') renderCalendarTab();
+  if (b.dataset.view === 'calendar') { renderCalendarTab(); renderProgressTab(); }
   if (b.dataset.view === 'race') renderRaceTab();
   if (b.dataset.view === 'settings') renderOffline();
 });
