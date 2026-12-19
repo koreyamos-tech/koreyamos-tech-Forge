@@ -92,13 +92,20 @@ export function watchGotIds() {
   const g = readGot(), cut = Date.now() - 14 * 864e5;
   return Object.entries(g).filter(([, t]) => t >= cut).sort((a, b) => b[1] - a[1]).slice(0, 80).map(([k]) => k);
 }
+// After a result is recorded the watch context goes out again (debounced) so the watch hears `got` at once.
+let gotHook = null, gotTimer = null;
+export function onWatchGot(fn) { gotHook = fn; }
 function runInfo(key, json) {
   let d; try { d = JSON.parse(json); } catch { return true; }   // bad JSON: nothing to keep
   const cb = infoHandlers[key];
   if (!cb) return false;
-  try { cb(d); markGot(infoId(key, d)); } catch (e) { console.warn('watch ' + key, e); }
+  const id = infoId(key, d);
+  // Already handled (the watch sent it again before it heard back): never apply twice.
+  if (id && readGot()[id]) { ackSoon(); return true; }
+  try { cb(d); markGot(id); ackSoon(); } catch (e) { console.warn('watch ' + key, e); }
   return true;
 }
+function ackSoon() { clearTimeout(gotTimer); gotTimer = setTimeout(() => { try { gotHook?.(); } catch (e) { console.warn(e); } }, 600); }
 function dispatchInfo(m) {
   for (const key of ['gymDone', 'runDone', 'swimDone', 'liftHr']) {
     if (typeof m?.[key] !== 'string') continue;

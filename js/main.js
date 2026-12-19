@@ -18,7 +18,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth, readDay } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, onWatchGot, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
@@ -1197,7 +1197,8 @@ function historyData(weeks) {
     days.push({ date: d, rows, due, done: planned.filter((x) => x.act).length });
   }
   // Fitness now vs 7 days ago (same model as Progress).
-  const pm = PGM.pmc(dailyLoads(200), { days: 8 });
+  const now = Date.now();
+  const pm = PGM.pmc(PGM.mergeKept(settings.pgKeep?.loads, dailyLoads(200), { cutoff: now - 40 * 864e5, period: 'day', now }).all, { days: 8, now });
   return { days, race, ctl: pm[pm.length - 1]?.ctl || 0, ctl7: pm[0]?.ctl || 0, tsb: pm[pm.length - 1]?.tsb || 0 };
 }
 function renderHistory() {
@@ -1674,7 +1675,7 @@ function todayContext() {
       ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
     }
   }
-  return { tc, rd, today, pl, loc, plan, planned, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
+  return { tc, rd, today, pl, loc, plan, planned, extra, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
 }
 
 // Remember which Tonal class Forge suggested on which day (synced), so the next days pick other classes.
@@ -1977,6 +1978,7 @@ function showRunLive(m) {
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 if (watchLink()) onWatchSwim((x) => logSwim(x)).catch(() => {});
 if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
+if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
 if (watchLink()) onWatchGym((x) => watchGymDone(x)).catch(() => {});
 if (watchLink()) onWatchLift((m) => gym.watchLiftEvent(m)).catch(() => {});
 if (watchLink()) onWatchLiftHr((x) => gym.patchSessionHr(x)).catch(() => {});
@@ -2015,8 +2017,11 @@ function watchGymDone(x) {
 function watchRunDone(x) {
   // Once by its id — and a run the watch sends again (from its own run record, `recovered`) is skipped when one
   // starting within 10 min is already logged, from the watch or Strava.
-  if ((settings.runLog || []).some((r) => r.at === x.at || (x.recovered && Math.abs((r.start || 0) - (x.start || 0)) < 10 * 60e3))) return;
-  if (x.recovered && (strava.cached()?.activities || []).some((a) => a.sport === 'run' && Math.abs(a.startedAt - (x.start || 0)) < 10 * 60e3)) return;
+  // A recovered copy's start comes from moving time (pauses left out), so it's matched by its end (same moment as the
+  // original's `at`) or by overlapping time.
+  const overlaps = (s, e) => s < x.at && (x.start || x.at) < e;
+  if ((settings.runLog || []).some((r) => r.at === x.at || (x.recovered && (Math.abs(r.at - x.at) < 5 * 60e3 || overlaps(r.start || r.at, r.at))))) return;
+  if (x.recovered && (strava.cached()?.activities || []).some((a) => a.sport === 'run' && overlaps(a.startedAt, a.startedAt + ((a.summary?.elapsed || a.summary?.secs || 0) * 1000)))) return;
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
   // It counts at once: Today ✓, Body fatigue, history, strain.
   renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();
