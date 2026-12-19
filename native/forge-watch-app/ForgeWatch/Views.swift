@@ -24,7 +24,15 @@ struct RootView: View {
             else if let s = wm.summary { SummaryView(s: s) }
             else { HomeView() }
         }
-        .task { await wm.requestAuth() }
+        .task {
+            #if DEBUG
+            if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-demoLift") {
+                let a = ProcessInfo.processInfo.arguments
+                wm.demoLift(i + 1 < a.count ? a[i + 1] : "set"); return
+            }
+            #endif
+            await wm.requestAuth()
+        }
     }
 }
 

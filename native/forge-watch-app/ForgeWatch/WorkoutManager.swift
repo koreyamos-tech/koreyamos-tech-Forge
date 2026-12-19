@@ -640,6 +640,31 @@ extension WorkoutManager {
     }
 
     var liftSet: LiftSet? { liftIdx < liftSets.count ? liftSets[liftIdx] : nil }
+
+    #if DEBUG
+    // Simulator screenshots only (debug builds): `-demoLift warm|set|rest|done|bw` shows a strength screen with sample
+    // data and no HealthKit session.
+    func demoLift(_ screen: String) {
+        let exs = [LiftExercise(id: "bb-front-squat", name: "Barbell front squat", unit: "lb", step: 5, bw: false, timed: false, lo: 4, hi: 6, cue: nil),
+                   LiftExercise(id: "pullup", name: "Pull-up", unit: "reps", step: 0, bw: true, timed: false, lo: 6, hi: 10, cue: nil)]
+        var sets = [LiftSet(e: 0, w: 95, reps: 8, rest: 60, warm: true), LiftSet(e: 0, w: 140, reps: 5, rest: 60, warm: true)]
+        for _ in 0..<3 { sets.append(LiftSet(e: 0, w: 185, reps: 5, rest: 150, warm: false)) }
+        for _ in 0..<3 { sets.append(LiftSet(e: 1, w: 0, reps: 8, rest: 90, warm: false)) }
+        lift = LiftWorkout(id: "w1", name: "Legs A · heavy", mins: 45, exercises: exs, sets: sets)
+        liftSets = sets; hr = 128; elapsed = 754; mode = .lift
+        switch screen {
+        case "warm": liftIdx = 0
+        case "bw": liftIdx = 5
+        case "done":
+            liftDone = sets.map { DoneSet(e: $0.e, w: $0.w, reps: $0.reps, rating: "right", t: 0, warm: $0.isWarm, ref: nil) }
+            liftIdx = sets.count; finishedPlan = true
+        case "rest":
+            liftDone = [DoneSet(e: 0, w: 185, reps: 5, rating: "easy", t: 0, warm: false, ref: nil)]
+            liftIdx = 3; restFor = 150; restEnd = Date().addingTimeInterval(97)
+        default: liftIdx = 2
+        }
+    }
+    #endif
     // On a warm-up: the weight × reps of this exercise's first working set, so the ramp is clear.
     func workingTarget(_ s: LiftSet) -> LiftSet? { liftSets.first { $0.e == s.e && !$0.isWarm } }
 
