@@ -82,6 +82,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     }
 
     func start() {
+        seedFromRunHistory()
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
@@ -94,14 +95,84 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     }
 
     // Delivered even when the phone app isn't open (queued by WatchConnectivity), exactly once.
+    // Every finished workout is also kept in the outbox (14 days) until the phone lists it as received (`got` in
+    // the context it sends); anything missing is sent again. Dec 2026: a run and a strength session done on the watch
+    // alone never reached the phone (the phone handed them to the wrong listener) — this way nothing is lost for good.
     func sendInfo(_ info: [String: Any]) {
-        let s = WCSession.default
-        guard s.activationState == .activated else { return }
-        s.transferUserInfo(info)
+        DispatchQueue.main.async {
+            for (k, v) in info { if let json = v as? String { self.keep(k, json) } }
+            let s = WCSession.default
+            guard s.activationState == .activated else { return }
+            s.transferUserInfo(info)
+        }
+    }
+
+    // MARK: outbox
+    struct OutItem: Codable { let id: String; let key: String; let json: String; let t: Double; var sentAt: Double }
+    private let outKey = "forge.outbox.v1"
+    private func outbox() -> [OutItem] {
+        guard let d = UserDefaults.standard.data(forKey: outKey), let a = try? JSONDecoder().decode([OutItem].self, from: d) else { return [] }
+        return a
+    }
+    private func saveOut(_ a: [OutItem]) {
+        let cut = Date().timeIntervalSince1970 - 14 * 86400
+        if let d = try? JSONEncoder().encode(Array(a.filter { $0.t >= cut }.suffix(60))) { UserDefaults.standard.set(d, forKey: outKey) }
+    }
+    // Same id the phone gives it (infoId in native-watch.js): kind:at in ms, ":f" for a strength feel answer.
+    static func outId(_ key: String, _ json: String) -> String? {
+        guard let d = json.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let at = (o["at"] as? NSNumber)?.doubleValue else { return nil }
+        return "\(key):\(Int64(at.rounded()))" + ((o["feelOnly"] as? Bool) == true ? ":f" : "")
+    }
+    private func keep(_ key: String, _ json: String) {
+        guard ["runDone", "gymDone", "swimDone"].contains(key), let id = PhoneLink.outId(key, json) else { return }
+        var a = outbox()
+        guard !a.contains(where: { $0.id == id }) else { return }
+        let now = Date().timeIntervalSince1970
+        a.append(OutItem(id: id, key: key, json: json, t: now, sentAt: now))
+        saveOut(a)
+    }
+    // The phone's context lists what it has received: drop those, send again what's missing (not in the first 3 min,
+    // at most every 10 min each, and not while the same one is still queued).
+    private func reconcile(ctxJson: String) {
+        guard let d = ctxJson.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let got = o["got"] as? [String] else { return }   // an older phone app sends no list: leave it
+        DispatchQueue.main.async {
+            let have = Set(got), now = Date().timeIntervalSince1970
+            let s = WCSession.default
+            var a = self.outbox().filter { !have.contains($0.id) }
+            if s.activationState == .activated {
+                let queued = Set(s.outstandingUserInfoTransfers.flatMap { tr in tr.userInfo.values.compactMap { $0 as? String } })
+                for i in a.indices where now - a[i].t > 180 && now - a[i].sentAt > 600 && !queued.contains(a[i].json) {
+                    s.transferUserInfo([a[i].key: a[i].json])
+                    a[i].sentAt = now
+                }
+            }
+            self.saveOut(a)
+        }
+    }
+    // Once, on the first start of this version: the runs of the last 4 days from the watch's own run record go into
+    // the outbox, so a run lost before the outbox existed still reaches the phone (it skips one it already has).
+    private func seedFromRunHistory() {
+        let flag = "forge.outboxSeeded.v1"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        let now = Date().timeIntervalSince1970
+        var a = outbox()
+        for e in RunHistory.all() where now - e.t < 4 * 86400 {
+            var d: [String: Any] = ["at": (e.t * 1000).rounded(), "start": ((e.t - e.secs) * 1000).rounded(), "name": "Watch run",
+                                    "secs": Int(e.secs.rounded()), "miles": (e.miles * 100).rounded() / 100, "recovered": true]
+            if let w = e.w { d["avgPower"] = w }
+            if let h = e.hr { d["avgHr"] = h }
+            guard let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8),
+                  let id = PhoneLink.outId("runDone", json), !a.contains(where: { $0.id == id }) else { continue }
+            a.append(OutItem(id: id, key: "runDone", json: json, t: now - 3600, sentAt: 0))
+        }
+        saveOut(a)
     }
 
     private func load(_ c: [String: Any]) {
-        if let json = c["ctx"] as? String { ContextStore.shared.update(json: json) }
+        if let json = c["ctx"] as? String { ContextStore.shared.update(json: json); reconcile(ctxJson: json) }
         if let st = c["start"] as? String { parseStart(st) }
         if let l = c["liftStart"] as? String { parseLift(l) }
         if let st = c["liftSync"] as? String { parseLiftState(st) }

@@ -28,6 +28,7 @@ import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
 import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
+import * as H from './history.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -35,7 +36,7 @@ const LB = 2.20462;
 
 let settings = store.loadSettings();
 let history = store.loadHistory();
-const ui = { view: 'train', sport: 'bike', cat: 'All', healthRange: 30, calView: 'plan', todayRes: {} };
+const ui = { view: 'train', sport: 'bike', cat: 'All', healthRange: 30, histView: 'list', todayRes: {} };
 const devices = { trainer: null, stryd: null, hr: null, cad: null };
 let session = null;
 let wakeLock = null;
@@ -1152,36 +1153,87 @@ const allActivities = () => {
   const mine = [...history, ...gym.historyEntries(), ...swimLogActs(), ...watchRunActs()];
   return [...mine, ...strava.extras(mine)].sort((a, b) => b.startedAt - a.startedAt);
 };
+// History tab (Korey: "a history tab that shows completed workouts and how it helped training"): every finished
+// workout by day, what it was in the plan (or an extra), what it trained for the race (js/history.js), its load and the
+// fitness it added, the feel answer and gym records; a week card on top. Strength from Tonal shows too.
+const HIST_ICON = { bike: '🚴', run: '🏃', swim: '🏊', gym: '🏋️', tonal: '🏋️' };
+function histStats(h) {
+  const s = h.summary || {};
+  if (h.source === 'gym') return `<span class="gym-tag">Gym</span> ${fmtDur(s.secs)} · ${s.sets} sets · ${s.volume >= 1000 ? (s.volume / 1000).toFixed(1) + 'k' : s.volume} lb lifted${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
+  if (h.source === 'forge-swim') return `Swim · ${fmtDur(s.secs)}${s.distance ? ` · ${s.distance.toLocaleString()} m` : ''}`;
+  if (h.source === 'watch-run') return `⌚ Run · ${fmtDur(s.secs)}${s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : ''}${s.avgPower ? ` · ${s.avgPower} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
+  if (h.source === 'strava') {
+    const mi = s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : '', pw = s.np || s.avgPower;
+    return `<span class="strava-tag">Strava</span>${h.alsoOn ? ` <span class="dup-tag" title="Duplicate copies merged">+${h.alsoOn.length} merged</span>` : ''} ${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(s.secs)}${h.sport === 'swim' && s.distance ? ` · ${s.distance.toLocaleString()} m` : mi}${pw ? ` · ${pw} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
+  }
+  return `${h.sport === 'run' ? 'Run' : 'Bike'} · ${fmtDur(s.secs)}${s.np ? ` · NP ${s.np} W` : ''}${s.compliance != null ? ` · ${s.compliance}% on target` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
+}
+function historyData(weeks) {
+  const today = P.iso(), from = P.addDays(H.weekStart(today), -7 * (weeks - 1));
+  const pl = gym.planState(), hb = hrBounds();
+  const byDay = actsByDate(from, today);
+  const strain = strainByDay(Date.parse(from + 'T00:00:00'));
+  const wl = {};
+  for (const list of Object.values(strain)) for (const w of list) wl[w.key] = { ...SX.workoutLoad(w, hb), feel: w.feel };
+  const prs = {};
+  try { for (const x of PGM.liftStats(gym.allSessions(), gym.bodyWeightLb()).recentPRs) (prs[x.t] ||= []).push(`${x.name}: ${x.text}`); } catch (e) {}
+  const RT = T.RACES[raceType()], race = { short: RT.short, sports: RT.sports, dist: RT.dist };
+  const days = [];
+  for (let d = today; d >= from; d = P.addDays(d, -1)) {
+    const acts = byDay[d] || [];
+    const items = d >= (pl.since || '0000') ? P.itemsOn(pl, d, settings.location) : [];
+    const { planned } = P.matchDay(items, acts);
+    const planOf = new Map(planned.filter((x) => x.act).map((x) => [x.act, x.item]));
+    const rows = acts.map((a) => {
+      const key = a.h ? actKey(a.h) : 't' + (a.tonal.id || a.tonal.start);
+      const L = wl[key] || { load: 0 };
+      const sport = a.kind === 'gym' || a.kind === 'tonal' ? 'strength' : a.kind;
+      const forEff = a.h || { sport: 'strength', muscleSets: /leg|lower|glute|squat/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Quads: 1 } : /upper|arm|chest|back|shoulder/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Back: 1 } : {} };
+      return { a, key, sport, at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel,
+        secs: a.h?.summary?.secs || a.tonal?.durationSec || 0, effect: H.effectOf(forEff, { ftp: settings.ftp, cp: settings.cp, ...hb, race }),
+        gain: H.gainOf(L.load), prs: a.h?.source === 'gym' ? prs[a.h.startedAt] || [] : [] };
+    }).sort((x, y) => y.at - x.at);
+    const due = items.filter((it) => d < today || planned.find((x) => x.item === it)?.act).length;
+    days.push({ date: d, rows, due, done: planned.filter((x) => x.act).length });
+  }
+  // Fitness now vs 7 days ago (same model as Progress).
+  const pm = PGM.pmc(dailyLoads(200), { days: 8 });
+  return { days, race, ctl: pm[pm.length - 1]?.ctl || 0, ctl7: pm[0]?.ctl || 0, tsb: pm[pm.length - 1]?.tsb || 0 };
+}
 function renderHistory() {
-  const list = allActivities();
-  $('#history').innerHTML = list.length ? list.map((h) => {
-    const s = h.summary;
-    if (h.source === 'gym') {
-      return `<button class="card hcard" data-gid="${h.id}">
-      <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
-      <div class="meta"><span class="gym-tag">Gym</span> ${fmtDur(s.secs)} · ${s.sets} sets · ${s.volume >= 1000 ? (s.volume / 1000).toFixed(1) + 'k' : s.volume} lb lifted</div></button>`;
-    }
-    if (h.source === 'forge-swim') {
-      return `<div class="card hcard"><div class="row1"><b>${esc(h.name)}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
-      <div class="meta">Swim · ${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}${h.feel ? ` · felt ${FEEL_LABEL[h.feel].toLowerCase()}` : ''}</div></div>`;
-    }
-    if (h.source === 'watch-run') {
-      return `<div class="card hcard"><div class="row1"><b>${esc(h.name)}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
-      <div class="meta">⌚ Run · ${fmtDur(s.secs)}${s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : ''}${s.tss ? ` · ${s.tss} RSS` : ''}${s.avgPower ? ` · ${s.avgPower} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}</div></div>`;
-    }
-    if (h.source === 'strava') {
-      const mi = s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : '';
-      const pw = s.np || s.avgPower;
-      return `<button class="card hcard" data-sid="${h.stravaId}">
-      <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
-      <div class="meta"><span class="strava-tag">Strava</span>${h.alsoOn ? ` <span class="dup-tag" title="Duplicate copies merged">+${h.alsoOn.length} merged</span>` : ''} ${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(s.secs)}${h.sport === 'swim' && s.distance ? ` · ${s.distance.toLocaleString()} m` : mi}${s.tss ? ` · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}${pw ? ` · ${pw} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}</div></button>`;
-    }
-    return `<button class="card hcard" data-rid="${h.id}">
-      <div class="row1"><b>${h.name}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
-      <div class="meta">${h.sport === 'run' ? 'Run' : 'Bike'} · ${fmtDur(s.secs)} · ${s.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'} · NP ${s.np} W${s.compliance != null ? ` · ${s.compliance}% on target` : ''}</div></button>`;
-  }).join('') : '<div class="empty">Finished workouts show up here.</div>';
+  const el = $('#history'); if (!el) return;
+  const weeks = ui.histWeeks || (ui.histWeeks = 4);
+  let D;
+  try { D = historyData(weeks); } catch (e) { console.warn(e); el.innerHTML = '<div class="card fine">History could not be drawn.</div>'; return; }
+  const any = D.days.some((d) => d.rows.length);
+  if (!any) { el.innerHTML = '<div class="empty">Finished workouts show up here.</div>'; return; }
+  const thisWk = H.weekStart(P.iso());
+  const wkDays = D.days.filter((d) => d.date >= thisWk);
+  const wk = H.weekSummary(wkDays.flatMap((d) => d.rows.map((r) => ({ sport: r.sport, secs: r.secs, load: r.load, planned: !!r.item }))), wkDays.reduce((t, d) => t + d.due, 0));
+  const dC = Math.round((D.ctl - D.ctl7) * 10) / 10;
+  const form = PGM.formWord(D.tsb);
+  const weekCard = `<div class="card hist-week"><div class="hw-top"><b>This week</b><span class="meta">${D.race.short} training</span></div>
+    <div class="hw-stats"><div><b>${wk.done}/${wk.planned}</b><span>planned done${wk.sessions > wk.done ? ` · +${wk.sessions - wk.done} extra` : ''}</span></div>
+    <div><b>${(wk.secs / 3600).toFixed(1)} h</b><span>${wk.sessions} workout${wk.sessions === 1 ? '' : 's'}</span></div>
+    <div><b>${wk.load}</b><span>training load</span></div></div>
+    <p class="fine">Fitness ${Math.round(D.ctl)} — ${dC >= 0 ? `up ${dC}` : `down ${-dC}`} in 7 days. ${esc(form.text)}.</p></div>`;
+  const dayHead = (d) => { const t = P.iso(); const y = P.addDays(t, -1); return d === t ? 'Today' : d === y ? 'Yesterday' : new Date(d + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
+  const card = (r) => {
+    const h = r.a.h, attr = h ? (h.source === 'gym' ? ` data-gid="${h.id}"` : h.source === 'strava' ? ` data-sid="${h.stravaId}"` : h.source === 'forge-swim' || h.source === 'watch-run' ? '' : ` data-rid="${h.id}"`) : '';
+    const tag = attr ? 'button' : 'div';
+    const time = new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const stats = h ? histStats(h) : `Tonal · ${esc(r.a.meta)}`;
+    const plan = r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}</div>` : '<div class="h-plan extra">Extra session</div>';
+    const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}` : ''}</div>` : '';
+    const prs = r.prs.length ? `<div class="h-pr">★ ${r.prs.slice(0, 3).map(esc).join(' · ')}</div>` : '';
+    return `<${tag} class="card hcard"${attr}><div class="row1"><b>${HIST_ICON[r.a.kind] || '•'} ${esc(r.a.name || 'Workout')}</b><span class="meta">${time}</span></div>
+      <div class="meta">${stats}</div>${plan}<div class="h-eff"><b>${esc(r.effect.label)}</b> — ${esc(r.effect.why)}</div>${gain}${prs}</${tag}>`;
+  };
+  el.innerHTML = weekCard + D.days.filter((d) => d.rows.length).map((d) => `<div class="hist-day">${dayHead(d.date)}${d.due ? ` · ${d.done}/${d.due} planned` : ''}</div>${d.rows.map(card).join('')}`).join('')
+    + `<button class="btn ghost" id="hist-more">Show ${weeks < 12 ? 'more' : 'older'} weeks</button>`;
 }
 $('#history').addEventListener('click', async (e) => {
+  if (e.target.closest('#hist-more')) { ui.histWeeks = (ui.histWeeks || 4) + 4; renderHistory(); return; }
   const gv = e.target.closest('[data-gid]');
   if (gv) { gym.openSessionById(gv.dataset.gid); return; }
   const sv = e.target.closest('[data-sid]');
@@ -1584,7 +1636,7 @@ function todayContext() {
   const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
   const items = P.itemsOn(pl, today, settings.location);
-  const { planned } = P.matchDay(items, actsByDate(today, today)[today] || []);
+  const { planned, extra } = P.matchDay(items, actsByDate(today, today)[today] || []);
   // What each of today's items resolves to (shared with the calendar).
   ui.todayRes = {};
   ui.todaySlot = {};
@@ -1961,10 +2013,14 @@ function watchGymDone(x) {
 }
 // A run finished on the watch: its numbers (on target ±8%, under/over, HR, drift) and "How did that feel?".
 function watchRunDone(x) {
-  if ((settings.runLog || []).some((r) => r.at === x.at)) return;
+  // Once by its id — and a run the watch sends again (from its own run record, `recovered`) is skipped when one
+  // starting within 10 min is already logged, from the watch or Strava.
+  if ((settings.runLog || []).some((r) => r.at === x.at || (x.recovered && Math.abs((r.start || 0) - (x.start || 0)) < 10 * 60e3))) return;
+  if (x.recovered && (strava.cached()?.activities || []).some((a) => a.sport === 'run' && Math.abs(a.startedAt - (x.start || 0)) < 10 * 60e3)) return;
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
   // It counts at once: Today ✓, Body fatigue, history, strain.
   renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();
+  if (x.recovered) { toast(`${x.name || 'Watch run'} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) };
@@ -2811,7 +2867,7 @@ $('#lib-back').onclick = closeLib;
 $('#home .home-more [data-add-strength]').onclick = () => addStrengthSheet();
 function renderToday() {
   const el = $('#today');
-  const { rd, loc, plan, planned, legsDue, pl } = todayContext();
+  const { rd, loc, plan, planned, extra = [], legsDue, pl } = todayContext();
   try { syncWatch(planned); } catch (e) { console.warn(e); }
   try { renderPicker('bike', $('#bike-pick')); } catch (e) { console.warn(e); }
   const pLoad = plannedStrainLoad(planned);
@@ -2857,6 +2913,11 @@ function renderToday() {
     }
     return null;
   }).map((x, i) => x && { ...x, item: planned[i].item, done: !!planned[i].act }).filter(Boolean);
+  // Workouts done today that the plan didn't have (a strength session on a ride day, an extra run): shown done too, so
+  // everything you did today is on Today (Korey: "didn't show today's workouts completed").
+  const EXTRA_KIND = { gym: 'Strength', tonal: 'Tonal', run: 'Run', bike: 'Ride', swim: 'Swim' };
+  for (const a of extra) slots.push({ legs: false, done: true, extra: true, item: { id: 'x' + slots.length, kind: a.kind },
+    html: `<div class="kind">${EXTRA_KIND[a.kind] || 'Workout'} · done · extra</div><div class="name">✓ ${esc(a.name)}</div>${a.meta ? `<div class="meta">${esc(a.meta)}</div>` : ''}` });
   const triWeek = pl.tri !== false;
   if (!triWeek) slots.sort((a, b) => b.legs - a.legs);
   const strengthOn = P.strengthOptions(pl, loc).length > 0;
@@ -3111,7 +3172,7 @@ const calCtx = {
   onChange: () => { syncLocationToPlan(); renderToday(); renderCalendarTab(); renderPlanSettings(); },
 };
 function renderCalendarTab() {
-  if (!$('#view-calendar').classList.contains('active') || ui.calView !== 'plan') return;
+  if (!$('#view-calendar').classList.contains('active')) return;
   try { todayContext(); } catch (e) { console.warn(e); }
   renderCalendar($('#calendar'), calCtx);
 }
@@ -3123,11 +3184,11 @@ async function openActivity(h, tw) {
   const ride = (await store.getRide(h.id)) || (await sync.getRemoteRide(settings, h.id));
   if (ride) showSummary(ride); else toast('Ride details not found on this device.');
 }
-$('#cal-seg').addEventListener('click', (e) => {
+$('#hist-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;
-  ui.calView = b.dataset.v; $$('#cal-seg button').forEach((x) => x.classList.toggle('on', x === b));
-  $('#calendar').hidden = ui.calView !== 'plan'; $('#history').hidden = ui.calView !== 'list'; $('#progress').hidden = ui.calView !== 'progress';
-  renderCalendarTab(); renderProgressTab();
+  ui.histView = b.dataset.v; $$('#hist-seg button').forEach((x) => x.classList.toggle('on', x === b));
+  $('#history').hidden = ui.histView !== 'list'; $('#progress').hidden = ui.histView !== 'progress';
+  if (ui.histView === 'list') renderHistory(); else renderProgressTab();
 });
 // Progress (Calendar → Progress): training load (fitness / fatigue / form), records, strength and cardio gains.
 // Daily load = the strain meter's load for every workout that day (js/strain.js), so the two always agree.
@@ -3173,7 +3234,7 @@ function progressData() {
   };
 }
 function renderProgressTab() {
-  if (!$('#view-calendar').classList.contains('active') || ui.calView !== 'progress') return;
+  if (!$('#view-history').classList.contains('active') || ui.histView !== 'progress') return;
   try { PG.renderProgress($('#progress'), progressData(), ui.progress || (ui.progress = {})); } catch (e) { console.warn(e); $('#progress').innerHTML = '<div class="card fine">Progress could not be drawn.</div>'; }
 }
 
@@ -3340,7 +3401,8 @@ $('#tabs').addEventListener('click', (e) => {
   renderPills();
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
   if (b.dataset.view === 'health') { renderHealthTab(); refreshDay(); }
-  if (b.dataset.view === 'calendar') { renderCalendarTab(); renderProgressTab(); }
+  if (b.dataset.view === 'calendar') renderCalendarTab();
+  if (b.dataset.view === 'history') { if (ui.histView === 'progress') renderProgressTab(); else renderHistory(); }
   if (b.dataset.view === 'race') renderRaceTab();
   if (b.dataset.view === 'settings') renderOffline();
 });

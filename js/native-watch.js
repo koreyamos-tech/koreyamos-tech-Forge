@@ -36,7 +36,9 @@ export const toWatchSwim = (w) => ({
 export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null, lift = null, todayDate = null, days = null, swimDays = null }) {
   return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)),
     swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1, lift: lift || null,
-    ...(todayDate ? { todayDate } : {}), ...(days ? { days } : {}), ...(swimDays ? { swimDays } : {}) });
+    ...(todayDate ? { todayDate } : {}), ...(days ? { days } : {}), ...(swimDays ? { swimDays } : {}),
+    // What the phone has received from the watch: the watch sends again any finished workout not listed here.
+    got: watchGotIds() });
 }
 
 // Strength → "Do it on Apple Watch": the workout goes to the watch and Forge opens there in a strength workout.
@@ -63,39 +65,63 @@ export async function onWatchLift(cb) {
   const sub = await W.addListener('live', (m) => { if (m.mode === 'lift') cb(m); });
   return () => sub?.remove?.();
 }
+// ---------------------------------------------------------------- finished workouts from the watch ("info")
+// Everything the watch sends with transferUserInfo (finished runs, strength, swims, heart rate of a mirrored session)
+// arrives as one plugin event, "info". When the phone app wasn't open, the plugin holds those events and hands them
+// all to the FIRST listener that registers — which used to be the swim one, so a run and a strength session done on
+// the watch alone were thrown away (Korey, Dec 2026: "didn't show today's workouts completed … body tab"). Now one
+// listener takes every event and passes each part to its handler, holding parts whose handler isn't registered yet.
+// Each part it handles is remembered (`watchGotIds`, sent back in the watch context as `got`), so the watch can send
+// again anything the phone never got.
+const infoHandlers = {};
+const infoWaiting = [];
+let infoSub = null;
+const GOT_KEY = 'forge.watchGot.v1';
+const readGot = () => { try { return JSON.parse(localStorage.getItem(GOT_KEY)) || {}; } catch { return {}; } };
+// The same id the watch gives it: kind:at (ms) — plus ":f" for a strength "how did it feel" answer sent on its own.
+export function infoId(key, d) { return d && d.at != null ? `${key}:${Math.round(+d.at)}${d.feelOnly ? ':f' : ''}` : null; }
+function markGot(id) {
+  if (!id) return;
+  const g = readGot(), cut = Date.now() - 15 * 864e5;
+  g[id] = Date.now();
+  for (const k of Object.keys(g)) if (g[k] < cut) delete g[k];
+  try { localStorage.setItem(GOT_KEY, JSON.stringify(g)); } catch { /* full */ }
+}
+// Ids of watch results received in the last 14 days (newest 80), for the watch context.
+export function watchGotIds() {
+  const g = readGot(), cut = Date.now() - 14 * 864e5;
+  return Object.entries(g).filter(([, t]) => t >= cut).sort((a, b) => b[1] - a[1]).slice(0, 80).map(([k]) => k);
+}
+function runInfo(key, json) {
+  let d; try { d = JSON.parse(json); } catch { return true; }   // bad JSON: nothing to keep
+  const cb = infoHandlers[key];
+  if (!cb) return false;
+  try { cb(d); markGot(infoId(key, d)); } catch (e) { console.warn('watch ' + key, e); }
+  return true;
+}
+function dispatchInfo(m) {
+  for (const key of ['gymDone', 'runDone', 'swimDone', 'liftHr']) {
+    if (typeof m?.[key] !== 'string') continue;
+    if (!runInfo(key, m[key])) infoWaiting.push([key, m[key]]);
+  }
+}
+async function onInfo(key, cb) {
+  const W = plugin();
+  if (!W) return () => {};
+  infoHandlers[key] = cb;
+  for (let i = infoWaiting.length - 1; i >= 0; i--) if (infoWaiting[i][0] === key) { const [k, j] = infoWaiting.splice(i, 1)[0]; runInfo(k, j); }
+  if (!infoSub) infoSub = W.addListener('info', dispatchInfo);
+  await infoSub;
+  return () => { if (infoHandlers[key] === cb) delete infoHandlers[key]; };
+}
 // Heart rate of a mirrored session the phone finished ({ liftHr: JSON {id, avgHr, maxHr} }).
-export async function onWatchLiftHr(cb) {
-  const W = plugin();
-  if (!W) return () => {};
-  const sub = await W.addListener('info', (m) => { if (m.liftHr) { try { cb(JSON.parse(m.liftHr)); } catch (e) { /* bad JSON */ } } });
-  return () => sub?.remove?.();
-}
-
+export const onWatchLiftHr = (cb) => onInfo('liftHr', cb);
 // A strength workout finished on the watch ({ gymDone: JSON {at, start, secs, id, name, avgHr, maxHr, feel, exercises, sets} }).
-export async function onWatchGym(cb) {
-  const W = plugin();
-  if (!W) return () => {};
-  const sub = await W.addListener('info', (m) => { if (m.gymDone) { try { cb(JSON.parse(m.gymDone)); } catch (e) { /* bad JSON */ } } });
-  return () => sub?.remove?.();
-}
-
-// A run finished on the watch ({ runDone: JSON {at, start, name, secs, miles, avgPower, avgHr, comp, under, over, drift} }),
-// queued like swims so it arrives even if the phone app was closed.
-export async function onWatchRunDone(cb) {
-  const W = plugin();
-  if (!W) return () => {};
-  const sub = await W.addListener('info', (m) => { if (m.runDone) { try { cb(JSON.parse(m.runDone)); } catch (e) { /* bad JSON */ } } });
-  return () => sub?.remove?.();
-}
-
-// A swim finished on the watch ({ swimDone: JSON {at, id, name, level, meters, secs, done, feel} }). Sent with
-// transferUserInfo, so it waits for the phone app and is delivered once.
-export async function onWatchSwim(cb) {
-  const W = plugin();
-  if (!W) return () => {};
-  const sub = await W.addListener('info', (m) => { if (m.swimDone) { try { cb(JSON.parse(m.swimDone)); } catch (e) { /* bad JSON */ } } });
-  return () => sub?.remove?.();
-}
+export const onWatchGym = (cb) => onInfo('gymDone', cb);
+// A run finished on the watch ({ runDone: JSON {at, start, name, secs, miles, avgPower, avgHr, comp, under, over, drift} }).
+export const onWatchRunDone = (cb) => onInfo('runDone', cb);
+// A swim finished on the watch ({ swimDone: JSON {at, id, name, level, meters, secs, done, feel} }).
+export const onWatchSwim = (cb) => onInfo('swimDone', cb);
 
 // Run tab → start a run on the watch: Forge opens on the watch straight into it (workout null = just run, zones only).
 export async function startWatchRun({ workout, outdoor, cp }) {

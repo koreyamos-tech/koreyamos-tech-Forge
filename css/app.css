@@ -628,7 +628,7 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .gear { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: var(--mute); border: 1px solid var(--line); }
 .gear svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .tabs button.tab-hidden { display: none; }
-.tabs button { padding: 4px 6px; }
+.tabs button { padding: 4px 1px; min-width: 0; white-space: nowrap; }
 
 /* ---- Home / Offshore · days / Offshore · nights */
 .seg.where { margin-bottom: 12px; }
@@ -949,3 +949,19 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 
 .fb-card .fc-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
 .fb-card .fc-head .meta { color: var(--mute); font-size: 12px; }
+
+/* ---- History tab: every finished workout, what it trained and what it added */
+.hist-week { display: grid; gap: 8px; }
+.hist-week .hw-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hist-week .hw-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.hist-week .hw-stats div { background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.hist-week .hw-stats b { display: block; font-size: 18px; }
+.hist-week .hw-stats span { color: var(--mute); font-size: 12px; }
+.hist-day { margin: 14px 2px 6px; color: var(--mute); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.hcard .h-plan { font-size: 13px; }
+.hcard .h-plan.ok { color: var(--good, #5fd28a); }
+.hcard .h-plan.extra { color: var(--mute); }
+.hcard .h-eff { font-size: 13px; }
+.hcard .h-eff b { color: var(--ember); }
+.hcard .h-gain { font-size: 12px; color: var(--mute); }
+.hcard .h-pr { font-size: 12px; color: var(--ember); }
