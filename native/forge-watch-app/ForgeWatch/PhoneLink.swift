@@ -50,6 +50,10 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
             self.flushLive()
         }
     }
+    // Drop queued messages that no longer apply (a "start it on the phone too" request for a workout that has ended).
+    func dropLive(_ match: @escaping ([String: Any]) -> Bool) {
+        DispatchQueue.main.async { self.liveQueue.removeAll(where: match) }
+    }
     private func flushLive() {
         DispatchQueue.main.async {
             let s = WCSession.default

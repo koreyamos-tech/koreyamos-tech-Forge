@@ -87,14 +87,26 @@ export function suggestion(pid) {
 // A planned workout in the watch's shape: the exercises, then every set in the order you do them (warm-ups first,
 // supersets/circuits round by round) with the default weight and reps and the rest that follows it. The watch shows
 // those defaults first; you can move weight and reps up or down, and the rest timer starts when you mark a set done.
+const RIR_OF = { max: 0, right: 2, easy: 4.5, xeasy: 7, good: 2.5, hard: 0.5, fail: 0 };   // same as engine.js
+// Last time and best ever for an exercise, for the watch's end-of-workout overview (it compares today's sets with them).
+function progressOf(exId, stats, bw) {
+  const x = stats[exId], ex = byId[exId];
+  if (!x || !ex || ex.timed) return {};
+  const fmt = (st) => (ex.load === 'bw' ? `${st.reps} reps` : `${st.w}×${st.reps}`);
+  const e = (st) => G.effLoad(ex, st.w, bw) * (1 + (st.reps + (RIR_OF[st.rating] ?? 2)) / 30);
+  const top = (x.lastSets || []).reduce((a, st) => (!a || e(st) > e(a) ? st : a), null);
+  const lastBest = x.hist?.[x.hist.length - 1]?.best || null;
+  return { ...(top ? { prev: fmt(top) } : {}), ...(lastBest ? { prevE1: Math.round(lastBest * 10) / 10 } : {}),
+    ...(x.best ? { bestE1: Math.round(x.best * 10) / 10 } : {}), base: Math.round(G.effLoad(ex, 0, bw) * 10) / 10 };
+}
 export function toWatchLift(plan, { id, name, profile: p = profile() } = {}) {
-  const exercises = [], idx = {};
+  const exercises = [], idx = {}, stats = G.exerciseStats(sessions(), bodyLb()), bw = bodyLb();
   const exOf = (exId, it) => {
     if (idx[exId] != null) return idx[exId];
     const ex = byId[exId];
     idx[exId] = exercises.length;
     exercises.push({ id: exId, name: ex.name, unit: ex.load === 'db' ? 'lb each' : ex.load === 'bwplus' ? '+lb' : 'lb', step: G.stepOf(ex, p) || 5,
-      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '' });
+      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...progressOf(exId, stats, bw) });
     return idx[exId];
   };
   const sets = [];
@@ -231,7 +243,7 @@ export function renderBuilder(el) {
       ${plan.blocks.length ? plan.blocks.map((b, bi) => blockHTML(b, bi, stats)).join('') : '<div class="empty">Nothing fits this equipment and focus. Add equipment or pick another focus.</div>'}
       <div class="btnrow"><button class="btn ghost" data-g="add">+ Add exercise</button></div>
       <button class="btn primary wide gym-start" data-g="start" ${plan.blocks.length ? '' : 'disabled'}>Start workout</button>
-      ${H.watchLink?.() && plan.blocks.length ? '<button class="btn wide" data-g="watch" style="margin-top:8px">⌚ Do it on Apple Watch</button>' : ''}
+      ${H.watchLink?.() && plan.blocks.length ? '<button class="btn wide" data-g="watch" style="margin-top:8px">⌚ Start on Apple Watch + phone</button>' : ''}
     </div>
     <details class="card gym-science"><summary>Why these sets, reps and rest?</summary>${G.WHY.map(([h, t]) => `<p><b>${h}.</b> ${t}</p>`).join('')}</details>`;
 
@@ -279,7 +291,7 @@ export function renderBuilder(el) {
     else if (g === 'edit-profile') editProfile(stored(), el);
     else if (g === 'new-profile') { const np = { ...structuredClone(profile()), id: 'p' + Date.now(), name: 'New gym' }; editProfile(np, el, true); }
     else if (g === 'start') start(plan);
-    else if (g === 'watch') H.startLiftOnWatch?.(toWatchLift(plan, { profile: p }));
+    else if (g === 'watch') { if (H.mirrorLift) start(plan); else H.startLiftOnWatch?.(toWatchLift(plan, { profile: p })); }
     else if (g === 'resume') openLive();
     else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal)], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
     else if (g === 'howto') howToSheet(t.dataset.ex);
@@ -483,6 +495,14 @@ function start(plan) {
   if (H.mirrorLift) { live.watch = true; H.mirrorLift.start(liftState()).catch((e) => { live && (live.watch = false); saveLive(); H.toast(`Watch: ${e.message || e}`); }); }
   saveLive(); openLive();
 }
+function startForWatch() {
+  if (!H.mirrorLift) return;
+  if (live) { live.watch = true; saveLive(); H.mirrorLift.start(liftState()).catch(() => {}); return; }
+  const { plan } = currentPlan();
+  if (!plan?.blocks?.length) return;
+  start(plan);
+  H.toast('Strength started on your watch — it’s live here too: edit sets or tap ▶ How to');
+}
 let syncT = null, quietSave = false;
 // Every exercise in the live session gets its own id (u): watch refs name it, so a swap, skip or added exercise on
 // the phone can't move a set the watch sent (or queued) onto another exercise.
@@ -499,11 +519,13 @@ function saveLive() {
 function liftState({ ended = false, discard = false } = {}) {
   uids();
   const p = profile(), exercises = [], idx = {}, sets = [];
+  // Progress figures don't change during a session: worked out once.
+  live._pg ||= (() => { const st = G.exerciseStats(sessions(), bodyLb()), bw = bodyLb(); return (id) => progressOf(id, st, bw); })();
   const exOf = (it) => {
     if (idx[it.ex] != null) return idx[it.ex];
     const ex = byId[it.ex]; idx[it.ex] = exercises.length;
     exercises.push({ id: it.ex, name: ex.name, unit: ex.load === 'db' ? 'lb each' : ex.load === 'bwplus' ? '+lb' : 'lb', step: G.stepOf(ex, p) || 5,
-      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '' });
+      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...live._pg(it.ex) });
     return idx[it.ex];
   };
   live.blocks.forEach((b, bi) => {
@@ -542,6 +564,10 @@ const byRef = (ref) => {
 };
 // What the watch sends: heart rate every second, and (batched, in order) sets done, weight/rep changes and ratings.
 export function watchLiftEvent(m) {
+  // A strength workout started on the watch asks for the same session here (live, editable, How-to demos): start
+  // today's plan as a mirrored session — the watch takes it over and sends the sets it already did.
+  const want = (m.events || []).find((e) => e.ev === 'want');
+  if (want && Date.now() - (+want.t || 0) < 3 * 3600e3) startForWatch();
   if (!live || (m.id && m.id !== live.id && !m.events)) return false;
   if (m.hr) {
     live.hr = m.hr; live.hrAt = Date.now(); live.hrN = (live.hrN || 0) + 1; live.hrSum = (live.hrSum || 0) + m.hr; live.hrMax = Math.max(live.hrMax || 0, m.hr);

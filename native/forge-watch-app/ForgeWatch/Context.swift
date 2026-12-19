@@ -51,6 +51,12 @@ struct LiftExercise: Codable, Hashable {
     let lo: Int?
     let hi: Int?
     let cue: String?
+    // Progress (from the phone's history): last session's top set ("185×5"), its best estimated max and the best
+    // ever, and the bodyweight part of the load (bodyweight lifts) — the overview compares today's sets with them.
+    var prev: String? = nil
+    var prevE1: Double? = nil
+    var bestE1: Double? = nil
+    var base: Double? = nil
 }
 
 struct LiftSet: Codable, Hashable {

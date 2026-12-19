@@ -509,6 +509,7 @@ struct SummaryView: View {
     let s: RunSummary
     @ObservedObject var wm = WorkoutManager.shared
     @State private var trash = false
+    @State private var prog: [(String, Bool?)] = []   // vs earlier runs, worked out once (before this one is saved)
 
     // Korey: "an overview screen of distance, average power, heart rate and mile pace with a check to upload and
     // trash can to discard run". ✓ saves it to Apple Health and sends it to Forge on the iPhone; 🗑 keeps nothing.
@@ -516,10 +517,10 @@ struct SummaryView: View {
         ScrollView {
             VStack(spacing: 6) {
                 Text(s.name).font(.headline).lineLimit(2).multilineTextAlignment(.center)
-                Text(fmtTime(s.time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Grid(horizontalSpacing: 6, verticalSpacing: 6) {
                     GridRow { tile(String(format: "%.2f", s.miles), "miles"); tile(fmtPace(s.speed), "/mi pace") }
                     GridRow { tile(s.avgPower.map(String.init) ?? "--", "avg W"); tile(s.avgHr.map(String.init) ?? "--", "avg ♥") }
+                    GridRow { SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: .orange); tile(fmtTime(s.time), "time") }
                 }
                 HStack(spacing: 14) {
                     Button { trash = true } label: { Image(systemName: "trash.fill").font(.title3) }
@@ -539,8 +540,17 @@ struct SummaryView: View {
                 if let z = s.inZone { row("On target ±8%", "\(z)%") }
                 if let u = s.under, let o = s.over { row("Under / over", "\(u)% / \(o)%") }
                 if let d = s.drift { row("HR drift", String(format: "%+.1f%%", d)) }
+                if !prog.isEmpty {
+                    Text("PROGRESS").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
+                    ForEach(prog.indices, id: \.self) { i in
+                        Text(prog[i].0).font(.caption2.bold())
+                            .foregroundStyle(prog[i].1 == true ? .green : prog[i].1 == false ? .orange : .secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
+        .onAppear { if prog.isEmpty { prog = RunHistory.progress(s) } }
         .confirmationDialog("Discard this run?", isPresented: $trash) {
             Button("Discard", role: .destructive) { wm.keepRun(false) }
             Button("Keep it", role: .cancel) {}
@@ -990,14 +1000,29 @@ struct LiftSummaryView: View {
     let s: LiftSummary
     @ObservedObject var wm = WorkoutManager.shared
 
+    // Korey: "at the end of the workout I want a workout overview screen that shows everything and calories burned and
+    // progress": time, calories, sets, pounds, heart rate, then every exercise's sets and how it compares with last time.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text(s.lift.name).font(.headline)
-                row("Sets", "\(s.sets)")
-                row("Lifted", "\(Int(s.volume).formatted()) lb")
-                row("Time", fmtTime(s.time))
-                if let h = s.avgHr { row("Avg HR", "\(h) bpm") }
+                Text(s.lift.name).font(.headline).lineLimit(2)
+                Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                    GridRow { SumTile(v: fmtTime(s.time), k: "time"); SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: .orange) }
+                    GridRow { SumTile(v: "\(s.sets)", k: "sets"); SumTile(v: Int(s.volume).formatted(), k: "lb lifted") }
+                    GridRow { SumTile(v: s.avgHr.map(String.init) ?? "--", k: "avg ♥", c: .red); SumTile(v: s.maxHr.map(String.init) ?? "--", k: "max ♥", c: .red) }
+                }
+                if !s.rows.isEmpty { Text("PROGRESS").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary).padding(.top, 4) }
+                ForEach(s.rows) { r in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(r.name).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(r.sets).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                        if let p = r.progress {
+                            Text(p).font(.caption2.bold()).foregroundStyle(r.up == true ? .green : r.up == false ? .orange : .secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
                 Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
                 ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
                     Button(t) { wm.sendLift(s, feel: k) }.tint(feelColor(k))
@@ -1007,8 +1032,19 @@ struct LiftSummaryView: View {
             }
         }
     }
+}
 
-    func row(_ k: String, _ v: String) -> some View {
-        HStack { Text(k).foregroundStyle(.secondary); Spacer(); Text(v).bold().monospacedDigit() }.font(.footnote)
+// A number with its label, for the end-of-workout overviews.
+struct SumTile: View {
+    let v: String
+    let k: String
+    var c: Color = .primary
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(v).font(.system(.title3, design: .rounded).bold().monospacedDigit()).foregroundStyle(c).minimumScaleFactor(0.6).lineLimit(1)
+            Text(k).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
     }
 }

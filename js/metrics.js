@@ -133,3 +133,34 @@ export function hrDrift(samples) {
   const e1 = ef(xs.slice(0, h)), e2 = ef(xs.slice(h));
   return e1 ? Math.round(((e1 - e2) / e1) * 1000) / 10 : null;
 }
+
+// Progress lines for the finish overview of a ride or run (Korey: "same overview at the end of run and bike
+// sessions" — calories and progress): this session against the same sport's earlier ones in `hist` (history
+// entries {sport, startedAt, summary}). Returns [{text, up}] — up true = better, false = worse, null = neutral.
+export function finishProgress(s, sport, hist, now = Date.now()) {
+  const DAY = 864e5, out = [];
+  const same = (hist || []).filter((h) => h.sport === sport && h.summary && now - h.startedAt < 90 * DAY && now - h.startedAt > 0);
+  const best = (k) => Math.max(0, ...same.map((h) => h.summary[k] || 0));
+  const word = sport === 'run' ? 'run' : 'ride';
+  for (const [k, need, lbl] of [['best20', 1200, '20-min'], ['best5', 300, '5-min']]) {
+    if (!s[k] || (s.secs || 0) < need) continue;
+    const b = best(k);
+    if (b > 0 && s[k] > b) { out.push({ text: `★ Best ${lbl} power in 90 days: ${s[k]} W (was ${b} W)`, up: true }); break; }
+    if (k === 'best5' && b > 0) out.push({ text: `${lbl} best ${s[k]} W · your 90-day best ${b} W`, up: null });
+    if (b > 0) break;
+  }
+  if (s.avgPower && s.avgHr) {
+    const eff = s.avgPower / s.avgHr;
+    const prev = same.filter((h) => h.summary.avgPower && h.summary.avgHr).sort((a, b) => b.startedAt - a.startedAt).slice(0, 5)
+      .map((h) => h.summary.avgPower / h.summary.avgHr);
+    if (prev.length) {
+      const pct = Math.round((eff / (prev.reduce((a, b) => a + b, 0) / prev.length) - 1) * 100);
+      out.push({ text: `${eff.toFixed(2)} W per heartbeat · ${pct === 0 ? `same as your last ${prev.length}` : `${pct > 0 ? '↑' : '↓'} ${Math.abs(pct)}% on your last ${prev.length}`}`, up: pct === 0 ? null : pct > 0 });
+    }
+  }
+  const month = same.filter((h) => now - h.startedAt < 30 * DAY);
+  if (month.length && (s.secs || 0) >= 600 && s.secs > Math.max(...month.map((h) => h.summary.secs || 0))) out.push({ text: `Longest ${word} in 30 days`, up: true });
+  if (s.compliance != null) out.push({ text: `In the zone ${s.compliance}% of the work`, up: s.compliance >= 75 ? true : s.compliance < 50 ? false : null });
+  if (!same.length) out.push({ text: `First ${word} in Forge in 90 days — the baseline for next time`, up: null });
+  return out;
+}

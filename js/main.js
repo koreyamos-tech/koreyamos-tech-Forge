@@ -6,7 +6,7 @@ const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Co
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
-import { summarize, toTCX, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW } from './metrics.js';
+import { summarize, toTCX, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
@@ -932,6 +932,9 @@ function finishOverview(ride) {
   const el = $('#finish'), s = ride.summary, isRun = ride.sport === 'run';
   const up = ui.stravaConnected && settings.stravaAuto !== false;
   const mph = s.secs && s.distance ? (s.distance / s.secs * 2.23694).toFixed(1) : '–';
+  // Calories ≈ kJ of work (cycling and Stryd running: ~24% efficiency cancels the kJ→kcal factor). Progress vs this
+  // sport's earlier sessions (history doesn't hold this one yet).
+  const prog = finishProgress(s, ride.sport, history.filter((h) => h.id !== ride.id), Date.now());
   el.innerHTML = `<h2>${isRun ? 'Run' : 'Ride'} done</h2>
     <div class="sub">${esc(ride.name)} · ${fmtDur(s.secs)}</div>
     <div class="ft">
@@ -939,7 +942,10 @@ function finishOverview(ride) {
       <div><b>${s.avgPower ?? '–'}</b><span>avg watts</span></div>
       <div><b>${s.avgHr ?? '–'}</b><span>avg heart rate</span></div>
       <div><b>${isRun ? (s.secs && s.distance ? fmtPace(s.distance / s.secs) : '–') : mph}</b><span>${isRun ? 'avg pace /mi' : 'avg mph'}</span></div>
+      <div><b class="kc">${s.kj || '–'}</b><span>calories</span></div>
+      <div><b>${s.tss || '–'}</b><span>training load (TSS)</span></div>
     </div>
+    ${prog.length ? `<div class="fp"><h3>Progress</h3>${prog.map((p) => `<p class="${p.up === true ? 'up' : p.up === false ? 'dn' : ''}">${esc(p.text)}</p>`).join('')}</div>` : ''}
     <div class="fb"><button class="trash" data-f="drop" aria-label="Discard">🗑</button><button class="keep" data-f="keep" aria-label="${up ? 'Save and upload to Strava' : 'Save'}">✓</button></div>
     <div class="fl"><span data-fl="drop">Discard</span><span>${up ? 'Save &amp; upload' : 'Save'}</span></div>
     <div class="fine" id="fin-auto" style="margin-top:14px"></div>`;

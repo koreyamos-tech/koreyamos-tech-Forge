@@ -22,6 +22,7 @@ struct RunSummary {
     let over: Int?        // % of work time above the band
     let drift: Double?    // heart-rate drift %: power per beat, first half vs second half (needs 20 min)
     let saved: Bool
+    var kcal: Int? = nil  // active calories from the workout (Apple's estimate)
     // Average pace in m/s (distance over moving time), for the "/mi" on the finish screen.
     var speed: Double? { time > 0 && miles > 0 ? miles * 1609.344 / time : nil }
 }
@@ -59,7 +60,33 @@ struct LiftSummary {
     let maxHr: Int?
     let start: Double       // ms since 1970
     let at: Double          // end, ms since 1970
+    var kcal: Int? = nil    // active calories from the workout (Apple's estimate)
     var sets: Int { done.filter { !$0.warm }.count }
+    // Each exercise done today: its working sets and how today compares with last time (estimated max, Epley with
+    // reps in reserve — the same maths as Forge on the phone).
+    struct ExerciseRow: Identifiable { let id: Int; let name: String; let sets: String; let progress: String?; let up: Bool? }
+    var rows: [ExerciseRow] {
+        let rir: [String: Double] = ["max": 0, "right": 2, "easy": 4.5, "xeasy": 7]
+        var out: [ExerciseRow] = []
+        for (i, ex) in lift.exercises.enumerated() {
+            let ds = done.filter { $0.e == i && !$0.warm }
+            guard !ds.isEmpty else { continue }
+            let list = ds.map { d in ex.bw ? "\(d.reps)\(ex.timed ? "s" : "")" : "\(fmtW(d.w))×\(d.reps)" }.joined(separator: " · ")
+            var prog: String? = nil, up: Bool? = nil
+            if !ex.timed {
+                let best = ds.map { d in ((ex.base ?? 0) + d.w) * (1 + (Double(d.reps) + (rir[d.rating] ?? 2)) / 30) }.max() ?? 0
+                if let b = ex.bestE1, b > 0, best > b * 1.005 {
+                    prog = ex.bw ? "★ New best" : "★ New best — est. max \(Int(best.rounded())) lb"; up = true
+                } else if let p = ex.prevE1, p > 0 {
+                    let pct = Int(((best / p - 1) * 100).rounded())
+                    prog = pct > 0 ? "↑ \(pct)% on last time\(ex.prev.map { " (\($0))" } ?? "")" : pct < 0 ? "↓ \(-pct)% on last time\(ex.prev.map { " (\($0))" } ?? "")" : "Same as last time\(ex.prev.map { " (\($0))" } ?? "")"
+                    up = pct > 0 ? true : pct < 0 ? false : nil
+                } else { prog = "First time — this is your baseline" }
+            }
+            out.append(ExerciseRow(id: i, name: ex.name, sets: list, progress: prog, up: up))
+        }
+        return out
+    }
     var volume: Double {
         done.filter { !$0.warm }.reduce(0) { t, d in
             let ex = lift.exercises[d.e]
@@ -219,6 +246,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         guard mode == .ride else { return }
         feedSaves = cfg.activityType != .cycling
         feedLabel = label
+        if feedSaves { askPhoneToMirror() }
     }
 
     func startRide() {
@@ -317,6 +345,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         }
     }
 
+    // Active calories so far in this workout (Apple's estimate from heart rate and movement).
+    func activeKcal(_ b: HKLiveWorkoutBuilder?) -> Int? {
+        guard let b = b, let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
+              let v = b.statistics(for: t)?.sumQuantity()?.doubleValue(for: .kilocalorie()), v > 0 else { return nil }
+        return Int(v.rounded())
+    }
+
     func end() {
         if holding { cancelHeld(); return }
         guard let s = session, let b = builder, let m = mode else { return }
@@ -336,9 +371,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) { PhoneLink.shared.sendInfo(["liftHr": json]) }
             restEnd = nil
         } else if m == .lift, let l = lift {
-            liftSummary = LiftSummary(lift: l, done: liftDone, time: elapsed,
+            liftSummary = LiftSummary(lift: l, done: liftDone, time: liftClock(),
                                       avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil, maxHr: hrMax > 0 ? hrMax : nil,
-                                      start: runStart.timeIntervalSince1970 * 1000, at: Date().timeIntervalSince1970 * 1000)
+                                      start: runStart.timeIntervalSince1970 * 1000, at: Date().timeIntervalSince1970 * 1000, kcal: activeKcal(b))
             restEnd = nil
         }
         if m == .run {
@@ -348,7 +383,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: false)
+                saved: false, kcal: activeKcal(b))
             summary = sum
             Stryd.shared.stop()
             // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard), and
@@ -365,6 +400,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             }
         }
         session = nil; builder = nil
+        PhoneLink.shared.dropLive { ($0["ev"] as? String) == "want" }
         if m == .run || m == .ride { PhoneLink.shared.send(["mode": m == .run ? "run" : feedSaves ? "lift" : "ride", "ended": true]) }
         mode = nil
         WKInterfaceDevice.current().play(.stop)
@@ -529,10 +565,12 @@ extension WorkoutManager {
         if let v = s.under { d["under"] = v }
         if let v = s.over { d["over"] = v }
         if let v = s.drift { d["drift"] = v }
+        if let v = s.kcal { d["kcal"] = v }
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["runDone": json])
         }
         if s.time >= 600 { ContextStore.shared.noteRunDone() }
+        RunHistory.add(s)
     }
 }
 
@@ -554,6 +592,15 @@ extension WorkoutManager {
         lift = w
         liftSets = w.sets
         if w.mirror == true { applyLiftState(PhoneLink.shared.lastLiftState?.id == w.id ? PhoneLink.shared.lastLiftState! : w) }
+        else { askPhoneToMirror() }
+    }
+
+    // A strength workout started on the watch (watch home, or a heart-rate feed): ask Forge on the iPhone to open the
+    // same workout as a live session (Korey: "the current workout needs to be in progress that I could update on phone
+    // or watch and be able to watch demos"). The phone then sends its session and the watch takes it over (`adopt`,
+    // sets already done here go with it). Queued until the phone is in reach; dropped if the workout ends first.
+    func askPhoneToMirror() {
+        PhoneLink.shared.sendLive(["ev": "want", "id": lift?.id ?? "", "t": Date().timeIntervalSince1970 * 1000])
     }
 
     // MARK: mirrored with the phone (a session started on the phone — Korey: "phone and watch gym screens should
@@ -657,6 +704,24 @@ extension WorkoutManager {
                      LiveStep(start: 600, d: 480, from: 250, to: 250, pct: 0.9, label: "Threshold"),
                      LiveStep(start: 1080, d: 240, from: 180, to: 180, pct: 0.65, label: "Easy")]
             stepIndex = 1; target = 250; power3 = 262; targetState = .inZone; mode = .run
+            return
+        }
+        if screen == "rsum" {
+            let d = try? JSONEncoder().encode([RunHistory.Entry(t: Date().timeIntervalSince1970 - 3 * 86400, secs: 2400, miles: 4.1, w: 238, hr: 146),
+                                               RunHistory.Entry(t: Date().timeIntervalSince1970 - 6 * 86400, secs: 1800, miles: 3.0, w: 230, hr: 144)])
+            UserDefaults.standard.set(d, forKey: "forge.runHist.v1")
+            summary = RunSummary(name: "Threshold 3×8", time: 2710, miles: 4.62, avgPower: 246, avgHr: 147, inZone: 81, under: 11, over: 8,
+                                 drift: 3.2, saved: false, kcal: 486)
+            autoSaveAt = Date().addingTimeInterval(160)
+            return
+        }
+        if screen == "lsum" {
+            var e2 = exs
+            e2[0].prev = "180×5"; e2[0].prevE1 = 222; e2[0].bestE1 = 225
+            e2[1].prev = "8 reps"; e2[1].prevE1 = 144; e2[1].bestE1 = 150; e2[1].base = 108
+            let l = LiftWorkout(id: "w1", name: "Legs A · heavy", mins: 45, exercises: e2, sets: sets)
+            let done = sets.enumerated().map { i, s in DoneSet(e: s.e, w: s.w, reps: s.e == 1 && i == 7 ? 9 : s.reps, rating: "right", t: 0, warm: s.isWarm, ref: nil) }
+            liftSummary = LiftSummary(lift: l, done: done, time: 2950, avgHr: 118, maxHr: 156, start: 0, at: 0, kcal: 312)
             return
         }
         lift = LiftWorkout(id: "w1", name: "Legs A · heavy", mins: 45, exercises: exs, sets: sets)
@@ -822,6 +887,7 @@ extension WorkoutManager {
         var d: [String: Any] = ["at": s.at, "start": s.start, "secs": Int(s.time.rounded()), "id": s.lift.id, "name": s.lift.name]
         if let v = s.avgHr { d["avgHr"] = v }
         if let v = s.maxHr { d["maxHr"] = v }
+        if let v = s.kcal { d["kcal"] = v }
         if let f = feel { d["feel"] = f }
         d["exercises"] = s.lift.exercises.map { ex -> [String: Any] in
             var x: [String: Any] = ["id": ex.id, "name": ex.name]
@@ -839,5 +905,43 @@ extension WorkoutManager {
             PhoneLink.shared.sendInfo(["gymDone": json])
         }
         liftSummary = nil
+    }
+}
+
+// The watch's own record of saved runs (last 30), so the run overview can show progress without the phone.
+enum RunHistory {
+    struct Entry: Codable { let t: Double; let secs: Double; let miles: Double; let w: Int?; let hr: Int? }
+    private static let key = "forge.runHist.v1"
+    static func all() -> [Entry] {
+        guard let d = UserDefaults.standard.data(forKey: key), let a = try? JSONDecoder().decode([Entry].self, from: d) else { return [] }
+        return a
+    }
+    static func add(_ s: RunSummary) {
+        guard s.time >= 300 else { return }
+        var a = all()
+        a.append(Entry(t: Date().timeIntervalSince1970, secs: s.time, miles: s.miles, w: s.avgPower, hr: s.avgHr))
+        if let d = try? JSONEncoder().encode(Array(a.suffix(30))) { UserDefaults.standard.set(d, forKey: key) }
+    }
+    // Progress lines for a finished run, against the saved ones before it.
+    static func progress(_ s: RunSummary) -> [(String, Bool?)] {
+        let past = all().filter { $0.secs >= 300 }
+        guard !past.isEmpty else { return [("First run saved here — the baseline for next time", nil)] }
+        var out: [(String, Bool?)] = []
+        if let w = s.avgPower, let h = s.avgHr, h > 0 {
+            let eff = Double(w) / Double(h)
+            let prev = past.suffix(5).compactMap { e -> Double? in guard let w = e.w, let h = e.hr, h > 0 else { return nil }; return Double(w) / Double(h) }
+            if !prev.isEmpty {
+                let avg = prev.reduce(0, +) / Double(prev.count), pct = Int(((eff / avg - 1) * 100).rounded())
+                out.append((String(format: "%.2f W per beat · ", eff) + (pct == 0 ? "same as your last runs" : "\(pct > 0 ? "↑" : "↓") \(abs(pct))% on your last \(prev.count)"), pct == 0 ? nil : pct > 0))
+            }
+        }
+        let month = past.filter { $0.t > Date().timeIntervalSince1970 - 30 * 86400 }
+        if s.miles > 0.5, let far = month.map(\.miles).max(), s.miles > far { out.append(("Longest run in 30 days", true)) }
+        if s.miles > 0.5, s.time > 0 {
+            let pace = s.time / s.miles
+            let similar = past.filter { $0.miles > 0.5 && abs($0.miles - s.miles) / s.miles < 0.25 }.map { $0.secs / $0.miles }
+            if let best = similar.min(), pace < best - 2 { out.append(("Fastest pace at this distance", true)) }
+        }
+        return out
     }
 }
