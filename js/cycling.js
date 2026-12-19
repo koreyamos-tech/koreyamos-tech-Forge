@@ -298,7 +298,9 @@ const QZ = {
 const QZ_TRI = {
   Base: ['Sweet Spot', 'Tempo', 'Sweet Spot', 'Threshold'],
   Build: ['Threshold', 'Sweet Spot', 'VO2 Max', 'Threshold'],
-  Specialty: ['Sweet Spot', 'Threshold', 'Tempo', 'Sweet Spot'],
+  // Race-specific: threshold and sweet spot (no tempo — the long ride and brick carry the race-power work), so the
+  // quality ride doesn't get easier as the race gets closer (with one quality ride a week, slots 0 and 2 are used).
+  Specialty: ['Threshold', 'Sweet Spot', 'Sweet Spot', 'Threshold'],
   'Race week': ['Tempo'],
 };
 // phIn: a phase from the race plan (main.js ridePhase) — on the race week it replaces phaseOn (no recovery weeks).

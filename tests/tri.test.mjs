@@ -112,7 +112,7 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   const rIM = T.analyze(acts, { ftp: 250, cp: 260, raceDate: '2027-06-01', raceType: 'ironman', now });
   ok(rIM.race.bike[1] === Math.round(250 * 0.73) && /180 km/.test(rIM.checks.find((c) => c.id === 'bike-long')?.evidence || ''), 'Ironman: bike 68–73% FTP, 180 km bike');
   // Workouts follow the race type.
-  const w5 = T.resolve('tri:run-race:50', { raceType: '5k' });
+  const w5 = T.resolve('tri:run-race:50', { raceType: '5k', ramp: T.rampOf(3, '5k') });
   ok(/5K run power \d×4/.test(w5.name) && w5.steps.some((s) => s.p >= 1.04), `5K race-pace reps are short and hard (${w5.name})`);
   const wIM = T.resolve('tri:bike-long:300', { raceType: 'ironman' }), w70 = T.resolve('tri:bike-long:300', {});
   ok(Math.round(compile(wIM, 1).total / 60) === 300 && Math.round(compile(w70, 1).total / 60) === 240 && /Ironman long ride/.test(wIM.name), 'Ironman long ride may go to 5 h, 70.3 capped at 4 h');
@@ -130,8 +130,8 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   // Korey: "can't swim offshore" — no swims on offshore days, whatever the race.
   for (const type of Object.keys(T.RACES)) ok(!week(type, 'hitch').some((i) => i.kind === 'swim'), `${type}: no swims offshore`);
   const mar = week('marathon', 'home');
-  ok(mar.filter((i) => i.kind === 'run').length === 5 && !mar.some((i) => i.kind === 'swim') && mar.some((i) => i.ref === 'rx:threshold:0:55'), 'marathon week: 5 runs, threshold intervals, no swims');
-  ok(week('5k', 'home').some((i) => i.ref === 'rx:vo2:0:45'), '5K week: VO2 intervals');
+  ok(mar.filter((i) => i.kind === 'run').length === 5 && !mar.some((i) => i.kind === 'swim') && mar.some((i) => i.ref === 'tri:run-int:auto'), 'marathon week: 5 runs, intervals, no swims');
+  ok(week('5k', 'home').some((i) => i.ref === 'tri:run-int:auto'), '5K week: intervals');
   ok(!week('duathlon', 'home').some((i) => i.kind === 'swim') && week('duathlon', 'home').some((i) => i.role === 'brickR'), 'duathlon: no swims, keeps the brick');
   const bk = week('bike', 'home');
   ok(bk.filter((i) => i.kind === 'bike').length >= 5 && bk.some((i) => i.role === 'L'), 'bike event: mostly riding with a long ride');
@@ -148,5 +148,44 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(T.feedbackBias(mk(2, 1.3)).bike === 0, 'two high-effort rides alone change nothing');
   ok(Math.abs(T.feedbackBias(mk(4, 1.3)).bike) <= 0.5, 'the nudge is small');
 }
+
+// ---- intensity builds as the race gets closer (Korey: "as a race target gets closer training should reflect intensity")
+{
+  const rpTime = (w) => w.steps.filter((s) => /race power|run power/i.test(s.label)).reduce((t, s) => t + s.d, 0) / 60;
+  const maxP = (w) => Math.max(...w.steps.map((s) => s.p));
+  const at = (wk, type = '703') => T.rampOf(wk, type);
+  ok(at(30).phase === 'base' && at(16).phase === 'build' && at(8).phase === 'specific' && at(2).phase === 'taper' && at(0.5).phase === 'race', '70.3 phases by weeks to go');
+  ok(at(19).x < at(13).x && at(13).x < at(10).x && at(10).x < at(3).x, 'ramp rises toward the race: ' + [19, 13, 10, 3].map((w) => at(w).x).join(' < '));
+  ok(T.rampOf(null).phase === 'base' && T.rampOf(null).x === 0, 'no race date → base, ramp 0');
+  // 70.3 race-pace run: power and time at race power both climb base → build → specific; taper cuts time, keeps power.
+  const rr = (wk, m) => T.resolve(`tri:run-race:${m}`, { raceType: '703', ramp: at(wk) });
+  const b = rr(30, 50), mid = rr(15, 50), sp = rr(5, 60), tp = rr(2, 40), rw = rr(0.5, 30);
+  ok(maxP(b) < maxP(mid) && maxP(mid) < maxP(sp) && Math.abs(maxP(sp) - 0.845) < 0.001, `race-pace power ${maxP(b)} → ${maxP(mid)} → ${maxP(sp)} (race power 0.845)`);
+  ok(rpTime(b) < rpTime(mid) && rpTime(mid) < rpTime(sp), `time at race power ${rpTime(b)} → ${rpTime(mid)} → ${rpTime(sp)} min`);
+  ok(maxP(tp) === maxP(sp) && rpTime(tp) < rpTime(sp), `taper keeps race power, less time (${rpTime(tp)} min)`);
+  ok(/opener/.test(rw.name) && rpTime(rw) <= 10, 'race week: short opener ' + rw.name);
+  for (const w of [b, mid, sp, tp, rw]) { const c = compile(w, 250); if (Math.abs(c.total / 60 - Math.round(c.total / 60)) > 0.01) ok(false, w.name + ' whole minutes'); }
+  ok(Math.round(compile(sp, 250).total / 60) === 60 && Math.round(compile(b, 250).total / 60) === 50, 'race-pace runs keep their length');
+  // Long run and long ride: more race-power time late in the plan.
+  const lr = (wk) => rpTime(T.resolve('tri:run-long:90', { raceType: '703', ramp: at(wk) }));
+  ok(lr(30) === 10 && lr(16) > 10 && lr(10) >= 20 && lr(3) >= 25 && lr(2) === 10, `long-run race-power finish ${[30, 16, 10, 3, 2].map(lr).join(' / ')} min`);
+  const lb = (wk) => T.resolve('tri:bike-long:180', { raceType: '703', ramp: at(wk) });
+  ok(rpTime(lb(30)) === 20 && rpTime(lb(13)) === 40 && rpTime(lb(6)) === 60 && rpTime(lb(2)) === 20, `long-ride race power ${[30, 13, 6, 2].map((w) => rpTime(lb(w))).join(' / ')} min`);
+  for (const wk of [30, 13, 6, 2]) { const w = lb(wk); ok(Math.round(compile(w, 200).total / 60) === 180 && w.steps.every((s) => s.d > 0), `long ride ${wk} wk out is 180 min`); }
+  ok(Math.round(compile(T.resolve('tri:bike-long:90', { raceType: '703', ramp: at(6) }), 200).total / 60) === 90, '90-min long ride fits its blocks');
+  // Run-race intervals progress: 10K threshold in base → VO2 2/3/4 min through build/specific → short in taper.
+  const ri = (wk, type, o = {}) => T.resolve('tri:run-int:50', { raceType: type, ramp: at(wk, type), ...o });
+  const rep1 = (w) => w.steps.find((s) => /Interval|Threshold|Sweet Spot/.test(s.label))?.d / 60;
+  ok(/Threshold/.test(ri(20, '10k').name) && /VO2/.test(ri(13, '10k').name), `10K: base ${ri(20, '10k').name}, build ${ri(13, '10k').name}`);
+  ok(rep1(ri(13, '10k')) < rep1(ri(10, '10k')) && rep1(ri(10, '10k')) <= rep1(ri(5, '10k')), `10K VO2 reps get longer: ${[13, 10, 5].map((w) => rep1(ri(w, '10k'))).join(' → ')} min`);
+  ok(/Sweet Spot/.test(ri(25, 'marathon').name) && /Threshold/.test(ri(15, 'marathon').name) && /Threshold/.test(ri(8, 'marathon').name), `marathon: ${ri(25, 'marathon').name} → ${ri(15, 'marathon').name} → ${ri(8, 'marathon').name}`);
+  ok(ri(5, '10k').id === 'tri:run-int:50' && ri(5, '10k').sport === 'run' && !ri(5, '10k').variant && /race gets closer/.test(ri(5, '10k').why), 'run-int keeps its id, has a why');
+  ok(rep1(ri(13, '10k', { bias: { run: 1 } })) > rep1(ri(13, '10k')), 'consistent easy feedback moves intervals a notch');
+  ok(Math.round(compile(ri(5, '10k'), 250).total / 60) === 50, 'intervals keep their length');
+  // Analysis passes the ramp and the race-pace length follows it.
+  const ra = T.analyze(acts, { ftp: 200, cp: 250, raceDate: '2027-02-25', raceType: '703', now });
+  ok(ra.ramp && ra.ramp.phase === ra.phase && ra.next['run-race'] === 60, `analysis ramp ${JSON.stringify(ra.ramp)}, race-pace run ${ra.next['run-race']} min`);
+}
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

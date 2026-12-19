@@ -95,8 +95,9 @@ const BIKEW = {
 const WEEKS = { tri: TRI, du: DU, run: RUNW, bike: BIKEW };
 const WEEK_OF = { sprint: 'tri', olympic: 'tri', 703: 'tri', ironman: 'tri', duathlon: 'du', '5k': 'run', '10k': 'run', half: 'run', marathon: 'run', bike: 'bike' };
 export const weekKind = (plan) => WEEK_OF[plan?.raceType] || 'tri';
-// Fast run races get VO2 intervals on Tuesday; longer ones threshold (rx: ids from runs.js).
-const RUN_INT = { '5k': 'rx:vo2:0:45', '10k': 'rx:vo2:0:50', half: 'rx:threshold:0:50', marathon: 'rx:threshold:0:55' };
+// Run-race intervals on Tuesday: tri.js `run-int` builds them for the race and how close it is (fast races VO2,
+// longer ones threshold; they get longer through the build and shorter in the taper).
+const RUN_INT = 'tri:run-int:auto';
 // Key cardio sessions: strength on the same day is trimmed toward 30 min late in a build (tri.strengthMinutes).
 export const KEY_ROLES = ['Q', 'L', 'runQ', 'runI', 'runL', 'brickB'];
 const TRI_REF = { swim: 'tri:swim-tech:auto', swimQ: 'tri:swim-aer:auto', swimL: 'tri:swim-long:auto', runE: 'tri:run-easy:40', runQ: 'tri:run-race:auto', runL: 'tri:run-long:auto',
@@ -239,7 +240,7 @@ function rawItems(plan, date, fallback) {
         out.push({ id, date, kind: 'bike', ref: slot === 'Q' ? list[wk % list.length] : list[0], quality: slot === 'Q', role: slot, auto: true });
       } else {
         const kind = slot.startsWith('swim') ? 'swim' : slot === 'L' || slot === 'brickB' ? 'bike' : 'run';
-        const ref = slot === 'runI' ? RUN_INT[plan.raceType] || 'rx:threshold:0:50' : TRI_REF[slot];
+        const ref = slot === 'runI' ? RUN_INT : TRI_REF[slot];
         out.push({ id, date, kind, ref, role: slot, tri: true, auto: true });
       }
     }

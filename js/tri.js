@@ -6,6 +6,8 @@
 // the longest session in each, bricks (a run soon after a ride), and some race-pace running. Race-day power
 // ranges are starting points to refine in brick sessions.
 
+import { resolveRun } from './runs.js';
+
 const DAY = 864e5, MIN = 60;
 export const RACE = { swim: 1900, bike: 90000, run: 21097 };
 export const WINDOW_DAYS = 42;      // frequency and volume
@@ -67,6 +69,26 @@ export function phaseFor(weeksToGo, type = 703) {
   return 'base';
 }
 
+// How close the race is, for intensity (Korey: "as a race target gets closer training should reflect intensity").
+// phase + f = how far through that phase (0 at its start, 1 at its end). x = one number for the build-up:
+// base 0, build 0.25 → 0.75, race-specific 0.85 → 1. Race-pace power rises from 3% under race power in base to race
+// power in the race-specific phase, and the time spent at it grows; the taper keeps the intensity and cuts the time.
+export function rampOf(weeksToGo, type = 703) {
+  const phase = phaseFor(weeksToGo, type);
+  const [taper, spec, build] = raceOf(type).weeks;
+  const through = (from, to) => Math.max(0, Math.min(1, (from - weeksToGo) / Math.max(0.5, from - to)));
+  const f = weeksToGo == null ? 0 : phase === 'build' ? through(build, spec) : phase === 'specific' ? through(spec, taper) : phase === 'base' ? 0 : 1;
+  const x = phase === 'base' ? 0 : phase === 'build' ? 0.25 + 0.5 * f : 0.85 + 0.15 * (phase === 'specific' ? f : 1);
+  return { phase, f: +f.toFixed(2), x: +x.toFixed(2) };
+}
+export const RAMP_NOTE = {
+  base: 'Base phase: a little under race power and less time at it — the engine comes first.',
+  build: 'Build phase: the time at race power grows week by week and the power climbs to race power.',
+  specific: 'Race-specific phase: the most race-power work of the plan, at full race power.',
+  taper: 'Taper: less time, same intensity — stay sharp and arrive fresh.',
+  race: 'Race week: a short opener to wake the legs up — nothing that costs anything.',
+};
+
 // How long strength sessions should be (Korey: "strength can be shortened to 30 min if needed to concentrate on cardio
 // workouts for the race but no shorter … strength shall never be eliminated"). Race-specific / taper weeks of a long
 // race, or a day that also carries a key cardio session late in the build, trim strength toward 30 min — never below.
@@ -104,7 +126,7 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
   const longWin = acts.filter((a) => a.startedAt >= longSince && a.startedAt <= now);
   const weeksToGo = raceDate ? (Date.parse(raceDate + 'T12:00:00') - now) / (7 * DAY) : null;
   const phase = phaseFor(weeksToGo == null ? null : weeksToGo, raceType);
-  const T = targetsFor(raceType, phase);
+  const T = targetsFor(raceType, phase), ramp = rampOf(weeksToGo, raceType);
 
   const disc = {};
   for (const s of ['swim', 'bike', 'run']) {
@@ -214,15 +236,15 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
     'bike-long': Math.min(Math.max(T.bike.long, 90), Math.max(75, r5(bk.longMin + 20 + Math.round(15 * (bias.bike || 0))))),
     'run-long': Math.min(T.run.long + 10, Math.max(40, r5(rn.longMin + 10 + Math.round(10 * (bias.run || 0))))),
     'swim-long': Math.min(T.swim.long, Math.max(1000, Math.round((sw.longM + 300) / 100) * 100)),
-    'run-race': phase === 'specific' || phase === 'taper' ? 60 : 50,
+    'run-race': phase === 'specific' ? 60 : phase === 'build' ? (ramp.f >= 0.5 ? 55 : 50) : 50,
     'run-int': 50,
   };
   // Taper: long sessions shrink (≈ 60% in the taper weeks, 40% in race week) — keep the intensity, drop the volume.
   const shrink = phase === 'taper' ? 0.6 : phase === 'race' ? 0.4 : 1;
   if (shrink < 1) for (const k of ['bike-long', 'run-long']) next[k] = Math.max(k === 'bike-long' ? 60 : 30, r5(next[k] * shrink));
-  if (shrink < 1) { next['run-race'] = 40; next['run-int'] = 40; }
+  if (shrink < 1) { next['run-race'] = phase === 'race' ? 30 : 40; next['run-int'] = phase === 'race' ? 30 : 40; }
   return {
-    next, ready, phase, weeksToGo: weeksToGo == null ? null : Math.max(0, Math.round(weeksToGo)), raceDate, raceName, raceType: String(raceType), raceInfo: RT, where, targets: T, disc, bricks, bricksPerWk, hrsWk,
+    next, ready, phase, ramp, weeksToGo: weeksToGo == null ? null : Math.max(0, Math.round(weeksToGo)), raceDate, raceName, raceType: String(raceType), raceInfo: RT, where, targets: T, disc, bricks, bricksPerWk, hrsWk,
     run: { powered: powered.length, racePaceRuns, medianPctCp: runShare, efChange }, checks, top, onTrack,
     race: raceTargets({ ftp, cp, type: raceType }),
   };
@@ -383,46 +405,89 @@ function resolveRaw(id, opts = {}) {
   const RT = raceOf(opts.raceType), nm = RT.short, mid = (r, d) => (r ? +((r[0] + r[1]) / 2).toFixed(3) : d);
   const bP = mid(RT.bike, 0.78), rP = mid(RT.run, 0.85), rp = `${nm} race power`, rpr = `${nm} run power`;
   const pctTxt = (r) => (r ? `${Math.round(r[0] * 100)}–${Math.round(r[1] * 100)}%` : '');
+  // How close the race is (opts.ramp from the analysis): race-pace power and the time at it build toward race day.
+  const rp0 = opts.ramp || rampOf(null, opts.raceType), ph = rp0.phase, x = rp0.x ?? 0;
+  const pAdj = ph === 'base' || ph === 'build' ? -0.03 * (1 - x) : 0;              // base −3% → race power
+  const note = RAMP_NOTE[ph] ? ` ${RAMP_NOTE[ph]}` : '';
+  const bPx = +(bP + pAdj).toFixed(3), rPx = +(rP + pAdj).toFixed(3);
   if (kind === 'bike-long') {
     const cap = ['ironman', 'bike'].includes(String(opts.raceType)) ? 360 : 240;
-    const m = Math.max(60, Math.min(cap, min || 120)), main = m - 15, bp = Math.min(bP, 0.8);
-    const late = m >= 90 ? [S(main - 40, 0.68, 'Endurance'), S(15, bp, rp), S(10, 0.66, 'Easy'), S(15, bp, rp)] : [S(main, 0.68, 'Endurance')];
+    const m = Math.max(60, Math.min(cap, min || 120)), main = m - 15, bp = Math.min(bPx, 0.8);
+    // Race-power blocks late in the ride: base 2×10 → build 2×15 / 2×20 → race-specific 3×20 → taper 2×10.
+    let n = ph === 'specific' ? 3 : 2, len = ph === 'base' || ph === 'taper' || ph === 'race' ? 10 : ph === 'build' ? (rp0.f < 0.5 ? 15 : 20) : 20;
+    while (main - n * len - (n - 1) * 10 < 30 && (n > 1 || len > 10)) { if (len > 15) len -= 5; else n--; }
+    const late = m >= 90 ? [S(main - n * len - (n - 1) * 10, 0.68, 'Endurance'), ...rep(n, [S(len, bp, rp), S(10, 0.66, 'Easy')]).slice(0, -1)] : [S(main, 0.68, 'Endurance')];
     return { ...base, sport: 'bike', cat: 'Endurance', name: `${nm} long ride ${fmtMin(m)}`,
-      desc: 'Steady Zone 2 with race-power blocks late, when you’re tired — like race day. Eat and drink every 20 minutes as you would racing.',
+      desc: `Steady Zone 2 with race-power blocks late, when you’re tired — like race day. Eat and drink every 20 minutes as you would racing.${m >= 90 ? note : ''}`,
       steps: [R(10, 0.5, 0.68, 'Warm-up'), ...late, R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'bike-race') {
-    const m = Math.max(55, min || 75), blocks = Math.max(2, Math.min(4, Math.round((m - 15) / 20)));
-    return { ...base, sport: 'bike', cat: bP >= 0.86 ? 'Sweet Spot' : 'Tempo', name: `${nm} race power ${blocks}×15`,
-      desc: `Practise the power you’ll race at (${pctTxt(RT.bike || [0.76, 0.8])} FTP) — smooth, seated, aero if you can.`,
-      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...rep(blocks, [S(15, bP, rp), S(5, 0.6, 'Easy')]), R(5, 0.6, 0.45, 'Cool-down')] };
+    // Longer blocks as the race gets closer: base 12 min → build 15 → race-specific 20; race week a short opener.
+    if (ph === 'race') return { ...base, sport: 'bike', cat: 'Tempo', name: `${nm} race-week opener`, desc: `Three short blocks at race power to wake the legs up.${note}`,
+      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...rep(3, [S(4, bP, rp), S(3, 0.55, 'Easy')]), R(5, 0.6, 0.45, 'Cool-down')] };
+    const len = ph === 'base' ? 12 : ph === 'build' ? 15 : 20, m = Math.max(55, min || 75);
+    const blocks = Math.max(2, Math.min(4, Math.floor((m - 15 + 5) / (len + 5)))), pad = m - 15 - (blocks * len + (blocks - 1) * 5);
+    return { ...base, sport: 'bike', cat: bP >= 0.86 ? 'Sweet Spot' : 'Tempo', name: `${nm} race power ${blocks}×${len}`,
+      desc: `Practise the power you’ll race at (${pctTxt(RT.bike || [0.76, 0.8])} FTP) — smooth, seated, aero if you can.${note}`,
+      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...(pad >= 1 ? [S(pad, 0.65, 'Endurance')] : []), ...rep(blocks, [S(len, bPx, rp), S(5, 0.6, 'Easy')]).slice(0, -1), R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'brick-bike') {
-    const m = Math.max(45, min || 60);
+    const m = Math.max(45, min || 60), fin = ph === 'specific' && m >= 60 ? 20 : 15;
     return { ...base, sport: 'bike', cat: 'Tempo', name: `Brick part 1 · ride ${m} min`, brick: 'bike',
       desc: 'Finish at race power, then change and start Brick part 2 on the treadmill — aim to be running within 15 minutes.',
-      steps: [R(10, 0.5, 0.68, 'Warm-up'), S(m - 30, 0.7, 'Endurance'), S(15, bP, rp), S(5, 0.72, 'Hold steady — run next')] };
+      steps: [R(10, 0.5, 0.68, 'Warm-up'), S(m - 15 - fin, 0.7, 'Endurance'), S(fin, bPx, rp), S(5, 0.72, 'Hold steady — run next')] };
   }
   if (kind === 'brick-run') {
     const m = Math.max(10, min || 20);
     return { ...base, sport: 'run', cat: 'Tempo', name: `Brick part 2 · run ${m} min`, brick: 'run',
-      desc: 'Straight off the bike: the first minutes feel odd — short quick steps, settle, then hold race power.',
-      steps: [S(5, Math.min(0.8, rP - 0.05), 'Find your legs'), S(m - 5, rP, rpr)] };
+      desc: `Straight off the bike: the first minutes feel odd — short quick steps, settle, then hold race power.${note}`,
+      steps: [S(5, Math.min(0.8, rPx - 0.05), 'Find your legs'), S(m - 5, rPx, rpr)] };
   }
   if (kind === 'run-long') {
     const m = Math.max(40, Math.min(180, min || 75));
-    const tail = m >= 60 ? [S(m - 25, 0.77, 'Steady'), S(10, Math.min(rP, 0.88), 'Race power — stay relaxed')] : [S(m - 15, 0.77, 'Steady')];
+    // Race-power finish: base 10 min → build 10–20 → race-specific 20–30 → taper 10 (never more than leaves 20 min steady).
+    const want = ph === 'build' ? r5(10 + 10 * rp0.f) : ph === 'specific' ? r5(20 + 10 * rp0.f) : 10;
+    const fin = Math.max(10, Math.min(want, m - 35));
+    const tail = m >= 60 ? [S(m - 15 - fin, 0.77, 'Steady'), S(fin, Math.min(rPx, 0.88), 'Race power — stay relaxed')] : [S(m - 15, 0.77, 'Steady')];
     return { ...base, sport: 'run', cat: 'Endurance', name: `${nm} long run ${fmtMin(m)}`,
-      desc: 'Distance builder. Easy and patient; the last 10 minutes at race power teach you to hold form tired.',
+      desc: `Distance builder. Easy and patient; the last ${m >= 60 ? fin : 10} minutes at race power teach you to hold form tired.${m >= 60 ? note : ''}`,
       steps: [R(10, 0.6, 0.76, 'Warm-up'), ...tail, S(5, 0.65, 'Cool-down')] };
   }
   if (kind === 'run-race') {
-    // Faster races get shorter reps with more rest: 5K pace 4 min / 2 min, 10K 6 / 2, slower races 10 / 2.
-    const len = rP >= 1.02 ? 4 : rP >= 0.95 ? 6 : 10, gap = 2, maxN = rP >= 1.02 ? 6 : rP >= 0.95 ? 5 : 4;
-    const m = Math.max(40, min || 50), blocks = Math.max(2, Math.min(maxN, Math.round((m - 15) / (len + gap)))), wu = Math.max(8, m - 5 - (len + gap) * blocks);
+    // Faster races get shorter reps with more rest: 5K pace 4 min / 2 min, 10K 6 / 2, slower races 10 / 2 — at race
+    // power in the race-specific phase. Earlier the reps are shorter (×0.75 in base) and fewer, and a little under race power.
+    const len0 = rP >= 1.02 ? 4 : rP >= 0.95 ? 6 : 10, gap = 2, maxN = rP >= 1.02 ? 6 : rP >= 0.95 ? 5 : 4;
+    const pw = +(rPx + 0.02 * (opts.bias?.run || 0)).toFixed(3);
+    if (ph === 'race') {
+      const len = rP >= 1.02 ? 2 : 3, m = Math.max(25, min || 30), wu = Math.max(8, m - 5 - (len + gap) * 3);
+      return { ...base, sport: 'run', cat: 'Tempo', name: `${nm} race-week opener 3×${len}`,
+        desc: `Three short reps at race power (${pctTxt(RT.run || [0.82, 0.87])} CP) to wake the legs up.${note}`,
+        steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(3, [S(len, pw, rpr), S(gap, 0.7, 'Easy')]), S(5, 0.65, 'Cool-down')] };
+    }
+    const len = ph === 'taper' ? len0 : Math.max(2, Math.round(len0 * (0.75 + 0.25 * x)));
+    const capN = ph === 'taper' ? 3 : Math.round(2 + (maxN - 2) * (0.4 + 0.6 * x));
+    const m = Math.max(40, min || 50);
+    let blocks = Math.max(2, Math.min(capN, maxN, Math.round((m - 15) / (len + gap))));
+    while (blocks > 2 && m - 5 - (len + gap) * blocks + gap < 8) blocks--;
+    const wu = Math.max(8, m - 5 - (len + gap) * blocks + gap);   // the last jog is the cool-down
     return { ...base, sport: 'run', cat: rP >= 0.95 ? 'Threshold' : 'Tempo', name: `${nm} run power ${blocks}×${len}`,
-      desc: `Race power (${pctTxt(RT.run || [0.82, 0.87])} CP) in ${len}-minute blocks with short easy jogs.`,
-      steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(blocks, [S(len, +(rP + 0.02 * (opts.bias?.run || 0)).toFixed(3), rpr), S(gap, 0.7, 'Easy')]), S(5, 0.65, 'Cool-down')] };
+      desc: `Race power (${pctTxt(RT.run || [0.82, 0.87])} CP) in ${len}-minute blocks with short easy jogs.${note}`,
+      steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(blocks, [S(len, pw, rpr), S(gap, 0.7, 'Easy')]).slice(0, -1), S(5, 0.65, 'Cool-down')] };
+  }
+  if (kind === 'run-int') {
+    // Run-race intervals (Tuesday on a run-race week) progress with the plan. 5K/10K: threshold in base, then VO2
+    // repeats that get longer through the build (2 → 3 → 4 min), the longest in the race-specific phase, short again
+    // in the taper. Half/marathon: sweet spot in base, then threshold 6 → 8 → 12 min. Consistent feedback moves it a notch.
+    const fast = rP >= 0.95, m = Math.max(30, min || 50);
+    const stepOf = (f) => (f < 0.34 ? 0 : f < 0.67 ? 1 : 2);
+    let [type, v] = ph === 'base' ? [fast ? 'threshold' : 'sweetspot', 0] : ph === 'build' ? [fast ? 'vo2' : 'threshold', stepOf(rp0.f)]
+      : ph === 'specific' ? [fast ? 'vo2' : 'threshold', 2] : [fast ? 'vo2' : 'threshold', 0];
+    v = Math.max(0, Math.min(2, v + biasNotch(opts.bias?.run || 0)));
+    const w = resolveRun(`rx:${type}:${v}:${m}`);
+    if (!w) return null;
+    const { variant, why, ...rest } = w;
+    return { ...rest, ...base, sport: 'run', desc: `${w.desc}${note}`,
+      why: `${why} Forge moves these on as the race gets closer: ${fast ? 'threshold in base, then VO2 repeats that get longer' : 'sweet spot in base, then threshold blocks that get longer'}, shortest again in the taper.` };
   }
   if (kind === 'run-easy') {
     const m = Math.max(20, min || 40);
