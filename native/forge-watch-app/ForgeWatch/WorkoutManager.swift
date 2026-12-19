@@ -23,6 +23,7 @@ struct RunSummary {
     let drift: Double?    // heart-rate drift %: power per beat, first half vs second half (needs 20 min)
     let saved: Bool
     var kcal: Int? = nil  // active calories from the workout (Apple's estimate)
+    var workoutId: String? = nil  // the Forge workout that was run (nil = free run), so the phone can name and describe it
     // Average pace in m/s (distance over moving time), for the "/mi" on the finish screen.
     var speed: Double? { time > 0 && miles > 0 ? miles * 1609.344 / time : nil }
 }
@@ -401,11 +402,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if m == .run {
             let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
             let sum = RunSummary(
-                name: workout?.name ?? "Run", time: elapsed, miles: distance / 1609.344,
+                name: workout?.name ?? "Free run", time: elapsed, miles: distance / 1609.344,
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: false, kcal: activeKcal(b))
+                saved: false, kcal: activeKcal(b), workoutId: workout?.id)
             summary = sum
             Stryd.shared.stop()
             // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard), and
@@ -610,6 +611,8 @@ extension WorkoutManager {
         if let v = s.over { d["over"] = v }
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
+        // Which workout it was (Korey: "It needs to list the name and description of the workouts"); none = free run.
+        if let v = s.workoutId { d["workoutId"] = v }
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["runDone": json])
         }
@@ -972,7 +975,8 @@ extension WorkoutManager {
 
 // The watch's own record of saved runs (last 30), so the run overview can show progress without the phone.
 enum RunHistory {
-    struct Entry: Codable { let t: Double; let secs: Double; let miles: Double; let w: Int?; let hr: Int? }
+    // id / name = the workout that was run (optional: entries saved before they existed still decode).
+    struct Entry: Codable { let t: Double; let secs: Double; let miles: Double; let w: Int?; let hr: Int?; var id: String? = nil; var name: String? = nil }
     private static let key = "forge.runHist.v1"
     static func all() -> [Entry] {
         guard let d = UserDefaults.standard.data(forKey: key), let a = try? JSONDecoder().decode([Entry].self, from: d) else { return [] }
@@ -981,7 +985,7 @@ enum RunHistory {
     static func add(_ s: RunSummary) {
         guard s.time >= 300 else { return }
         var a = all()
-        a.append(Entry(t: Date().timeIntervalSince1970, secs: s.time, miles: s.miles, w: s.avgPower, hr: s.avgHr))
+        a.append(Entry(t: Date().timeIntervalSince1970, secs: s.time, miles: s.miles, w: s.avgPower, hr: s.avgHr, id: s.workoutId, name: s.name))
         if let d = try? JSONEncoder().encode(Array(a.suffix(30))) { UserDefaults.standard.set(d, forKey: key) }
     }
     // Progress lines for a finished run, against the saved ones before it.

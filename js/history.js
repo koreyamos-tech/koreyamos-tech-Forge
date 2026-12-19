@@ -74,3 +74,70 @@ export function weekSummary(rows, plannedCount) {
   for (const r of rows) by[r.sport] = (by[r.sport] || 0) + (r.secs || 0);
   return { sessions: rows.length, done, planned: plannedCount, secs, load, by };
 }
+
+// ---------------------------------------------------------------- which workout it was
+// Korey: "just a description of watch run doesn't cut it. It needs to list the name and description of the workouts."
+
+// A watch run's workout. r = a runLog entry ({ workoutId?, name? } — older watch versions sent no id, a free run as
+// "Run", a recovered run as "Watch run"); byId(id) / byName(name) look a Forge workout up; planned = the run workout
+// the calendar had for that slot (or null). → { name, w, free, fromPlan }.
+const FREE_NAMES = /^(run|free run|just run)$/i;
+export function runIdentity(r, { byId = () => null, byName = () => null, planned = null, freeId = 'r-free' } = {}) {
+  const name = String(r?.name || '').trim();
+  const free = { name: 'Free run', w: null, free: true, fromPlan: false };
+  if (r?.workoutId) {
+    if (r.workoutId === freeId) return free;
+    const w = byId(r.workoutId);
+    if (w) return { name: w.name || name || 'Run', w, free: false, fromPlan: false };
+  }
+  if (FREE_NAMES.test(name)) return free;
+  if (name && !/^watch run$/i.test(name)) {
+    const w = byName(name) || (planned && planned.name === name ? planned : null);
+    return { name, w: w || null, free: false, fromPlan: false };
+  }
+  // Nothing says which workout it was (a run recovered from the watch's own record): the one planned for that slot.
+  if (planned) return { name: planned.name, w: planned, free: false, fromPlan: true };
+  return { name: 'Watch run', w: null, free: false, fromPlan: false };
+}
+
+// A strength session's exercises in one line: "Back squat 3×5 · RDL 3×8 · +2 more". nameOf(exId) → exercise name.
+export function liftLine(session, nameOf = (id) => id, max = 6) {
+  const rows = [];
+  for (const b of session?.blocks || []) for (const it of b.items || []) {
+    const sets = (it.done || []).filter((s) => s && !s.warmup && s.reps > 0);
+    if (!sets.length) continue;
+    const reps = sets.map((s) => s.reps), lo = Math.min(...reps), hi = Math.max(...reps);
+    rows.push(`${nameOf(it.ex) || it.ex} ${sets.length}×${lo === hi ? lo : `${lo}–${hi}`}`);
+  }
+  return rows.length > max ? `${rows.slice(0, max).join(' · ')} · +${rows.length - max} more` : rows.join(' · ');
+}
+
+// A workout's steps in one line: "Warm-up 10 min · 3 × 10 min Threshold (2 min easy) · Cool-down 5 min".
+// steps = [{ d: seconds, label? }]; repeated label pairs are folded.
+const mins = (s) => (s >= 60 ? `${+(s / 60).toFixed(s % 60 ? 1 : 0)} min` : `${Math.round(s)} s`);
+export function stepsLine(steps, max = 5) {
+  // Neighbouring steps with the same label are one (a two-part warm-up).
+  const st = [];
+  for (const s of steps || []) {
+    if (!s || !(s.d > 0)) continue;
+    const p = st[st.length - 1];
+    if (p && s.label && p.label === s.label && p.d !== s.d) p.d += s.d; else st.push({ d: s.d, label: s.label || '' });
+  }
+  const same = (a, b) => !!a && !!b && a.d === b.d && a.label === b.label;
+  const out = [];
+  for (let i = 0; i < st.length;) {
+    // A repeated pair (work + recovery; the last recovery may be missing), then a repeated step, else the step.
+    let n = 1;
+    if (st[i + 1] && !same(st[i], st[i + 1])) {
+      while (same(st[i], st[i + 2 * n]) && same(st[i + 1], st[i + 2 * n + 1])) n++;
+      const tail = n >= 1 && same(st[i], st[i + 2 * n]) && same(st[i + 1], st[i + 2 * n - 1]);
+      if (n > 1 || tail) {
+        out.push(`${n + (tail ? 1 : 0)} × ${mins(st[i].d)}${st[i].label ? ` ${st[i].label}` : ''} (${mins(st[i + 1].d)} ${(st[i + 1].label || 'easy').toLowerCase()})`);
+        i += 2 * n + (tail ? 1 : 0); continue;
+      }
+    }
+    while (same(st[i], st[i + n])) n++;
+    out.push(`${n > 1 ? `${n} × ` : ''}${st[i].label ? `${st[i].label} ` : ''}${mins(st[i].d)}`); i += n;
+  }
+  return out.length > max ? `${out.slice(0, max).join(' · ')} · +${out.length - max} more` : out.join(' · ');
+}

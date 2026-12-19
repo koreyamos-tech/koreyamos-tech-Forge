@@ -160,10 +160,11 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         let now = Date().timeIntervalSince1970
         var a = outbox()
         for e in RunHistory.all() where now - e.t < 4 * 86400 {
-            var d: [String: Any] = ["at": (e.t * 1000).rounded(), "start": ((e.t - e.secs) * 1000).rounded(), "name": "Watch run",
+            var d: [String: Any] = ["at": (e.t * 1000).rounded(), "start": ((e.t - e.secs) * 1000).rounded(), "name": e.name ?? "Watch run",
                                     "secs": Int(e.secs.rounded()), "miles": (e.miles * 100).rounded() / 100, "recovered": true]
             if let w = e.w { d["avgPower"] = w }
             if let h = e.hr { d["avgHr"] = h }
+            if let v = e.id { d["workoutId"] = v }
             guard let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8),
                   let id = PhoneLink.outId("runDone", json), !a.contains(where: { $0.id == id }) else { continue }
             a.append(OutItem(id: id, key: "runDone", json: json, t: now - 3600, sentAt: 0))

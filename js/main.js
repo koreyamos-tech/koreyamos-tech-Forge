@@ -29,6 +29,7 @@ import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
 import * as H from './history.js';
+import { byId as EX_BY_ID } from './gym/exercises.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -595,6 +596,14 @@ function groupSteps(steps) {
 }
 const stepTxt = (s) => `${fmtDur(s.d)} @ ${s.from === s.to ? s.from : `${s.from}→${s.to}`} W`;
 
+// A workout's steps as rows (the workout sheet and the finished-workout sheet).
+function wStepsHtml(w, c = compile(w, refFor(w.sport))) {
+  return groupSteps(c.steps).map((g) => {
+    const color = zoneColor(Math.max(...g.block.map((s) => s.pct2)), w.sport);
+    const txt = g.block.map(stepTxt).join(' / ');
+    return `<div style="border-left-color:${color}"><span>${g.n > 1 ? `${g.n} × ` : ''}${g.block[0].label || ''}</span><span class="num">${g.n > 1 ? `(${txt})` : txt}</span></div>`;
+  }).join('');
+}
 function openWorkout(w, opts = {}) {
   ui.openWorkout = w; ui.openWorkoutOpts = opts;
   const ref = refFor(w.sport);
@@ -603,12 +612,7 @@ function openWorkout(w, opts = {}) {
   const role = w.sport === 'run' ? 'stryd' : 'trainer';
   const dev = devices[role];
   const ready = dev && dev.state === 'connected';
-  const groups = groupSteps(c.steps);
-  const stepsHtml = groups.map((g) => {
-    const color = zoneColor(Math.max(...g.block.map((s) => s.pct2)), w.sport);
-    const txt = g.block.map(stepTxt).join(' / ');
-    return `<div style="border-left-color:${color}"><span>${g.n > 1 ? `${g.n} × ` : ''}${g.block[0].label || ''}</span><span class="num">${g.n > 1 ? `(${txt})` : txt}</span></div>`;
-  }).join('');
+  const stepsHtml = wStepsHtml(w, c);
   const needLbl = w.sport === 'run' ? 'Stryd' : ROLE_LABEL().trainer;
   sheet(`
     <div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${w.cat} · ${w.sport === 'run' ? 'Run · % of CP' : 'Bike · % of FTP'}</div>
@@ -1156,6 +1160,59 @@ const allActivities = () => {
 // History tab (Korey: "a history tab that shows completed workouts and how it helped training"): every finished
 // workout by day, what it was in the plan (or an extra), what it trained for the race (js/history.js), its load and the
 // fitness it added, the feel answer and gym records; a week card on top. Strength from Tonal shows too.
+// Which workout a finished activity was (Korey: "just a description of watch run doesn't cut it. It needs to list the
+// name and description of the workouts"): its real name, what it was for (`desc`) and its steps / sets / exercises in
+// one line (`steps`). a = an actsByDate entry, item = the calendar item it matched (or null).
+function plannedWorkout(item) {
+  if (!item) return null;
+  const r = item.date === P.iso() ? ui.todayRes?.[item.id] || {} : {};
+  try {
+    if (item.kind === 'bike') return workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref));
+    if (item.kind === 'run') return workoutById(r.ref || (item.tri ? runFor(item, null).id : item.ref));
+    if (item.kind === 'swim') return workoutById(item.ref);
+  } catch (e) { console.warn(e); }
+  return null;
+}
+const wLine = (w) => (!w ? '' : w.sport === 'swim' ? (w.sets || []).join(' · ') : w.free ? '' : H.stepsLine(w.steps));
+function actInfo(a, item) {
+  const h = a.h, pw = item && item.kind === a.kind ? plannedWorkout(item) : null;
+  const of = (name, w, more = {}) => ({ name: name || w?.name || 'Workout', desc: w?.desc || '', steps: wLine(w), w: w || null, fromPlan: false, ...more });
+  if (a.kind === 'tonal') {
+    const t = a.tonal, cls = Object.values(ui.lib || {}).flat().find((c) => c.title === t.name);
+    return of(t.name, null, { desc: cls?.desc || '', steps: [t.targetArea, t.type && !/^custom$/i.test(t.type) ? t.type : '', (t.muscles || []).slice(0, 4).map((m) => m.group).join(', ')].filter(Boolean).join(' · ') });
+  }
+  if (h.source === 'gym') {
+    const s = gym.sessionById(h.id);
+    return of(h.name, null, { steps: s ? H.liftLine(s, (id) => EX_BY_ID[id]?.name) : '', session: s });
+  }
+  if (h.source === 'forge-swim') { const w = workoutById(h.ref) || pw; return of(h.name === 'Swim' && w ? w.name : h.name, w); }
+  if (a.kind === 'run') {
+    // A watch run — or the Strava copy that stands for it — is named by what the watch said was run.
+    const r = h.source === 'watch-run' ? (settings.runLog || []).find((x) => 'wr' + x.at === h.id)
+      : h.source === 'strava' ? (settings.runLog || []).find((x) => Math.abs(x.start - h.startedAt) < 30 * 60e3) : null;
+    if (r) {
+      const id = runIdOf(r, pw?.sport === 'run' ? pw : null);
+      return id.free ? of('Free run', null, { desc: 'No set workout — run by feel with live power zones, heart rate and pace.', free: true, run: r })
+        : of(id.name, id.w, { fromPlan: id.fromPlan, run: r, ...(id.w ? {} : { desc: /^watch run$/i.test(id.name) ? 'Your watch didn’t say which workout this was (sent by an older watch app, or recovered from its run record), and no run was planned in this slot.' : '' }) });
+    }
+  }
+  if (h.source === 'strava') return pw ? of(pw.name, pw, { fromPlan: true, aka: h.name }) : of(h.name, null);
+  const w = workoutById(h.ref) || LIBRARY.find((x) => x.name === h.name && x.sport === h.sport) || (pw && pw.name === h.name ? pw : null);
+  return of(h.name, w);
+}
+const infoHtml = (I) => `${I.desc ? `<div class="h-desc">${esc(I.desc)}</div>` : ''}${I.steps ? `<div class="h-steps">${esc(I.steps)}</div>` : ''}`;
+// A finished workout's details: what it was (description, every step / set) and its numbers.
+function doneSheet(a, I, stats) {
+  const w = I.w, r = I.run;
+  sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Done${I.fromPlan ? ' · the workout planned for this day' : ''}</div>
+    <h2>${esc(I.name)}</h2><div class="meta">${stats}</div>
+    ${I.desc ? `<p class="desc">${esc(I.desc)}</p>` : ''}
+    ${w?.sport === 'swim' ? `${swimSVG(w, 'profile lg')}<ol class="swim-sets">${(w.sets || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`
+      : w && !w.free ? `${profileSVG(w, 'profile lg')}<div class="steps">${wStepsHtml(w)}</div>`
+      : I.steps ? `<p class="fine">${esc(I.steps)}</p>` : ''}
+    ${r ? runCheckHtml({ comp: r.comp, under: r.under, over: r.over, drift: r.drift, avgHr: r.avgHr, avgPower: r.avgPower, cp: settings.cp }) : ''}
+    ${!I.desc && !I.steps && !w ? '<p class="fine">Forge has no more detail for this one.</p>' : ''}`);
+}
 const HIST_ICON = { bike: '🚴', run: '🏃', swim: '🏊', gym: '🏋️', tonal: '🏋️' };
 function histStats(h) {
   const s = h.summary || {};
@@ -1189,7 +1246,7 @@ function historyData(weeks) {
       const L = wl[key] || { load: 0 };
       const sport = a.kind === 'gym' || a.kind === 'tonal' ? 'strength' : a.kind;
       const forEff = a.h || { sport: 'strength', muscleSets: /leg|lower|glute|squat/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Quads: 1 } : /upper|arm|chest|back|shoulder/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Back: 1 } : {} };
-      return { a, key, sport, at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel,
+      return { a, key, sport, info: actInfo(a, planOf.get(a) || null), at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel,
         secs: a.h?.summary?.secs || a.tonal?.durationSec || 0, effect: H.effectOf(forEff, { ftp: settings.ftp, cp: settings.cp, ...hb, race }),
         gain: H.gainOf(L.load), prs: a.h?.source === 'gym' ? prs[a.h.startedAt] || [] : [] };
     }).sort((x, y) => y.at - x.at);
@@ -1220,16 +1277,18 @@ function renderHistory() {
     <p class="fine">Fitness ${Math.round(D.ctl)} — ${dC >= 0 ? `up ${dC}` : `down ${-dC}`} in 7 days. ${esc(form.text)}.</p></div>`;
   const dayHead = (d) => { const t = P.iso(); const y = P.addDays(t, -1); return d === t ? 'Today' : d === y ? 'Yesterday' : new Date(d + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
   const card = (r) => {
-    const h = r.a.h, attr = h ? (h.source === 'gym' ? ` data-gid="${h.id}"` : h.source === 'strava' ? ` data-sid="${h.stravaId}"` : h.source === 'forge-swim' || h.source === 'watch-run' ? '' : ` data-rid="${h.id}"`) : '';
-    const tag = attr ? 'button' : 'div';
+    const hx = ui.histRows.push(r) - 1;
+    const h = r.a.h, attr = h ? (h.source === 'gym' ? ` data-gid="${h.id}"` : h.source === 'strava' ? ` data-sid="${h.stravaId}"` : h.source === 'forge-swim' || h.source === 'watch-run' ? ` data-hx="${hx}"` : ` data-rid="${h.id}"`) : ` data-hx="${hx}"`;
+    const tag = 'button', I = r.info;
     const time = new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const stats = h ? histStats(h) : `Tonal · ${esc(r.a.meta)}`;
-    const plan = r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}</div>` : '<div class="h-plan extra">Extra session</div>';
+    const stats = (r.stats = (h ? histStats(h) : `Tonal · ${esc(r.a.meta)}`) + (I.aka && I.aka !== I.name ? ` · “${esc(I.aka)}”` : ''));
+    const plan = r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}${I.fromPlan ? ' <span class="h-from">· name and description from your plan</span>' : ''}</div>` : '<div class="h-plan extra">Extra session</div>';
     const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}` : ''}</div>` : '';
     const prs = r.prs.length ? `<div class="h-pr">★ ${r.prs.slice(0, 3).map(esc).join(' · ')}</div>` : '';
-    return `<${tag} class="card hcard"${attr}><div class="row1"><b>${HIST_ICON[r.a.kind] || '•'} ${esc(r.a.name || 'Workout')}</b><span class="meta">${time}</span></div>
-      <div class="meta">${stats}</div>${plan}<div class="h-eff"><b>${esc(r.effect.label)}</b> — ${esc(r.effect.why)}</div>${gain}${prs}</${tag}>`;
+    return `<${tag} class="card hcard"${attr}><div class="row1"><b>${HIST_ICON[r.a.kind] || '•'} ${esc(I.name)}</b><span class="meta">${time}</span></div>
+      <div class="meta">${stats}</div>${infoHtml(I)}${plan}<div class="h-eff"><b>${esc(r.effect.label)}</b> — ${esc(r.effect.why)}</div>${gain}${prs}</${tag}>`;
   };
+  ui.histRows = [];
   el.innerHTML = weekCard + D.days.filter((d) => d.rows.length).map((d) => `<div class="hist-day">${dayHead(d.date)}${d.due ? ` · ${d.done}/${d.due} planned` : ''}</div>${d.rows.map(card).join('')}`).join('')
     + `<button class="btn ghost" id="hist-more">Show ${weeks < 12 ? 'more' : 'older'} weeks</button>`;
 }
@@ -1237,6 +1296,8 @@ $('#history').addEventListener('click', async (e) => {
   if (e.target.closest('#hist-more')) { ui.histWeeks = (ui.histWeeks || 4) + 4; renderHistory(); return; }
   const gv = e.target.closest('[data-gid]');
   if (gv) { gym.openSessionById(gv.dataset.gid); return; }
+  const hx = e.target.closest('[data-hx]');
+  if (hx) { const r = ui.histRows?.[+hx.dataset.hx]; if (r) doneSheet(r.a, r.info, r.stats); return; }
   const sv = e.target.closest('[data-sid]');
   if (sv) { window.open(`https://www.strava.com/activities/${sv.dataset.sid}`, '_blank', 'noopener'); return; }
   const b = e.target.closest('[data-rid]'); if (!b) return;
@@ -2025,12 +2086,14 @@ function watchRunDone(x) {
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
   // It counts at once: Today ✓, Body fatigue, history, strain.
   renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();
-  if (x.recovered) { toast(`${x.name || 'Watch run'} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
+  const xi = runIdOf(x);   // its workout: the id / name the watch sent ("Free run" when there was none)
+  if (x.recovered) { toast(`${xi.name} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) };
-  ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'run', name: x.name || 'Watch run', at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn } };
-  sheet(`<h2>${esc(x.name || 'Run')}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
+  ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn } };
+  sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
+    ${xi.w ? `<div class="h-desc">${esc(xi.w.desc || '')}</div><div class="h-steps">${esc(wLine(xi.w))}</div>` : ''}
     ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp })}
     ${effortHtml(effortOf('run', effIn))}
     <h3 style="margin-top:12px">How did that feel?</h3>${feelButtons(key)}`, (b) => bindFeel(b, closeSheet));
@@ -2078,14 +2141,18 @@ function triOpts() {
 // Swims recorded with Forge on the watch (or logged by hand) count like any other workout.
 // Runs recorded on the Apple Watch, as activities (Today ✓, Body, history, strain) — unless Strava already has the
 // same run (Stryd/Health copy with more data), which then stands for it.
+// Which workout a watch run was: the payload's `workoutId` / `name` (older watch versions sent only a name — "Run" for
+// a free run, "Watch run" for one recovered from the watch's record), else the run planned for that slot.
+const runByName = (n) => [ui.watchRunW, ...LIBRARY].find((w) => w && w.sport === 'run' && w.name === n) || null;
+const runIdOf = (r, planned = null) => H.runIdentity(r, { byId: (id) => { const w = workoutById(id); return w?.sport === 'run' ? w : null; }, byName: runByName, planned, freeId: FREE_RUN.id });
 function watchRunActs() {
   const sv = strava.cached()?.activities || [];
-  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: r.name || 'Watch run', startedAt: r.start,
+  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runIdOf(r).name, startedAt: r.start, ref: r.workoutId || null,
     summary: { secs: r.secs, distance: (+r.miles || 0) * 1609.34, avgPower: r.avgPower || null, avgHr: r.avgHr || null, tss: watchRunTss(r) || 0, compliance: r.comp ?? null } }))
     .filter((h) => !sv.some((a) => strava.sameWorkout(a, h)));
 }
 function swimLogActs() {
-  return (settings.swim?.log || []).map((l) => ({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', startedAt: l.at - (l.secs || 0) * 1000, feel: l.feel,
+  return (settings.swim?.log || []).map((l) => ({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', ref: l.id || null, startedAt: l.at - (l.secs || 0) * 1000, feel: l.feel,
     summary: { secs: l.secs || 0, distance: l.meters || 0 } }));
 }
 const actKey = (h) => (h.source === 'strava' ? 's' + h.stravaId : h.source === 'forge-swim' || h.source === 'watch-run' ? h.id : 'f' + h.id);
@@ -2241,7 +2308,7 @@ function strainByDay(from, only = null) {
   for (const r of settings.runLog || []) {
     const d = dayOf(r.start); if (!d || (out[d] || []).some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
     const key = 'wr' + r.at;
-    push(d, { key, sport: 'run', name: r.name || 'Watch run', at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
+    push(d, { key, sport: 'run', name: runIdOf(r).name, at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
       powerTss: watchRunTss(r), feel: feelFor(key, 'run', r.start) });
   }
   return out;
@@ -2880,7 +2947,7 @@ function renderToday() {
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   const slots = planned.map(({ item, act }) => {
     const r = ui.todayRes[item.id] || {};
-    if (act) return { legs: false, html: `<div class="kind">${P.KIND_LABEL[item.kind]} · done</div><div class="name">✓ ${act.name}</div>` };
+    if (act) { const I = actInfo(act, item); return { legs: false, act, info: I, html: `<div class="kind">${P.KIND_LABEL[item.kind]} · done</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${act.meta ? `<div class="meta">${esc(act.meta)}</div>` : ''}${infoHtml(I)}` }; }
     const tap = `<span class="td-more">Details ›</span>`;
     if (item.kind === 'bike' || item.kind === 'run') {
       const cw = workoutById(r.ref);
@@ -2921,8 +2988,8 @@ function renderToday() {
   // Workouts done today that the plan didn't have (a strength session on a ride day, an extra run): shown done too, so
   // everything you did today is on Today (Korey: "didn't show today's workouts completed").
   const EXTRA_KIND = { gym: 'Strength', tonal: 'Tonal', run: 'Run', bike: 'Ride', swim: 'Swim' };
-  for (const a of extra) slots.push({ legs: false, done: true, extra: true, item: { id: 'x' + slots.length, kind: a.kind },
-    html: `<div class="kind">${EXTRA_KIND[a.kind] || 'Workout'} · done · extra</div><div class="name">✓ ${esc(a.name)}</div>${a.meta ? `<div class="meta">${esc(a.meta)}</div>` : ''}` });
+  for (const a of extra) { const I = actInfo(a, null); slots.push({ legs: false, done: true, extra: true, act: a, info: I, item: { id: 'x' + slots.length, kind: a.kind },
+    html: `<div class="kind">${EXTRA_KIND[a.kind] || 'Workout'} · done · extra</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${a.meta ? `<div class="meta">${esc(a.meta)}</div>` : ''}${infoHtml(I)}` }); }
   const triWeek = pl.tri !== false;
   if (!triWeek) slots.sort((a, b) => b.legs - a.legs);
   const strengthOn = P.strengthOptions(pl, loc).length > 0;
@@ -2940,7 +3007,7 @@ function renderToday() {
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
     ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today — how hard? <em>(optional)</em></span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
     ${todayPlanLine(rd)}
-    ${slots.map((x, i) => { const rp = x.done ? '' : racePurpose(x.item); return `<div class="slot${x.done ? ' done' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${x.done ? '✓' : i + 1}</div><div>${x.html.replace('<!--race-->', rp ? `<div class="race-why"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg><span>${esc(rp)}</span></div>` : '')}</div></div>`; }).join('')}
+    ${slots.map((x, i) => { const rp = x.done ? '' : racePurpose(x.item); return `<div class="slot${x.done ? ' done' : ''}${x.done && !x.act ? '' : ' tappable'}" ${x.done ? (x.act ? `data-done="${i}"` : '') : `data-open="${x.item.id}"`}><div class="num">${x.done ? '✓' : i + 1}</div><div>${x.html.replace('<!--race-->', rp ? `<div class="race-why"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg><span>${esc(rp)}</span></div>` : '')}</div></div>`; }).join('')}
     ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso(), settings.location))}</div><div class="name">No training planned</div>
       <div class="meta">This week's sessions are on the other days. If you do have time, these fit best:</div>
       ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
@@ -2961,6 +3028,11 @@ function renderToday() {
   renderFocus();
   el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
   el.querySelectorAll('[data-today-tonal]').forEach((b) => (b.onclick = () => tonalSheet(planned.find(({ item }) => item.id === b.dataset.todayTonal).item)));
+  // A finished workout: what it was (name, description, steps / sets) and its numbers.
+  el.querySelectorAll('.slot[data-done]').forEach((x) => (x.onclick = () => {
+    const sl = slots[+x.dataset.done]; if (!sl?.act) return;
+    if (sl.act.h?.source === 'gym') gym.openSessionById(sl.act.h.id); else doneSheet(sl.act, sl.info, esc(sl.act.meta || ''));
+  }));
   // Tap anywhere on a workout (not its buttons): graph, description and why.
   el.querySelectorAll('.slot[data-open]').forEach((x) => (x.onclick = (e) => {
     if (e.target.closest('button')) return;

@@ -41,3 +41,47 @@ const w = H.weekSummary([{ sport: 'run', secs: 1800, load: 40, planned: true }, 
 assert.deepEqual([w.sessions, w.done, w.planned, w.secs, w.load], [2, 1, 3, 4200, 70]);
 
 console.log('history tests passed');
+
+// ---- which workout it was
+{
+  const lib = [{ id: 'r-thr', name: 'Threshold 3×8', sport: 'run' }];
+  const o = { byId: (id) => lib.find((w) => w.id === id) || null, byName: (n) => lib.find((w) => w.name === n) || null };
+  const planned = { id: 'tri:brick', name: '70.3 brick run' };
+  // New payload: id wins, also over a stale name
+  assert.deepEqual(H.runIdentity({ workoutId: 'r-thr', name: 'x' }, o), { name: 'Threshold 3×8', w: lib[0], free: false, fromPlan: false });
+  assert.equal(H.runIdentity({ workoutId: 'r-free', name: 'Free run' }, o).free, true);
+  // Unknown id → its name
+  assert.equal(H.runIdentity({ workoutId: 'gone', name: 'Old workout' }, o).name, 'Old workout');
+  assert.equal(H.runIdentity({ workoutId: 'gone', name: 'Old workout' }, o).w, null);
+  // Old payloads: "Run" = free run, never the planned one; a real name → library by name
+  for (const n of ['Run', 'Free run', 'Just run']) assert.deepEqual(H.runIdentity({ name: n }, { ...o, planned }), { name: 'Free run', w: null, free: true, fromPlan: false });
+  assert.equal(H.runIdentity({ name: 'Threshold 3×8' }, o).w, lib[0]);
+  assert.equal(H.runIdentity({ name: '70.3 brick run' }, { ...o, planned }).w, planned);
+  assert.equal(H.runIdentity({ name: '70.3 brick run' }, { ...o, planned }).fromPlan, false);
+  // Recovered / nameless: the planned workout, flagged; nothing planned → "Watch run"
+  assert.deepEqual(H.runIdentity({ name: 'Watch run' }, { ...o, planned }), { name: '70.3 brick run', w: planned, free: false, fromPlan: true });
+  assert.equal(H.runIdentity({}, { ...o, planned }).fromPlan, true);
+  assert.deepEqual(H.runIdentity({ name: 'Watch run' }, o), { name: 'Watch run', w: null, free: false, fromPlan: false });
+  assert.equal(H.runIdentity(null).name, 'Watch run');
+
+  // Strength: exercises in one line (warm-ups and empty sets left out)
+  const sess = { blocks: [{ items: [
+    { ex: 'sq', done: [{ warmup: true, reps: 8, w: 95 }, { reps: 5, w: 185 }, { reps: 5, w: 185 }, { reps: 5, w: 185 }] },
+    { ex: 'rdl', done: [{ reps: 8, w: 135 }, { reps: 6, w: 135 }, null] },
+    { ex: 'skip', done: [] }] }, { items: [{ ex: 'plank', done: [{ reps: 1 }] }] }] };
+  const nm = (id) => ({ sq: 'Back squat', rdl: 'RDL' })[id];
+  assert.equal(H.liftLine(sess, nm), 'Back squat 3×5 · RDL 2×6–8 · plank 1×1');
+  assert.equal(H.liftLine(sess, nm, 2), 'Back squat 3×5 · RDL 2×6–8 · +1 more');
+  assert.equal(H.liftLine(null), '');
+
+  // Steps in one line
+  const S = (min, label) => ({ d: min * 60, label });
+  assert.equal(H.stepsLine([S(6, 'Warm-up'), S(4, 'Warm-up'), S(10, 'Threshold'), S(5, 'Recover'), S(10, 'Threshold'), S(5, 'Recover'), S(10, 'Threshold'), S(5, 'Cool-down')]),
+    'Warm-up 10 min · 3 × 10 min Threshold (5 min recover) · Cool-down 5 min');
+  assert.equal(H.stepsLine([S(10, 'Warm-up'), S(8, 'Threshold'), S(2, 'Easy'), S(8, 'Threshold'), S(2, 'Easy'), S(5, 'Cool-down')]), 'Warm-up 10 min · 2 × 8 min Threshold (2 min easy) · Cool-down 5 min');
+  assert.equal(H.stepsLine([S(5, 'Warm-up'), S(30, 'Easy'), S(5, 'Cool-down')]), 'Warm-up 5 min · Easy 30 min · Cool-down 5 min');
+  assert.equal(H.stepsLine([{ d: 20, label: 'Stride' }, { d: 60, label: 'Jog' }, { d: 20, label: 'Stride' }, { d: 60, label: 'Jog' }]), '2 × 20 s Stride (1 min jog)');
+  assert.equal(H.stepsLine([]), '');
+  assert.equal(H.stepsLine(Array.from({ length: 9 }, (_, i) => S(1, 'Ramp ' + i)), 3), 'Ramp 0 1 min · Ramp 1 1 min · Ramp 2 1 min · +6 more');
+}
+console.log('history: workout identity ok');

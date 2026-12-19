@@ -961,6 +961,13 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .hcard .h-plan { font-size: 13px; }
 .hcard .h-plan.ok { color: var(--good, #5fd28a); }
 .hcard .h-plan.extra { color: var(--mute); }
+.h-desc, .h-steps { font-size: 13px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.h-desc { color: var(--text, inherit); }
+.h-steps { color: var(--mute); }
+.hcard .row1 b { min-width: 0; overflow-wrap: anywhere; }
+.hcard .row1 .meta { flex: none; }
+.today .slot.done .h-desc { color: var(--mute); margin-top: 2px; }
+.h-from { color: var(--mute); }
 .hcard .h-eff { font-size: 13px; }
 .hcard .h-eff b { color: var(--ember); }
 .hcard .h-gain { font-size: 12px; color: var(--mute); }
