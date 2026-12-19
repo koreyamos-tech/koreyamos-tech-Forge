@@ -704,6 +704,8 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .run-check .rc-grid span { font-size: 12px; color: var(--mute); }
 
 /* Strain meter (Train tab) */
+.strain .fc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.strain .fc-head .meta { color: var(--mute); font-size: 12px; }
 .strain .sx-top { display: grid; grid-template-columns: minmax(150px, 46%) 1fr; gap: 10px; align-items: center; }
 .strain .sx-g { width: 100%; height: auto; display: block; }
 .strain .sx-v { fill: var(--text); font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -837,3 +839,30 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .finish .fb .trash.armed { background: var(--bad); color: #fff; }
 .finish .fl { display: flex; gap: 40px; margin-top: 6px; color: var(--mute); font-size: 13px; }
 .finish .fl span { width: 76px; }
+
+/* Stress meter (Health tab) + the stress line on the strain card. Rest blue; low → high a light-to-dark warm ramp
+   (bar height carries the value too); active grey. */
+:root { --st-rest: #4f8fe6; --st-low: #f2c94c; --st-med: #e8803a; --st-high: #c8333f; --st-active: #7d8590; }
+.st-bg-rest { background: var(--st-rest); } .st-bg-low { background: var(--st-low); } .st-bg-med { background: var(--st-med); }
+.st-bg-high { background: var(--st-high); } .st-bg-active { background: var(--st-active); } .st-bg-none { background: var(--line); }
+.st-fill-rest { fill: var(--st-rest); } .st-fill-low { fill: var(--st-low); } .st-fill-med { fill: var(--st-med); } .st-fill-high { fill: var(--st-high); } .st-fill-active { fill: var(--st-active); opacity: .7; }
+.st-card .st-split { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; margin: 10px 0 6px; }
+.st-card .st-split i { display: block; min-width: 3px; }
+.st-card .st-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--mute); }
+.st-card .st-legend > span { display: inline-flex; align-items: center; gap: 4px; }
+.st-card .st-legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.st-card .st-legend b { color: var(--text); font-weight: 600; }
+.st-card .st-plot { position: relative; margin-top: 8px; }
+.st-card .st-bars { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.st-card .st-grid { stroke: var(--line); stroke-width: .6; stroke-dasharray: 2 3; }
+.st-card .st-x { fill: var(--mute); font-size: 8px; }
+.st-card .st-say { margin: 8px 0 4px; }
+.st-card .st-week { display: flex; gap: 8px; align-items: flex-end; margin-top: 6px; }
+.st-card .st-week > span { display: grid; justify-items: center; gap: 2px; font-size: 11px; color: var(--mute); min-width: 28px; }
+.st-card .st-week i { width: 14px; border-radius: 3px 3px 0 0; display: block; }
+.st-card .st-week b { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.strain .sx-stress { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13.5px; color: var(--text); padding: 0; }
+.strain .st-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.strain .st-dot.st-rest { background: var(--st-rest); } .strain .st-dot.st-low { background: var(--st-low); } .strain .st-dot.st-med { background: var(--st-med); }
+.strain .st-dot.st-high { background: var(--st-high); } .strain .st-dot.st-active { background: var(--st-active); } .strain .st-dot.st-none { background: var(--line); }
+.strain .sx-extra .sx-add { color: var(--mute); }

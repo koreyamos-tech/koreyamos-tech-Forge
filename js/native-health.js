@@ -37,3 +37,17 @@ export async function syncAppleHealth(settings, { days } = {}) {
   localStorage.setItem(SYNC_AT, String(Date.now()));
   return body;
 }
+
+// The day in 15-minute buckets, live (heart rate, active calories) + 14 days of HRV readings — for the all-day strain
+// and the stress meter (js/stress.js). Asks Apple's permission once per app session (it only shows the sheet for new
+// types: heart rate and active energy). null on the website or an app build without `today`.
+let dayAuthed = false;
+export async function readDay(days = 1) {
+  const H = plugin();
+  if (!H || typeof H.today !== 'function') return null;
+  if (!dayAuthed) { await H.authorize(); dayAuthed = true; }
+  const r = await H.today({ days });
+  if (!r || !Array.isArray(r.hr)) return null;
+  const fix = (a) => (a || []).map((x) => (x == null || x < 0 ? null : x));
+  return { start: r.start, step: r.step || 900000, hr: fix(r.hr), hrMin: fix(r.hrMin), kcal: fix(r.kcal), hrv: r.hrv || [], rhr: r.rhr > 0 ? r.rhr : null, errors: r.errors || [], at: Date.now() };
+}

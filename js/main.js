@@ -13,10 +13,11 @@ import * as tonal from './tonal.js';
 import * as sync from './sync.js';
 import * as strava from './strava.js';
 import * as SX from './strain.js';
+import * as ST from './stress.js';
 import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
-import { nativeHealth, lastHealthSync, syncAppleHealth } from './native-health.js';
+import { nativeHealth, lastHealthSync, syncAppleHealth, readDay } from './native-health.js';
 import { watchLink, watchStatus, watchContext, sendWatchContext, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
@@ -1325,6 +1326,7 @@ function renderHealthTab(err) {
   renderHealth(root, {
     data: tonal.cachedReadiness(), activities: allActivities(), range: ui.healthRange, error: ui.healthErr,
     relay: !!(settings.relayUrl && settings.relayKey), native: nativeHealth(),
+    stress: { x: dayExtras(), native: nativeHealth(), connected: !!lastHealthSync(), at: dayH?.at || null, err: ui.dayHErr || null },
     onSync: () => syncHealth(),
     onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
     onSetup: () => { $('#tabs [data-view=settings]').click(); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
@@ -1355,7 +1357,7 @@ function syncHealth({ quiet = false } = {}) {
   const btn = $('#health-sync');
   if (!quiet) btn.textContent = 'Syncing…';
   healthSyncing = syncAppleHealth(settings)
-    .then((b) => { ui.healthSyncErr = null; if (!quiet) toast(b.message || 'Apple Health synced'); return loadReadiness(); })
+    .then((b) => { ui.healthSyncErr = null; if (!quiet) toast(b.message || 'Apple Health synced'); refreshDay(); return loadReadiness(); })
     .catch((e) => { ui.healthSyncErr = e.message; if (!quiet) toast(`Apple Health: ${e.message}`); renderHealthSettings(); })
     .finally(() => { healthSyncing = null; setupNativeHealthCard(); });
   return healthSyncing;
@@ -2146,19 +2148,88 @@ function strainGauge(d) {
 function renderStrain() {
   const el = $('#strain-card'); if (!el) return;
   const rd = tonal.cachedReadiness()?.readiness || null;
-  const day = SX.day({ workouts: strainWorkouts(), planned: ui.strainPlanned || 0, readiness: rd, ...hrBounds() });
+  const x = dayExtras(), d0 = Date.parse(P.iso() + 'T00:00:00');
+  const extra = x ? [
+    { key: 'move', name: 'Everyday movement', at: d0, load: x.move.load, how: `${x.move.kcal.toLocaleString()} active kcal outside workouts` },
+    { key: 'stress', name: 'Stress', at: d0 + 1, load: x.stress.load, how: x.stress.highMins ? `${ST.fmtMins(x.stress.highMins)} at medium or high stress` : 'little stress so far' },
+  ] : [];
+  const day = SX.day({ workouts: strainWorkouts(), planned: ui.strainPlanned || 0, readiness: rd, ...hrBounds(), extra, base: x?.usual || 0 });
   ui.strainDay = day;
   el.hidden = false;
   const unrated = day.rows.filter((r) => !r.feel && (r.secs || 0) >= 300);
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
-  el.innerHTML = `<div class="fc-head"><span class="fc-title">Strain today</span><span class="meta">0–21 · updates after each workout</span></div>
+  const cur = x?.stress.cur;
+  const stressLine = x ? `<button class="sx-stress linkbtn" data-go-health><i class="st-dot st-${cur?.kind || 'none'}"></i>Stress: ${cur?.s != null ? `${ST.LEVEL_NAME[cur.kind]} ${cur.s} now` : cur?.kind === 'active' ? 'not counted while you’re moving' : x.stress.avg != null ? `${x.stress.avg} today` : 'no readings yet'}${x.stress.avg != null && cur?.s != null ? ` · ${x.stress.avg} today` : ''} ›</button>` : '';
+  el.innerHTML = `<div class="fc-head"><span class="fc-title">Strain today</span><span class="meta">${x ? `0–21 · live from Apple Health · ${new Date(dayH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '0–21 · updates after each workout'}</span></div>
     <div class="sx-top">${strainGauge(day)}
       <div class="sx-side"><div class="sx-state s-${day.standing.state}">${day.standing.text}</div>
-        <div class="fine">${esc(day.target.why)}${ui.strainPlanned ? '' : ' Nothing on the calendar today.'}</div></div></div>
-    ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${fmtDur(r.secs || 0)} · ${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
+        <div class="fine">${esc(day.target.why)}${ui.strainPlanned ? '' : ' Nothing on the calendar today.'}${x?.usual ? ' The target includes a usual day’s moving about.' : ''}</div>${stressLine}</div></div>
+    ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row${r.extra ? ' sx-extra' : ''}"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${r.extra ? '' : `${fmtDur(r.secs || 0)} · `}${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
       ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How did it feel? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
-      : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}`;
+      : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}
+    ${x ? '' : nativeHealth() && lastHealthSync() ? '' : '<p class="fine">In the Forge iPhone app, strain also builds through the day from your active calories and stress (Apple Health).</p>'}`;
   bindFeel(el);
+  el.querySelector('[data-go-health]')?.addEventListener('click', () => $('#tabs [data-view=health]').click());
+}
+
+// ---------------------------------------------------------------- the live day from Apple Health (native app)
+// Korey: "Strain should build using calories built during the day and update real time … a stress meter … build that
+// into strain also". Every minute while the app is open the ForgeHealth plugin returns today's heart rate and active
+// calories in 15-minute buckets (14 days on open / every 30 min, then just today) plus 14 days of HRV readings;
+// js/stress.js turns them into everyday-movement load, the stress score and stress load. Kept in localStorage.
+// `var`: renderStrain can run during start-up before this line (then there's simply no live data yet).
+var dayH = (() => { try { return JSON.parse(localStorage.getItem('forge.dayhealth.v1') || 'null'); } catch (e) { return null; } })();
+var dayHBusy = null, dayXCache = null;
+function mergeDay(full, part) {
+  if (!full || part.start < full.start || part.step !== full.step) return null;
+  const off = Math.round((part.start - full.start) / full.step), pad = (a) => [...a.slice(0, off), ...Array(Math.max(0, off - a.length)).fill(null)];
+  return { ...full, hr: [...pad(full.hr), ...part.hr], hrMin: [...pad(full.hrMin || []), ...part.hrMin], kcal: [...pad(full.kcal), ...part.kcal], hrv: part.hrv, rhr: part.rhr || full.rhr, at: part.at, errors: part.errors };
+}
+function refreshDay() {
+  if (!nativeHealth() || !lastHealthSync() || document.visibilityState !== 'visible') return Promise.resolve();
+  if (dayHBusy) return dayHBusy;
+  const today0 = Date.parse(P.iso() + 'T00:00:00');
+  const full = !dayH || Date.now() - (dayH.fullAt || 0) > 30 * 60e3 || today0 - dayH.start > 15 * 864e5;
+  dayHBusy = readDay(full ? 14 : 1).then((d) => {
+    if (!d) return;
+    const next = full ? { ...d, fullAt: Date.now() } : mergeDay(dayH, d);
+    if (!next) { dayH = null; return; }
+    dayH = next; dayXCache = null;
+    try { localStorage.setItem('forge.dayhealth.v1', JSON.stringify(dayH)); } catch (e) {}
+    try { renderStrain(); } catch (e) { console.warn(e); }
+    if ($('#view-health')?.classList.contains('active')) renderHealthTab();
+  }).catch((e) => { ui.dayHErr = e.message; }).finally(() => { dayHBusy = null; });
+  return dayHBusy;
+}
+setInterval(refreshDay, 60e3);
+// Strain/stress inputs for one local day (today by default), from the live data. Cached until new data arrives.
+function dayExtras(dayIso = P.iso()) {
+  if (!nativeHealth() || !dayH || !dayH.hr?.length) return null;
+  const d0 = Date.parse(dayIso + 'T00:00:00'), now = Date.now();
+  if (d0 < dayH.start || d0 > now) return null;
+  const k = `${dayIso}|${dayH.at}|${Math.floor(now / 60e3)}|${allActivities().length}`;
+  if (dayXCache?.k === k) return dayXCache.v;
+  const b = hrBounds(), rest = (tonal.cachedReadiness()?.days || []).some((x) => x.rhr) ? b.rest : dayH.rhr || b.rest;
+  const byDay = strainByDay(dayH.start - 864e5);
+  const wk = (t) => byDay[P.iso(new Date(t))] || [];
+  const hrAt = (t) => dayH.hr[Math.floor((t - dayH.start) / dayH.step)] ?? null;
+  const base = ST.hrvBaseline(dayH.hrv, { now: d0, hrAt, rest });
+  const v = {
+    stress: ST.stressDay(dayH, { dayStart: d0, rest, max: b.max, workouts: wk(d0), now, base }),
+    move: ST.movementDay(dayH, { dayStart: d0, workouts: wk(d0), now }),
+    usual: ST.usualMovement(dayH, { today: d0, workoutsByDay: wk, now }),
+    base, rest, max: b.max,
+  };
+  // The last 7 days' average stress, for the Health card.
+  v.week = [];
+  for (let i = 6; i >= 0; i--) {
+    const dd = P.addDays(dayIso, -i), t0 = Date.parse(dd + 'T00:00:00');
+    if (t0 < dayH.start) continue;
+    const sd = i === 0 ? v.stress : ST.stressDay(dayH, { dayStart: t0, rest, max: b.max, workouts: wk(t0), now, base });
+    v.week.push({ date: dd, avg: sd.avg, high: Math.round(sd.mins.high) });
+  }
+  dayXCache = { k, v };
+  return v;
 }
 
 // ---------------------------------------------------------------- runs: readiness and feedback
@@ -3112,7 +3183,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (ui.view === 'run') renderRunTab();
   renderPills();
   if (b.dataset.view === 'body') openBody(); else body3d?.pause();
-  if (b.dataset.view === 'health') renderHealthTab();
+  if (b.dataset.view === 'health') { renderHealthTab(); refreshDay(); }
   if (b.dataset.view === 'calendar') { renderCalendarTab(); renderProgressTab(); }
   if (b.dataset.view === 'race') renderRaceTab();
   if (b.dataset.view === 'settings') renderOffline();
@@ -3240,8 +3311,9 @@ renderPlanSettings();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
   for (const k of Object.keys(loaded)) loaded[k] = false;   // a new day's make-up check waits for fresh data
-  pullSync(); gym.pull().then(() => noteLoaded('gym', gym.pullOk())); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
+  pullSync(); gym.pull().then(() => noteLoaded('gym', gym.pullOk())); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); refreshDay(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
 });
+refreshDay();
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
 if (location.hash === '#calendar') openTab('calendar');
 if (location.hash === '#strength') setSport('strength');

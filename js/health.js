@@ -1,3 +1,4 @@
+import * as STM from './stress.js';
 // Health tab: readiness plus Apple Health trends (HRV, resting HR, sleep, breathing, oxygen, wrist temp, VO2 max)
 // and training load, as small charts that share one date axis. Tap or drag on any chart to read a day.
 // Data comes from the relay's /readiness (fed by the Forge app reading Apple Health, or the "Forge Health" Shortcut on the website).
@@ -315,7 +316,7 @@ function legendFor(p, info) {
 }
 
 // ---- public: render the whole tab ----
-export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable }) {
+export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable, stress }) {
   root.textContent = '';
   const top = el('div', { class: 'hh-top' }, [
     el('div', { class: 'seg small hh-range' }, [14, 30, 90].map((n) => el('button', { 'data-d': n, class: n === range ? 'on' : null, text: n === 14 ? '2 weeks' : n === 30 ? '30 days' : '90 days' }))),
@@ -356,9 +357,10 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'sync') onSync(); else if (a === 'setup') onSetup(); else if (a === 'table') showTableToggle();
   };
-  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable }); }
+  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable, stress }); }
 
   if (r?.ill) root.append(el('div', { class: 'banner warn', text: 'Several warning signs at once (see above). Treat today as a rest day and check again tomorrow.' }));
+  if (stress) root.append(stressCard(stress, showTable));
   root.append(top);
 
   if (showTable) { root.append(table(days)); return; }
@@ -452,4 +454,75 @@ function table(days) {
     el('tbody', {}, [...days].reverse().map((d) => el('tr', {}, cols.map(([, f]) => el('td', { text: String(f(d)) }))))),
   ]);
   return el('div', { class: 'card hh-tablewrap' }, [t]);
+}
+
+// ---- stress today (js/stress.js does the maths; main.js passes { x: dayExtras(), native, connected, at, err }) ----
+const ST_KINDS = [['rest', 'Rest'], ['low', 'Low'], ['med', 'Medium'], ['high', 'High'], ['active', 'Active']];
+const ST_NAME = Object.fromEntries(ST_KINDS);
+const fmtM = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)}m`);
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const ST = { levelOfLocal: (v) => STM.levelOf(v) || 'rest', textLocal: (st) => STM.stressText(st) };
+function stressCard({ x, native, connected, at, err }, showTable) {
+  const card = el('div', { class: 'card hh-card st-card', 'data-p': 'stress' });
+  card.append(el('div', { class: 'hh-h' }, [el('h3', { text: 'Stress today' }), el('button', { class: 'hh-info', 'aria-label': 'About stress', text: 'ⓘ' })]));
+  const about = el('div', { class: 'hh-about', hidden: true, text: 'How hard your heart is working while you’re not moving: heart rate above your resting rate and HRV below your own daytime normal (from your Apple Watch), 0–100. Rest ≤ 25, low ≤ 50, medium ≤ 75, high above. Workouts, the 30 minutes after them and brisk walking show as “active” and don’t count. Medium and high stress add a little to your strain, because they cost the body something too.' });
+  card.querySelector('.hh-info').onclick = () => { about.hidden = !about.hidden; };
+  card.append(about);
+  if (!native) { card.append(el('p', { class: 'fine', text: 'The stress meter needs the Forge iPhone app — it reads your heart rate and HRV from Apple Health through the day.' })); return card; }
+  if (!connected) { card.append(el('p', { class: 'fine', text: 'Tap Sync Apple Health above first. Then Forge reads your heart rate and active calories through the day.' })); return card; }
+  const st = x?.stress;
+  if (!st || st.avg == null) {
+    card.append(el('p', { class: 'fine', text: err ? `Couldn’t read today from Apple Health: ${err}` : 'No heart-rate readings for today yet. Wear your Apple Watch; Forge updates every minute while it’s open. If this stays empty, check iPhone Settings → Health → Data Access & Devices → Forge has Heart Rate and Active Energy turned on.' }));
+    return card;
+  }
+  const cur = st.cur, big = cur?.s ?? st.avg, kind = cur?.s != null ? cur.kind : ST.levelOfLocal(st.avg);
+  card.append(
+    el('div', { class: 'hh-val' }, [el('i', { class: `dot st-bg-${kind}` }), el('b', { text: String(big) }), el('span', { text: cur?.s != null ? ` ${ST_NAME[cur.kind]} · now` : cur?.kind === 'active' ? ' moving now — not counted' : ` ${ST_NAME[kind]} · today’s average` })]),
+    el('div', { class: 'hh-sub', text: `Today’s average ${st.avg} (${ST_NAME[ST.levelOfLocal(st.avg)].toLowerCase()})${at ? ` · updated ${clock(at)}` : ''}` }),
+  );
+  // Time in each level: one stacked bar + labels.
+  const tot = ST_KINDS.reduce((a, [k]) => a + (st.mins[k] || 0), 0) || 1;
+  card.append(el('div', { class: 'st-split', role: 'img', 'aria-label': ST_KINDS.map(([k, n]) => `${n} ${fmtM(st.mins[k] || 0)}`).join(', ') },
+    ST_KINDS.filter(([k]) => st.mins[k] >= 1).map(([k]) => el('i', { class: `st-bg-${k}`, style: `flex:${st.mins[k] / tot}` }))));
+  card.append(el('div', { class: 'st-legend' }, ST_KINDS.map(([k, n]) => el('span', {}, [el('i', { class: `st-bg-${k}` }), el('b', { text: n }), el('span', { text: ` ${fmtM(st.mins[k] || 0)}` })]))));
+  if (showTable) {
+    const t = el('table', { class: 'hh-table' }, [el('tr', {}, ['Time', 'Stress', 'Level', 'Heart rate', 'Active kcal'].map((h) => el('th', { text: h })))]);
+    for (const b of st.buckets.filter((b) => b.kind !== 'none')) t.append(el('tr', {}, [clock(b.t), b.s ?? '–', ST_NAME[b.kind], b.hr ? Math.round(b.hr) : '–', b.kcal ? Math.round(b.kcal) : '–'].map((v) => el('td', { text: String(v) }))));
+    card.append(el('div', { class: 'hh-tablewrap' }, [t]));
+  } else card.append(dayBars(st));
+  card.append(el('p', { class: 'fine st-say', text: ST.textLocal(st) }));
+  const wk = (x.week || []).filter((d) => d.avg != null);
+  if (wk.length > 1) card.append(el('div', { class: 'st-week' }, wk.map((d) => el('span', { title: `${d.date}: average ${d.avg}${d.high ? `, ${d.high} min high` : ''}` }, [
+    el('i', { class: `st-bg-${ST.levelOfLocal(d.avg)}`, style: `height:${Math.max(4, d.avg * 0.32)}px` }), el('b', { text: String(d.avg) }),
+    el('span', { text: new Date(d.date + 'T12:00:00').toLocaleDateString([], { weekday: 'narrow' }) })]))));
+  return card;
+}
+// The day as 96 quarter-hour bars from midnight: height = stress, colour = level; active time as short grey bars.
+function dayBars(st) {
+  const W = 320, Hh = 84, base = Hh - 16, n = 96, bw = W / n;
+  const svg = el('svg', { class: 'st-bars', viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': `Stress through the day, average ${st.avg}. Tap a bar to read it, or Show as table.` });
+  for (const v of [25, 50, 75]) svg.append(el('line', { x1: 0, x2: W, y1: base - (v / 100) * (base - 4), y2: base - (v / 100) * (base - 4), class: 'st-grid' }));
+  st.buckets.forEach((b, i) => {
+    if (b.kind === 'none') return;
+    const h = b.kind === 'active' ? 10 : Math.max(2, (b.s / 100) * (base - 4));
+    svg.append(el('rect', { x: (i * bw + 0.3).toFixed(2), y: (base - h).toFixed(1), width: (bw - 0.6).toFixed(2), height: h.toFixed(1), rx: 1, class: `st-fill-${b.kind}`, 'data-i': i }));
+  });
+  for (const [h, lab] of [[0, '12a'], [6, '6a'], [12, '12p'], [18, '6p']]) svg.append(el('text', { x: h * 4 * bw + 1, y: Hh - 3, class: 'st-x', text: lab }));
+  const wrap = el('div', { class: 'hh-plot st-plot' }, [svg]);
+  const tip = el('div', { class: 'hh-tip', hidden: true });
+  wrap.append(tip);
+  const show = (e) => {
+    const box = svg.getBoundingClientRect(), i = Math.max(0, Math.min(st.buckets.length - 1, Math.floor(((e.clientX - box.left) / box.width) * n)));
+    const b = st.buckets[i]; if (!b) return;
+    tip.textContent = '';
+    tip.append(el('div', { class: 'd', text: `${clock(b.t)}–${clock(b.t + 15 * 60e3)}` }),
+      el('div', { class: 'r' }, [el('b', { text: b.kind === 'none' ? 'No reading' : b.kind === 'active' ? 'Active' : `Stress ${b.s}` }), el('span', { text: b.kind === 'none' || b.kind === 'active' ? '' : ST_NAME[b.kind] })]),
+      ...(b.hr ? [el('div', { class: 'r' }, [el('span', { text: `Heart rate ${Math.round(b.hr)}${b.hrv ? ` · HRV ${Math.round(b.hrv)} ms` : ''}${b.kcal >= 1 ? ` · ${Math.round(b.kcal)} kcal` : ''}` })])] : []));
+    tip.hidden = false;
+    const pw = wrap.clientWidth, tw = tip.offsetWidth, xx = ((i + 0.5) / n) * pw;
+    tip.style.left = `${Math.max(0, Math.min(pw - tw, xx - tw / 2))}px`;
+  };
+  svg.addEventListener('pointerdown', show); svg.addEventListener('pointermove', show);
+  svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') tip.hidden = true; });
+  return wrap;
 }

@@ -73,19 +73,21 @@ export function workoutLoad(w, { rest = 55, max = 185 } = {}) {
 // Today's target. planned = the day's planned load (calendar items, done or not), readiness = { score, status, ill }.
 // Readiness pushes (Korey: "I need to be pushed"): green → 10% past the plan, amber → 95%, red → 80%; only possible
 // illness or a score under 35 caps the day at an easy 8. The band is ±1 around the middle.
-export function target({ planned = 0, readiness = null } = {}) {
+// base = a usual day's everyday movement (load from active calories outside workouts), which now counts in the strain
+// too — so the target adds it on top of the plan.
+export function target({ planned = 0, readiness = null, base = 0 } = {}) {
   const r = readiness || {};
   const sick = !!r.ill || (r.score != null && r.score < 35);
   let mid, why;
   if (planned <= 0) {
-    mid = sick ? 4 : 6;
+    mid = Math.max(sick ? 4 : 6, sick ? 0 : strainOf(base));
     why = sick ? 'Rest day and your body’s run down — gentle movement only.' : 'Rest day — walk, stretch, easy movement.';
   } else if (sick) {
-    mid = Math.min(8, strainOf(planned));
+    mid = Math.min(8, strainOf(planned + base));
     why = r.ill ? 'Possible illness — keep today light whatever the plan says.' : (r.manual ? `${r.tag} — keep today light.` : `Readiness ${r.score} is very low — keep today light.`);
   } else {
     const f = r.status === 'green' ? 1.1 : r.status === 'amber' ? 0.95 : r.status === 'red' ? 0.8 : 1;
-    mid = strainOf(planned * f);
+    mid = strainOf(planned * f + base);
     why = r.status === 'green' ? `${r.tag || `Readiness ${r.score}`} — ready to push: 10% past today’s plan.`
       : r.status === 'amber' ? `${r.tag || `Readiness ${r.score}`} — middling: about today’s plan.`
       : r.status === 'red' ? `${r.tag || `Readiness ${r.score}`} — low: today’s plan at the easy end.`
@@ -105,12 +107,13 @@ export function standing(strain, t) {
   return { state: 'over', text: strain - t.hi > 2 ? 'Well past target — keep the rest of today easy and sleep well' : 'Just past target — that’s fine, recover tonight', need: 0 };
 }
 
-// The whole day: workouts → loads, strain, target, standing.
-export function day({ workouts = [], planned = 0, readiness = null, rest = 55, max = 185 } = {}) {
-  const rows = workouts.map((w) => ({ ...w, ...workoutLoad(w, { rest, max }) }));
+// The whole day: workouts → loads, strain, target, standing. `extra` = rows that already carry their load (everyday
+// movement from active calories, stress — js/stress.js), added in time order like workouts.
+export function day({ workouts = [], planned = 0, readiness = null, rest = 55, max = 185, extra = [], base = 0 } = {}) {
+  const rows = [...workouts.map((w) => ({ ...w, ...workoutLoad(w, { rest, max }) })), ...extra.filter((x) => x.load > 0).map((x) => ({ ...x, extra: true }))];
   let run = 0;
   for (const r of rows.sort((a, b) => a.at - b.at)) { const before = strainOf(run); run += r.load; r.adds = Math.round((strainOf(run) - before) * 10) / 10; }
   const strain = strainOf(run);
-  const t = target({ planned, readiness });
+  const t = target({ planned, readiness, base });
   return { strain, load: Math.round(run), target: t, standing: standing(strain, t), rows };
 }

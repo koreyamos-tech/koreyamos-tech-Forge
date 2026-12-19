@@ -17,7 +17,7 @@ set_plist NSLocalNetworkUsageDescription string "Forge finds and controls your K
 /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _wahoo-fitness-tnp._tcp" "$PLIST"
 # Apple Health (read-only): the permission text plus the HealthKit entitlement on the App target.
-set_plist NSHealthShareUsageDescription string "Forge reads your HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO2 max to work out your daily readiness."
+set_plist NSHealthShareUsageDescription string "Forge reads your heart rate, active calories, HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO2 max to work out your daily readiness, strain and stress."
 # No apostrophes in these texts: PlistBuddy rejects them ("Unclosed Quotes").
 set_plist NSHealthUpdateUsageDescription string "Forge never writes to Apple Health."
 cat > ios/App/App/App.entitlements <<'EOF'
