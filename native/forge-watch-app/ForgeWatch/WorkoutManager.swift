@@ -71,8 +71,9 @@ struct LiftSummary {
         for (i, ex) in lift.exercises.enumerated() {
             let ds = done.filter { $0.e == i && !$0.warm }
             guard !ds.isEmpty else { continue }
-            let unit = ex.timed ? "s" : ""
-            let list = ds.map { (d: DoneSet) -> String in ex.bw ? "\(d.reps)\(unit)" : "\(fmtW(d.w))×\(d.reps)" }.joined(separator: " · ")
+            let unit = ex.timed ? " s" : " reps"
+            let list = ex.bw ? ds.map { (d: DoneSet) -> String in "\(d.reps)" }.joined(separator: " · ") + unit
+                             : ds.map { (d: DoneSet) -> String in "\(fmtW(d.w))×\(d.reps)" }.joined(separator: " · ")
             var prog: String? = nil, up: Bool? = nil
             if !ex.timed {
                 let base: Double = ex.base ?? 0
