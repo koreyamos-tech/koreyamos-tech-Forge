@@ -47,6 +47,9 @@ export async function upload(s, ride, tcx) {
     description: `${ride.sport === 'run' ? 'Run' : 'Ride'} from Forge · ${ride.summary.tss} ${ride.sport === 'run' ? 'RSS' : 'TSS'} · NP ${ride.summary.np} W` });
 }
 
+// A gym session as a manual Weight Training activity (relay app-4+; an older relay answers "Not found").
+export async function uploadGym(s, act) { return call(s, '/strava/manual', act); }
+
 // ---- one workout, one entry ----
 // The same session often reaches Strava twice (Stryd + Apple Watch, Zwift + Forge). Peloton copies are already gone.
 // Two activities of the same sport whose times overlap for most of the shorter one are the same workout.

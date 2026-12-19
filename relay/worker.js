@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-3', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-4', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -115,6 +115,10 @@ export default {
         if (url.pathname === '/strava/upload' && req.method === 'POST') {
           const body = await req.json();
           return json(await stravaUpload(env, body));
+        }
+        if (url.pathname === '/strava/manual' && req.method === 'POST') {
+          const body = await req.json();
+          return json(await stravaManual(env, body));
         }
         return json({ error: 'Not found' }, 404);
       } catch (e) { return json({ error: String(e.message || e) }, 502); }
@@ -794,6 +798,31 @@ async function stravaUpload(env, { tcx, name, externalId, description }) {
     return { ok: dup, duplicate: dup, error: dup ? null : j.error, activityId: j.activity_id || null };
   }
   return { ok: true, activityId: j.activity_id || null, status: j.status };
+}
+
+// A workout with no GPS/power file (a Forge gym session): created as a manual Strava activity — Weight Training,
+// name, start, time and the sets in the description. Not created twice: if Strava already has an activity of the
+// same type starting within 5 minutes (a retry, another device, or Strava's own Apple Health import), that one is used.
+async function stravaManual(env, { name, sportType = 'WeightTraining', start, secs, description, tz }) {
+  if (!start || !secs) throw new Error('Missing start or duration');
+  if (!/^[A-Za-z]+$/.test(sportType)) throw new Error('Bad sport type');
+  const tk = await stravaToken(env);
+  const t0 = Math.floor(start / 1000);
+  const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 300}&before=${t0 + 300}&per_page=30`, { headers: { Authorization: `Bearer ${tk}` } });
+  if (near.ok) {
+    const hit = (await near.json()).find((a) => (a.sport_type || a.type) === sportType && Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300);
+    if (hit) return { ok: true, duplicate: true, activityId: hit.id };
+  }
+  // start_date_local is the phone's wall clock (tz = minutes offset from getTimezoneOffset, sign flipped).
+  const local = new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z');
+  const r = await fetch('https://www.strava.com/api/v3/activities', {
+    method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: String(name || 'Strength').slice(0, 120), sport_type: sportType, start_date_local: local, elapsed_time: Math.round(secs),
+      description: String(description || '').slice(0, 4000), trainer: 1 }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || `Strava said ${r.status}`);
+  return { ok: true, activityId: j.id || null };
 }
 
 // ---------------- Gym sync ----------------

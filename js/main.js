@@ -1486,6 +1486,28 @@ $('#offline-save').onclick = async () => {
   }
 };
 
+// Gym sessions go to Strava too (Weight Training, sets in the description) — finished on the phone or the watch.
+// Retried on open / when the app comes back while one is still waiting (offshore Wi-Fi), at most one run at a time.
+let gymStravaBusy = false, gymStravaT = null;
+const pushGymSoon = () => { clearTimeout(gymStravaT); gymStravaT = setTimeout(pushGymToStrava, 2500); };
+async function pushGymToStrava() {
+  if (gymStravaBusy || !ui.stravaConnected || settings.stravaAuto === false || ui.stravaGymOld || !navigator.onLine) return;
+  gymStravaBusy = true;
+  try {
+    for (const x of gym.stravaPending()) {
+      try {
+        const r = await strava.uploadGym(settings, gym.stravaActivity(x));
+        if (r?.ok) { gym.markStrava(x.id, r); if (!r.duplicate) toast(`${x.name} sent to Strava ✓`); }
+      } catch (e) {
+        // The relay hasn't been updated yet (no /strava/manual): stop until the app restarts.
+        if (/not found|404/i.test(e.message || '')) { ui.stravaGymOld = true; break; }
+        console.warn('Strava gym upload', e); break;
+      }
+    }
+  } finally { gymStravaBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pushGymSoon(); });
+
 // ---------------------------------------------------------------- Strava settings
 async function renderStrava() {
   const box = $('#strava-box'); if (!box) return;
@@ -1493,9 +1515,10 @@ async function renderStrava() {
   let st;
   try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
   ui.stravaConnected = !!st.connected;
+  if (st.connected) pushGymSoon();
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
-       <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides to Strava automatically</label>
+       <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides and gym sessions to Strava automatically</label>
        <div class="btnrow"><button class="btn ghost" id="strava-sync">Sync now</button><button class="btn ghost" id="strava-off" style="color:var(--bad)">Disconnect</button></div>`
     : `<p class="help-p">Pull in your Stryd runs and outdoor rides, and send Forge rides to Strava without saving files.</p>
        <div class="btnrow"><button class="btn primary" id="strava-on">Connect Strava</button></div>`;
@@ -3298,6 +3321,7 @@ gym.init({
     }
   },
   onChange: () => {
+    pushGymSoon();
     renderHistory(); renderResume(); renderToday(); renderCalendarTab(); renderPlanSettings(); renderRateCard();
     if (ui.sport === 'strength') gym.renderBuilder($('#gym-panel'));
     if (bodyMod) renderBody();

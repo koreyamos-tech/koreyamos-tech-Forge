@@ -309,11 +309,18 @@ struct RunMetrics: View {
                     .accessibilityLabel("Pause run")
                 }
                 if let s = step {
-                    // "3/9 Threshold   4:12" — which step you're on, of how many, and its time left; swipe left for the list.
-                    Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.caption2.bold().monospacedDigit()).foregroundStyle(forgeOrange)
-                    Text(s.label.isEmpty ? "Step" : s.label).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.6)
+                    // "3/9 Threshold   4:12" — which step you're on, of how many, and (big — Korey: "time left in current
+                    // interval on watch screen") its time left, yellow in the last 10 s; swipe left for the list.
+                    let left = max(0, s.start + s.d - wm.elapsed)
+                    VStack(alignment: .leading, spacing: -1) {
+                        Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(forgeOrange)
+                        Text(s.label.isEmpty ? "Step" : s.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                    }
                     Spacer(minLength: 2)
-                    Text(fmtTime(s.start + s.d - wm.elapsed)).font(.caption2.monospacedDigit())
+                    Text(fmtTime(left)).font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(left <= 10 ? Color.yellow : Color.primary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityLabel("\(fmtTime(left)) left in this interval")
                 } else {
                     Text(wm.finishedPlan ? "Plan done — cool down" : fmtTime(wm.elapsed)).font(.caption2.monospacedDigit())
                     Spacer()

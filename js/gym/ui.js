@@ -169,6 +169,30 @@ export function addWatchSession(x) {
   H.onChange?.();
   return s;
 }
+// ---- Strava (Korey: "make Forge send to Strava") ----
+// Gym sessions of the last 3 days not on Strava yet, oldest first.
+export function stravaPending(now = Date.now()) {
+  return sessions().filter((x) => !x.strava && now - x.startedAt < 3 * 864e5 && G.workingSets(x).length && (x.endedAt - x.startedAt) >= 5 * 60e3)
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+// The manual Strava activity for a session: Weight Training, its time, and every exercise's working sets.
+export function stravaActivity(x) {
+  const lines = [];
+  for (const b of x.blocks || []) for (const it of b.items || []) {
+    const ex = byId[it.ex], done = (it.done || []).filter(Boolean); if (!ex || !done.length) continue;
+    const sets = done.map((d) => (ex.load === 'bw' ? `${d.reps}${ex.timed ? 's' : ''}` : `${d.w}×${d.reps}`)).join(', ');
+    lines.push(`${ex.name}: ${sets}${ex.load === 'bw' && !ex.timed ? ' reps' : ''}`);
+  }
+  const sm = x.summary || G.summarize(x, bodyLb(), []);
+  const tail = [`${sm.sets} sets`, sm.volume ? `${Math.round(sm.volume).toLocaleString()} lb lifted` : '', x.avgHr ? `avg heart rate ${x.avgHr}` : ''].filter(Boolean).join(' · ');
+  return { name: x.name || 'Strength', sportType: 'WeightTraining', start: x.startedAt, secs: Math.round((x.endedAt - x.startedAt) / 1000),
+    tz: -new Date(x.startedAt).getTimezoneOffset(), description: `${lines.join('\n')}\n${tail} · from Forge` };
+}
+export function markStrava(id, info) {
+  const x = state.sessions.find((y) => y.id === id); if (!x) return;
+  x.strava = { id: info.activityId || null, at: Date.now(), ...(info.duplicate ? { duplicate: true } : {}) };
+  save();
+}
 export const sessionById = (id) => state.sessions.find((x) => x.id === id && !x.deleted) || null;
 export function showSessionAsk(id) { const s = sessions().find((x) => x.id === id); if (s) showSummary(s, { ask: true }); }
 

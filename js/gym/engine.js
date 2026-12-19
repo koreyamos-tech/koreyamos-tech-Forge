@@ -554,7 +554,12 @@ export function historyEntry(session, bodyLb) {
 export function mergeState(a, b) {
   if (!b) return a; if (!a) return b;
   const seen = new Map();
-  for (const s of [...(a.sessions || []), ...(b.sessions || [])]) { const o = seen.get(s.id); if (!o || (s.endedAt || 0) > (o.endedAt || 0) || (s.deleted && !o.deleted)) seen.set(s.id, s); }
+  for (const s of [...(a.sessions || []), ...(b.sessions || [])]) {
+    const o = seen.get(s.id);
+    const w = !o || (s.endedAt || 0) > (o.endedAt || 0) || (s.deleted && !o.deleted) ? s : o;
+    // "Sent to Strava" sticks whichever copy wins, so no device sends it again.
+    seen.set(s.id, !w.strava && (o?.strava || s.strava) ? { ...w, strava: o?.strava || s.strava } : w);
+  }
   const sessions = [...seen.values()].sort((x, y) => y.startedAt - x.startedAt).slice(0, 400);
   const pa = (a.profilesAt || 0) >= (b.profilesAt || 0) ? a : b;
   const pr = (a.prefsAt || 0) >= (b.prefsAt || 0) ? a : b;

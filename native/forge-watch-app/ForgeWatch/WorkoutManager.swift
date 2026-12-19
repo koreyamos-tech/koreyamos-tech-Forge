@@ -718,7 +718,7 @@ extension WorkoutManager {
         for _ in 0..<3 { sets.append(LiftSet(e: 0, w: 185, reps: 5, rest: 150, warm: false)) }
         for _ in 0..<3 { sets.append(LiftSet(e: 1, w: 0, reps: 8, rest: 90, warm: false)) }
         if screen == "run" || screen == "ride" {
-            hr = 151; elapsed = 1310; distance = 4200
+            hr = 151; elapsed = 850; distance = 2900
             if screen == "ride" { feedLabel = "RIDE HR"; mode = .ride; return }
             steps = [LiveStep(start: 0, d: 600, from: 180, to: 180, pct: 0.65, label: "Warm up"),
                      LiveStep(start: 600, d: 480, from: 250, to: 250, pct: 0.9, label: "Threshold"),
