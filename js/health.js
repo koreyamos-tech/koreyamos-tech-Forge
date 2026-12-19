@@ -499,7 +499,7 @@ function stressCard({ x, native, connected, at, err }, showTable) {
 }
 // The day as 96 quarter-hour bars from midnight: height = stress, colour = level; active time as short grey bars.
 function dayBars(st) {
-  const W = 320, Hh = 84, base = Hh - 16, n = 96, bw = W / n;
+  const W = 320, Hh = 84, base = Hh - 16, n = Math.max(96, st.buckets.length), bw = W / n;   // 100 on a 25-hour day
   const svg = el('svg', { class: 'st-bars', viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': `Stress through the day, average ${st.avg}. Tap a bar to read it, or Show as table.` });
   for (const v of [25, 50, 75]) svg.append(el('line', { x1: 0, x2: W, y1: base - (v / 100) * (base - 4), y2: base - (v / 100) * (base - 4), class: 'st-grid' }));
   st.buckets.forEach((b, i) => {

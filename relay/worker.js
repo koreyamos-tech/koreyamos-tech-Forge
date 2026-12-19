@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-2', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-3', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -760,7 +760,7 @@ async function stravaActivities(env, days) {
       out.push({
         id: `s${a.id}`, stravaId: a.id, source: 'strava', name: a.name, sport, startedAt: Date.parse(a.start_date),
         external: a.external_id || null, ref,
-        summary: { secs, tss: tss ?? 0, IF: IF ? +IF.toFixed(2) : null, np: a.weighted_average_watts ? Math.round(a.weighted_average_watts) : null,
+        summary: { secs, elapsed: a.elapsed_time || secs, tss: tss ?? 0, IF: IF ? +IF.toFixed(2) : null, np: a.weighted_average_watts ? Math.round(a.weighted_average_watts) : null,
           avgPower: a.average_watts ? Math.round(a.average_watts) : null, avgHr: a.average_heartrate ? Math.round(a.average_heartrate) : null,
           distance: Math.round(a.distance || 0), tssFrom: how, device: a.device_name || null },
       });

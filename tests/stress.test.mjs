@@ -80,5 +80,43 @@ ok(withX.rows.every((r) => r.adds >= 0) && Math.abs(withX.rows.reduce((a, r) => 
 ok(S.day({ extra: [{ key: 'move', load: 0 }] }).rows.length === 0, 'zero-load extras are left out');
 ok(S.target({ planned: 0, base: 40 }).mid === S.strainOf(40) && S.target({ planned: 0, base: 5 }).mid === 6, 'rest day: at least 6, or a usual day of movement');
 
+// ---- Fable fixes: workout calories never leak into everyday movement
+{
+  const one = (plan, wk, at = D0) => {
+    const d = { start: at, step: STEP, hr: [], kcal: [] };
+    for (const [h0, h1, k] of plan) for (let i = Math.round(h0 * H); i < Math.round(h1 * H); i++) { d.hr[i] = 70; d.kcal[i] = k; }
+    return ST.movementDay(d, { dayStart: at, workouts: wk, now: at + 23.9 * 3600e3 });
+  };
+  const calm = [[0, 24, 2]];
+  const baseLoad = one(calm, []).load;
+  // 10:00–12:00 ride with 30 min stopped: Strava's moving time is 90 min, but kcal keep coming until 12:00.
+  const ride = [[0, 10, 2], [10, 12, 180], [12, 24, 2]];
+  const m1 = one(ride, [{ at: D0 + 10 * 3600e3, secs: 90 * 60 }]);
+  ok(Math.abs(m1.load - (baseLoad - 2 * 8 * ST.kcalLoadPer(2 / 15))) < 0.5, `moving time shorter than the ride: busy buckets next to it count as the ride (load ${m1.load} vs calm ${baseLoad})`);
+  const m1b = one(ride, [{ at: D0 + 10 * 3600e3, secs: 90 * 60, elapsed: 120 * 60 }]);
+  ok(Math.abs(m1b.load - m1.load) < 0.01, 'elapsed time covers it too');
+  // 14-min workout 10:08–10:22 straddling two buckets: no longer missed by the half-bucket rule.
+  const m2 = one([[0, 10, 2], [10, 10.5, 40], [10.5, 24, 2]], [{ at: D0 + (10 * 60 + 8) * 60e3, secs: 14 * 60 }]);
+  ok(m2.kcal === 94 * 2, `short workout across two buckets: both busy buckets are the workout's (${m2.kcal} kcal left = the calm 188)`);
+  // A gym session with no duration still masks its time.
+  const m3 = one([[0, 18, 2], [18, 18.75, 60], [18.75, 24, 2]], [{ at: D0 + 18 * 3600e3, secs: 0 }]);
+  ok(Math.abs(m3.load - (baseLoad - 3 * ST.kcalLoadPer(2 / 15) * 2)) < 0.5, `workout with no duration masks ${ST.NO_SECS / 60} min (load ${m3.load})`);
+}
+// ---- Fable fixes: clock-change days (America/Chicago in the run below)
+{
+  const tz = process.env.TZ;
+  if (tz === 'America/Chicago') {
+    const fall = new Date(2026, 10, 1).getTime(), spring = new Date(2026, 2, 8).getTime();   // 25 h and 23 h days
+    const d = { start: fall, step: STEP, hr: Array(110).fill(70), kcal: Array(110).fill(2) };
+    ok(ST.stressDay(d, { dayStart: fall, rest: 55, max: 185, now: fall + 30 * 3600e3 }).buckets.length === 100, '25-hour day has 100 buckets (the last hour still counts)');
+    const d2 = { start: spring, step: STEP, hr: Array(92).fill(70), kcal: Array(92).fill(2) };
+    ok(ST.stressDay(d2, { dayStart: spring, rest: 55, max: 185, now: spring + 30 * 3600e3 }).buckets.length === 92, '23-hour day has 92 buckets');
+    const seen = [];
+    const tue = new Date(2026, 2, 10).getTime(), start = new Date(2026, 2, 5).getTime();
+    ST.usualMovement({ start, step: STEP, hr: [], kcal: [] }, { today: tue, workoutsByDay: (t) => { seen.push(new Date(t).getDate()); return []; }, now: tue });
+    ok(seen.join() === '9,8,7,6,5', `usual movement visits every earlier day across the clock change (${seen.join()})`);
+  } else console.log('(clock-change checks run with TZ=America/Chicago)');
+}
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

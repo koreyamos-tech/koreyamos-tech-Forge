@@ -2097,7 +2097,7 @@ function strainByDay(from, only = null) {
   for (const h of allActivities()) {
     const d = dayOf(h.startedAt); if (!d) continue;
     const sport = actSport(h), key = actKey(h), x = h.summary || {};
-    const w = { key, sport, name: h.name, at: h.startedAt, secs: x.secs || 0, avgHr: x.avgHr || null };
+    const w = { key, sport, name: h.name, at: h.startedAt, secs: x.secs || 0, elapsed: x.elapsed || 0, avgHr: x.avgHr || null };
     if (h.source === 'gym') Object.assign(w, { sets: x.sets, volume: x.volume });
     else if (h.source === 'strava') { if (x.tssFrom === 'power') w.powerTss = x.tss; else if (x.tssFrom === 'relative effort') w.effort = x.tss; }
     else if (h.source !== 'forge-swim' && x.tss && (x.np || x.avgPower)) w.powerTss = x.tss;
@@ -2192,6 +2192,9 @@ function refreshDay() {
   const full = !dayH || Date.now() - (dayH.fullAt || 0) > 30 * 60e3 || today0 - dayH.start > 15 * 864e5;
   dayHBusy = readDay(full ? 14 : 1).then((d) => {
     if (!d) return;
+    // A read that failed (e.g. Health locked with the phone) comes back as all gaps + errors: keep what we had.
+    if (d.errors?.length && ![...d.hr, ...d.kcal].some((x) => x != null)) { ui.dayHErr = d.errors[0]; return; }
+    ui.dayHErr = null;
     const next = full ? { ...d, fullAt: Date.now() } : mergeDay(dayH, d);
     if (!next) { dayH = null; return; }
     dayH = next; dayXCache = null;
