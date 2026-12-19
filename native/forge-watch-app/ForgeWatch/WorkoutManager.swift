@@ -695,7 +695,7 @@ extension WorkoutManager {
         let s = liftSets[i]
         if s.isWarm {
             let warm = liftSets.indices.filter { liftSets[$0].e == s.e && liftSets[$0].isWarm }
-            return warm.count > 1 ? "Warm-up \((warm.firstIndex(of: i) ?? 0) + 1) of \(warm.count)" : "Warm-up"
+            return warm.count > 1 ? "Warm \((warm.firstIndex(of: i) ?? 0) + 1)/\(warm.count)" : "Warm-up"
         }
         let same = liftSets.indices.filter { liftSets[$0].e == s.e && !liftSets[$0].isWarm }
         let n = (same.firstIndex(of: i) ?? 0) + 1

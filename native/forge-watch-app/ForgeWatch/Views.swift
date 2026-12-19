@@ -819,12 +819,13 @@ struct LiftMain: View {
         } else if let s = wm.liftSet, let ex = wm.liftExercise(s) {
             SetPanel(s: s, ex: ex)
         } else {
-            VStack(spacing: 6) {
-                LiftHeader(label: "All sets done", color: .green)
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(.green)
-                Text("\(wm.liftDone.filter { !$0.warm }.count) sets").font(.caption2).foregroundStyle(.secondary)
+            VStack(spacing: 5) {
+                LiftHeader(label: "Done", color: .green)
+                Label("All \(wm.liftDone.filter { !$0.warm }.count) sets done", systemImage: "checkmark.circle.fill")
+                    .font(.footnote.bold()).foregroundStyle(.green).frame(maxWidth: .infinity, alignment: .leading)
                 if !wm.liftDone.isEmpty { RateRow(prompt: "Last set felt") }
-                Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered") }.tint(forgeOrange)
+                Spacer(minLength: 0)
+                Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered").frame(maxWidth: .infinity) }.tint(forgeOrange)
             }
         }
     }
@@ -919,7 +920,7 @@ struct RateRow: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Text(prompt).font(.system(size: 10)).foregroundStyle(.secondary)
+            if !prompt.isEmpty { Text(prompt).font(.system(size: 10)).foregroundStyle(.secondary) }
             HStack(spacing: 4) {
                 button("easy", "Easier", "arrow.up", .blue)
                 button("max", "Harder", "arrow.down", .orange)
@@ -945,17 +946,21 @@ struct RestPanel: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
             let left = max(0, end.timeIntervalSince(ctx.date))
             VStack(spacing: 3) {
-                LiftHeader(label: "REST", color: .blue)
-                Text(fmtTime(left)).font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
+                LiftHeader(label: "Rest", color: .blue)
+                HStack(alignment: .center, spacing: 4) {
+                    Button { wm.addRest(30) } label: { Text("+30s").font(.system(size: 12, weight: .semibold)) }
+                        .buttonStyle(.borderless).foregroundStyle(.blue).frame(width: 40)
+                    Text(fmtTime(left)).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                        .frame(maxWidth: .infinity).minimumScaleFactor(0.7)
+                    Button { wm.skipRest() } label: { Text("Skip").font(.system(size: 12, weight: .semibold)) }
+                        .buttonStyle(.borderless).foregroundStyle(forgeOrange).frame(width: 40)
+                }
                 ProgressView(value: wm.restFor > 0 ? min(1, max(0, 1 - left / wm.restFor)) : 1).tint(.blue)
                 if let n = wm.liftSet, let ex = wm.liftExercise(n) {
                     Text("Next: \(ex.name)\(ex.bw ? "" : " · \(fmtW(n.w))") × \(n.reps)").font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                 }
+                Spacer(minLength: 0)
                 RateRow(prompt: "That set felt")
-                HStack {
-                    Button("+30 s") { wm.addRest(30) }.font(.caption2)
-                    Button("Skip") { wm.skipRest() }.font(.caption2).tint(forgeOrange)
-                }
             }
         }
     }
