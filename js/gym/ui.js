@@ -169,6 +169,7 @@ export function addWatchSession(x) {
   H.onChange?.();
   return s;
 }
+export const sessionById = (id) => state.sessions.find((x) => x.id === id && !x.deleted) || null;
 export function showSessionAsk(id) { const s = sessions().find((x) => x.id === id); if (s) showSummary(s, { ask: true }); }
 
 // ---------------------------------------------------------------- builder (Train tab → Strength)

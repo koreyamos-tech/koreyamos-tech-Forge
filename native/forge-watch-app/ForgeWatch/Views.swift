@@ -1026,10 +1026,10 @@ struct LiftSummaryView: View {
                 }
                 Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
                 ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
-                    Button(t) { wm.sendLift(s, feel: k) }.tint(feelColor(k))
+                    Button(t) { wm.sendLiftFeel(s, feel: k) }.tint(feelColor(k))
                 }
-                Text("Saved to Apple Health. Forge on your iPhone logs the sets and adds this to today’s strain.").font(.caption2).foregroundStyle(.secondary)
-                Button("Skip") { wm.sendLift(s, feel: nil) }.font(.caption2)
+                Text("Saved to Apple Health and sent to Forge on your iPhone (sets, Today, Body, strain).").font(.caption2).foregroundStyle(.secondary)
+                Button("Done") { wm.sendLiftFeel(s, feel: nil) }.font(.caption2)
             }
         }
         .defaultScrollAnchor(demoAnchor)

@@ -384,6 +384,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             liftSummary = LiftSummary(lift: l, done: liftDone, time: liftClock(),
                                       avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil, maxHr: hrMax > 0 ? hrMax : nil,
                                       start: runStart.timeIntervalSince1970 * 1000, at: Date().timeIntervalSince1970 * 1000, kcal: activeKcal(b))
+            // Sent to the phone now, not when "How did that feel?" is answered: a workout ended with the wrist down
+            // (or followed by another one, which clears this screen) must still reach Forge (Today, Body, strain).
+            if let ls = liftSummary { sendLift(ls, feel: nil, clear: false) }
             restEnd = nil
         }
         if m == .run {
@@ -901,7 +904,17 @@ extension WorkoutManager {
     }
 
     // The finished workout → Forge on the phone (queued until the phone app opens): logged as a gym session.
-    func sendLift(_ s: LiftSummary, feel: String?) {
+    // The answer to "How did that feel?" for a session already sent (sendLift at the end).
+    func sendLiftFeel(_ s: LiftSummary, feel: String?) {
+        defer { liftSummary = nil }
+        guard let f = feel else { return }
+        var d: [String: Any] = ["feelOnly": true, "at": s.at, "start": s.start, "id": s.lift.id, "feel": f]
+        if s.lift.mirror == true { d["mirror"] = true }
+        if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
+            PhoneLink.shared.sendInfo(["gymDone": json])
+        }
+    }
+    func sendLift(_ s: LiftSummary, feel: String?, clear: Bool = true) {
         var d: [String: Any] = ["at": s.at, "start": s.start, "secs": Int(s.time.rounded()), "id": s.lift.id, "name": s.lift.name]
         if let v = s.avgHr { d["avgHr"] = v }
         if let v = s.maxHr { d["maxHr"] = v }
@@ -922,7 +935,7 @@ extension WorkoutManager {
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["gymDone": json])
         }
-        liftSummary = nil
+        if clear { liftSummary = nil }
     }
 }
 

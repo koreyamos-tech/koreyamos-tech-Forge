@@ -1149,7 +1149,7 @@ async function shareFile(ride) {
 // ---------------------------------------------------------------- history
 // Everything you did: rides recorded in Forge plus Strava rides/runs (Stryd runs, outdoor rides).
 const allActivities = () => {
-  const mine = [...history, ...gym.historyEntries(), ...swimLogActs()];
+  const mine = [...history, ...gym.historyEntries(), ...swimLogActs(), ...watchRunActs()];
   return [...mine, ...strava.extras(mine)].sort((a, b) => b.startedAt - a.startedAt);
 };
 function renderHistory() {
@@ -1164,6 +1164,10 @@ function renderHistory() {
     if (h.source === 'forge-swim') {
       return `<div class="card hcard"><div class="row1"><b>${esc(h.name)}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
       <div class="meta">Swim · ${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}${h.feel ? ` · felt ${FEEL_LABEL[h.feel].toLowerCase()}` : ''}</div></div>`;
+    }
+    if (h.source === 'watch-run') {
+      return `<div class="card hcard"><div class="row1"><b>${esc(h.name)}</b><span class="meta">${new Date(h.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></div>
+      <div class="meta">⌚ Run · ${fmtDur(s.secs)}${s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : ''}${s.tss ? ` · ${s.tss} RSS` : ''}${s.avgPower ? ` · ${s.avgPower} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}</div></div>`;
     }
     if (h.source === 'strava') {
       const mi = s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : '';
@@ -1889,6 +1893,12 @@ if (watchLink()) onWatchLiftHr((x) => gym.patchSessionHr(x)).catch(() => {});
 // A strength workout done on the watch: logged as a gym session (sets, weights, heart rate) → strain, fatigue and the
 // next weights; its "How did that feel?" (asked on the watch) is recorded, or asked here if it was skipped there.
 function watchGymDone(x) {
+  // The watch sends the session as soon as it ends; "How did that feel?" answered there follows on its own.
+  if (x.feelOnly) {
+    const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id);
+    if (s && x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + s.id, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); renderRateCard(); }
+    return;
+  }
   // A session started on the phone and mirrored on the watch, finished on the watch: one session, the phone's.
   const m = x.mirror || x.sets?.some((st) => st.ref) ? gym.finishFromWatch(x) : null;
   if (m?.skipped) return;
@@ -1912,6 +1922,8 @@ function watchGymDone(x) {
 function watchRunDone(x) {
   if ((settings.runLog || []).some((r) => r.at === x.at)) return;
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
+  // It counts at once: Today ✓, Body fatigue, history, strain.
+  renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) };
@@ -1962,11 +1974,19 @@ function triOpts() {
   return triCache.opts;
 }
 // Swims recorded with Forge on the watch (or logged by hand) count like any other workout.
+// Runs recorded on the Apple Watch, as activities (Today ✓, Body, history, strain) — unless Strava already has the
+// same run (Stryd/Health copy with more data), which then stands for it.
+function watchRunActs() {
+  const sv = strava.cached()?.activities || [];
+  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: r.name || 'Watch run', startedAt: r.start,
+    summary: { secs: r.secs, distance: (+r.miles || 0) * 1609.34, avgPower: r.avgPower || null, avgHr: r.avgHr || null, tss: watchRunTss(r) || 0, compliance: r.comp ?? null } }))
+    .filter((h) => !sv.some((a) => strava.sameWorkout(a, h)));
+}
 function swimLogActs() {
   return (settings.swim?.log || []).map((l) => ({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', startedAt: l.at - (l.secs || 0) * 1000, feel: l.feel,
     summary: { secs: l.secs || 0, distance: l.meters || 0 } }));
 }
-const actKey = (h) => (h.source === 'strava' ? 's' + h.stravaId : h.source === 'forge-swim' ? h.id : 'f' + h.id);
+const actKey = (h) => (h.source === 'strava' ? 's' + h.stravaId : h.source === 'forge-swim' || h.source === 'watch-run' ? h.id : 'f' + h.id);
 const actSport = (h) => (h.source === 'gym' ? 'strength' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike');
 function recordFeel(f, quiet) {
   const list = fbState().filter((x) => x.key !== f.key);
@@ -3159,7 +3179,7 @@ function renderBody() {
     ...(tc?.workouts || []).filter((w) => Date.parse(w.start) >= cutoff).map((w) => ({ t: Date.parse(w.start), name: w.name, meta: `Tonal · ${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, ms: musclesOf(w) })),
     ...allActivities().filter((h) => h.startedAt >= cutoff).map((h) => (h.source === 'gym'
       ? { t: h.startedAt, name: h.name, meta: `Gym · ${fmtDur(h.summary.secs)} · ${h.summary.sets} sets`, ms: Object.entries(h.muscleSets || {}).sort((a, b) => b[1] - a[1]).map(([m]) => m) }
-      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : ''}${h.sport === 'run' ? 'Run' : 'Ride'} · ${fmtDur(h.summary.secs)} · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}`,
+      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : h.source === 'watch-run' ? '⌚ ' : ''}${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}`,
         ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
   ].sort((a, b) => b.t - a.t);
   $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${i.name}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
