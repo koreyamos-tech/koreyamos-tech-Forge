@@ -35,7 +35,7 @@ const LB = 2.20462;
 
 let settings = store.loadSettings();
 let history = store.loadHistory();
-const ui = { sport: 'bike', cat: 'All', healthRange: 30, calView: 'plan', todayRes: {} };
+const ui = { view: 'train', sport: 'bike', cat: 'All', healthRange: 30, calView: 'plan', todayRes: {} };
 const devices = { trainer: null, stryd: null, hr: null, cad: null };
 let session = null;
 let wakeLock = null;
@@ -1317,17 +1317,25 @@ function renderReady(err) {
   if (!settings.relayUrl || (!r && !err)) { card.hidden = true; return; }
   card.hidden = false;
   scheduleGate();
-  if (!r) { card.innerHTML = `<div class="r-note">Readiness: ${err}</div>`; return; }
+  if (!r) { card.innerHTML = kpiHTML({ k: 'Readiness', v: '–', pct: 0, color: 'var(--mute)', s: 'Not loaded', f: String(err) }); return; }
   const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
-  card.innerHTML = `
-    <div class="ring" style="--c:${color};--p:${r.manual ? 0 : r.score ?? 0}"><span>${r.manual ? '✋' : r.score ?? (r.none ? '–' : '…')}</span></div>
-    <div class="r-title">Readiness · Apple Health${r.stale ? ' · not updated today' : ''}</div>
-    <div class="r-label">${r.label}</div>
-    ${r.note ? `<div class="r-from">${esc(r.note)}</div>` : ''}
-    <div class="r-reasons">${(r.reasons || []).map((x) => `<div>${x}</div>`).join('')}</div>
-    ${err ? `<div class="r-note">Showing saved data — ${err}</div>` : '<div class="r-note">Tap for trends — HRV, sleep, resting HR and more ›</div>'}`;
+  const short = r.manual ? `You picked ${r.manual}` : r.ill ? 'Possible illness' : r.status === 'building' ? 'Building baseline' : r.none ? 'No data yet' : String(r.label || '').split(' — ')[0];
+  const plain = (x) => String(x || '').replace(/<[^>]+>/g, '');
+  const sub = err ? 'Showing saved data' : r.manual ? 'No Health data — your pick sets today' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health')
+    : r.noSleep ? 'No sleep recorded — HRV and resting HR only' : r.stale ? 'Not updated today' : plain(r.reasons?.[0]);
+  card.innerHTML = kpiHTML({ k: 'Readiness', v: r.score ?? '–', u: r.score != null ? '/100' : '', pct: r.score ?? 0, color, s: short, f: sub });
+}
+// A home-screen tile (readiness, strain): label, big number, a thin meter (optional target band), status and one line.
+function kpiHTML({ k, v, u = '', pct = 0, color, s, f, band }) {
+  const cl = (x) => Math.max(0, Math.min(100, x));
+  return `<div class="kpi-k">${k}<span class="kpi-go" aria-hidden="true">›</span></div>
+    <div class="kpi-v">${v}<small>${u}</small></div>
+    <div class="kpi-bar">${band ? `<i class="kb-band" style="left:${cl(band[0])}%;width:${cl(band[1]) - cl(band[0])}%"></i>` : ''}<i class="kb-fill" style="width:${cl(pct)}%;background:${color}"></i></div>
+    <div class="kpi-s" style="color:${color}">${esc(s)}</div>
+    ${f ? `<div class="kpi-f">${esc(f)}</div>` : ''}`;
 }
 $('#ready-card')?.addEventListener('click', () => $('#tabs [data-view=health]').click());
+$('#ready-card')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#tabs [data-view=health]').click(); } });
 
 // ---------------------------------------------------------------- Health tab
 function renderHealthTab(err) {
@@ -2215,19 +2223,35 @@ function renderStrain() {
   el.hidden = false;
   const unrated = day.rows.filter((r) => !r.feel && (r.secs || 0) >= 300);
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
+  ui.strainX = x;
+  const col = day.standing.state === 'in' ? 'var(--good)' : day.standing.state === 'over' ? 'var(--bad)' : 'var(--ember2)';
+  const t = day.target;
+  el.innerHTML = kpiHTML({ k: 'Strain', v: day.strain.toFixed(1), u: '/21', pct: (day.strain / SX.MAX) * 100, color: col,
+    band: [(t.lo / SX.MAX) * 100, (t.hi / SX.MAX) * 100],
+    s: day.standing.state === 'under' ? `${(t.lo - day.strain).toFixed(1)} to target` : day.standing.state === 'in' ? 'In your target' : 'Past target',
+    f: `Target ${t.lo.toFixed(1)}–${t.hi.toFixed(1)}${unrated.length ? ` · ${unrated.length} to rate` : ''}` });
+  if (!$('#sheet').hidden && $('#sheet-body .strain-detail')) strainSheet();   // keep an open detail sheet live
+}
+// The full strain picture (was the big Train-tab card): gauge, target and why, every workout's share, feel buttons.
+function strainSheet() {
+  const day = ui.strainDay, x = ui.strainX; if (!day) return;
   const cur = x?.stress.cur;
   const stressLine = x ? `<button class="sx-stress linkbtn" data-go-health><i class="st-dot st-${cur?.kind || 'none'}"></i>Stress: ${cur?.s != null ? `${ST.LEVEL_NAME[cur.kind]} ${cur.s} now` : cur?.kind === 'active' ? 'not counted while you’re moving' : x.stress.avg != null ? `${x.stress.avg} today` : 'no readings yet'}${x.stress.avg != null && cur?.s != null ? ` · ${x.stress.avg} today` : ''} ›</button>` : '';
-  el.innerHTML = `<div class="fc-head"><span class="fc-title">Strain today</span><span class="meta">${x ? `0–21 · live from Apple Health · ${new Date(dayH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '0–21 · updates after each workout'}</span></div>
+  sheet(`<div class="strain strain-detail"><div class="fc-head"><h2 style="margin:0">Strain today</h2><span class="meta">${x ? `0–21 · live from Apple Health · ${new Date(dayH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '0–21 · updates after each workout'}</span></div>
     <div class="sx-top">${strainGauge(day)}
       <div class="sx-side"><div class="sx-state s-${day.standing.state}">${day.standing.text}</div>
         <div class="fine">${esc(day.target.why)}${ui.strainPlanned ? '' : ' Nothing on the calendar today.'}${x?.usual ? ' The target includes a usual day’s moving about.' : ''}</div>${stressLine}</div></div>
     ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row${r.extra ? ' sx-extra' : ''}"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${r.extra ? '' : `${fmtDur(r.secs || 0)} · `}${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
       ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How did it feel? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
       : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}
-    ${x ? '' : nativeHealth() && lastHealthSync() ? '' : '<p class="fine">In the Forge iPhone app, strain also builds through the day from your active calories and stress (Apple Health).</p>'}`;
-  bindFeel(el);
-  el.querySelector('[data-go-health]')?.addEventListener('click', () => $('#tabs [data-view=health]').click());
+    <p class="fine">Strain runs 0–21: today’s training load from power, heart rate, sets × weight and how it felt${x ? ', plus everyday movement and stress from Apple Health' : ''}. The target comes from today’s plan and your readiness.${x ? '' : nativeHealth() && lastHealthSync() ? '' : ' In the Forge iPhone app it also builds through the day from your active calories and stress.'}</p>
+    <div class="btnrow"><button class="btn ghost" data-close>Done</button></div></div>`, (b) => {
+    bindFeel(b);
+    b.querySelector('[data-go-health]')?.addEventListener('click', () => { closeSheet(); $('#tabs [data-view=health]').click(); });
+  });
 }
+$('#strain-card')?.addEventListener('click', () => strainSheet());
+$('#strain-card')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); strainSheet(); } });
 
 // ---------------------------------------------------------------- the live day from Apple Health (native app)
 // Korey: "Strain should build using calories built during the day and update real time … a stress meter … build that
@@ -2398,8 +2422,11 @@ function ridePhase(date) {
   return { phase: RIDE_PHASE[ph], race: ph, week: null, recovery: false, taper: ph === 'taper' || ph === 'race', weeksToGo: wk == null ? null : Math.max(0, Math.round(wk)) };
 }
 function syncRaceToPlan() {
-  const pl = gym.planState(), t = raceType();
-  if ((pl.raceType || '703') !== t) gym.setPlan({ ...pl, raceType: t });
+  const pl = gym.planState(), t = raceType(), ev = cyc().plan.event;
+  // A race date ahead: the calendar is always the race's week (Korey: "today's workouts should be working towards
+  // target race") — an old "plain cycling + strength week" switch can't leave Today off-plan.
+  const tri = ev && ev >= P.iso() ? true : pl.tri;
+  if ((pl.raceType || '703') !== t || tri !== pl.tri) gym.setPlan({ ...pl, raceType: t, tri });
 }
 function triAnalysis() {
   const acts = allActivities().filter((a) => a.sport === 'bike' || a.sport === 'run' || a.sport === 'swim');
@@ -2450,22 +2477,46 @@ function readyBars(r) {
   const bar = (k, label) => `<div class="tb"><span class="tb-n">${label}</span><div class="tb-track" role="meter" aria-label="${label} ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${r.ready[k]}"><i style="width:${r.ready[k]}%;--w:${Math.max(1, r.ready[k])}"></i><b style="left:${r.ready[k]}%"></b></div><span class="tb-v">${r.ready[k]}%</span></div>`;
   return `<div class="tri-ready"><div class="tr-h"><span>${esc(r.raceInfo?.short || '70.3')} ready</span><b>${r.ready.overall}%</b></div>${['swim', 'bike', 'run'].filter((k) => r.ready[k] != null).map((k) => bar(k, k[0].toUpperCase() + k.slice(1))).join('')}</div>`;
 }
+// Home-screen hero (Korey: "make the Home Screen more professional"): the race this training is for, the countdown,
+// where you are in its phases, how ready each leg is and this week's top focus. The full analysis is on the race tab.
 function renderFocus() {
   renderRateCard();
   const el = $('#focus'); if (!el) return;
-  const { r, n } = triAnalysis();
+  const p = cyc().plan, rc = raceCtx(), RT = rc.R;
   el.hidden = false;
-  if (!n) {
-    el.innerHTML = `<div class="fc-head"><span class="fc-title">${esc(T.raceOf(raceType()).short)} focus</span></div>
-      <div class="fc-e">Connect Strava in Settings — Forge reads your Stryd runs, rides and swims there to find your weak spots.</div>
-      <div class="btnrow"><button class="btn" data-tri-go="settings">Open Settings</button></div>`;
-  } else {
-    el.innerHTML = `<div class="fc-head"><span class="fc-title">${esc(T.raceOf(raceType()).short)} focus · ${WHERE_LABEL[whereNow()]}</span><button class="linkbtn" data-tri-go="race">${raceLine(r)}</button></div>
-      <p class="fc-para">${esc(weekParagraph(r))}</p>
-      ${readyBars(r)}
-      ${r.top.length ? `<div class="fc-sub">Weak spots — and where this week’s plan works on them</div>${r.top.filter((c) => whereNow() === 'home' || !c.homeOnly).map((c) => checkHTML(c, false)).join('')}` : `<div class="fc-e">No big gaps for this point of the season — keep the plan going.${r.onTrack.length ? ` On track: ${esc(r.onTrack.join(' · '))}.` : ''}</div>`}
-      <div class="btnrow fc-acts"><button class="btn ghost sm" data-add-strength>+ Strength session</button><button class="linkbtn fc-more" data-tri-go="race">Full ${esc(T.raceOf(raceType()).short)} check ›</button></div>`;
+  const days = p.event ? Math.ceil((Date.parse(p.event + 'T12:00:00') - Date.now()) / 864e5) : null;
+  if (days == null || days < 0) {
+    el.innerHTML = `<div class="hero-k">${days == null ? 'Race target' : 'Race done'}</div>
+      <div class="hero-name">${days == null ? 'Set your race' : 'Set your next race'}</div>
+      <p class="hero-sub">Pick the race and its date. Every workout on Today is then built toward it — base, build, race-specific, taper.</p>
+      <div class="btnrow"><button class="btn primary sm" data-tri-go="race">Set race target</button></div>`;
+    bindTri(el); return;
   }
+  const { r, n } = triAnalysis();
+  const wk = Math.max(0, rc.weeksToGo);
+  const [tp, sp, bd] = RT.weeks;
+  const H = Math.max(bd + 6, Math.ceil(wk) + 2);
+  const segs = [['base', H, bd], ['build', bd, sp], ['specific', sp, tp], ['taper', tp, 1], ['race', 1, 0]].filter(([, a, b]) => a > b);
+  const SHORT = { base: 'Base', build: 'Build', specific: 'Specific', taper: 'Taper', race: '' };
+  const pos = Math.max(0, Math.min(100, ((H - wk) / H) * 100));
+  const tl = `<div class="hero-tl" role="img" aria-label="${T.PHASE_LABEL[rc.phase]} phase, ${Math.round(wk)} weeks to race day">
+      ${segs.map(([k, a, b]) => `<i class="ht-${k}${k === rc.phase ? ' on' : ''}" style="width:${(((a - b) / H) * 100).toFixed(2)}%"></i>`).join('')}
+      <b class="ht-now" style="left:${pos.toFixed(1)}%"></b></div>
+    <div class="hero-tl-l">${segs.map(([k, a, b]) => `<span style="width:${(((a - b) / H) * 100).toFixed(2)}%"${k === rc.phase ? ' class="on"' : ''}>${(a - b) / H > 0.09 ? SHORT[k] : ''}</span>`).join('')}</div>`;
+  const legs = n ? ['swim', 'bike', 'run'].filter((k) => RT.sports.includes(k) && r.ready[k] != null)
+    .map((k) => `<div class="hl"><div class="hl-h"><span>${k[0].toUpperCase() + k.slice(1)}</span><b>${r.ready[k]}%</b></div><div class="hl-bar"><i style="width:${Math.max(2, r.ready[k])}%"></i></div></div>`).join('') : '';
+  const top = n ? r.top.find((c) => whereNow() === 'home' || !c.homeOnly) : null;
+  const count = days >= 14 ? [Math.round(wk), 'weeks to go'] : [days, days === 1 ? 'day to go' : 'days to go'];
+  el.innerHTML = `<div class="hero-top">
+      <div class="hero-id"><div class="hero-k">${esc(RT.short)} · ${T.PHASE_LABEL[rc.phase]}${rc.phase === 'race' ? '' : ' phase'}</div>
+        <div class="hero-name">${esc(p.eventName || RT.label)}</div>
+        <div class="hero-date">${P.parse(p.event).toLocaleDateString([], { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}</div></div>
+      <div class="hero-count"><b>${count[0]}</b><span>${count[1]}</span></div>
+    </div>
+    ${tl}
+    ${legs ? `<div class="hero-legs"><div class="hl-t">Race-ready <b>${r.ready.overall}%</b></div>${legs}</div>` : '<p class="hero-sub">Connect Strava in Settings to see how ready each leg is.</p>'}
+    ${top ? `<button class="hero-focus" data-tri-go="race"><span class="hf-k">This week’s focus</span><span class="hf-t">${esc(top.title)}</span><span class="hm-go">›</span></button>`
+      : `<button class="hero-focus" data-tri-go="race"><span class="hf-k">Race plan</span><span class="hf-t">${n ? 'No big gaps — keep the plan going' : 'Weak spots and targets'}</span><span class="hm-go">›</span></button>`}`;
   bindTri(el);
 }
 function bindTri(root) {
@@ -2640,6 +2691,8 @@ function renderRaceTab() {
       <p class="fine"><b>Strength</b> stays 4× a week all the way to race day. Late in the build it gets shorter on key cardio days so the race sessions get your best legs: ${sm('build', true) < 60 ? `about ${sm('build', true)} min in Build, ` : ''}${sm('specific', true)} min in Race-specific, ${sm('taper', false)} min in the taper — <b>never under 30, never dropped</b>. Lighter lifting (fewer sets) only in the last 7 days.</p>
     </div>
     ${n ? `<div class="card">
+      <div class="fc-head"><span class="fc-title">This week</span><span class="meta">${WHERE_LABEL[whereNow()]}</span></div>
+      <p class="fc-para">${esc(weekParagraph(r))}</p>
       ${readyBars(r)}
       <div class="fc-head" style="margin-top:12px"><span class="fc-title">Last 6 weeks vs ${T.PHASE_LABEL[r.phase === 'taper' || r.phase === 'race' ? 'specific' : r.phase].toLowerCase()} targets</span></div>
       ${has('swim') ? row('swim', 'Swim', `${D.swim.perWk}× a week · longest ${D.swim.longM ? D.swim.longM.toLocaleString() + ' m' : '—'}`, Math.min(D.swim.perWk / Tg.swim.n, D.swim.longM / Tg.swim.long), 1, `Target ${Tg.swim.n}× a week · ${Tg.swim.long.toLocaleString()} m continuous${home ? '' : ' · pool at home only'}`) : ''}
@@ -2677,8 +2730,8 @@ function renderRaceTab() {
         <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%${RT.run ? `, ${RT.short} race power ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}%` : ''}.${has('bike') && has('run') ? ' Bricks are two separate workouts — ride, change, then start the run.' : ''}</li>
       </ul>
     </div>
-    <div class="card"><label class="toggle"><input type="checkbox" id="tri-week" ${gym.planState().tri !== false ? 'checked' : ''}> <span>Calendar follows the ${esc(RT.short)} week</span></label>
-      <p class="fine">Off goes back to the plain cycling + strength week.</p></div>
+    ${p.event && p.event >= P.iso() ? '' : `<div class="card"><label class="toggle"><input type="checkbox" id="tri-week" ${gym.planState().tri !== false ? 'checked' : ''}> <span>Calendar follows the ${esc(RT.short)} week</span></label>
+      <p class="fine">Off goes back to the plain cycling + strength week. With a race date set, the calendar always follows the race.</p></div>`}
     <p class="fine">From Strava (Stryd runs, Zwift/TrainerRoad rides, swims), Forge rides and swims on your watch, merged so each workout counts once. FTP and CP come from Settings.</p>`;
   const saveRace = (msg) => {
     p.eventName = $('#race-name').value.trim(); p.event = $('#race-date').value || null; p.raceType = $('#race-type').value;
@@ -2689,19 +2742,15 @@ function renderRaceTab() {
   $('#race-clear')?.addEventListener('click', () => { p.event = null; saveCyc(); renderRaceTab(); renderToday(); renderCycCard(); });
   const lv = (d) => { const st = swimState(); st.level = Math.max(1, Math.min(10, st.level + d)); st.credit = 0; triCache.at = 0; saveCyc(); renderRaceTab(); renderFocus(); toast(`Swim level ${st.level}`); };
   if ($('#swim-up')) { $('#swim-up').onclick = () => lv(1); $('#swim-down').onclick = () => lv(-1); }
-  $('#tri-week').onchange = (e) => { gym.setPlan({ ...gym.planState(), tri: e.target.checked }); renderToday(); renderCalendarTab(); toast(e.target.checked ? `Calendar follows the ${RT.short} week` : 'Back to the cycling + strength week'); };
+  if ($('#tri-week')) $('#tri-week').onchange = (e) => { gym.setPlan({ ...gym.planState(), tri: e.target.checked }); renderToday(); renderCalendarTab(); toast(e.target.checked ? `Calendar follows the ${RT.short} week` : 'Back to the cycling + strength week'); };
   bindTri(root);
 }
 
 // One line under the readiness row: which race and phase today's plan is built for, and what readiness does to it.
 // Korey: "use that data along with recovery but push, not baby" — green stretches, amber is full targets, red still
 // trains (bottom of the ranges); only very low readiness (< 35) or possible illness swaps a session for an easy one.
-function todayPlanLine(rd, triWeek) {
+function todayPlanLine(rd) {
   const bits = [];
-  if (triWeek) {
-    const rc = raceCtx();
-    bits.push(`<b>${esc(rc.R.short)}</b> · ${T.PHASE_LABEL[rc.phase]}${rc.weeksToGo != null ? ` · ${Math.max(0, Math.round(rc.weeksToGo))} wk to go` : ' · set your race date on the race tab'}`);
-  }
   if (rd?.score != null) {
     bits.push(rundown(rd) ? `${rd.manual ? 'you picked easy' : rd.ill ? 'possible illness' : 'very low readiness'} → easy versions today`
       : rd.status === 'green' ? `${rd.manual ? 'you picked hard' : 'readiness good'} → <b>pushing</b>: stretch targets`
@@ -2710,6 +2759,44 @@ function todayPlanLine(rd, triWeek) {
   }
   return bits.length ? `<div class="td-plan">${bits.join(' · ')}</div>` : '';
 }
+// One line on each of Today's workouts: what it does for the race (Korey: "today's workouts should be working towards
+// target race"). From the slot's role in the race week; nothing without a race date.
+function racePurpose(item) {
+  const p = cyc().plan;
+  if (!p.event || p.event < P.iso() || gym.planState().tri === false) return '';
+  const RT = T.raceOf(raceType()), D = RT.dist || {}, has = (k) => RT.sports.includes(k);
+  const km = (m) => (m >= 1000 ? `${+(m / 1000).toFixed(1)} km` : `${m} m`);
+  const race = RT.short;
+  const role = item.role || '', k = item.kind;
+  const byRole = {
+    L: has('bike') ? `Builds the endurance for the ${km(D.bike)} bike` : `Aerobic fitness for the ${race} without running impact`,
+    brickB: 'The ride before a run off the bike — race-day order',
+    brickR: `Running on tired legs, like the ${km(D.run || 0)} after the bike`,
+    runL: `Long run — durability for the ${km(D.run || 0)} run`,
+    runQ: `Race pace — practises your ${race} run power`,
+    runI: `Intervals — raise your ceiling so ${race} pace feels easier`,
+    runE: `Easy miles — aerobic base for the ${race}, little fatigue`,
+    swim: `Swim skill toward the ${km(D.swim || 0)} swim`, swimQ: `Swim fitness for the ${km(D.swim || 0)} swim`, swimL: `Distance toward swimming the full ${km(D.swim || 0)}`,
+    Q: has('bike') ? `Raises bike power — your ${race} pace becomes easier` : `Aerobic fitness for the ${race} without running impact`,
+    E: `Easy aerobic work toward the ${race}, little fatigue`,
+  };
+  if (byRole[role]) return byRole[role];
+  if (k === 'swim') return byRole.swim;
+  if (k === 'gym' || k === 'tonal') return /lower|Legs/.test(item.focus || '') ? `Leg strength — holds form late in the ${race}, fewer injuries` : `Strength — posture and durability for the ${race}`;
+  if (k === 'run') return `Run fitness for the ${race}`;
+  if (k === 'bike') return has('bike') ? `Bike fitness for the ${race}` : `Aerobic fitness for the ${race}`;
+  return '';
+}
+// The workout library (ride list, cycling levels, connections, Strength builder) lives on its own page now, opened
+// from Home — it used to hang below Today as an endless list of rides (Korey: "random rides at the bottom").
+function openLib(sport) {
+  $('#home').hidden = true; $('#lib').hidden = false;
+  if (sport) { if (sport === 'strength') gym.focusAuto(); setSport(sport); }
+  window.scrollTo(0, 0);
+}
+function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; window.scrollTo(0, 0); }
+$$('[data-open-lib]').forEach((b) => (b.onclick = () => openLib(b.dataset.openLib)));
+$('#lib-back').onclick = closeLib;
 function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, legsDue, pl } = todayContext();
@@ -2717,7 +2804,6 @@ function renderToday() {
   try { renderPicker('bike', $('#bike-pick')); } catch (e) { console.warn(e); }
   const pLoad = plannedStrainLoad(planned);
   if (pLoad !== ui.strainPlanned) { ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); } }
-  const dot = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)' }[rd?.status] || 'var(--mute)';
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   const slots = planned.map(({ item, act }) => {
     const r = ui.todayRes[item.id] || {};
@@ -2730,7 +2816,7 @@ function renderToday() {
       return { legs: false, html: `<div class="kind">${cw.sport === 'run' ? 'Run' : trainer} · ${cw.cat}</div>
         <div class="name">${cw.name} ${tap}</div>
         <div class="meta">${fmtDur(compile(cw, 1).total)} · ${L.TSS} ${cw.sport === 'run' ? 'RSS' : 'TSS'}</div>
-        <div class="why">${r.why}</div>
+        <!--race--><div class="why">${r.why}</div>
         ${profileSVG(cw)}
         <div class="actions"><button class="btn primary" data-today-start="${cw.id}">Start ${cw.sport === 'run' ? 'run' : 'ride'}</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
     }
@@ -2738,7 +2824,7 @@ function renderToday() {
       const sw = workoutById(item.ref);
       if (!sw) return null;
       return { legs: false, html: `<div class="kind">Swim · level ${sw.level}</div><div class="name">${sw.name} ${tap}</div>
-        <div class="meta">${sw.meters.toLocaleString()} m · about ${sw.minutes} min · freestyle, breaststroke, sidestroke</div>
+        <div class="meta">${sw.meters.toLocaleString()} m · about ${sw.minutes} min · freestyle, breaststroke, sidestroke</div><!--race-->
         ${swimSVG(sw)}
         <div class="actions"><button class="btn primary" data-today-swim="${sw.id}">See the set</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
     }
@@ -2746,7 +2832,7 @@ function renderToday() {
       return { legs: /^lower/.test(r.focus || ''), html: `<div class="kind">Gym · ${r.profileName}</div>
         <div class="name">${gym.splitLabel(r.focus)} ${tap}</div>
         <div class="meta">${r.minutes} min · built from your equipment and last weights</div>
-        <div class="why">${r.why}</div>
+        <!--race--><div class="why">${r.why}</div>
         <div class="actions"><button class="btn primary" data-today-gym="${item.id}">Build workout</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
     }
     if (item.kind === 'tonal') {
@@ -2754,7 +2840,7 @@ function renderToday() {
       return { legs: r.focus === 'Legs', html: `<div class="kind">Tonal · ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}</div>
         <div class="name">${pk ? esc(pk.title) : `${r.focus} session`} ${tap}</div>
         <div class="meta">${pk ? `${pk.min} min · ${pk.level ? pk.level[0] + pk.level.slice(1).toLowerCase() : ''} · ${pk.regions.slice(0, 4).join(', ')}` : (ui.libLoading ? 'Finding a Tonal workout…' : 'Pick any ' + r.focus.toLowerCase() + ' workout on Tonal')}</div>
-        <div class="why">${r.why}</div>
+        <!--race--><div class="why">${r.why}</div>
         <div class="actions"><button class="btn primary" data-today-tonal="${item.id}">${pk ? 'Class details' : 'Find a class'}</button>${r.alts?.length > 1 ? `<button class="btn ghost" data-today-tonal="${item.id}">${r.alts.length - 1} other classes</button>` : ''}</div>` };
     }
     return null;
@@ -2774,10 +2860,9 @@ function renderToday() {
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
-    <div class="td-ready" role="button" tabindex="0" aria-label="Readiness details"><span class="dot" style="background:${dot}"></span>${rd?.manual ? esc(rd.label) : rd?.score != null ? `Readiness ${rd.score} · ${rd.label}${rd.noSleep ? ' <span style="color:var(--mute)">(no sleep recorded — HRV and resting HR only)</span>' : ''}` : rd?.none ? 'No Apple Health data for today yet' : 'No readiness yet — plan uses your muscle recovery'} <span class="td-more">›</span></div>
     ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today — how hard? <em>(optional)</em></span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
-    ${todayPlanLine(rd, triWeek)}
-    ${slots.map((x, i) => `<div class="slot${x.done ? '' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${i + 1}</div><div>${x.html}</div></div>`).join('')}
+    ${todayPlanLine(rd)}
+    ${slots.map((x, i) => { const rp = x.done ? '' : racePurpose(x.item); return `<div class="slot${x.done ? ' done' : ' tappable'}" ${x.done ? '' : `data-open="${x.item.id}"`}><div class="num">${x.done ? '✓' : i + 1}</div><div>${x.html.replace('<!--race-->', rp ? `<div class="race-why"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg><span>${esc(rp)}</span></div>` : '')}</div></div>`; }).join('')}
     ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso(), settings.location))}</div><div class="name">No training planned</div>
       <div class="meta">This week's sessions are on the other days. If you do have time, these fit best:</div>
       ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
@@ -2795,7 +2880,6 @@ function renderToday() {
   }));
   el.querySelectorAll('[data-nogo-add]').forEach((b) => (b.onclick = () => { const o = sug[+b.dataset.nogoAdd]; gym.setPlan(o.apply(gym.planState())); toast(`Added ${o.name}`); renderToday(); renderCalendarTab(); }));
   el.querySelectorAll('[data-today-swim]').forEach((b) => (b.onclick = () => swimSheet(workoutById(b.dataset.todaySwim))));
-  el.querySelector('.td-ready').onclick = () => openTab('health');
   renderFocus();
   el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
   el.querySelectorAll('[data-today-tonal]').forEach((b) => (b.onclick = () => tonalSheet(planned.find(({ item }) => item.id === b.dataset.todayTonal).item)));
@@ -2888,11 +2972,10 @@ function startPlanned(item) {
   if (item.kind === 'bike') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
     gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus, minutes: ui.todayRes?.[item.id]?.minutes || (item.minutes ? Math.max(30, item.minutes) : null) });
-    openTab('train'); setSport('strength');
-    setTimeout(() => $('#gym-panel').scrollIntoView({ behavior: 'smooth' }), 50);
+    openTab('train'); openLib('strength');
     return;
   }
-  openTab('train'); setTimeout(() => $('#today').scrollIntoView({ behavior: 'smooth' }), 50);
+  openTab('train'); closeLib(); setTimeout(() => $('#today').scrollIntoView({ behavior: 'smooth' }), 50);
 }
 
 // ---------------------------------------------------------------- Calendar tab
@@ -3236,6 +3319,7 @@ $('#muscle-list').addEventListener('click', (e) => {
 // ---------------------------------------------------------------- nav + banners
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-view]'); if (!b) return;
+  if (b.dataset.view === 'train' && ui.view === 'train') closeLib();
   $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${b.dataset.view}`));
   window.scrollTo(0, 0);
@@ -3377,7 +3461,7 @@ document.addEventListener('visibilitychange', () => {
 refreshDay();
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
 if (location.hash === '#calendar') openTab('calendar');
-if (location.hash === '#strength') setSport('strength');
+if (location.hash === '#strength') openLib('strength');
 renderHealthSettings();
 try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
 if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

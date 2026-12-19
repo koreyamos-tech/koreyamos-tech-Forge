@@ -23,28 +23,37 @@
 
   <main>
     <section id="view-train" class="view active">
-      <div class="seg where" id="where-seg" role="group" aria-label="Where are you">
-        <button data-v="home">Home</button><button data-v="days">Offshore · days</button><button data-v="nights">Offshore · nights</button>
+      <div id="home">
+        <div class="seg where" id="where-seg" role="group" aria-label="Where are you">
+          <button data-v="home">Home</button><button data-v="days">Offshore · days</button><button data-v="nights">Offshore · nights</button>
+        </div>
+        <div id="resume-banner" class="banner warn" hidden></div>
+        <div id="focus" class="card hero" hidden></div>
+        <div class="kpis">
+          <div id="ready-card" class="card kpi ready" role="button" tabindex="0" aria-label="Readiness — open Health" hidden></div>
+          <div id="strain-card" class="card kpi strain" role="button" tabindex="0" aria-label="Strain today — details" hidden></div>
+        </div>
+        <div id="today" class="today" hidden></div>
+        <div id="rate-card" class="card fb-card" hidden></div>
+        <div class="home-more card">
+          <button class="hm-row" data-open-lib="bike"><span class="hm-n">Browse workouts</span><span class="hm-d">Ride library, cycling levels, connections</span><span class="hm-go">›</span></button>
+          <button class="hm-row" data-open-lib="strength"><span class="hm-n">Strength builder</span><span class="hm-d">A gym session from your equipment</span><span class="hm-go">›</span></button>
+        </div>
       </div>
-      <div id="resume-banner" class="banner warn" hidden></div>
-      <div id="rate-card" class="card fb-card" hidden></div>
-      <div id="focus" class="card focus" hidden></div>
-      <div id="ready-card" class="card ready" hidden></div>
-      <div id="strain-card" class="card strain" hidden></div>
-      <div id="today" class="today" hidden></div>
-      <div id="bt-banner" class="banner" hidden></div>
-      <h3 class="lib-h">All workouts</h3>
-      <div class="seg" id="sport-seg">
-        <button data-v="bike" class="on">Bike</button>
-        <button data-v="strength">Strength</button>
+      <div id="lib" hidden>
+        <div class="lib-top"><button class="lib-back" id="lib-back" aria-label="Back to Today">‹ Today</button><h2 class="lib-title">Workouts</h2></div>
+        <div id="bt-banner" class="banner" hidden></div>
+        <div class="seg" id="sport-seg">
+          <button data-v="bike" class="on">Bike</button>
+          <button data-v="strength">Strength</button>
+        </div>
+        <div id="conn-card" class="card conn" hidden></div>
+        <div id="cyc-card" class="card cyc-card" hidden></div>
+        <div class="chips" id="chips"></div>
+        <div id="list" class="list"></div>
+        <div id="gym-panel" class="gym-panel" hidden></div>
       </div>
-      <div id="conn-card" class="card conn" hidden></div>
-      <div id="cyc-card" class="card cyc-card" hidden></div>
-      <div class="chips" id="chips"></div>
-      <div id="list" class="list"></div>
-      <div id="gym-panel" class="gym-panel" hidden></div>
     </section>
-
     <section id="view-race" class="view">
       <h2 class="h">70.3</h2>
       <div id="race"></div>
