@@ -518,9 +518,12 @@ export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle') {
   const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb);
   return { ex: id, sets, lo, hi, rir, rest: like?.rest || tier.rest, warmup: !!like?.warmup && ex.kind !== 'iso' && ex.load !== 'bw', fresh: !!sug.fresh, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] };
 }
-export function warmups(ex, w) {
+// Warm-ups ramp one way (Korey: "I don't like how the weights are going back and forth … 8 reps then 3 reps"):
+// weight only goes up and reps only come down to the working reps — 8 @ 50%, then the working reps (max 5) @ 75%.
+export function warmups(ex, w, reps = 5) {
   if (!w || ex.load === 'bw' || ex.timed) return [];
-  if (ex.load === 'bb') return [{ w: Math.max(45, Math.round((w * 0.5) / 5) * 5), reps: 8 }, { w: Math.max(45, Math.round((w * 0.75) / 5) * 5), reps: 3 }];
+  const r2 = Math.max(3, Math.min(5, reps || 5));
+  if (ex.load === 'bb') return [{ w: Math.max(45, Math.round((w * 0.5) / 5) * 5), reps: 8 }, { w: Math.max(45, Math.round((w * 0.75) / 5) * 5), reps: r2 }].filter((x, i, a) => x.w < w && (i === 0 || x.w > a[0].w));
   return [{ w: Math.round((w * 0.6) / 5) * 5 || 5, reps: 8 }];
 }
 

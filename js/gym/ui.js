@@ -101,7 +101,7 @@ export function toWatchLift(plan, { id, name, profile: p = profile() } = {}) {
   for (const b of plan.blocks) {
     for (const it of b.items) {
       if (!it.warmup) continue;
-      for (const w of G.warmups(byId[it.ex], it.plan[0]?.w)) sets.push({ e: exOf(it.ex, it), w: w.w, reps: w.reps, rest: 60, warm: true });
+      for (const w of G.warmups(byId[it.ex], it.plan[0]?.w, it.plan[0]?.reps)) sets.push({ e: exOf(it.ex, it), w: w.w, reps: w.reps, rest: 60, warm: true });
     }
     const rounds = Math.max(...b.items.map((i) => i.sets));
     for (let r = 0; r < rounds; r++) {
@@ -474,7 +474,7 @@ function start(plan) {
   const p = profile();
   const blocks = structuredClone(plan.blocks);
   // Warm-up sets for the first loaded lift.
-  for (const b of blocks) for (const it of b.items) if (it.warmup) it.warm = G.warmups(byId[it.ex], it.plan[0].w).map((x) => ({ ...x, warmup: true }));
+  for (const b of blocks) for (const it of b.items) if (it.warmup) it.warm = G.warmups(byId[it.ex], it.plan[0].w, it.plan[0].reps).map((x) => ({ ...x, warmup: true }));
   live = { id: 'g' + Date.now(), name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes,
     startedAt: Date.now(), blocks, restEnd: null, restFor: null, focus: 0, notes: {} };
   uids();
@@ -661,7 +661,7 @@ function nextLabel() {
   for (let bi = live.focus; bi < live.blocks.length; bi++) {
     const n = nextIn(live.blocks[bi]); if (!n) continue;
     const ex = byId[n.it.ex], p = n.warm ? n.it.warm[n.k] : n.it.plan[n.k] || n.it.plan[n.it.plan.length - 1];
-    return `Next: <b>${esc(ex.name)}</b> · ${n.warm ? 'warm-up' : `set ${n.k + 1}`} · ${ex.load === 'bw' ? '' : wDisp(ex, p.w) + ' × '}${repsDisp(ex, p.reps)}`;
+    return `Next: <b>${esc(ex.name)}</b> · ${n.warm ? `warm-up${n.it.warm.length > 1 ? ` ${n.k + 1} of ${n.it.warm.length}` : ''} (light)` : `set ${n.k + 1}`} · ${ex.load === 'bw' ? '' : wDisp(ex, p.w) + ' × '}${repsDisp(ex, p.reps)}`;
   }
   return 'Last set done — tap Finish when you’re ready.';
 }

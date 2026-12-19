@@ -861,6 +861,10 @@ struct SetPanel: View {
         VStack(spacing: 4) {
             LiftHeader(label: wm.setLabel(wm.liftIdx), color: s.isWarm ? .yellow : forgeOrange)
             Text(ex.name).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+            if s.isWarm, let t = wm.workingTarget(s) {
+                Text("Light — working sets \(ex.bw ? "" : "\(fmtW(t.w)) × ")\(t.reps)").font(.system(size: 10)).foregroundStyle(.yellow)
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: 5) {
                 if !ex.bw { tile(fmtW(s.w), ex.unit, on: f == .weight) { field = .weight; crownFocus = true } }
                 tile("\(s.reps)", ex.timed ? "sec" : "reps", on: f == .reps) { field = .reps; crownFocus = true }

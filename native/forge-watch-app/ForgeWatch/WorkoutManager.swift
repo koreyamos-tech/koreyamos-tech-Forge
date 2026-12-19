@@ -640,6 +640,8 @@ extension WorkoutManager {
     }
 
     var liftSet: LiftSet? { liftIdx < liftSets.count ? liftSets[liftIdx] : nil }
+    // On a warm-up: the weight × reps of this exercise's first working set, so the ramp is clear.
+    func workingTarget(_ s: LiftSet) -> LiftSet? { liftSets.first { $0.e == s.e && !$0.isWarm } }
 
     // Total workout time on the strength screens, from the very start (Korey: "timer needs to start at beginning of
     // the workout"): a session started on the phone counts from the phone's start (its id is "g<ms>"), else the watch's.
@@ -666,7 +668,10 @@ extension WorkoutManager {
     func setLabel(_ i: Int) -> String {
         guard i < liftSets.count else { return "" }
         let s = liftSets[i]
-        if s.isWarm { return "Warm-up" }
+        if s.isWarm {
+            let warm = liftSets.indices.filter { liftSets[$0].e == s.e && liftSets[$0].isWarm }
+            return warm.count > 1 ? "Warm-up \((warm.firstIndex(of: i) ?? 0) + 1) of \(warm.count)" : "Warm-up"
+        }
         let same = liftSets.indices.filter { liftSets[$0].e == s.e && !liftSets[$0].isWarm }
         let n = (same.firstIndex(of: i) ?? 0) + 1
         return "Set \(n) of \(same.count)"
