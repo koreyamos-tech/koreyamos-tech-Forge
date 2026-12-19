@@ -182,6 +182,16 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(ri(5, '10k').id === 'tri:run-int:50' && ri(5, '10k').sport === 'run' && !ri(5, '10k').variant && /race gets closer/.test(ri(5, '10k').why), 'run-int keeps its id, has a why');
   ok(rep1(ri(13, '10k', { bias: { run: 1 } })) > rep1(ri(13, '10k')), 'consistent easy feedback moves intervals a notch');
   ok(Math.round(compile(ri(5, '10k'), 250).total / 60) === 50, 'intervals keep their length');
+  // Fable review fixes.
+  const past = T.analyze(acts, { ftp: 200, cp: 250, raceDate: '2026-11-20', raceType: '703', now });
+  ok(past.phase === 'base' && past.ramp.phase === 'base' && past.weeksToGo === null, 'a race date in the past counts as no date (base), not race week for ever');
+  const today = T.analyze(acts, { ftp: 200, cp: 250, raceDate: '2026-12-17', raceType: '703', now: now + 3 * 3600e3 });
+  ok(today.phase === 'race', 'race day itself is still race week');
+  for (const wk of [30, 13, 6, 2]) for (const m of [55, 60, 75]) { const w = T.resolve(`tri:bike-race:${m}`, { raceType: '703', ramp: at(wk) }); const c = Math.round(compile(w, 200).total / 60); if (c !== m || w.steps.some((x) => x.d <= 0)) ok(false, `bike-race ${m} at ${wk} wk = ${c} min`); }
+  ok(true, 'race-power rides fit 55–75 min in every phase');
+  const rwi = T.resolve('tri:run-int:30', { raceType: 'marathon', ramp: at(0.5, 'marathon') });
+  ok(/strides/.test(rwi.name) && Math.round(compile(rwi, 250).total / 60) === 30 && rpTime(rwi) <= 4, 'race-week intervals are short strides: ' + rwi.name);
+  ok(b.desc.startsWith(`${Math.round(maxP(b) * 100)}% CP`), 'race-pace run description states the power it really uses: ' + b.desc.slice(0, 40));
   // Analysis passes the ramp and the race-pace length follows it.
   const ra = T.analyze(acts, { ftp: 200, cp: 250, raceDate: '2027-02-25', raceType: '703', now });
   ok(ra.ramp && ra.ramp.phase === ra.phase && ra.next['run-race'] === 60, `analysis ramp ${JSON.stringify(ra.ramp)}, race-pace run ${ra.next['run-race']} min`);

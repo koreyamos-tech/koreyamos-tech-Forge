@@ -124,7 +124,8 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
   const since = now - WINDOW_DAYS * DAY, longSince = now - LONG_DAYS * DAY, wk = WINDOW_DAYS / 7;
   const recent = acts.filter((a) => a.startedAt >= since && a.startedAt <= now);
   const longWin = acts.filter((a) => a.startedAt >= longSince && a.startedAt <= now);
-  const weeksToGo = raceDate ? (Date.parse(raceDate + 'T12:00:00') - now) / (7 * DAY) : null;
+  // A race more than a day past counts as no race date (base), not as race week for ever.
+  const wk0 = raceDate ? (Date.parse(raceDate + 'T12:00:00') - now) / (7 * DAY) : null, weeksToGo = wk0 != null && wk0 < -1 / 7 ? null : wk0;
   const phase = phaseFor(weeksToGo == null ? null : weeksToGo, raceType);
   const T = targetsFor(raceType, phase), ramp = rampOf(weeksToGo, raceType);
 
@@ -426,10 +427,15 @@ function resolveRaw(id, opts = {}) {
     if (ph === 'race') return { ...base, sport: 'bike', cat: 'Tempo', name: `${nm} race-week opener`, desc: `Three short blocks at race power to wake the legs up.${note}`,
       steps: [R(10, 0.5, 0.7, 'Warm-up'), ...rep(3, [S(4, bP, rp), S(3, 0.55, 'Easy')]), R(5, 0.6, 0.45, 'Cool-down')] };
     const len = ph === 'base' ? 12 : ph === 'build' ? 15 : 20, m = Math.max(55, min || 75);
-    const blocks = Math.max(2, Math.min(4, Math.floor((m - 15 + 5) / (len + 5)))), pad = m - 15 - (blocks * len + (blocks - 1) * 5);
-    return { ...base, sport: 'bike', cat: bP >= 0.86 ? 'Sweet Spot' : 'Tempo', name: `${nm} race power ${blocks}×${len}`,
-      desc: `Practise the power you’ll race at (${pctTxt(RT.bike || [0.76, 0.8])} FTP) — smooth, seated, aero if you can.${note}`,
-      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...(pad >= 1 ? [S(pad, 0.65, 'Endurance')] : []), ...rep(blocks, [S(len, bPx, rp), S(5, 0.6, 'Easy')]).slice(0, -1), R(5, 0.6, 0.45, 'Cool-down')] };
+    let len2 = len, blocks = 2, pad = 0;
+    for (;;) {   // shorter blocks if two don't fit (a 55-min ride in the race-specific phase)
+      blocks = Math.max(2, Math.min(4, Math.floor((m - 15 + 5) / (len2 + 5)))); pad = m - 15 - (blocks * len2 + (blocks - 1) * 5);
+      if (pad >= 0 || len2 <= 10) break;
+      len2 -= 5;
+    }
+    return { ...base, sport: 'bike', cat: bP >= 0.86 ? 'Sweet Spot' : 'Tempo', name: `${nm} race power ${blocks}×${len2}`,
+      desc: `Practise the power you’ll race at — ${Math.round(bPx * 100)}% FTP today (race power ${pctTxt(RT.bike || [0.76, 0.8])}) — smooth, seated, aero if you can.${note}`,
+      steps: [R(10, 0.5, 0.7, 'Warm-up'), ...(pad >= 1 ? [S(pad, 0.65, 'Endurance')] : []), ...rep(blocks, [S(len2, bPx, rp), S(5, 0.6, 'Easy')]).slice(0, -1), R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'brick-bike') {
     const m = Math.max(45, min || 60), fin = ph === 'specific' && m >= 60 ? 20 : 15;
@@ -471,7 +477,7 @@ function resolveRaw(id, opts = {}) {
     while (blocks > 2 && m - 5 - (len + gap) * blocks + gap < 8) blocks--;
     const wu = Math.max(8, m - 5 - (len + gap) * blocks + gap);   // the last jog is the cool-down
     return { ...base, sport: 'run', cat: rP >= 0.95 ? 'Threshold' : 'Tempo', name: `${nm} run power ${blocks}×${len}`,
-      desc: `Race power (${pctTxt(RT.run || [0.82, 0.87])} CP) in ${len}-minute blocks with short easy jogs.${note}`,
+      desc: `${Math.round(pw * 100)}% CP (race power ${pctTxt(RT.run || [0.82, 0.87])}) in ${len}-minute blocks with short easy jogs.${note}`,
       steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(blocks, [S(len, pw, rpr), S(gap, 0.7, 'Easy')]).slice(0, -1), S(5, 0.65, 'Cool-down')] };
   }
   if (kind === 'run-int') {
@@ -479,6 +485,13 @@ function resolveRaw(id, opts = {}) {
     // repeats that get longer through the build (2 → 3 → 4 min), the longest in the race-specific phase, short again
     // in the taper. Half/marathon: sweet spot in base, then threshold 6 → 8 → 12 min. Consistent feedback moves it a notch.
     const fast = rP >= 0.95, m = Math.max(30, min || 50);
+    if (ph === 'race') {   // race week: an easy run with a few short strides — the race-pace opener comes later in the week
+      const wu = Math.max(10, Math.min(m, 30) - 5 - 4 * 3 + 2);
+      return { ...base, sport: 'run', cat: 'Endurance', name: `Race-week strides 4×1`,
+        desc: `Easy running with four 1-minute pick-ups at race power — keeps the legs sharp without tiring them.${note}`,
+        why: 'Race week: the hard work is done. A few short pick-ups keep the legs feeling quick; anything more costs you on race day.',
+        steps: [R(wu, 0.6, 0.76, 'Easy'), ...rep(4, [S(1, rP, rpr), S(2, 0.68, 'Easy')]).slice(0, -1), S(5, 0.65, 'Cool-down')] };
+    }
     const stepOf = (f) => (f < 0.34 ? 0 : f < 0.67 ? 1 : 2);
     let [type, v] = ph === 'base' ? [fast ? 'threshold' : 'sweetspot', 0] : ph === 'build' ? [fast ? 'vo2' : 'threshold', stepOf(rp0.f)]
       : ph === 'specific' ? [fast ? 'vo2' : 'threshold', 2] : [fast ? 'vo2' : 'threshold', 0];

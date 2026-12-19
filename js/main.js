@@ -2162,13 +2162,18 @@ function renderStrain() {
 }
 
 // ---------------------------------------------------------------- runs: readiness and feedback
+// The race-pace run's power as it really is today (race power, eased early in the plan, nudged by feedback).
+function runQPct(item) {
+  const w = workoutById(item.ref), ps = (w?.steps || []).filter((s) => /power/i.test(s.label || '')).map((s) => s.p);
+  return ps.length ? +(Math.max(...ps) * 100).toFixed(1) : 85;
+}
 function runFor(item, rd) {
   if (!item.tri) return { id: item.ref, reason: 'From your calendar.' };
   if (rundown(rd) && item.role !== 'runE') return { id: 'tri:run-easy:30', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `${rdTag(rd)}${rd.manual ? '' : ' — very low'}`}: today’s run becomes 30 min easy.` };
   const b = T.feedbackBias(fbState()).run;
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
   const why = {
-    runQ: `Race-power blocks at ${+((T.raceOf(raceType()).run ? (T.raceOf(raceType()).run[0] + T.raceOf(raceType()).run[1]) * 50 : 85) + 2 * b).toFixed(1)}% CP${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.`,
+    runQ: `Race-power blocks at ${runQPct(item)}% CP${['base', 'build'].includes(triOpts().ramp?.phase) ? ' — a little under race power this early; it climbs to race power as the race gets closer' : ''}${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.`,
     runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.`,
     runL: `Long run: 10 min past your longest recent run${fbTxt(`, plus ${Math.round(10 * b)} because runs have kept feeling easy`, `, minus ${Math.round(-10 * b)} because runs have kept feeling hard`)}, capped at the phase target.`,
     runE: P.weekKind(gym.planState()) === 'tri' && P.locationOn(gym.planState(), item.date || P.iso(), settings.location) === 'hitch'
