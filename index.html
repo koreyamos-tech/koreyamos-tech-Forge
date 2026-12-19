@@ -23,12 +23,13 @@
 
   <main>
     <section id="view-train" class="view active">
+      <div id="bt-banner" class="banner" hidden></div>
       <div id="home">
         <div class="seg where" id="where-seg" role="group" aria-label="Where are you">
           <button data-v="home">Home</button><button data-v="days">Offshore · days</button><button data-v="nights">Offshore · nights</button>
         </div>
         <div id="resume-banner" class="banner warn" hidden></div>
-        <div id="focus" class="card hero" hidden></div>
+        <div id="focus" class="card race-hero" hidden></div>
         <div class="kpis">
           <div id="ready-card" class="card kpi ready" role="button" tabindex="0" aria-label="Readiness — open Health" hidden></div>
           <div id="strain-card" class="card kpi strain" role="button" tabindex="0" aria-label="Strain today — details" hidden></div>
@@ -43,7 +44,6 @@
       </div>
       <div id="lib" hidden>
         <div class="lib-top"><button class="lib-back" id="lib-back" aria-label="Back to Today">‹ Today</button><h2 class="lib-title">Workouts</h2></div>
-        <div id="bt-banner" class="banner" hidden></div>
         <div class="seg" id="sport-seg">
           <button data-v="bike" class="on">Bike</button>
           <button data-v="strength">Strength</button>

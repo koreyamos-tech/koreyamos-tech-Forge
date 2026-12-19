@@ -173,7 +173,7 @@ function pill(role, compact) {
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
 function renderPills() {
-  const roles = ui.view === 'run' ? ['stryd', 'hr'] : ui.sport === 'strength' ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
+  const roles = ui.view === 'run' ? ['stryd', 'hr'] : ui.sport === 'strength' && !$('#lib')?.hidden ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
   $('#pills').innerHTML = roles.map((r) => pill(r)).join('');
   if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', ...(session.sport === 'bike' && devices.cad ? ['cad'] : []), 'hr'].map((r) => pill(r, true)).join('');
   renderConn();
@@ -1323,16 +1323,18 @@ function renderReady(err) {
   const plain = (x) => String(x || '').replace(/<[^>]+>/g, '');
   const sub = err ? 'Showing saved data' : r.manual ? 'No Health data — your pick sets today' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health')
     : r.noSleep ? 'No sleep recorded — HRV and resting HR only' : r.stale ? 'Not updated today' : plain(r.reasons?.[0]);
-  card.innerHTML = kpiHTML({ k: 'Readiness', v: r.score ?? '–', u: r.score != null ? '/100' : '', pct: r.score ?? 0, color, s: short, f: sub });
+  // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
+  const num = r.manual ? null : r.score;
+  card.innerHTML = kpiHTML({ k: 'Readiness', v: r.manual ? '✋' : num ?? '–', u: num != null ? '/100' : '', pct: num ?? 0, color, s: short, f: sub, n: plain(r.note) });
 }
 // A home-screen tile (readiness, strain): label, big number, a thin meter (optional target band), status and one line.
-function kpiHTML({ k, v, u = '', pct = 0, color, s, f, band }) {
+function kpiHTML({ k, v, u = '', pct = 0, color, s, f, band, n }) {
   const cl = (x) => Math.max(0, Math.min(100, x));
   return `<div class="kpi-k">${k}<span class="kpi-go" aria-hidden="true">›</span></div>
     <div class="kpi-v">${v}<small>${u}</small></div>
     <div class="kpi-bar">${band ? `<i class="kb-band" style="left:${cl(band[0])}%;width:${cl(band[1]) - cl(band[0])}%"></i>` : ''}<i class="kb-fill" style="width:${cl(pct)}%;background:${color}"></i></div>
     <div class="kpi-s" style="color:${color}">${esc(s)}</div>
-    ${f ? `<div class="kpi-f">${esc(f)}</div>` : ''}`;
+    ${f ? `<div class="kpi-f">${esc(f)}</div>` : ''}${n ? `<div class="kpi-f kpi-n">${esc(n)}</div>` : ''}`;
 }
 $('#ready-card')?.addEventListener('click', () => $('#tabs [data-view=health]').click());
 $('#ready-card')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#tabs [data-view=health]').click(); } });
@@ -2421,6 +2423,10 @@ function ridePhase(date) {
   const ph = T.phaseFor(wk, raceType());
   return { phase: RIDE_PHASE[ph], race: ph, week: null, recovery: false, taper: ph === 'taper' || ph === 'race', weeksToGo: wk == null ? null : Math.max(0, Math.round(wk)) };
 }
+// The calendar plan syncs newest-wins as a whole, so the race switch is set only after a pull has brought this
+// device the other devices' plan (Fable: a stale plan stamped at start-up could win over newer edits made elsewhere).
+// Offline (pull failed) it still runs: the race week matters more than a possible edit from another device.
+function afterPlanPull() { try { syncRaceToPlan(); } catch (e) { console.warn(e); } }
 function syncRaceToPlan() {
   const pl = gym.planState(), t = raceType(), ev = cyc().plan.event;
   // A race date ahead: the calendar is always the race's week (Korey: "today's workouts should be working towards
@@ -2484,7 +2490,7 @@ function renderFocus() {
   const el = $('#focus'); if (!el) return;
   const p = cyc().plan, rc = raceCtx(), RT = rc.R;
   el.hidden = false;
-  const days = p.event ? Math.ceil((Date.parse(p.event + 'T12:00:00') - Date.now()) / 864e5) : null;
+  const days = p.event ? P.dayNum(p.event) - P.dayNum(P.iso()) : null;   // calendar days, 0 = race day
   if (days == null || days < 0) {
     el.innerHTML = `<div class="hero-k">${days == null ? 'Race target' : 'Race done'}</div>
       <div class="hero-name">${days == null ? 'Set your race' : 'Set your next race'}</div>
@@ -2506,7 +2512,7 @@ function renderFocus() {
   const legs = n ? ['swim', 'bike', 'run'].filter((k) => RT.sports.includes(k) && r.ready[k] != null)
     .map((k) => `<div class="hl"><div class="hl-h"><span>${k[0].toUpperCase() + k.slice(1)}</span><b>${r.ready[k]}%</b></div><div class="hl-bar"><i style="width:${Math.max(2, r.ready[k])}%"></i></div></div>`).join('') : '';
   const top = n ? r.top.find((c) => whereNow() === 'home' || !c.homeOnly) : null;
-  const count = days >= 14 ? [Math.round(wk), 'weeks to go'] : [days, days === 1 ? 'day to go' : 'days to go'];
+  const count = days >= 14 ? [Math.round(wk), 'weeks to go'] : days === 0 ? ['Today', 'race day'] : [days, days === 1 ? 'day to go' : 'days to go'];
   el.innerHTML = `<div class="hero-top">
       <div class="hero-id"><div class="hero-k">${esc(RT.short)} · ${T.PHASE_LABEL[rc.phase]}${rc.phase === 'race' ? '' : ' phase'}</div>
         <div class="hero-name">${esc(p.eventName || RT.label)}</div>
@@ -2780,7 +2786,12 @@ function racePurpose(item) {
     Q: has('bike') ? `Raises bike power — your ${race} pace becomes easier` : `Aerobic fitness for the ${race} without running impact`,
     E: `Easy aerobic work toward the ${race}, little fatigue`,
   };
-  if (byRole[role]) return byRole[role];
+  // The role only holds for the plan's own workout: not after a calendar edit, a "Use for today" swap or an
+  // easy version on a run-down day (Fable: a long ride changed to a run still said "builds the bike endurance").
+  const ROLE_KIND = { L: 'bike', brickB: 'bike', Q: 'bike', E: 'bike', brickR: 'run', runL: 'run', runQ: 'run', runI: 'run', runE: 'run', swim: 'swim', swimQ: 'swim', swimL: 'swim' };
+  const changed = !item.auto || ui.todayRes?.[item.id]?.swapped || (ROLE_KIND[role] !== k)
+    || (rundown(tonal.cachedReadiness()?.readiness) && !['E', 'runE', 'swim'].includes(role));
+  if (byRole[role] && !changed) return byRole[role];
   if (k === 'swim') return byRole.swim;
   if (k === 'gym' || k === 'tonal') return /lower|Legs/.test(item.focus || '') ? `Leg strength — holds form late in the ${race}, fewer injuries` : `Strength — posture and durability for the ${race}`;
   if (k === 'run') return `Run fitness for the ${race}`;
@@ -2792,9 +2803,9 @@ function racePurpose(item) {
 function openLib(sport) {
   $('#home').hidden = true; $('#lib').hidden = false;
   if (sport) { if (sport === 'strength') gym.focusAuto(); setSport(sport); }
-  window.scrollTo(0, 0);
+  renderPills(); window.scrollTo(0, 0);
 }
-function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; window.scrollTo(0, 0); }
+function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; renderPills(); window.scrollTo(0, 0); }
 $$('[data-open-lib]').forEach((b) => (b.onclick = () => openLib(b.dataset.openLib)));
 $('#lib-back').onclick = closeLib;
 $('#home .home-more [data-add-strength]').onclick = () => addStrengthSheet();
@@ -3421,7 +3432,7 @@ gym.init({
   },
 });
 // The 70.3 week lifts for the race: heavy 4–6-rep legs, 6–10-rep upper body (goal '70.3', set once; change it any time).
-try { syncRaceToPlan(); raceTabLabel(); } catch (e) { console.warn(e); }
+try { raceTabLabel(); } catch (e) { console.warn(e); }
 if (gym.planState().tri !== false && gym.goalOnce('tri', 'triGoalSet')) setTimeout(() => toast(`Strength goal set for your ${T.raceOf(raceType()).short} — heavy legs, 4–6 reps`), 1500);
 syncLocationToPlan();
 markWhere();
@@ -3451,13 +3462,13 @@ async function pullSync() {
   if (bodyMod) renderBody();
 }
 pullSync();
-gym.pull().then(() => noteLoaded('gym', gym.pullOk()));
+gym.pull().then(() => { noteLoaded('gym', gym.pullOk()); afterPlanPull(); });
 renderPlanSettings();
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
   for (const k of Object.keys(loaded)) loaded[k] = false;   // a new day's make-up check waits for fresh data
-  pullSync(); gym.pull().then(() => noteLoaded('gym', gym.pullOk())); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); refreshDay(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
+  pullSync(); gym.pull().then(() => { noteLoaded('gym', gym.pullOk()); afterPlanPull(); }); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); refreshDay(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
 });
 refreshDay();
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
