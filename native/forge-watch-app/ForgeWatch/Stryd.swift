@@ -16,6 +16,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private(set) var lastPowerAt = Date.distantPast   // power only (speed notifications don't keep stale power alive)
     /// Every power reading the pod sent in the last 35 s, with its arrival time — averaged by time, not by timer ticks.
     private var readings: [(t: Date, w: Int)] = []
+    private var lastWasZero = false
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -37,7 +38,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         central?.stopScan()
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         state = .off
-        power = nil; speed = nil; cadence = nil; readings = []
+        power = nil; speed = nil; cadence = nil; readings = []; lastWasZero = false
     }
 
     // Use when a different pod should be found next time.
@@ -90,7 +91,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { retry(p) }
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        power = nil; speed = nil; cadence = nil; readings = []
+        power = nil; speed = nil; cadence = nil; readings = []; lastWasZero = false
         retry(p)
     }
 
@@ -128,17 +129,19 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         for i in rs.indices {
             let r = rs[i]
             var w = Double(r.w)
-            if i > 0, i + 1 < rs.count {
+            // Neighbours only count when they're close in time (not across a Bluetooth gap).
+            let near = { (j: Int, k: Int) in abs(rs[j].t.timeIntervalSince(rs[k].t)) < 3 }
+            if i > 0, i + 1 < rs.count, near(i, i - 1), near(i, i + 1) {
                 let a = Double(rs[i - 1].w), c = Double(rs[i + 1].w)
                 if a > 0, c > 0, abs(a - c) <= 0.25 * max(a, c), abs(w - a) > 0.35 * a, abs(w - c) > 0.35 * c { continue }
-            } else if i >= 2, i + 1 == rs.count {
+            } else if i >= 2, i + 1 == rs.count, near(i, i - 1), near(i - 1, i - 2) {
                 // The newest reading jumps 35%+ from two steady ones: hold it until the next reading confirms it
                 // (a real change shows ~1 s later; a glitch never shows).
                 let a = Double(rs[i - 1].w), b = Double(rs[i - 2].w)
                 if a > 0, b > 0, abs(a - b) <= 0.25 * max(a, b), abs(w - a) > 0.35 * a { w = a }
             }
             let end = i + 1 < rs.count ? rs[i + 1].t : now
-            let s = max(r.t, from), e = min(end, r.t.addingTimeInterval(2))
+            let s = max(r.t, from), e = min(end, r.t.addingTimeInterval(2), now)
             let d = e.timeIntervalSince(s)
             if d > 0 { sum += w * d; wt += d }
         }
@@ -154,7 +157,10 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             let w = max(0, Int(Int16(bitPattern: UInt16(b[2]) | (UInt16(b[3]) << 8))))
             let now = Date()
             // A lone 0 W while still running (speed > 1 m/s) is a missed reading, not a stop: keep the last one.
-            if !(w == 0 && (speed ?? 0) > 1 && now.timeIntervalSince(lastPowerAt) < 3) { readings.append((now, w)); power = w }
+            // Only the first 0 of a run: a real stop (a crossing) shows one reading later.
+            let lone = w == 0 && !lastWasZero && (speed ?? 0) > 1 && now.timeIntervalSince(lastPowerAt) < 3
+            lastWasZero = w == 0
+            if !lone { readings.append((now, w)); power = w }
             lastPowerAt = now
             readings.removeAll { now.timeIntervalSince($0.t) > 35 }
         } else if ch.uuid == rscMeasure {

@@ -500,7 +500,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             return
         }
         let i = steps.lastIndex { $0.start <= elapsed } ?? 0
-        if i != stepIndex { stepIndex = i; offSince = nil; WKInterfaceDevice.current().play(.notification) }
+        if i != stepIndex { stepIndex = i; offSince = nil; targetState = .inZone; WKInterfaceDevice.current().play(.notification) }
         let s = steps[i]
         let t = s.target(at: elapsed)
         target = t
@@ -520,8 +520,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         guard let p = power3 else { offSince = nil; return }   // Stryd dropped out: start the clock again when it's back
         let e = (Double(p) - t) / t
         // 1% hysteresis at the band's edges so a number sitting on the edge doesn't flicker IN ZONE / PUSH.
-        let edge = targetState == .inZone ? runBand + 0.01 : runBand - 0.01
-        targetState = abs(e) <= edge ? .inZone : (e < 0 ? .under : .over)
+        // Narrower only on the side it's out on; a new step starts from IN ZONE (set above).
+        let lo = targetState == .under ? runBand - 0.01 : runBand + 0.01
+        let hi = targetState == .over ? runBand - 0.01 : runBand + 0.01
+        targetState = e < -lo ? .under : e > hi ? .over : .inZone
         if s.pct >= 0.75 {
             workSecs += dt
             switch targetState { case .inZone: inZoneSecs += dt; case .under: underSecs += dt; case .over: overSecs += dt }
