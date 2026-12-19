@@ -169,6 +169,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var runStart = Date()
     private var offSince: Date?
     private var lastNudge = Date.distantPast
+    private var offWas: TargetState?   // which side of the band offSince counts
     private var warnedStep = -1      // the step whose "next interval in 10 s" buzz has played
     private var lastCount = 0        // the last 3-2-1 tap before a step change
 
@@ -516,10 +517,14 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             workSecs += dt
             switch targetState { case .inZone: inZoneSecs += dt; case .under: underSecs += dt; case .over: overSecs += dt }
         }
-        // A tap on the wrist when you've been out of the band for 10 s (not in the first 15 s of a step), at most every 25 s.
+        // A tap on the wrist when you've been out of the band: under it for 3 s (Korey: "vibrate if I get too low on power
+        // for more than three seconds"; again every 10 s while still low), over it for 10 s (at most every 25 s). Quiet in the
+        // first 5 s of a step (power is still coming up; 15 s for over) and in the last 10 s before a step change.
         if targetState == .inZone { offSince = nil; return }
-        if offSince == nil { offSince = now }
-        if elapsed - s.start > 15, !(endsInto && left <= 10), let since = offSince, now.timeIntervalSince(since) > 10, now.timeIntervalSince(lastNudge) > 25 {
+        if offSince == nil || offWas != targetState { offSince = now; offWas = targetState }   // over → under restarts the 3 s
+        let low = targetState == .under
+        let (grace, after, every): (Double, Double, Double) = low ? (5, 3, 10) : (15, 10, 25)
+        if elapsed - s.start > grace, !(endsInto && left <= 10), let since = offSince, now.timeIntervalSince(since) > after, now.timeIntervalSince(lastNudge) > every {
             lastNudge = now
             WKInterfaceDevice.current().play(targetState == .under ? .directionUp : .directionDown)
         }
