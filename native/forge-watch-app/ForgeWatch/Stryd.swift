@@ -127,14 +127,20 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         var sum = 0.0, wt = 0.0
         for i in rs.indices {
             let r = rs[i]
+            var w = Double(r.w)
             if i > 0, i + 1 < rs.count {
-                let a = Double(rs[i - 1].w), c = Double(rs[i + 1].w), x = Double(r.w)
-                if a > 0, c > 0, abs(a - c) <= 0.25 * max(a, c), abs(x - a) > 0.35 * a, abs(x - c) > 0.35 * c { continue }
+                let a = Double(rs[i - 1].w), c = Double(rs[i + 1].w)
+                if a > 0, c > 0, abs(a - c) <= 0.25 * max(a, c), abs(w - a) > 0.35 * a, abs(w - c) > 0.35 * c { continue }
+            } else if i >= 2, i + 1 == rs.count {
+                // The newest reading jumps 35%+ from two steady ones: hold it until the next reading confirms it
+                // (a real change shows ~1 s later; a glitch never shows).
+                let a = Double(rs[i - 1].w), b = Double(rs[i - 2].w)
+                if a > 0, b > 0, abs(a - b) <= 0.25 * max(a, b), abs(w - a) > 0.35 * a { w = a }
             }
             let end = i + 1 < rs.count ? rs[i + 1].t : now
             let s = max(r.t, from), e = min(end, r.t.addingTimeInterval(2))
             let d = e.timeIntervalSince(s)
-            if d > 0 { sum += Double(r.w) * d; wt += d }
+            if d > 0 { sum += w * d; wt += d }
         }
         return wt > 0 ? Int((sum / wt).rounded()) : nil
     }
