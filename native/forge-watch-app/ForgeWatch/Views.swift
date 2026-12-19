@@ -311,7 +311,7 @@ struct RunMetrics: View {
                 if let s = step {
                     // "3/9 Threshold   4:12" — which step you're on, of how many, and its time left; swipe left for the list.
                     Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.caption2.bold().monospacedDigit()).foregroundStyle(forgeOrange)
-                    Text(s.label.isEmpty ? "Step" : s.label).font(.caption2.bold()).lineLimit(1)
+                    Text(s.label.isEmpty ? "Step" : s.label).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.6)
                     Spacer(minLength: 2)
                     Text(fmtTime(s.start + s.d - wm.elapsed)).font(.caption2.monospacedDigit())
                 } else {
@@ -491,7 +491,7 @@ struct RideView: View {
                 Text(wm.hr.map(String.init) ?? "--").font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
                 Image(systemName: "heart.fill").foregroundStyle(.red)
             }
-            Text(link.reachable ? "Sending to Forge on iPhone" : "Open Forge on your iPhone")
+            Text(link.reachable ? "Sending to iPhone" : "Open Forge on iPhone").lineLimit(1).minimumScaleFactor(0.7)
                 .font(.caption2).foregroundStyle(link.reachable ? .green : .yellow)
             Text(fmtTime(wm.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Button(role: .destructive) { confirm = true } label: { Text("Stop") }
