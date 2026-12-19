@@ -2,7 +2,7 @@
 // Only page navigations fall back to index.html — scripts never get HTML in their place.
 // Every new version saves the whole app (SHELL, ~1.3 MB) in the background, so nothing depends on which screens were opened.
 // The 2 MB anatomy model lives in its own cache that survives app updates; Settings → "Ready for offshore" fetches it.
-const CACHE = 'forge-v47';
+const CACHE = 'forge-v48';
 const MODELS = 'forge-models-v1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',

@@ -9,8 +9,9 @@ export * from './fatigue.js';
 
 // ---------------------------------------------------------------- 3D anatomy
 // The same real-muscle figure as the exercise demos (js/lifter.js: Z-Anatomy, CC BY-SA 4.0), standing in the atlas pose.
-// Fresh muscle keeps its natural tone, like an anatomy plate; fatigue tints it (blue → green → yellow → orange → red) and makes it glow.
-const MUSCLE_TONE = [0x9a, 0x5e, 0x55];
+// Fresh muscle is a cool neutral grey (Korey: the natural red tone looked too close to fatigued red); fatigue tints it
+// (blue → green → yellow → orange → red) and makes it glow.
+const MUSCLE_TONE = [0x8c, 0x95, 0xa3];
 function tint(v) {
   if (v < 12) return MUSCLE_TONE;
   const c = fatigueRGB(v), t = Math.min(1, (v - 12) / 22);
@@ -45,12 +46,12 @@ export function createBody(canvas, onPick, onStatus) {
   onStatus?.('Loading anatomy…');
   loadLifter().then(({ groups }) => {
     const tissue = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.46, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.4,
-      sheen: 0.5, sheenColor: new THREE.Color(0xffc8b8), sheenRoughness: 0.5, emissive: 0x000000, ...o });
+      sheen: 0.5, sheenColor: new THREE.Color(0xdfe6ee), sheenRoughness: 0.5, emissive: 0x000000, ...o });
     const box = new THREE.Box3();
     for (const [name, geo] of Object.entries(groups)) {
       const m = name === 'Bone' ? new THREE.MeshStandardMaterial({ color: 0xe4d8c2, roughness: 0.68 })
         : name === 'Tendon' ? tissue(0xe9e1d3, { roughness: 0.32, sheen: 0.2 })
-        : tissue(MUSCLES.includes(name) ? 0x9a5e55 : 0x8a5249);
+        : tissue(MUSCLES.includes(name) ? 0x8c95a3 : 0x7d8593);   // untracked muscles (neck, inner thigh, shins) stay grey too
       const mesh = new THREE.Mesh(geo, m);
       mesh.userData.muscle = MUSCLES.includes(name) ? name : null;
       body.add(mesh);

@@ -1740,7 +1740,7 @@ function todayContext() {
   const pl = gym.planState();
   const loc = P.locationOn(pl, today, settings.location);
   const hist = allActivities().map((h) => ({ ...h, cat: LIBRARY.find((w) => w.name === h.name)?.cat || h.summary?.cyc?.zone }));
-  const { f } = fatigueMod.fatigueNow(tc, allActivities());
+  const { f } = fatigueMod.fatigueNow(tc, fatigueActs());
   const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
   const items = P.itemsOn(pl, today, settings.location);
@@ -2202,6 +2202,17 @@ const runIdOf = (r, planned = null) => H.runIdentity(r, { byId: (id) => { const 
 // Its name alone, with no workout lookup: allActivities is used by the analysis that tri: ids resolve against, so a
 // lookup from here would call itself.
 const runNameOf = (r) => r.wk?.name || H.runIdentity(r).name;
+// Activities for the Body tab's muscle fatigue. Rides/runs count by their training load (summary.tss); one without it
+// (a watch run with no Stryd power, a Strava run with no effort score) used to add nothing — it now gets the strain
+// meter's load from heart rate, else time.
+function fatigueActs() {
+  const hb = hrBounds();
+  return allActivities().map((h) => {
+    if ((h.sport !== 'bike' && h.sport !== 'run') || h.source === 'gym' || h.summary?.tss > 0) return h;
+    const x = h.summary || {}, load = SX.workoutLoad({ sport: h.sport, secs: x.secs || 0, avgHr: x.avgHr || null }, hb).load;
+    return { ...h, summary: { ...x, tss: Math.round(load) } };
+  });
+}
 function watchRunActs() {
   const sv = strava.cached()?.activities || [];
   return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runNameOf(r), startedAt: r.start, ref: r.workoutId || null,
@@ -3450,7 +3461,7 @@ function renderBody() {
   if (!bodyMod) return;
   const { MUSCLES, fatigueNow, project, fatigueCSS, musclesOf } = bodyMod;
   const tc = tonal.cached();
-  const { f: now, src } = fatigueNow(tc, allActivities());
+  const { f: now, src } = fatigueNow(tc, fatigueActs());
   const f = project(now, bodyHours);
   body3d?.setFatigue(f);
   const msg = $('#body-msg');
@@ -3605,7 +3616,7 @@ function renderResume() {
 })();
 gym.init({
   settings: () => settings,
-  fatigue: () => fatigueMod.fatigueNow(tonal.cached(), allActivities()).f,
+  fatigue: () => fatigueMod.fatigueNow(tonal.cached(), fatigueActs()).f,
   readiness: () => tonal.cachedReadiness()?.readiness || null,
   tonalWorkouts: () => tonal.cached()?.workouts || [],
   sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
