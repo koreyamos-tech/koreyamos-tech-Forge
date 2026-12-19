@@ -2797,6 +2797,7 @@ function openLib(sport) {
 function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; window.scrollTo(0, 0); }
 $$('[data-open-lib]').forEach((b) => (b.onclick = () => openLib(b.dataset.openLib)));
 $('#lib-back').onclick = closeLib;
+$('#home .home-more [data-add-strength]').onclick = () => addStrengthSheet();
 function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, legsDue, pl } = todayContext();
