@@ -171,9 +171,17 @@ export function addWatchSession(x) {
 }
 // ---- Strava (Korey: "make Forge send to Strava") ----
 // Gym sessions of the last 3 days not on Strava yet, oldest first.
+// Sessions tracked on the watch are also in Apple Health; they wait 20 min after the end, so if Strava imports that
+// copy itself, the relay finds it and doesn't make a second one (`stravaWait` = ms until the next one is due).
+const WATCH_WAIT = 20 * 60e3;
+const watchTracked = (x) => x.fromWatch || x.mirrored;
+const stravaCand = (now) => sessions().filter((x) => !x.strava && now - x.startedAt < 3 * 864e5 && G.workingSets(x).length && (x.endedAt - x.startedAt) >= 5 * 60e3);
 export function stravaPending(now = Date.now()) {
-  return sessions().filter((x) => !x.strava && now - x.startedAt < 3 * 864e5 && G.workingSets(x).length && (x.endedAt - x.startedAt) >= 5 * 60e3)
-    .sort((a, b) => a.startedAt - b.startedAt);
+  return stravaCand(now).filter((x) => !watchTracked(x) || now - x.endedAt >= WATCH_WAIT).sort((a, b) => a.startedAt - b.startedAt);
+}
+export function stravaWait(now = Date.now()) {
+  const w = stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => x.endedAt + WATCH_WAIT - now);
+  return w.length ? Math.min(...w) : null;
 }
 // The manual Strava activity for a session: Weight Training, its time, and every exercise's working sets.
 export function stravaActivity(x) {
@@ -194,6 +202,8 @@ export function markStrava(id, info) {
   save();
 }
 export const sessionById = (id) => state.sessions.find((x) => x.id === id && !x.deleted) || null;
+// The finished session that was running at time t (a watch session folded into the phone's).
+export const sessionAround = (t) => (t ? state.sessions.find((x) => !x.deleted && x.startedAt - 5 * 60e3 <= t && (x.endedAt || 0) + 5 * 60e3 >= t) || null : null);
 export function showSessionAsk(id) { const s = sessions().find((x) => x.id === id); if (s) showSummary(s, { ask: true }); }
 
 // ---------------------------------------------------------------- builder (Train tab → Strength)

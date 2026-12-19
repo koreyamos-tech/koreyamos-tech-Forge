@@ -505,12 +505,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if endsInto, left > 0, left <= 10, s.d >= 20, warnedStep != i {
             warnedStep = i
             WKInterfaceDevice.current().play(.notification)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { WKInterfaceDevice.current().play(.directionUp) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { WKInterfaceDevice.current().play(.start) }
         }
         let count = Int(left.rounded(.up))
         if endsInto, (1...3).contains(count), count != lastCount { lastCount = count; WKInterfaceDevice.current().play(.click) }
         if count > 3 { lastCount = 0 }
-        guard let p = power3 else { return }
+        guard let p = power3 else { offSince = nil; return }   // Stryd dropped out: start the clock again when it's back
         let e = (Double(p) - t) / t
         targetState = abs(e) <= runBand ? .inZone : (e < 0 ? .under : .over)
         if s.pct >= 0.75 {
@@ -522,7 +522,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // first 5 s of a step (power is still coming up; 15 s for over) and in the last 10 s before a step change.
         if targetState == .inZone { offSince = nil; return }
         if offSince == nil || offWas != targetState { offSince = now; offWas = targetState }   // over → under restarts the 3 s
-        let low = targetState == .under
+        let low = targetState == .under && s.pct >= 0.75   // quick "too low" on work steps; easy jogs keep the slow nudge
         let (grace, after, every): (Double, Double, Double) = low ? (5, 3, 10) : (15, 10, 25)
         if elapsed - s.start > grace, !(endsInto && left <= 10), let since = offSince, now.timeIntervalSince(since) > after, now.timeIntervalSince(lastNudge) > every {
             lastNudge = now

@@ -808,13 +808,17 @@ async function stravaManual(env, { name, sportType = 'WeightTraining', start, se
   if (!/^[A-Za-z]+$/.test(sportType)) throw new Error('Bad sport type');
   const tk = await stravaToken(env);
   const t0 = Math.floor(start / 1000);
-  const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 300}&before=${t0 + 300}&per_page=30`, { headers: { Authorization: `Bearer ${tk}` } });
-  if (near.ok) {
-    const hit = (await near.json()).find((a) => (a.sport_type || a.type) === sportType && Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300);
-    if (hit) return { ok: true, duplicate: true, activityId: hit.id };
-  }
   // start_date_local is the phone's wall clock (tz = minutes offset from getTimezoneOffset, sign flipped).
   const local = new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z');
+  // Look ±14 h and match on the real start (UTC) or the wall clock: a manual activity's UTC start depends on the
+  // Strava profile's time zone, which may not be the phone's (offshore / travel).
+  const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 14 * 3600}&before=${t0 + 14 * 3600}&per_page=100`, { headers: { Authorization: `Bearer ${tk}` } });
+  if (near.ok) {
+    const L = Date.parse(local);
+    const hit = (await near.json()).find((a) => (a.sport_type || a.type) === sportType
+      && (Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300 || Math.abs(Date.parse(a.start_date_local) - L) <= 300e3));
+    if (hit) return { ok: true, duplicate: true, activityId: hit.id };
+  }
   const r = await fetch('https://www.strava.com/api/v3/activities', {
     method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: String(name || 'Strength').slice(0, 120), sport_type: sportType, start_date_local: local, elapsed_time: Math.round(secs),
@@ -834,7 +838,8 @@ function mergeGym(a, b) {
   for (const s of [...a.sessions, ...(b.sessions || [])]) {
     if (!s || typeof s.id !== 'string') continue;
     const o = seen.get(s.id);
-    if (!o || (s.endedAt || 0) > (o.endedAt || 0) || (s.deleted && !o.deleted)) seen.set(s.id, s);
+    if (!o || (s.endedAt || 0) > (o.endedAt || 0) || (s.deleted && !o.deleted)) seen.set(s.id, s.strava || !o?.strava ? s : { ...s, strava: o.strava });
+    else if (s.strava && !o.strava) seen.set(s.id, { ...o, strava: s.strava });   // "sent to Strava" is never lost (no double upload)
   }
   const sessions = [...seen.values()].sort((x, y) => y.startedAt - x.startedAt).slice(0, 400);
   const pa = (a.profilesAt || 0) >= (b.profilesAt || 0) ? a : b;

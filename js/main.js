@@ -1500,11 +1500,16 @@ async function pushGymToStrava() {
         if (r?.ok) { gym.markStrava(x.id, r); if (!r.duplicate) toast(`${x.name} sent to Strava ✓`); }
       } catch (e) {
         // The relay hasn't been updated yet (no /strava/manual): stop until the app restarts.
-        if (/not found|404/i.test(e.message || '')) { ui.stravaGymOld = true; break; }
-        console.warn('Strava gym upload', e); break;
+        if (e.status === 404) { ui.stravaGymOld = true; break; }
+        console.warn('Strava gym upload', e);
+        if (!e.status) break;      // offline / relay unreachable: try again later
+        // A Strava error on this session: go on with the others; this one is retried next time (for 3 days).
       }
     }
   } finally { gymStravaBusy = false; }
+  // A watch session waiting out its 20 min: come back for it then (also on open / when the app comes back).
+  const w = gym.stravaWait();
+  if (w != null && !ui.stravaGymOld) { clearTimeout(gymStravaT); gymStravaT = setTimeout(pushGymToStrava, w + 2000); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pushGymSoon(); });
 
@@ -1918,7 +1923,9 @@ if (watchLink()) onWatchLiftHr((x) => gym.patchSessionHr(x)).catch(() => {});
 function watchGymDone(x) {
   // The watch sends the session as soon as it ends; "How did that feel?" answered there follows on its own.
   if (x.feelOnly) {
-    const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id);
+    // Its session: the phone's (mirrored), the watch's own (gw<at>), or the phone session it was folded into.
+    const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id)
+      || gym.overlapsMirrored({ at: x.at, start: x.start }) || gym.sessionAround(x.start || x.at);
     if (s && x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + s.id, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); renderRateCard(); }
     return;
   }
@@ -1930,15 +1937,16 @@ function watchGymDone(x) {
   if (!m && gym.hasLive()) { const g = gym.mergeWatchSets(x); if (g) { toast(`Watch sets added to your session on the phone (${g.merged})`); return; } }
   if (!m) { const p = gym.overlapsMirrored(x); if (p) { gym.patchSessionHr({ id: p.id, avgHr: x.avgHr, maxHr: x.maxHr }); toast('Your watch workout matched the session you finished on the phone — heart rate added, not logged twice'); return; } }
   if (m) {
-    if (x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + m.id, sport: 'strength', feel: x.feel, at: m.startedAt, name: m.name }, true); toast(`${m.name} finished on your watch — saved`); }
-    else gym.showSessionAsk(m.id);
+    // The watch asks how it felt and sends the answer on its own (feelOnly); until then the Train-tab card asks.
+    if (x.feel && T.FEELS.some(([k]) => k === x.feel)) recordFeel({ key: 'f' + m.id, sport: 'strength', feel: x.feel, at: m.startedAt, name: m.name }, true);
+    toast(`${m.name} finished on your watch — saved`);
     renderRateCard(); return;
   }
   const s = gym.addWatchSession(x);
   if (!s) return;
   const key = 'f' + s.id;
-  if (x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); toast(`${s.name} saved from your watch — added to today’s strain`); }
-  else gym.showSessionAsk(s.id);
+  if (x.feel && T.FEELS.some(([k]) => k === x.feel)) recordFeel({ key, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true);
+  toast(`${s.name} saved from your watch — added to today’s strain`);
   renderRateCard();
 }
 // A run finished on the watch: its numbers (on target ±8%, under/over, HR, drift) and "How did that feel?".
