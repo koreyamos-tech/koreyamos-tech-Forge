@@ -71,16 +71,25 @@ struct LiftSummary {
         for (i, ex) in lift.exercises.enumerated() {
             let ds = done.filter { $0.e == i && !$0.warm }
             guard !ds.isEmpty else { continue }
-            let list = ds.map { d in ex.bw ? "\(d.reps)\(ex.timed ? "s" : "")" : "\(fmtW(d.w))×\(d.reps)" }.joined(separator: " · ")
+            let unit = ex.timed ? "s" : ""
+            let list = ds.map { (d: DoneSet) -> String in ex.bw ? "\(d.reps)\(unit)" : "\(fmtW(d.w))×\(d.reps)" }.joined(separator: " · ")
             var prog: String? = nil, up: Bool? = nil
             if !ex.timed {
-                let best = ds.map { d in ((ex.base ?? 0) + d.w) * (1 + (Double(d.reps) + (rir[d.rating] ?? 2)) / 30) }.max() ?? 0
+                let base: Double = ex.base ?? 0
+                var best: Double = 0
+                for d in ds {
+                    let r: Double = rir[d.rating] ?? 2
+                    let e: Double = (base + d.w) * (1 + (Double(d.reps) + r) / 30)
+                    best = max(best, e)
+                }
+                let last: String = ex.prev.map { " (\($0))" } ?? ""
                 if let b = ex.bestE1, b > 0, best > b * 1.005 {
                     prog = ex.bw ? "★ New best" : "★ New best — est. max \(Int(best.rounded())) lb"; up = true
                 } else if let p = ex.prevE1, p > 0 {
                     let pct = Int(((best / p - 1) * 100).rounded())
-                    prog = pct > 0 ? "↑ \(pct)% on last time\(ex.prev.map { " (\($0))" } ?? "")" : pct < 0 ? "↓ \(-pct)% on last time\(ex.prev.map { " (\($0))" } ?? "")" : "Same as last time\(ex.prev.map { " (\($0))" } ?? "")"
-                    up = pct > 0 ? true : pct < 0 ? false : nil
+                    if pct > 0 { prog = "↑ \(pct)% on last time\(last)"; up = true }
+                    else if pct < 0 { prog = "↓ \(-pct)% on last time\(last)"; up = false }
+                    else { prog = "Same as last time\(last)" }
                 } else { prog = "First time — this is your baseline" }
             }
             out.append(ExerciseRow(id: i, name: ex.name, sets: list, progress: prog, up: up))
