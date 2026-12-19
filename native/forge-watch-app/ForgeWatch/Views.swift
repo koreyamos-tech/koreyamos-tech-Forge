@@ -551,6 +551,7 @@ struct SummaryView: View {
             }
         }
         .onAppear { if prog.isEmpty { prog = RunHistory.progress(s) } }
+        .defaultScrollAnchor(demoAnchor)
         .confirmationDialog("Discard this run?", isPresented: $trash) {
             Button("Discard", role: .destructive) { wm.keepRun(false) }
             Button("Keep it", role: .cancel) {}
@@ -1031,8 +1032,16 @@ struct LiftSummaryView: View {
                 Button("Skip") { wm.sendLift(s, feel: nil) }.font(.caption2)
             }
         }
+        .defaultScrollAnchor(demoAnchor)
     }
 }
+
+// Simulator screenshots only: `-demoBottom` opens the overviews scrolled to the end.
+#if DEBUG
+let demoAnchor: UnitPoint = ProcessInfo.processInfo.arguments.contains("-demoBottom") ? .bottom : .top
+#else
+let demoAnchor: UnitPoint = .top
+#endif
 
 // A number with its label, for the end-of-workout overviews.
 struct SumTile: View {
