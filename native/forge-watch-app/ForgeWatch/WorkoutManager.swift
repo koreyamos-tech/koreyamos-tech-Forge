@@ -125,7 +125,14 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     let autoSaveAfter: TimeInterval = 180
     @Published var elapsed: Double = 0
     @Published var hr: Int?
-    @Published var power3: Int?          // 3-second average, like Forge
+    @Published var power3: Int?          // shown power: Stryd's readings averaged over `powerWindow` s (3 / 5 / 10, tap to change)
+    @Published var powerWindow: Int = { let v = UserDefaults.standard.integer(forKey: "forge.powerAvg"); return [3, 5, 10].contains(v) ? v : 5 }()
+    func cyclePowerWindow() {
+        powerWindow = powerWindow == 3 ? 5 : powerWindow == 5 ? 10 : 3
+        UserDefaults.standard.set(powerWindow, forKey: "forge.powerAvg")
+        power3 = Stryd.shared.average(over: Double(powerWindow))
+        WKInterfaceDevice.current().play(.click)
+    }
     @Published var distance: Double = 0  // metres
     @Published var workout: RunWorkout?
     @Published var steps: [LiveStep] = []
@@ -161,7 +168,6 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var builder: HKLiveWorkoutBuilder?
     private var timer: Timer?
     private var lastTick: Date?
-    private var powerBuf: [Int] = []
     private var builderDistance: Double = 0
     private var strydDistance: Double = 0
     private var powerSum = 0.0, powerN = 0, hrSum = 0.0, hrN = 0, inZoneSecs = 0.0, workSecs = 0.0, underSecs = 0.0, overSecs = 0.0
@@ -306,7 +312,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         elapsed = 0; hr = nil; power3 = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
-        lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
+        lastTick = nil; builderDistance = 0; strydDistance = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
@@ -451,7 +457,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
         var msg: [String: Any] = ["mode": m == .run ? "run" : strengthFeed ? "lift" : "ride", "t": Int(elapsed)]
         if let h = hr { hrSum += Double(h); hrN += 1; hrMax = max(hrMax, h); msg["hr"] = h }
-        if m == .run, let p = Stryd.shared.power, let h = hr, h > 60, p > 0, now.timeIntervalSince(Stryd.shared.lastData) < 4 { efP.append(Double(p)); efH.append(Double(h)) }
+        if m == .run, let p = Stryd.shared.average(over: 5, at: now), let h = hr, h > 60, p > 0 { efP.append(Double(p)); efH.append(Double(h)) }
         if m == .swim { followSwim(); return }   // the phone stays in the locker
         if m == .lift {
             followRest(now: now)
@@ -461,12 +467,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
         if m == .run {
             let st = Stryd.shared
-            if let p = st.power, now.timeIntervalSince(st.lastData) < 4 {
-                powerBuf.append(p); if powerBuf.count > 3 { powerBuf.removeFirst() }
-                power3 = powerBuf.reduce(0, +) / powerBuf.count
-                powerSum += Double(p); powerN += 1
-                msg["power"] = power3
-            } else { powerBuf = []; power3 = nil }
+            // Averaged from the pod's own readings by time (Korey: power "moving around a lot" — it used to average
+            // three 1 s samples of the latest value, which counted some readings twice and skipped others).
+            if let p = st.average(over: Double(powerWindow), at: now) {
+                power3 = p
+                powerSum += Double(st.average(over: max(1, dt), at: now) ?? p); powerN += 1
+                msg["power"] = p
+            } else { power3 = nil }
             if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 { strydDistance += v * dt }
             distance = strydDistance > 0 ? strydDistance : builderDistance
             if let v = st.speed { msg["speed"] = v }
@@ -512,7 +519,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if count > 3 { lastCount = 0 }
         guard let p = power3 else { offSince = nil; return }   // Stryd dropped out: start the clock again when it's back
         let e = (Double(p) - t) / t
-        targetState = abs(e) <= runBand ? .inZone : (e < 0 ? .under : .over)
+        // 1% hysteresis at the band's edges so a number sitting on the edge doesn't flicker IN ZONE / PUSH.
+        let edge = targetState == .inZone ? runBand + 0.01 : runBand - 0.01
+        targetState = abs(e) <= edge ? .inZone : (e < 0 ? .under : .over)
         if s.pct >= 0.75 {
             workSecs += dt
             switch targetState { case .inZone: inZoneSecs += dt; case .under: underSecs += dt; case .over: overSecs += dt }

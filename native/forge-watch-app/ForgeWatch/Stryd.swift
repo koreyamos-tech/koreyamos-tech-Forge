@@ -13,6 +13,9 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     @Published var speed: Double?     // m/s
     @Published var cadence: Int?
     private(set) var lastData = Date.distantPast
+    private(set) var lastPowerAt = Date.distantPast   // power only (speed notifications don't keep stale power alive)
+    /// Every power reading the pod sent in the last 35 s, with its arrival time — averaged by time, not by timer ticks.
+    private var readings: [(t: Date, w: Int)] = []
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -34,7 +37,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         central?.stopScan()
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         state = .off
-        power = nil; speed = nil; cadence = nil
+        power = nil; speed = nil; cadence = nil; readings = []
     }
 
     // Use when a different pod should be found next time.
@@ -87,7 +90,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { retry(p) }
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        power = nil; speed = nil; cadence = nil
+        power = nil; speed = nil; cadence = nil; readings = []
         retry(p)
     }
 
@@ -112,13 +115,42 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         state = .connected
     }
 
+    /// Time-weighted average power over the last `secs` (each reading counts until the next arrives, at most 2 s), with a
+    /// lone spike or dip — 35%+ off both neighbours while they agree — left out. Nil when no power came for 4 s.
+    func average(over secs: Double, at now: Date = Date()) -> Int? {
+        guard now.timeIntervalSince(lastPowerAt) < 4 else { return nil }
+        return Stryd.average(readings, over: secs, at: now)
+    }
+    static func average(_ rs: [(t: Date, w: Int)], over secs: Double, at now: Date) -> Int? {
+        guard !rs.isEmpty else { return nil }
+        let from = now.addingTimeInterval(-secs)
+        var sum = 0.0, wt = 0.0
+        for i in rs.indices {
+            let r = rs[i]
+            if i > 0, i + 1 < rs.count {
+                let a = Double(rs[i - 1].w), c = Double(rs[i + 1].w), x = Double(r.w)
+                if a > 0, c > 0, abs(a - c) <= 0.25 * max(a, c), abs(x - a) > 0.35 * a, abs(x - c) > 0.35 * c { continue }
+            }
+            let end = i + 1 < rs.count ? rs[i + 1].t : now
+            let s = max(r.t, from), e = min(end, r.t.addingTimeInterval(2))
+            let d = e.timeIntervalSince(s)
+            if d > 0 { sum += Double(r.w) * d; wt += d }
+        }
+        return wt > 0 ? Int((sum / wt).rounded()) : nil
+    }
+
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         guard let data = ch.value, data.count >= 4 else { return }
         let b = [UInt8](data)
         lastData = Date()
         if ch.uuid == cpsMeasure {
             // flags (2 bytes), then instantaneous power, sint16 little-endian
-            power = max(0, Int(Int16(bitPattern: UInt16(b[2]) | (UInt16(b[3]) << 8))))
+            let w = max(0, Int(Int16(bitPattern: UInt16(b[2]) | (UInt16(b[3]) << 8))))
+            let now = Date()
+            // A lone 0 W while still running (speed > 1 m/s) is a missed reading, not a stop: keep the last one.
+            if !(w == 0 && (speed ?? 0) > 1 && now.timeIntervalSince(lastPowerAt) < 3) { readings.append((now, w)); power = w }
+            lastPowerAt = now
+            readings.removeAll { now.timeIntervalSince($0.t) > 35 }
         } else if ch.uuid == rscMeasure {
             // flags, speed uint16 (1/256 m/s), cadence uint8
             speed = Double(UInt16(b[1]) | (UInt16(b[2]) << 8)) / 256
