@@ -640,6 +640,26 @@ extension WorkoutManager {
     }
 
     var liftSet: LiftSet? { liftIdx < liftSets.count ? liftSets[liftIdx] : nil }
+
+    // Total workout time on the strength screens, from the very start (Korey: "timer needs to start at beginning of
+    // the workout"): a session started on the phone counts from the phone's start (its id is "g<ms>"), else the watch's.
+    func liftClock(at now: Date = Date()) -> Double {
+        if mirrored, let id = lift?.id, id.hasPrefix("g"), let ms = Double(id.dropFirst()) {
+            let t = now.timeIntervalSince1970 - ms / 1000
+            if t >= elapsed, t < 6 * 3600 { return t }
+        }
+        return elapsed
+    }
+
+    // The rating of the set a rating is for (the newest done one), if it was rated Easier / Harder.
+    var lastRating: String? {
+        guard !liftDone.isEmpty else { return nil }
+        let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
+        return liftDone[di].rating
+    }
+    // Korey: "only ask if easier or harder after set is done". Easier = "easy" (next sets go up), Harder = "max"
+    // (they come down); no answer is "right". Tapping the lit one again takes it back to "right".
+    func rateSet(_ k: String) { rateLast(lastRating == k ? "right" : k) }
     func liftExercise(_ s: LiftSet) -> LiftExercise? { lift.flatMap { s.e < $0.exercises.count ? $0.exercises[s.e] : nil } }
 
     // "Set 2 of 4" for the current exercise (working sets), or "Warm-up".
@@ -653,24 +673,24 @@ extension WorkoutManager {
     }
 
     // − / + on the watch. The change carries to the later sets of the same exercise that had the same value.
-    func bumpWeight(_ dir: Double) {
+    func bumpWeight(_ dir: Double, haptic: Bool = true) {
         guard var s = liftSet, let ex = liftExercise(s), !ex.bw else { return }
         let old = s.w
         s.w = max(0, ((s.w + dir * ex.step) * 2).rounded() / 2)
         liftSets[liftIdx] = s
         carry(e: s.e, from: liftIdx, warm: s.isWarm) { if $0.w == old { $0.w = s.w } }
         lastLocalEdit = Date(); tellEdits(e: s.e)
-        WKInterfaceDevice.current().play(.click)
+        if haptic { WKInterfaceDevice.current().play(.click) }
     }
 
-    func bumpReps(_ dir: Int) {
+    func bumpReps(_ dir: Int, haptic: Bool = true) {
         guard var s = liftSet, let ex = liftExercise(s) else { return }
         let old = s.reps
         s.reps = max(1, s.reps + dir * (ex.timed ? 5 : 1))
         liftSets[liftIdx] = s
         carry(e: s.e, from: liftIdx, warm: s.isWarm) { if $0.reps == old { $0.reps = s.reps } }
         lastLocalEdit = Date(); tellEdits(e: s.e)
-        WKInterfaceDevice.current().play(.click)
+        if haptic { WKInterfaceDevice.current().play(.click) }
     }
 
     private func carry(e: Int, from i: Int, warm: Bool, _ f: (inout LiftSet) -> Void) {

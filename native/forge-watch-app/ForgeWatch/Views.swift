@@ -774,7 +774,7 @@ struct ConfirmLift: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Text(lift.name).font(.headline)
-                Text("~\(lift.mins) min · rest timer starts when you finish a set").font(.caption2).foregroundStyle(.secondary)
+                Text("~\(lift.mins) min · the clock runs from Start; rest starts when you finish a set").font(.caption2).foregroundStyle(.secondary)
                 ForEach(Array(lift.exercises.enumerated()), id: \.offset) { i, ex in
                     let sets = lift.sets.filter { $0.e == i && !$0.isWarm }
                     VStack(alignment: .leading, spacing: 0) {
@@ -811,57 +811,116 @@ struct LiftMain: View {
         } else if let s = wm.liftSet, let ex = wm.liftExercise(s) {
             SetPanel(s: s, ex: ex)
         } else {
-            VStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 34)).foregroundStyle(.green)
-                Text("All sets done").font(.headline)
-                Text("\(wm.liftDone.filter { !$0.warm }.count) sets · \(fmtTime(wm.elapsed))").font(.caption2).foregroundStyle(.secondary)
+            VStack(spacing: 6) {
+                LiftHeader(label: "All sets done", color: .green)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(.green)
+                Text("\(wm.liftDone.filter { !$0.warm }.count) sets").font(.caption2).foregroundStyle(.secondary)
+                if !wm.liftDone.isEmpty { RateRow(prompt: "Last set felt") }
                 Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered") }.tint(forgeOrange)
             }
         }
     }
 }
 
-// The set to do now: default weight and reps first, − / + to change them, Done starts the rest.
+// Top line of every strength screen: what it is, the total workout time since the start, heart rate.
+struct LiftHeader: View {
+    let label: String
+    let color: Color
+    @ObservedObject var wm = WorkoutManager.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            HStack(spacing: 4) {
+                Text(label).font(.caption2.bold()).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 2)
+                HStack(spacing: 2) {
+                    Image(systemName: "stopwatch").font(.system(size: 9))
+                    Text(fmtTime(wm.liftClock(at: ctx.date))).monospacedDigit()
+                }
+                .font(.caption2.bold()).foregroundStyle(.white)
+                Text(wm.hr.map { "♥\($0)" } ?? "♥--").font(.caption2.monospacedDigit()).foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+// The set to do now (Korey: "cleaner with weight selection and rep selection"): two big tiles, weight and reps.
+// Tap one, turn the Digital Crown: one click = one weight step / one rep (5 s on a timed hold). Done starts the rest.
 struct SetPanel: View {
     let s: LiftSet
     let ex: LiftExercise
     @ObservedObject var wm = WorkoutManager.shared
+    enum Field { case weight, reps }
+    @State private var field: Field = .weight
+    @State private var crown = 0.0
+    @State private var applied = 0
+    @FocusState private var crownFocus: Bool
 
     var body: some View {
-        VStack(spacing: 3) {
-            HStack {
-                Text(wm.setLabel(wm.liftIdx)).font(.caption2.bold()).foregroundStyle(s.isWarm ? .yellow : forgeOrange)
-                Spacer()
-                Text(wm.hr.map { "♥ \($0)" } ?? "♥ --").font(.caption2.monospacedDigit()).foregroundStyle(.red)
-            }
+        let f: Field = ex.bw ? .reps : field
+        VStack(spacing: 4) {
+            LiftHeader(label: wm.setLabel(wm.liftIdx), color: s.isWarm ? .yellow : forgeOrange)
             Text(ex.name).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
-            if !ex.bw {
-                Stepper2(value: fmtW(s.w), unit: ex.unit, minus: { wm.bumpWeight(-1) }, plus: { wm.bumpWeight(1) })
+            HStack(spacing: 5) {
+                if !ex.bw { tile(fmtW(s.w), ex.unit, on: f == .weight) { field = .weight; crownFocus = true } }
+                tile("\(s.reps)", ex.timed ? "sec" : "reps", on: f == .reps) { field = .reps; crownFocus = true }
             }
-            Stepper2(value: "\(s.reps)", unit: ex.timed ? "sec" : "reps", minus: { wm.bumpReps(-1) }, plus: { wm.bumpReps(1) })
-            Button { wm.completeSet() } label: { Label("Done", systemImage: "checkmark").font(.headline) }
+            Text(ex.bw ? "Turn the crown to change" : "Tap one, turn the crown").font(.system(size: 10)).foregroundStyle(.secondary)
+            Button { wm.completeSet() } label: { Label("Done", systemImage: "checkmark").font(.headline).frame(maxWidth: .infinity) }
                 .tint(.green)
         }
         .padding(.horizontal, 2)
+        .focusable(true)
+        .focusEffectDisabled()
+        .focused($crownFocus)
+        .onAppear { crownFocus = true }
+        .digitalCrownRotation($crown, from: -100_000, through: 100_000, by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+        .onChange(of: crown) { _, v in
+            let n = Int(v.rounded()), d = n - applied
+            guard d != 0 else { return }
+            applied = n
+            for _ in 0..<min(abs(d), 20) {
+                if f == .weight { wm.bumpWeight(d > 0 ? 1 : -1, haptic: false) } else { wm.bumpReps(d > 0 ? 1 : -1, haptic: false) }
+            }
+        }
+        .onChange(of: wm.liftIdx) { _, _ in field = .weight }
+    }
+
+    private func tile(_ v: String, _ unit: String, on: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(spacing: -2) {
+                Text(v).font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit()).minimumScaleFactor(0.5).lineLimit(1)
+                Text(unit).font(.system(size: 10)).foregroundStyle(on ? forgeOrange : .secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(RoundedRectangle(cornerRadius: 10).fill(on ? forgeOrange.opacity(0.2) : Color.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? forgeOrange : Color.clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
     }
 }
 
-struct Stepper2: View {
-    let value: String
-    let unit: String
-    let minus: () -> Void
-    let plus: () -> Void
+// After a set (Korey: "only ask if easier or harder after set is done"): two buttons, nothing to tap when it was right.
+struct RateRow: View {
+    let prompt: String
+    @ObservedObject var wm = WorkoutManager.shared
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button(action: minus) { Image(systemName: "minus") }.frame(width: 40, height: 34).buttonStyle(.bordered)
-            VStack(spacing: -2) {
-                Text(value).font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
-                Text(unit).font(.system(size: 10)).foregroundStyle(.secondary)
+        VStack(spacing: 2) {
+            Text(prompt).font(.system(size: 10)).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                button("easy", "Easier", "arrow.up", .blue)
+                button("max", "Harder", "arrow.down", .orange)
             }
-            .frame(maxWidth: .infinity)
-            Button(action: plus) { Image(systemName: "plus") }.frame(width: 40, height: 34).buttonStyle(.bordered)
         }
+    }
+
+    private func button(_ k: String, _ t: String, _ icon: String, _ c: Color) -> some View {
+        let on = wm.lastRating == k
+        return Button { wm.rateSet(k) } label: {
+            Label(t, systemImage: on ? "checkmark" : icon).font(.system(size: 13, weight: .semibold)).lineLimit(1).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered).tint(on ? c : .gray)
     }
 }
 
@@ -874,26 +933,13 @@ struct RestPanel: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
             let left = max(0, end.timeIntervalSince(ctx.date))
             VStack(spacing: 3) {
-                HStack {
-                    Text("REST").font(.caption2.bold()).foregroundStyle(.blue)
-                    Spacer()
-                    Text(wm.hr.map { "♥ \($0)" } ?? "♥ --").font(.caption2.monospacedDigit()).foregroundStyle(.red)
-                }
-                Text(fmtTime(left)).font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                LiftHeader(label: "REST", color: .blue)
+                Text(fmtTime(left)).font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
                 ProgressView(value: wm.restFor > 0 ? min(1, max(0, 1 - left / wm.restFor)) : 1).tint(.blue)
                 if let n = wm.liftSet, let ex = wm.liftExercise(n) {
                     Text("Next: \(ex.name)\(ex.bw ? "" : " · \(fmtW(n.w))") × \(n.reps)").font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                 }
-                // Korey's set ratings: No more / Just right / Easy / Super easy (Forge moves the next weight from them).
-                ForEach([[("max", "No more"), ("right", "Just right")], [("easy", "Easy"), ("xeasy", "Super easy")]], id: \.first!.0) { row in
-                    HStack(spacing: 3) {
-                        ForEach(row, id: \.0) { k, t in
-                            Button { wm.rateLast(k) } label: { Text(t).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity) }
-                                .font(.system(size: 11)).buttonStyle(.bordered)
-                                .tint(wm.liftDone.last?.rating == k ? feelColor(k) : .gray)
-                        }
-                    }
-                }
+                RateRow(prompt: "That set felt")
                 HStack {
                     Button("+30 s") { wm.addRest(30) }.font(.caption2)
                     Button("Skip") { wm.skipRest() }.font(.caption2).tint(forgeOrange)
@@ -909,7 +955,7 @@ struct LiftControls: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(fmtTime(wm.elapsed)).font(.title3.monospacedDigit())
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in Text(fmtTime(wm.liftClock(at: ctx.date))).font(.title3.monospacedDigit()) }
             Button { wm.paused ? wm.resume() : wm.pause() } label: {
                 Label(wm.paused ? "Resume" : "Pause", systemImage: wm.paused ? "play.fill" : "pause.fill")
             }
