@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-4', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-5', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -158,7 +158,7 @@ export default {
         if (!ride || !/^r\d+$/.test(ride.id || '')) return json({ error: 'Bad ride' }, 400);
         await KV.put(`forge:ride:${ride.id}`, JSON.stringify(ride));
         const list = JSON.parse((await KV.get('forge:rides')) || '[]').filter((h) => h.id !== ride.id);
-        list.unshift({ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, summary: { ...ride.summary, intervals: undefined } });
+        list.unshift({ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, workoutId: ride.workoutId || null, wk: ride.wk || null, summary: { ...ride.summary, intervals: undefined } });
         list.sort((a, b) => b.startedAt - a.startedAt);
         await KV.put('forge:rides', JSON.stringify(list.slice(0, 500)));
         return json({ ok: true, count: list.length });

@@ -13,10 +13,13 @@ export function gainOf(load) {
 
 // How hard a ride / run was against FTP / CP: intensity factor from normalized or average power, else from the
 // zone a Forge workout was built for, else from heart rate (as a share of reserve).
-const ZONE_IF = { Recovery: 0.5, Endurance: 0.68, Tempo: 0.8, 'Sweet Spot': 0.9, Threshold: 0.98, VO2: 1.08, VO2max: 1.08, Anaerobic: 1.15 };
+const ZONE_IF = { Recovery: 0.5, Endurance: 0.68, Tempo: 0.8, 'Sweet Spot': 0.9, Threshold: 0.95, VO2: 1.08, VO2max: 1.08, 'VO2 Max': 1.08, Anaerobic: 1.15 };
 export function intensityOf(a, { ftp = 200, cp = 250, rest = 55, max = 185 } = {}) {
   const s = a.summary || {};
   const ref = a.sport === 'run' ? cp : ftp;
+  // The workout is known: what it was built to train says more than the session's average power (warm-up, recoveries
+  // and cool-down drag a threshold session's average down, a hot day pushes an easy one up).
+  if (a.planCat && ZONE_IF[a.planCat]) return { x: ZONE_IF[a.planCat], from: 'workout' };
   const p = s.np || s.avgPower;
   if (p && ref) return { x: p / ref, from: 'power' };
   const z = s.cyc?.zone || a.cat;
@@ -87,8 +90,10 @@ export function runIdentity(r, { byId = () => null, byName = () => null, planned
   const free = { name: 'Free run', w: null, free: true, fromPlan: false };
   if (r?.workoutId) {
     if (r.workoutId === freeId) return free;
+    // The payload's own name wins: an ":auto" id resolves to today's version, which may be a different workout — it
+    // is only used when it is still the one that was run.
     const w = byId(r.workoutId);
-    if (w) return { name: w.name || name || 'Run', w, free: false, fromPlan: false };
+    if (w && (!name || w.name === name)) return { name: w.name || 'Run', w, free: false, fromPlan: false };
   }
   if (FREE_NAMES.test(name)) return free;
   if (name && !/^watch run$/i.test(name)) {

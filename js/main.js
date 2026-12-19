@@ -926,7 +926,7 @@ async function finishRide() {
   closeRide();
   if (s.samples.length < 60) { store.clearLive(); toast('Less than a minute recorded — not saved.'); return; }
   const ride = { id: s.id, name: s.workout.name, workoutId: s.workout.id, sport: s.sport, test: s.workout.test || null,
-    startedAt: s.startedAt, ref: s.ref, device: s.primary?.kind || null, summary, samples: s.samples, steps: s.compiled.steps };
+    startedAt: s.startedAt, ref: s.ref, device: s.primary?.kind || null, summary, samples: s.samples, steps: s.compiled.steps, wk: snapOf(s.workout) };
   // Korey: "an overview screen of distance, average power, heart rate and mile pace with a check to upload and trash
   // can to discard" (runs and rides). Nothing is saved until ✓; the live copy stays until then, so a closed app still
   // offers it on the resume banner.
@@ -982,7 +982,7 @@ async function keepRide(ride) {
   store.clearLive(); renderResume();
   await store.putRide(ride);
   sync.pushRide(settings, ride);
-  history = [{ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, summary: { ...summary, intervals: undefined } },
+  history = [{ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, workoutId: ride.workoutId || null, wk: ride.wk || null, summary: { ...summary, intervals: undefined } },
     ...history.filter((h) => h.id !== ride.id)];
   store.saveHistory(history);
   renderHistory();
@@ -1163,20 +1163,56 @@ const allActivities = () => {
 // Which workout a finished activity was (Korey: "just a description of watch run doesn't cut it. It needs to list the
 // name and description of the workouts"): its real name, what it was for (`desc`) and its steps / sets / exercises in
 // one line (`steps`). a = an actsByDate entry, item = the calendar item it matched (or null).
-function plannedWorkout(item) {
-  if (!item) return null;
-  const r = item.date === P.iso() ? ui.todayRes?.[item.id] || {} : {};
-  try {
-    if (item.kind === 'bike') return workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref));
-    if (item.kind === 'run') return workoutById(r.ref || (item.tri ? runFor(item, null).id : item.ref));
-    if (item.kind === 'swim') return workoutById(item.ref);
-  } catch (e) { console.warn(e); }
-  return null;
-}
+// A finished workout is shown from a **snapshot** taken when it was done (`wk` = { id, name, desc, steps, cat } on the
+// history entry, runLog entry or swim log): ":auto" ids resolve against today's phase / level / analysis, so looking
+// one up later gives the *next* version, not the one that was done. Without a snapshot (older entries) a workout is
+// only looked up, and only used when its name still matches the stored one.
 const wLine = (w) => (!w ? '' : w.sport === 'swim' ? (w.sets || []).join(' · ') : w.free ? '' : H.stepsLine(w.steps));
+const snapOf = (w) => (w && !w.free ? { id: w.id, name: w.name, desc: w.desc || '', steps: wLine(w), cat: w.cat || null } : null);
+const wInfo = (w) => (w ? { ...snapOf(w), w } : null);
+const byIdSafe = (id) => { try { return workoutById(id); } catch (e) { return null; } };
+const sameW = (snap, w) => (w && snap && w.name === snap.name ? w : null);
+const snapInfo = (sn) => (sn ? { ...sn, w: sameW(sn, byIdSafe(sn.id)) } : null);
+// What the calendar had for an item. Today: as Today resolves it. A past day: the snapshot taken that day
+// (`settings.planSnap`), else only a workout whose id always means the same thing (not tri: / :auto / an adaptive
+// quality ride — those would be re-made for today's readiness and phase, a workout that was never offered).
+function plannedInfo(item) {
+  if (!item || !['bike', 'run', 'swim'].includes(item.kind)) return null;
+  if (item.date === P.iso()) {
+    const r = ui.todayRes?.[item.id] || {};
+    const done = settings.planSnap?.[item.date]?.[item.id];
+    const w = byIdSafe(item.kind === 'swim' ? item.ref : r.ref || item.ref);
+    return done && w && done.name !== w.name ? snapInfo(done) : wInfo(w);
+  }
+  const sn = settings.planSnap?.[item.date]?.[item.id];
+  if (sn) return snapInfo(sn);
+  const ref = String(item.ref || '');
+  const stable = ref && !ref.startsWith('tri:') && !/:auto(:|$)/.test(ref) && !(item.auto && item.quality && item.kind === 'bike');
+  return stable ? wInfo(byIdSafe(ref)) : null;
+}
+// Keeps what today's plan resolved to, so the day can be shown later as it was (60 days). A done item keeps the
+// snapshot it had (a swapped workout goes back to the plan's once it's done).
+function notePlanSnap(today, planned) {
+  const all = settings.planSnap || {}, was = all[today] || {}, now = {};
+  for (const { item, act } of planned) {
+    if (!['bike', 'run', 'swim'].includes(item.kind)) continue;
+    const sn = act && was[item.id] ? was[item.id] : snapOf(byIdSafe(item.kind === 'swim' ? item.ref : ui.todayRes[item.id]?.ref));
+    if (sn) now[item.id] = sn;
+  }
+  if (JSON.stringify(was) === JSON.stringify(now)) return;
+  const keep = P.addDays(today, -60);
+  settings.planSnap = Object.fromEntries([...Object.entries(all).filter(([d]) => d >= keep && d !== today), [today, now]]);
+  store.saveSettings(settings);
+}
+const capFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+// A run done in a ride's slot (or the reverse) stands in for it — it isn't the planned workout.
+const standIn = (a, item) => !!item && a.kind !== item.kind && ['bike', 'run', 'swim'].includes(a.kind) && ['bike', 'run', 'swim'].includes(item.kind);
 function actInfo(a, item) {
-  const h = a.h, pw = item && item.kind === a.kind ? plannedWorkout(item) : null;
-  const of = (name, w, more = {}) => ({ name: name || w?.name || 'Workout', desc: w?.desc || '', steps: wLine(w), w: w || null, fromPlan: false, ...more });
+  const h = a.h, same = !!item && item.kind === a.kind, pi = same ? plannedInfo(item) : null;
+  const of = (name, src, more = {}) => ({ name: name || src?.name || 'Workout', desc: src?.desc || '', steps: src?.steps || '', cat: src?.cat || null, w: src?.w || null, fromPlan: false, ...more });
+  // Named from the plan: the workout the calendar had that day, or — when that isn't known any more — just its role.
+  const fromPlan = (more = {}) => (pi ? of(pi.name, pi, { fromPlan: true, ...more }) : same ? of(capFirst(P.sessionName(item)), null, { fromPlan: true, ...more }) : null);
+  const named = (w, name) => (w && w.name === name ? wInfo(w) : null);
   if (a.kind === 'tonal') {
     const t = a.tonal, cls = Object.values(ui.lib || {}).flat().find((c) => c.title === t.name);
     return of(t.name, null, { desc: cls?.desc || '', steps: [t.targetArea, t.type && !/^custom$/i.test(t.type) ? t.type : '', (t.muscles || []).slice(0, 4).map((m) => m.group).join(', ')].filter(Boolean).join(' · ') });
@@ -1185,20 +1221,28 @@ function actInfo(a, item) {
     const s = gym.sessionById(h.id);
     return of(h.name, null, { steps: s ? H.liftLine(s, (id) => EX_BY_ID[id]?.name) : '', session: s });
   }
-  if (h.source === 'forge-swim') { const w = workoutById(h.ref) || pw; return of(h.name === 'Swim' && w ? w.name : h.name, w); }
+  if (h.source === 'forge-swim') {
+    if (h.wk) return of(h.wk.name, snapInfo(h.wk));
+    const src = named(byIdSafe(h.ref), h.name);
+    return src ? of(h.name, src) : (h.name === 'Swim' && fromPlan()) || of(h.name, null);
+  }
   if (a.kind === 'run') {
     // A watch run — or the Strava copy that stands for it — is named by what the watch said was run.
     const r = h.source === 'watch-run' ? (settings.runLog || []).find((x) => 'wr' + x.at === h.id)
       : h.source === 'strava' ? (settings.runLog || []).find((x) => Math.abs(x.start - h.startedAt) < 30 * 60e3) : null;
+    if (r?.wk) return of(r.wk.name, snapInfo(r.wk), { run: r });
     if (r) {
-      const id = runIdOf(r, pw?.sport === 'run' ? pw : null);
-      return id.free ? of('Free run', null, { desc: 'No set workout — run by feel with live power zones, heart rate and pace.', free: true, run: r })
-        : of(id.name, id.w, { fromPlan: id.fromPlan, run: r, ...(id.w ? {} : { desc: /^watch run$/i.test(id.name) ? 'Your watch didn’t say which workout this was (sent by an older watch app, or recovered from its run record), and no run was planned in this slot.' : '' }) });
+      const id = runIdOf(r, pi);
+      if (id.free) return of('Free run', null, { desc: 'No set workout — run by feel with live power zones, heart rate and pace.', free: true, run: r });
+      if (id.fromPlan) return fromPlan({ run: r });
+      if (id.w) return of(id.name, id.w === pi ? pi : wInfo(id.w), { run: r });
+      if (!/^watch run$/i.test(id.name)) return of(id.name, null, { run: r });
+      return fromPlan({ run: r }) || of('Watch run', null, { run: r, desc: 'Your watch didn’t say which workout this was (sent by an older watch app, or recovered from its run record), and no run was planned in this slot.' });
     }
   }
-  if (h.source === 'strava') return pw ? of(pw.name, pw, { fromPlan: true, aka: h.name }) : of(h.name, null);
-  const w = workoutById(h.ref) || LIBRARY.find((x) => x.name === h.name && x.sport === h.sport) || (pw && pw.name === h.name ? pw : null);
-  return of(h.name, w);
+  if (h.source === 'strava') return fromPlan({ aka: h.name }) || of(h.name, null);
+  if (h.wk) return of(h.wk.name || h.name, snapInfo(h.wk));
+  return of(h.name, named(byIdSafe(h.workoutId), h.name) || named(LIBRARY.find((x) => x.name === h.name && x.sport === h.sport), h.name) || (pi && pi.name === h.name ? pi : null));
 }
 const infoHtml = (I) => `${I.desc ? `<div class="h-desc">${esc(I.desc)}</div>` : ''}${I.steps ? `<div class="h-steps">${esc(I.steps)}</div>` : ''}`;
 // A finished workout's details: what it was (description, every step / set) and its numbers.
@@ -1246,8 +1290,9 @@ function historyData(weeks) {
       const L = wl[key] || { load: 0 };
       const sport = a.kind === 'gym' || a.kind === 'tonal' ? 'strength' : a.kind;
       const forEff = a.h || { sport: 'strength', muscleSets: /leg|lower|glute|squat/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Quads: 1 } : /upper|arm|chest|back|shoulder/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Back: 1 } : {} };
-      return { a, key, sport, info: actInfo(a, planOf.get(a) || null), at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel,
-        secs: a.h?.summary?.secs || a.tonal?.durationSec || 0, effect: H.effectOf(forEff, { ftp: settings.ftp, cp: settings.cp, ...hb, race }),
+      const info = actInfo(a, planOf.get(a) || null);
+      return { a, key, sport, info, at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel,
+        secs: a.h?.summary?.secs || a.tonal?.durationSec || 0, effect: H.effectOf(info.cat && !info.fromPlan ? { ...forEff, planCat: info.cat } : forEff, { ftp: settings.ftp, cp: settings.cp, ...hb, race }),
         gain: H.gainOf(L.load), prs: a.h?.source === 'gym' ? prs[a.h.startedAt] || [] : [] };
     }).sort((x, y) => y.at - x.at);
     const due = items.filter((it) => d < today || planned.find((x) => x.item === it)?.act).length;
@@ -1282,7 +1327,8 @@ function renderHistory() {
     const tag = 'button', I = r.info;
     const time = new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const stats = (r.stats = (h ? histStats(h) : `Tonal · ${esc(r.a.meta)}`) + (I.aka && I.aka !== I.name ? ` · “${esc(I.aka)}”` : ''));
-    const plan = r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}${I.fromPlan ? ' <span class="h-from">· name and description from your plan</span>' : ''}</div>` : '<div class="h-plan extra">Extra session</div>';
+    const plan = r.item && standIn(r.a, r.item) ? `<div class="h-plan extra">Instead of: ${esc(P.sessionName(r.item))}</div>`
+      : r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}${I.fromPlan ? ' <span class="h-from">· name and description from your plan</span>' : ''}</div>` : '<div class="h-plan extra">Extra session</div>';
     const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}` : ''}</div>` : '';
     const prs = r.prs.length ? `<div class="h-pr">★ ${r.prs.slice(0, 3).map(esc).join(' · ')}</div>` : '';
     return `<${tag} class="card hcard"${attr}><div class="row1"><b>${HIST_ICON[r.a.kind] || '•'} ${esc(I.name)}</b><span class="meta">${time}</span></div>
@@ -1736,6 +1782,7 @@ function todayContext() {
       ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
     }
   }
+  try { notePlanSnap(today, planned); } catch (e) { console.warn(e); }
   return { tc, rd, today, pl, loc, plan, planned, extra, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
 }
 
@@ -2083,17 +2130,24 @@ function watchRunDone(x) {
   const overlaps = (s, e) => s < x.at && (x.start || x.at) < e;
   if ((settings.runLog || []).some((r) => r.at === x.at || (x.recovered && (Math.abs(r.at - x.at) < 5 * 60e3 || overlaps(r.start || r.at, r.at))))) return;
   if (x.recovered && (strava.cached()?.activities || []).some((a) => a.sport === 'run' && overlaps(a.startedAt, a.startedAt + ((a.summary?.elapsed || a.summary?.secs || 0) * 1000)))) return;
+  // What was run, kept as it was (the watch sends the workout's description, zone and steps; an older watch build only
+  // a name, then the workout is looked up now and kept if its name matches).
+  const { steps: wSteps, desc: wDesc, cat: wCat, ...row } = x;
+  const idNow = runIdOf(row);
+  if (!idNow.free && row.name && (wDesc || wSteps)) row.wk = { id: row.workoutId || null, name: row.name, desc: wDesc || '', steps: H.stepsLine(wSteps), cat: wCat || null };
+  else if (idNow.w) row.wk = snapOf(idNow.w);
+  x = row;
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
   // It counts at once: Today ✓, Body fatigue, history, strain.
   renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();
-  const xi = runIdOf(x);   // its workout: the id / name the watch sent ("Free run" when there was none)
+  const xi = x.wk ? { name: x.wk.name, wk: x.wk } : runIdOf(x);   // its workout ("Free run" when there was none)
   if (x.recovered) { toast(`${xi.name} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) };
   ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn } };
   sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
-    ${xi.w ? `<div class="h-desc">${esc(xi.w.desc || '')}</div><div class="h-steps">${esc(wLine(xi.w))}</div>` : ''}
+    ${xi.wk ? infoHtml(xi.wk) : ''}
     ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp })}
     ${effortHtml(effortOf('run', effIn))}
     <h3 style="margin-top:12px">How did that feel?</h3>${feelButtons(key)}`, (b) => bindFeel(b, closeSheet));
@@ -2147,12 +2201,14 @@ const runByName = (n) => [ui.watchRunW, ...LIBRARY].find((w) => w && w.sport ===
 const runIdOf = (r, planned = null) => H.runIdentity(r, { byId: (id) => { const w = workoutById(id); return w?.sport === 'run' ? w : null; }, byName: runByName, planned, freeId: FREE_RUN.id });
 function watchRunActs() {
   const sv = strava.cached()?.activities || [];
-  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runIdOf(r).name, startedAt: r.start, ref: r.workoutId || null,
+  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: r.wk?.name || runIdOf(r).name, startedAt: r.start, ref: r.workoutId || null,
     summary: { secs: r.secs, distance: (+r.miles || 0) * 1609.34, avgPower: r.avgPower || null, avgHr: r.avgHr || null, tss: watchRunTss(r) || 0, compliance: r.comp ?? null } }))
     .filter((h) => !sv.some((a) => strava.sameWorkout(a, h)));
 }
+// A logged swim's workout id at the level it was swum (":auto" would resolve at today's level).
+const swimRef = (l) => (l?.id && l.level ? String(l.id).replace(/:auto$/, `:${l.level}`) : l?.id || null);
 function swimLogActs() {
-  return (settings.swim?.log || []).map((l) => ({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', ref: l.id || null, startedAt: l.at - (l.secs || 0) * 1000, feel: l.feel,
+  return (settings.swim?.log || []).map((l) => ({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', ref: swimRef(l), wk: l.wk || null, startedAt: l.at - (l.secs || 0) * 1000, feel: l.feel,
     summary: { secs: l.secs || 0, distance: l.meters || 0 } }));
 }
 const actKey = (h) => (h.source === 'strava' ? 's' + h.stravaId : h.source === 'forge-swim' || h.source === 'watch-run' ? h.id : 'f' + h.id);
@@ -2308,7 +2364,7 @@ function strainByDay(from, only = null) {
   for (const r of settings.runLog || []) {
     const d = dayOf(r.start); if (!d || (out[d] || []).some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
     const key = 'wr' + r.at;
-    push(d, { key, sport: 'run', name: runIdOf(r).name, at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
+    push(d, { key, sport: 'run', name: r.wk?.name || runIdOf(r).name, at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
       powerTss: watchRunTss(r), feel: feelFor(key, 'run', r.start) });
   }
   return out;
@@ -2689,7 +2745,8 @@ function swimSheet(w, whyToday) {
 function logSwim(x) {
   const st = swimState();
   if (st.log.some((l) => l.at === x.at)) return;
-  st.log.push({ at: x.at, name: x.name, id: x.id, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
+  const sw = byIdSafe(swimRef(x));
+  st.log.push({ at: x.at, name: x.name, id: x.id, wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
   st.log = st.log.slice(-200);
   if (x.feel) recordFeel({ key: 'sw' + x.at, sport: 'swim', name: x.name, feel: x.feel, done: x.done ?? 1, at: x.at });
   else { saveCyc(); renderFocus(); toast('Swim saved — tell Forge how it felt on the Train tab'); }
@@ -2937,6 +2994,7 @@ function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('
 $$('[data-open-lib]').forEach((b) => (b.onclick = () => openLib(b.dataset.openLib)));
 $('#lib-back').onclick = closeLib;
 $('#home .home-more [data-add-strength]').onclick = () => addStrengthSheet();
+const EXTRA_KIND = { gym: 'Strength', tonal: 'Tonal', run: 'Run', bike: 'Ride', swim: 'Swim' };
 function renderToday() {
   const el = $('#today');
   const { rd, loc, plan, planned, extra = [], legsDue, pl } = todayContext();
@@ -2947,7 +3005,7 @@ function renderToday() {
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   const slots = planned.map(({ item, act }) => {
     const r = ui.todayRes[item.id] || {};
-    if (act) { const I = actInfo(act, item); return { legs: false, act, info: I, html: `<div class="kind">${P.KIND_LABEL[item.kind]} · done</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${act.meta ? `<div class="meta">${esc(act.meta)}</div>` : ''}${infoHtml(I)}` }; }
+    if (act) { const I = actInfo(act, item); return { legs: false, act, info: I, html: `<div class="kind">${standIn(act, item) ? `${EXTRA_KIND[act.kind] || 'Workout'} · done · instead of ${esc(P.sessionName(item))}` : `${P.KIND_LABEL[item.kind]} · done`}</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${act.meta ? `<div class="meta">${esc(act.meta)}</div>` : ''}${infoHtml(I)}` }; }
     const tap = `<span class="td-more">Details ›</span>`;
     if (item.kind === 'bike' || item.kind === 'run') {
       const cw = workoutById(r.ref);
@@ -2987,7 +3045,6 @@ function renderToday() {
   }).map((x, i) => x && { ...x, item: planned[i].item, done: !!planned[i].act }).filter(Boolean);
   // Workouts done today that the plan didn't have (a strength session on a ride day, an extra run): shown done too, so
   // everything you did today is on Today (Korey: "didn't show today's workouts completed").
-  const EXTRA_KIND = { gym: 'Strength', tonal: 'Tonal', run: 'Run', bike: 'Ride', swim: 'Swim' };
   for (const a of extra) { const I = actInfo(a, null); slots.push({ legs: false, done: true, extra: true, act: a, info: I, item: { id: 'x' + slots.length, kind: a.kind },
     html: `<div class="kind">${EXTRA_KIND[a.kind] || 'Workout'} · done · extra</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${a.meta ? `<div class="meta">${esc(a.meta)}</div>` : ''}${infoHtml(I)}` }); }
   const triWeek = pl.tri !== false;

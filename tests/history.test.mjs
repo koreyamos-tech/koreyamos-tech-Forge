@@ -48,7 +48,12 @@ console.log('history tests passed');
   const o = { byId: (id) => lib.find((w) => w.id === id) || null, byName: (n) => lib.find((w) => w.name === n) || null };
   const planned = { id: 'tri:brick', name: '70.3 brick run' };
   // New payload: id wins, also over a stale name
-  assert.deepEqual(H.runIdentity({ workoutId: 'r-thr', name: 'x' }, o), { name: 'Threshold 3×8', w: lib[0], free: false, fromPlan: false });
+  // New payload: id + matching name → that workout
+  assert.deepEqual(H.runIdentity({ workoutId: 'r-thr', name: 'Threshold 3×8' }, o), { name: 'Threshold 3×8', w: lib[0], free: false, fromPlan: false });
+  assert.equal(H.runIdentity({ workoutId: 'r-thr' }, o).w, lib[0]);
+  // An ":auto" id that now resolves to another workout: the payload's name stands, without the other one's steps
+  const auto = { byId: () => ({ id: 'tri:run-long:auto', name: '70.3 long run 1 h 30' }), byName: () => null };
+  assert.deepEqual(H.runIdentity({ workoutId: 'tri:run-long:auto', name: '70.3 long run 1 h 20' }, auto), { name: '70.3 long run 1 h 20', w: null, free: false, fromPlan: false });
   assert.equal(H.runIdentity({ workoutId: 'r-free', name: 'Free run' }, o).free, true);
   // Unknown id → its name
   assert.equal(H.runIdentity({ workoutId: 'gone', name: 'Old workout' }, o).name, 'Old workout');
@@ -83,5 +88,16 @@ console.log('history tests passed');
   assert.equal(H.stepsLine([{ d: 20, label: 'Stride' }, { d: 60, label: 'Jog' }, { d: 20, label: 'Stride' }, { d: 60, label: 'Jog' }]), '2 × 20 s Stride (1 min jog)');
   assert.equal(H.stepsLine([]), '');
   assert.equal(H.stepsLine(Array.from({ length: 9 }, (_, i) => S(1, 'Ramp ' + i)), 3), 'Ramp 0 1 min · Ramp 1 1 min · Ramp 2 1 min · +6 more');
+}
+// The workout's own zone decides the effect when it is known; measured power only when it isn't.
+{
+  const thr = { sport: 'run', summary: { avgPower: 236, secs: 2700 } };   // 0.98 of CP on average
+  assert.equal(H.effectOf(thr, { cp: 240, race }).label, 'VO2 max');
+  assert.equal(H.effectOf({ ...thr, planCat: 'Threshold' }, { cp: 240, race }).label, 'Threshold');
+  assert.equal(H.intensityOf({ ...thr, planCat: 'Threshold' }, { cp: 240 }).from, 'workout');
+  assert.equal(H.effectOf({ sport: 'bike', planCat: 'VO2 Max', summary: { np: 150, secs: 3000 } }, { ftp: 200, race }).label, 'VO2 max');
+  assert.equal(H.effectOf({ sport: 'bike', planCat: 'Endurance', summary: { np: 190, secs: 3600 } }, { ftp: 200, race }).label, 'Endurance');
+  // A category with no zone (a test) falls back to what was measured
+  assert.equal(H.effectOf({ sport: 'bike', planCat: 'Test', summary: { np: 185, secs: 1800 } }, { ftp: 200, race }).label, 'Threshold');
 }
 console.log('history: workout identity ok');

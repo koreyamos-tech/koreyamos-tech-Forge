@@ -24,6 +24,7 @@ struct RunSummary {
     let saved: Bool
     var kcal: Int? = nil  // active calories from the workout (Apple's estimate)
     var workoutId: String? = nil  // the Forge workout that was run (nil = free run), so the phone can name and describe it
+    var plan: RunWorkout? = nil   // that workout as it was run (description, zone, steps) — the phone keeps it as it was
     // Average pace in m/s (distance over moving time), for the "/mi" on the finish screen.
     var speed: Double? { time > 0 && miles > 0 ? miles * 1609.344 / time : nil }
 }
@@ -406,7 +407,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: false, kcal: activeKcal(b), workoutId: workout?.id)
+                saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout)
             summary = sum
             Stryd.shared.stop()
             // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard), and
@@ -612,7 +613,12 @@ extension WorkoutManager {
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
         // Which workout it was (Korey: "It needs to list the name and description of the workouts"); none = free run.
+        // Its description, zone and steps go along: ids like "tri:run-long:auto" mean a different workout later.
         if let v = s.workoutId { d["workoutId"] = v }
+        if let w = s.plan {
+            d["desc"] = w.desc; d["cat"] = w.cat
+            d["steps"] = w.steps.map { ["d": $0.d, "label": $0.label] as [String: Any] }
+        }
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["runDone": json])
         }
