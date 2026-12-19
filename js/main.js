@@ -2199,9 +2199,12 @@ function triOpts() {
 // a free run, "Watch run" for one recovered from the watch's record), else the run planned for that slot.
 const runByName = (n) => [ui.watchRunW, ...LIBRARY].find((w) => w && w.sport === 'run' && w.name === n) || null;
 const runIdOf = (r, planned = null) => H.runIdentity(r, { byId: (id) => { const w = workoutById(id); return w?.sport === 'run' ? w : null; }, byName: runByName, planned, freeId: FREE_RUN.id });
+// Its name alone, with no workout lookup: allActivities is used by the analysis that tri: ids resolve against, so a
+// lookup from here would call itself.
+const runNameOf = (r) => r.wk?.name || H.runIdentity(r).name;
 function watchRunActs() {
   const sv = strava.cached()?.activities || [];
-  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: r.wk?.name || runIdOf(r).name, startedAt: r.start, ref: r.workoutId || null,
+  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runNameOf(r), startedAt: r.start, ref: r.workoutId || null,
     summary: { secs: r.secs, distance: (+r.miles || 0) * 1609.34, avgPower: r.avgPower || null, avgHr: r.avgHr || null, tss: watchRunTss(r) || 0, compliance: r.comp ?? null } }))
     .filter((h) => !sv.some((a) => strava.sameWorkout(a, h)));
 }
@@ -2364,7 +2367,7 @@ function strainByDay(from, only = null) {
   for (const r of settings.runLog || []) {
     const d = dayOf(r.start); if (!d || (out[d] || []).some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
     const key = 'wr' + r.at;
-    push(d, { key, sport: 'run', name: r.wk?.name || runIdOf(r).name, at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
+    push(d, { key, sport: 'run', name: runNameOf(r), at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
       powerTss: watchRunTss(r), feel: feelFor(key, 'run', r.start) });
   }
   return out;
