@@ -271,27 +271,26 @@ export function adjustAfter(ex, item, set, profile, bodyLb) {
     return { w, reps, note: up > 0 ? (up > 1 ? 'Up two notches' : 'Up a notch') : up < 0 ? 'Backed off' : '' };
   }
   if (ex.load === 'bw') {
-    reps = r === 'xeasy' ? set.reps + 4 : r === 'easy' ? set.reps + 2 : r === 'right' ? set.reps : Math.max(1, set.reps - (set.reps < lo ? 2 : 1));
-    return { w: 0, reps, note: r === 'xeasy' ? '+4 reps' : r === 'easy' ? '+2 reps' : '' };
+    reps = r === 'xeasy' ? set.reps + 2 : r === 'easy' ? set.reps + 1 : r === 'right' ? set.reps : Math.max(1, set.reps - 1);
+    return { w: 0, reps, note: r === 'xeasy' ? '+2 reps' : r === 'easy' ? '+1 rep' : '' };
   }
-  // Weighted: the rating's reps-in-reserve say what this set implies you can lift for the middle of the range with
-  // ~2 left; Easy / Super easy jump to that (at least 1–3 steps, at most +25%), No more below the range drops to it.
-  const mid = Math.round((lo + hi) / 2), bwBase = ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0;
-  const implied = roundW(ex, loadFor(e1rm(effLoad(ex, set.w, bodyLb), set.reps, RIR[r] ?? 2), mid, 2) - bwBase, profile, -1);
+  // Weighted — small steps inside a session (Korey: "smaller steps", after weights bounced around on front squats):
+  // Easy +1 step, Super easy +2, never more than +10% unless one step is already more; No more below the range
+  // −1 step (−2 if 3+ reps short). Bigger moves wait for the next session (`suggest`).
   let note = '';
   if (r === 'xeasy' || r === 'easy') {
-    const steps = r === 'xeasy' ? (set.reps >= hi ? 3 : 2) : (set.reps >= hi ? 2 : 1);
-    w = Math.max(bump(ex, set.w, profile, steps), implied);
-    if (set.w > 0) w = Math.min(w, Math.max(bump(ex, set.w, profile, steps), roundW(ex, set.w * 1.25, profile, -1)));
+    const steps = r === 'xeasy' ? 2 : 1;
+    w = bump(ex, set.w, profile, steps);
+    if (set.w > 0) w = Math.min(w, Math.max(bump(ex, set.w, profile, 1), roundW(ex, set.w * 1.1, profile, -1)));
     note = `+${w - set.w} lb — that was ${r === 'xeasy' ? 'super easy' : 'easy'}`;
-    reps = Math.max(lo, Math.min(hi, w > set.w ? Math.min(set.reps, mid) : set.reps));
+    reps = Math.max(lo, Math.min(hi, set.reps));
   } else if (r === 'right') {
     if (set.reps >= hi + 2) { w = bump(ex, set.w, profile, 1); note = `+${w - set.w} lb — you’re above the rep range`; reps = Math.max(lo, hi - 2); }
     else reps = Math.max(lo, Math.min(hi, set.reps));
   } else {
     // No more: hold the weight if you were in the range (one rep fewer), else drop to what lands in the range.
     if (set.reps >= lo) reps = Math.max(lo, set.reps - (set.reps > lo ? 1 : 0));
-    else { w = Math.min(bump(ex, set.w, profile, set.reps < lo - 2 ? -2 : -1), Math.max(0, implied)); note = `${w - set.w} lb so the next set lands in the range`; reps = lo; }
+    else { w = Math.max(0, bump(ex, set.w, profile, set.reps < lo - 2 ? -2 : -1)); note = `${w - set.w} lb so the next set lands in the range`; reps = lo; }
   }
   if (ex.load === 'bwplus' && w < 0) w = 0;
   return { w, reps, note };

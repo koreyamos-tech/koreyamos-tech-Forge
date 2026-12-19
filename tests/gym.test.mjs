@@ -81,7 +81,13 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const after = (rating, reps = 10) => adjustAfter(ex, item, { w: 50, reps, rating }, profile, B);
   const xe = after('xeasy'), e = after('easy'), r = after('right'), m = after('max', 6), m2 = after('max', 9);
   console.log('  50 lb × 10 →', { xeasy: xe.w, easy: e.w, right: r.w, 'max@6': m.w, 'max@9': m2.w });
-  ok(xe.w >= 60 && xe.w <= 65 && e.w >= 55 && e.w < xe.w, 'in-session: Super easy +10–15 lb, Easy +5 or more');
+  ok(xe.w === 55 && e.w === 55, 'in-session small steps: 50 lb dumbbells go up one 5 lb step at most (+10% cap)');
+  const bb = byId['bb-front-squat'] || byId[Object.keys(byId).find((k) => byId[k].load === 'bb')], it2 = { lo: 4, hi: 6, plan: [{ w: 185, reps: 5 }] };
+  const sq = (rating, reps = 5) => adjustAfter(bb, it2, { w: 185, reps, rating }, profile, B).w;
+  console.log('  185 × 5 →', { xeasy: sq('xeasy'), easy: sq('easy'), 'max@2': sq('max', 2) });
+  ok(sq('xeasy') === 195 && sq('easy') === 190 && sq('max', 2) >= 175, 'front squat 185: Super easy 195, Easy 190, No more at 2 reps ≥ 175 (never more than ±10 lb)');
+  const pu = adjustAfter({ ...byId['db-bench'], load: 'bw' }, { lo: 6, hi: 10 }, { w: 0, reps: 8, rating: 'xeasy' }, profile, B);
+  ok(pu.reps === 10, 'bodyweight: Super easy +2 reps');
   ok(r.w === 50 && m2.w === 50 && m.w < 50, 'Just right holds; No more holds in range, drops below it');
   // Next session: double progression moves faster.
   const sess = (rating, reps = 10) => [{ startedAt: Date.now() - 3 * DAY, blocks: [{ items: [{ ex: 'db-bench', done: [1, 2, 3].map(() => ({ w: 50, reps, rating })) }] }] }];

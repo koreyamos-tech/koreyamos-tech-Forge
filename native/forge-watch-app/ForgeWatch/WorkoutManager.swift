@@ -855,11 +855,12 @@ extension WorkoutManager {
         let lo = ex.lo ?? 1, hi = ex.hi ?? 99
         var dw = 0.0, dr = 0
         if ex.bw {
-            dr = ex.timed ? (k == "xeasy" ? 20 : k == "easy" ? 10 : k == "max" ? -10 : 0) : (k == "xeasy" ? 4 : k == "easy" ? 2 : k == "max" ? -1 : 0)
+            // Small steps (Korey: "smaller steps"), the same as the phone's adjustAfter.
+            dr = ex.timed ? (k == "xeasy" ? 10 : k == "easy" ? 5 : k == "max" ? -5 : 0) : (k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" ? -1 : 0)
         } else {
-            let top = d.reps >= hi
-            let steps: Double = k == "xeasy" ? (top ? 3 : 2) : k == "easy" ? (top ? 2 : 1) : k == "max" && d.reps < lo ? (d.reps < lo - 2 ? -2 : -1) : 0
+            let steps: Double = k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" && d.reps < lo ? (d.reps < lo - 2 ? -2 : -1) : 0
             dw = steps * ex.step
+            if steps > 1, d.w > 0 { dw = min(dw, max(ex.step, (d.w * 0.1 / ex.step).rounded(.down) * ex.step)) }   // ≤ +10% unless one step is more
             if k == "max" && d.reps >= lo && !ex.timed { dr = -1 }
         }
         rateMove[di] = (dw, dr)
