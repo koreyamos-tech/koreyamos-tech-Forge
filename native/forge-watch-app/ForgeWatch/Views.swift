@@ -330,7 +330,13 @@ struct RunMetrics: View {
                 RoundedRectangle(cornerRadius: 14).fill(band.opacity(0.28))
                 RoundedRectangle(cornerRadius: 14).stroke(band, lineWidth: 3)
                 VStack(spacing: 0) {
-                    if wm.target != nil {
+                    if let n = upcoming {
+                        // Last 10 s of a step: what's next and its range, so you can match it the moment it starts.
+                        Text("NEXT \(Int((n.from * (1 - runBand)).rounded()))–\(Int((n.from * (1 + runBand)).rounded())) W")
+                            .font(.system(size: 13, weight: .heavy).monospacedDigit()).foregroundStyle(.yellow)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .accessibilityLabel("Next interval \(n.label), \(Int(n.from.rounded())) watts")
+                    } else if wm.target != nil {
                         Text(stateText).font(.system(size: 13, weight: .heavy)).foregroundStyle(band)
                     }
                     Text(p.map(String.init) ?? "--").font(.system(size: 50, weight: .bold, design: .rounded).monospacedDigit())
@@ -355,6 +361,13 @@ struct RunMetrics: View {
         .overlay { if wm.paused { PausedOverlay() } }
     }
 
+    /// The next step, during the last 10 s of the current one (none after the last step).
+    var upcoming: LiveStep? {
+        guard !wm.steps.isEmpty, !wm.finishedPlan, wm.stepIndex + 1 < wm.steps.count else { return nil }
+        let s = wm.steps[wm.stepIndex]
+        let left = s.start + s.d - wm.elapsed
+        return left > 0 && left <= 10 ? wm.steps[wm.stepIndex + 1] : nil
+    }
     var stateText: String {
         switch wm.targetState { case .inZone: return "IN ZONE"; case .under: return "▲ PUSH"; case .over: return "▼ EASE OFF" }
     }

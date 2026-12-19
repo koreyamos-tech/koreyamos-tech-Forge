@@ -169,6 +169,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var runStart = Date()
     private var offSince: Date?
     private var lastNudge = Date.distantPast
+    private var warnedStep = -1      // the step whose "next interval in 10 s" buzz has played
+    private var lastCount = 0        // the last 3-2-1 tap before a step change
 
     var running: Bool { mode != nil }
     var total: Double { steps.last.map { $0.start + $0.d } ?? 0 }
@@ -304,7 +306,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; powerBuf = []; builderDistance = 0; strydDistance = 0
-        powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast
+        powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
@@ -494,6 +496,19 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let s = steps[i]
         let t = s.target(at: elapsed)
         target = t
+        // Heads-up before the interval changes (Korey: "vibrate when interval is ending to notify me to look at upcoming
+        // interval power"): a strong buzz 10 s out (the screen then shows NEXT and its power range), then a tap at 3, 2, 1;
+        // the step change itself plays .notification above. Not before the end of the plan (that has its own .success).
+        let left = s.start + s.d - elapsed
+        let endsInto = i + 1 < steps.count
+        if endsInto, left > 0, left <= 10, s.d >= 20, warnedStep != i {
+            warnedStep = i
+            WKInterfaceDevice.current().play(.notification)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { WKInterfaceDevice.current().play(.directionUp) }
+        }
+        let count = Int(left.rounded(.up))
+        if endsInto, (1...3).contains(count), count != lastCount { lastCount = count; WKInterfaceDevice.current().play(.click) }
+        if count > 3 { lastCount = 0 }
         guard let p = power3 else { return }
         let e = (Double(p) - t) / t
         targetState = abs(e) <= runBand ? .inZone : (e < 0 ? .under : .over)
@@ -504,7 +519,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // A tap on the wrist when you've been out of the band for 10 s (not in the first 15 s of a step), at most every 25 s.
         if targetState == .inZone { offSince = nil; return }
         if offSince == nil { offSince = now }
-        if elapsed - s.start > 15, let since = offSince, now.timeIntervalSince(since) > 10, now.timeIntervalSince(lastNudge) > 25 {
+        if elapsed - s.start > 15, !(endsInto && left <= 10), let since = offSince, now.timeIntervalSince(since) > 10, now.timeIntervalSince(lastNudge) > 25 {
             lastNudge = now
             WKInterfaceDevice.current().play(targetState == .under ? .directionUp : .directionDown)
         }
@@ -717,8 +732,8 @@ extension WorkoutManager {
         var sets = [LiftSet(e: 0, w: 95, reps: 8, rest: 60, warm: true), LiftSet(e: 0, w: 140, reps: 5, rest: 60, warm: true)]
         for _ in 0..<3 { sets.append(LiftSet(e: 0, w: 185, reps: 5, rest: 150, warm: false)) }
         for _ in 0..<3 { sets.append(LiftSet(e: 1, w: 0, reps: 8, rest: 90, warm: false)) }
-        if screen == "run" || screen == "ride" {
-            hr = 151; elapsed = 850; distance = 2900
+        if screen == "run" || screen == "runnext" || screen == "ride" {
+            hr = 151; elapsed = screen == "runnext" ? 1074 : 850; distance = 2900
             if screen == "ride" { feedLabel = "RIDE HR"; mode = .ride; return }
             steps = [LiveStep(start: 0, d: 600, from: 180, to: 180, pct: 0.65, label: "Warm up"),
                      LiveStep(start: 600, d: 480, from: 250, to: 250, pct: 0.9, label: "Threshold"),
