@@ -1036,9 +1036,13 @@ struct LiftSummaryView: View {
     }
 }
 
-// Simulator screenshots only: `-demoBottom` opens the overviews scrolled to the end.
+// Simulator screenshots only: `-demoAnchor center|bottom` opens the overviews scrolled there.
 #if DEBUG
-let demoAnchor: UnitPoint = ProcessInfo.processInfo.arguments.contains("-demoBottom") ? .bottom : .top
+let demoAnchor: UnitPoint = {
+    let a = ProcessInfo.processInfo.arguments
+    guard let i = a.firstIndex(of: "-demoAnchor"), i + 1 < a.count else { return .top }
+    return a[i + 1] == "bottom" ? .bottom : a[i + 1] == "center" ? .center : .top
+}()
 #else
 let demoAnchor: UnitPoint = .top
 #endif
