@@ -671,16 +671,23 @@ extension WorkoutManager {
         var w = w0
         let before = lift?.mirror == true ? [] : liftDone
         let oldEx = lift?.exercises ?? []
-        mode = .lift; feedSaves = false; feedLabel = "RIDE HR"
-        lift = w; liftSets = w.sets; liftIdx = 0; liftDone = []; rateMove = [:]
-        restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; lastRef = nil; finishedPlan = false; endedByPhone = false; discardNext = false
-        for d in before where d.e < oldEx.count {
+        // Place every set already done here first. If one has no place in the phone's session (an exercise it doesn't
+        // have), don't take it over: this session stays, and the phone folds it in at the end (mergeWatchSets).
+        var placed: [(String, DoneSet)] = []
+        for d in before {
+            guard d.e < oldEx.count else { return }
             let exId = oldEx[d.e].id
             guard let i = w.sets.indices.first(where: { j in
                 let s = w.sets[j]
                 return s.d == nil && s.ref != nil && s.isWarm == d.warm && s.e < w.exercises.count && w.exercises[s.e].id == exId
-            }), let r = w.sets[i].ref else { continue }
+            }), let r = w.sets[i].ref else { return }
             w.sets[i].d = LiftSetDone(w: d.w, reps: d.reps, rating: d.rating)
+            placed.append((r, d))
+        }
+        mode = .lift; feedSaves = false; feedLabel = "RIDE HR"
+        lift = w; liftSets = w.sets; liftIdx = 0; liftDone = []; rateMove = [:]
+        restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; lastRef = nil; finishedPlan = false; endedByPhone = false; discardNext = false
+        for (r, d) in placed {
             tell(["ev": "done", "ref": r, "w": d.w, "reps": d.reps, "rating": d.rating, "t": d.t])
             lastRef = r
         }
@@ -858,7 +865,7 @@ extension WorkoutManager {
             // Small steps (Korey: "smaller steps"), the same as the phone's adjustAfter.
             dr = ex.timed ? (k == "xeasy" ? 10 : k == "easy" ? 5 : k == "max" ? -5 : 0) : (k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" ? -1 : 0)
         } else {
-            let steps: Double = k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" && d.reps < lo ? (d.reps < lo - 2 ? -2 : -1) : 0
+            let steps: Double = k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" && (ex.timed || d.reps < lo) ? (!ex.timed && d.reps < lo - 2 ? -2 : -1) : 0
             dw = steps * ex.step
             if steps > 1, d.w > 0 { dw = min(dw, max(ex.step, (d.w * 0.1 / ex.step).rounded(.down) * ex.step)) }   // ≤ +10% unless one step is more
             if k == "max" && d.reps >= lo && !ex.timed { dr = -1 }

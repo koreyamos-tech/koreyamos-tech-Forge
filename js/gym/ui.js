@@ -137,8 +137,12 @@ export function watchLiftFor({ profileId, split, minutes } = {}) {
   const sp = split && G.SPLITS[split] ? split : sug.split;
   const plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split: sp, minutes: Math.max(30, minutes || p.minutes || 45), fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
     bodyLb: bodyLb(), easy: !split && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
-  return toWatchLift(plan, { profile: p });
+  const lift = toWatchLift(plan, { profile: p });
+  // Kept so a strength workout the watch starts from this can open as the very same session on the phone.
+  safe(() => localStorage.setItem(WATCH_PLAN, JSON.stringify({ id: lift.id, profileId: p.id, plan, at: Date.now() })));
+  return lift;
 }
+const WATCH_PLAN = 'forge.gym.watchplan.v1';
 // The workout on the Strength screen right now (for "Do it on Apple Watch").
 export function watchLiftNow() { const { plan } = currentPlan(); return toWatchLift(plan, { profile: profile() }); }
 
@@ -482,28 +486,37 @@ function editProfile(p, el, isNew) {
 }
 
 // ---------------------------------------------------------------- live session
-function start(plan) {
-  const p = profile();
+function start(plan, { profile: p = profile(), startedAt = Date.now() } = {}) {
   const blocks = structuredClone(plan.blocks);
   // Warm-up sets for the first loaded lift.
   for (const b of blocks) for (const it of b.items) if (it.warmup) it.warm = G.warmups(byId[it.ex], it.plan[0].w, it.plan[0].reps).map((x) => ({ ...x, warmup: true }));
-  live = { id: 'g' + Date.now(), name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes,
-    startedAt: Date.now(), blocks, restEnd: null, restFor: null, focus: 0, notes: {} };
+  live = { id: 'g' + startedAt, name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes,
+    startedAt, blocks, restEnd: null, restFor: null, focus: 0, notes: {} };
   uids();
   // Korey: "make sure watch heart rate starts when starting strength session" + "phone and watch gym screens should
   // communicate real time": the same session opens on the watch (heart rate, sets, weights, ratings both ways).
   if (H.mirrorLift) { live.watch = true; H.mirrorLift.start(liftState()).catch((e) => { live && (live.watch = false); saveLive(); H.toast(`Watch: ${e.message || e}`); }); }
   saveLive(); openLive();
 }
-function startForWatch() {
+// The watch started strength by itself (want = {id, t}): open the same workout here, timed from the watch's start.
+// The watch's "STRENGTH · TODAY" is the plan watchLiftFor saved under that id; the heart-rate feed (no id) gets the
+// Strength screen's plan; an unknown workout, or one the phone has already logged a session for since, is left alone.
+function startForWatch(want) {
   if (!H.mirrorLift) return;
   if (live) { live.watch = true; saveLive(); H.mirrorLift.start(liftState()).catch(() => {}); return; }
-  const { plan } = currentPlan();
+  const t = Math.min(Date.now(), +want.t || Date.now());
+  if (state.sessions.some((x) => !x.deleted && (x.endedAt || x.startedAt) > t - 5 * 60e3)) return;
+  let plan = null, p = profile();
+  if (want.id) {
+    const saved = safe(() => JSON.parse(localStorage.getItem(WATCH_PLAN) || 'null'));
+    if (!saved || saved.id !== want.id || !saved.plan?.blocks?.length) return;
+    plan = saved.plan; p = state.profiles.find((x) => x.id === saved.profileId) || p;
+  } else plan = currentPlan().plan;
   if (!plan?.blocks?.length) return;
-  start(plan);
+  start(plan, { profile: p, startedAt: t });
   H.toast('Strength started on your watch — it’s live here too: edit sets or tap ▶ How to');
 }
-let syncT = null, quietSave = false;
+let syncT = null, quietSave = false, pgCache = {};
 // Every exercise in the live session gets its own id (u): watch refs name it, so a swap, skip or added exercise on
 // the phone can't move a set the watch sent (or queued) onto another exercise.
 function uids() { if (!live) return; live.seq ||= 0; for (const b of live.blocks) for (const it of b.items) if (it.u == null) it.u = 'x' + ++live.seq; }
@@ -520,12 +533,12 @@ function liftState({ ended = false, discard = false } = {}) {
   uids();
   const p = profile(), exercises = [], idx = {}, sets = [];
   // Progress figures don't change during a session: worked out once.
-  live._pg ||= (() => { const st = G.exerciseStats(sessions(), bodyLb()), bw = bodyLb(); return (id) => progressOf(id, st, bw); })();
+  if (pgCache.id !== live.id) { const st = G.exerciseStats(sessions(), bodyLb()), bw = bodyLb(); pgCache = { id: live.id, fn: (id) => progressOf(id, st, bw) }; }
   const exOf = (it) => {
     if (idx[it.ex] != null) return idx[it.ex];
     const ex = byId[it.ex]; idx[it.ex] = exercises.length;
     exercises.push({ id: it.ex, name: ex.name, unit: ex.load === 'db' ? 'lb each' : ex.load === 'bwplus' ? '+lb' : 'lb', step: G.stepOf(ex, p) || 5,
-      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...live._pg(it.ex) });
+      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...pgCache.fn(it.ex) });
     return idx[it.ex];
   };
   live.blocks.forEach((b, bi) => {
@@ -567,7 +580,7 @@ export function watchLiftEvent(m) {
   // A strength workout started on the watch asks for the same session here (live, editable, How-to demos): start
   // today's plan as a mirrored session — the watch takes it over and sends the sets it already did.
   const want = (m.events || []).find((e) => e.ev === 'want');
-  if (want && Date.now() - (+want.t || 0) < 3 * 3600e3) startForWatch();
+  if (want && Date.now() - (+want.t || 0) < 3 * 3600e3) startForWatch(want);
   if (!live || (m.id && m.id !== live.id && !m.events)) return false;
   if (m.hr) {
     live.hr = m.hr; live.hrAt = Date.now(); live.hrN = (live.hrN || 0) + 1; live.hrSum = (live.hrSum || 0) + m.hr; live.hrMax = Math.max(live.hrMax || 0, m.hr);

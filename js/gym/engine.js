@@ -267,7 +267,7 @@ export function adjustAfter(ex, item, set, profile, bodyLb) {
   const r = rateKey(set.rating);
   if (ex.timed) {
     const up = r === 'xeasy' ? 2 : r === 'easy' ? 1 : r === 'max' ? -1 : 0;
-    if (ex.load === 'bw') reps = Math.max(10, set.reps + up * 10); else { w = bump(ex, set.w, profile, up); reps = set.reps; }
+    if (ex.load === 'bw') reps = Math.max(10, set.reps + up * 5); else { w = bump(ex, set.w, profile, up); reps = set.reps; }   // ±5 s per notch (same as the watch)
     return { w, reps, note: up > 0 ? (up > 1 ? 'Up two notches' : 'Up a notch') : up < 0 ? 'Backed off' : '' };
   }
   if (ex.load === 'bw') {
