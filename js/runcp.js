@@ -161,52 +161,68 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
     break;
   }
   if (!hard) {
-    // Envelope of 2-point estimates: a short hard effort (3–5 min) with a long one (9–20 min), both clearly hard.
-    // Without a test this can only RAISE CP: structured sessions that weren't all-out say nothing about a lower one.
+    // 2-point estimates from a short hard effort (3–5 min) and a long one (9–20 min), both clearly hard.
+    // Without a test this can only RAISE CP (sessions that weren't all-out say nothing about a lower one). The highest
+    // pair wins (a long effort that wasn't all-out reads low), but W′ must be ≥ 30 s × CP — a short effort that wasn't
+    // all-out reads high with a small W′, and that is what this gate throws out.
     for (const sd of [180, 300]) for (const ld of [540, 600, 720, 900, 1200]) {
       const s = best(sd, 42, since), l = best(ld, 42, since);
       if (!s || !l) continue;
       const cp = (l.w * l.d - s.w * s.d) / (l.d - s.d), tau = (s.w - cp) * s.d / cp;
-      if (!(tau >= 20 && tau <= 150 && s.w >= 1.1 * l.w && s.w >= 1.08 * cp0 && l.w >= 0.95 * cp0 && cp > cp0)) continue;
+      if (!(tau >= 30 && tau <= 150 && s.w >= 1.1 * l.w && s.w >= 1.08 * cp0 && l.w >= 0.95 * cp0)) continue;
       if (!hard || cp > hard.cp) hard = { cp, wp: tau * cp, at: Math.max(s.at, l.at), basis: `your hardest efforts since CP last changed (${sd / 60} min at ${Math.round(s.w)} W, ${ld / 60} min at ${Math.round(l.w)} W)` };
     }
+    if (hard && hard.cp <= cp0) hard = null;
   }
 
-  // 2) Heart-rate trend: power at a reference heart rate, per run — with the anchor's own reference when it has one.
+  // 2) Heart-rate trend: power at a reference heart rate, per run — with the anchor's own reference when it has one, so
+  //    both sides are measured alike. A fresh reference from all the data goes into the next anchor.
   const blocks = runs.flatMap((r) => (r.blocks || []).map((b) => ({ ...b, run: r })));
   const A0 = state.anchor && now - state.anchor.at < 150 * DAY ? state.anchor : null;
-  let refHr = A0?.refHr || null, slope = A0?.slope || null, perRun = [], rec = null, recN = 0;
+  let fresh = null;
   if (blocks.length >= 3) {
-    if (!refHr || !slope) {
-      refHr = median(blocks.map((b) => b.hr));
-      // dHR/dW from the data when it spans a wide enough power range, otherwise a typical value (~28 bpm from 75% CP to CP).
-      const ps = blocks.map((b) => b.p), spread = Math.max(...ps) - Math.min(...ps);
-      const reg = fitLine(blocks.map((b) => ({ x: b.p, y: b.hr })));
-      const prior = 112 / (cp0 || 250);
-      slope = reg && reg.k > 0.1 && reg.k < 1.5 && spread > 0.15 * (cp0 || 250) && blocks.length >= 20 && reg.r2 > 0.3 ? reg.k : prior;
-    }
-    perRun = runs.filter((r) => r.blocks?.length).map((r) => ({ at: r.at, pref: median(r.blocks.map((b) => b.p + (refHr - b.hr) / slope)) }));
-    const recent = perRun.filter((x) => now - x.at <= 21 * DAY);
-    if (recent.length >= 3) { rec = median(recent.map((x) => x.pref)); recN = recent.length; }
+    // dHR/dW from the data when it spans a wide enough power range, otherwise a typical value (~28 bpm from 75% CP to CP).
+    const ps = blocks.map((b) => b.p), spread = Math.max(...ps) - Math.min(...ps);
+    const reg = fitLine(blocks.map((b) => ({ x: b.p, y: b.hr })));
+    const prior = 112 / (cp0 || 250);
+    fresh = { refHr: median(blocks.map((b) => b.hr)), slope: reg && reg.k > 0.1 && reg.k < 1.5 && spread > 0.15 * (cp0 || 250) && blocks.length >= 20 && reg.r2 > 0.3 ? reg.k : prior };
   }
+  const prefsWith = (ref) => (ref ? runs.filter((r) => r.blocks?.length).map((r) => ({ at: r.at, pref: median(r.blocks.map((b) => b.p + (ref.refHr - b.hr) / ref.slope)) })) : []);
+  // Median heart-rate power of the runs in the 3 weeks up to t, with how much it scatters (for "is this change real?").
+  const win = (list, t) => {
+    const w = list.filter((x) => x.at <= t + 36e5 && t - x.at <= 21 * DAY).map((x) => x.pref);
+    if (w.length < 3) return null;
+    const m = median(w), sd = Math.max(1, 1.4826 * median(w.map((x) => Math.abs(x - m))));
+    return { m, n: w.length, sd };
+  };
+  const ref = A0?.refHr && A0?.slope ? { refHr: A0.refHr, slope: A0.slope } : fresh;
+  const perRun = prefsWith(ref), freshRuns = ref === fresh ? perRun : prefsWith(fresh);
+  const R = win(perRun, now), rec = R?.m ?? null, recN = R?.n || 0, freshRec = win(freshRuns, now)?.m ?? null;
   // The heart-rate power when the anchor was set, worked out again from the runs of the 3 weeks before it (so runs read
   // later count on both sides); the stored value when those runs are gone.
-  const prefAt = (t) => { const w = perRun.filter((x) => x.at <= t + 36e5 && t - x.at <= 21 * DAY); return w.length >= 3 ? median(w.map((x) => x.pref)) : null; };
-  let anchor = A0, newAnchor = null;
+  let anchor = A0, newAnchor = null, AW = null;
   if (A0) {
     const fixRef = !A0.refHr || !A0.slope;                                          // set before there was a reference
-    const p = prefAt(A0.prefAt ?? A0.at) ?? (fixRef ? null : A0.pref);
-    if (p) { anchor = { ...A0, pref: p }; if (fixRef && refHr) newAnchor = anchor = { ...anchor, refHr, slope }; }
-    else if (rec) newAnchor = anchor = { ...A0, prefAt: now, pref: rec, refHr, slope };   // set with no runs to compare: from now
-  } else if (rec) newAnchor = anchor = { cp: cp0, at: now, prefAt: now, pref: rec, refHr, slope, why: 'start' };
+    AW = win(perRun, A0.prefAt ?? A0.at);
+    const p = AW?.m ?? (fixRef ? null : A0.pref);
+    if (p) { anchor = { ...A0, pref: p }; if (fixRef && fresh) newAnchor = anchor = { ...anchor, ...fresh }; }
+    else if (rec) { newAnchor = anchor = { ...A0, prefAt: now, pref: rec, ...ref }; AW = R; }   // set with no runs to compare: from now
+  } else if (rec) { newAnchor = anchor = { cp: cp0, at: now, prefAt: now, pref: rec, ...ref, why: 'start' }; AW = R; }
 
   let est = null, method = null, basis = '', confidence = 0, evidenceAt = null;
   if (hard) {
     est = hard.cp; method = 'test'; basis = hard.basis; confidence = hard.test ? 0.9 : 0.8; evidenceAt = hard.at;
   } else if (rec && anchor?.pref) {
+    // Only a real change counts: 5+ runs in the last 3 weeks, and a gap of at least 3% that is also well beyond how much
+    // runs scatter day to day (heart rate wobbles a few beats with heat, sleep, caffeine).
     const ratio = clamp(rec / anchor.pref, 0.92, 1.08);
-    est = anchor.cp * ratio; method = 'hr'; confidence = 0.6;
-    basis = `heart rate vs power on your last ${recN} runs: at ${Math.round(refHr)} bpm you now hold ${Math.round(rec)} W vs ${Math.round(anchor.pref)} W ${anchor.why === 'test' ? 'after your last hard efforts' : 'when this CP was set'} (${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).toFixed(1)}%)`;
+    // scatter of one run, pooled from both windows (a small window's own estimate is unreliable), at least 2% of power;
+    // the gap must be 2.5× the uncertainty of the two medians — daily checks over weeks would otherwise find chance gaps
+    const sd = Math.max(R.sd, AW?.sd ?? 0, 0.02 * anchor.pref), nA = AW?.n ?? R.n;
+    const noise = 2.5 * 1.25 * sd * Math.sqrt(1 / R.n + 1 / nA);
+    const real = recN >= 5 && Math.abs(rec - anchor.pref) >= Math.max(0.03 * anchor.pref, noise);
+    est = real ? anchor.cp * ratio : cp0; method = 'hr'; confidence = 0.6;
+    basis = `heart rate vs power on your last ${recN} runs: at ${Math.round(ref.refHr)} bpm you now hold ${Math.round(rec)} W vs ${Math.round(anchor.pref)} W ${anchor.why === 'test' ? 'after your last hard efforts' : 'when this CP was set'} (${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).toFixed(1)}%${real ? '' : recN < 5 ? ', needs 5 runs in 3 weeks to count' : ', within day-to-day scatter'})`;
   }
   // 3) Floor from long steady efforts newer than the last change (assumes a generous W′ of 90 s × CP): only raises CP.
   let floor = 0, floorWhy = '', floorAt = null;
@@ -223,10 +239,11 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
   const tau = hard ? clamp(hard.wp / hard.cp, 20, 150) : state.tau || 60;
 
   const lastRun = runs.length ? runs[runs.length - 1].at : null;
-  const out = { cp: cp0, change: 0, ready: false, method, basis, confidence, anchor: newAnchor, rec: rec && Math.round(rec), recRaw: rec, re, tau: Math.round(tau),
-    refHr: refHr && Math.round(refHr), ref: refHr && slope ? { refHr, slope } : null,
-    // the heart-rate power at the time of the evidence (a test's own days), kept with the new anchor when you accept
-    prefEvidence: evidenceAt ? prefAt(evidenceAt) ?? rec : rec,
+  const out = { from: cp0, cp: cp0, change: 0, ready: false, method, basis, confidence, anchor: newAnchor, rec: rec && Math.round(rec), re, tau: Math.round(tau),
+    refHr: ref && Math.round(ref.refHr), evidenceAt,
+    // for a new anchor (you accept, or set CP yourself): a fresh heart-rate reference and the power at that reference
+    // around the evidence (a test's own days) and now
+    fresh: fresh && { ...fresh, rec: freshRec, atEvidence: evidenceAt ? win(freshRuns, evidenceAt)?.m ?? freshRec : freshRec },
     runs: runs.length, withPower: runs.filter((r) => r.mmp && Object.keys(r.mmp).length).length, lastRun,
     stale: !lastRun || now - lastRun > 21 * DAY, curve: DURS.map((d) => best(d)).filter(Boolean).map((b) => ({ d: b.d, w: Math.round(b.w), at: b.at })) };
   if (est == null) { out.need = runs.length ? 'A few more runs with your Stryd and a heart-rate strap or watch (3 in the last 3 weeks), or a CP test.' : 'Runs with your Stryd on Strava (power + heart rate).'; return out; }
@@ -245,7 +262,7 @@ function fmtDate(t) { return new Date(t).toLocaleDateString('en-US', { month: 's
 
 // Is this suggestion worth showing? Not if you said "Not now" to about the same number in the last 14 days.
 export function shouldSuggest(state, res, cp, now = Date.now()) {
-  if (!res?.ready || res.cp === cp) return false;
+  if (!res?.ready || res.cp === cp || res.from !== cp) return false;   // worked out for another CP: stale
   const d = state?.dismiss;
   return !(d && now - d.at < 14 * DAY && Math.abs(res.cp - d.cp) < Math.max(2, cp * 0.02));
 }
@@ -253,14 +270,17 @@ export function shouldSuggest(state, res, cp, now = Date.now()) {
 // You tapped "Use it": the new state (caller sets settings.cp = res.cp). A test or long effort becomes the new anchor
 // at the CP actually set; a heart-rate change keeps the anchor (changes measured from one base never compound).
 export function acceptEstimate(state, res, cp, now = Date.now()) {
-  if (!res?.ready) return null;
+  if (!res?.ready || res.from !== cp) return null;
   const s = { ...state, log: [...(state.log || [])] };
   if (res.anchor) s.anchor = res.anchor;
   const prev = { anchor: s.anchor || null, since: state.since || null };
   s.log.unshift({ at: now, from: cp, to: res.cp, method: res.method, basis: res.basis, prev });
   s.log = s.log.slice(0, 30);
   s.since = now;
-  if (res.method !== 'hr') s.anchor = { cp: res.cp, at: now, prefAt: now, pref: res.prefEvidence ?? null, refHr: res.ref?.refHr ?? s.anchor?.refHr ?? null, slope: res.ref?.slope ?? s.anchor?.slope ?? null, why: res.method };
+  if (res.method !== 'hr') {
+    s.anchor = res.fresh ? { cp: res.cp, at: now, prefAt: res.evidenceAt ?? now, pref: res.fresh.atEvidence ?? null, refHr: res.fresh.refHr, slope: res.fresh.slope, why: res.method }
+      : { cp: res.cp, at: now, prefAt: now, pref: null, why: res.method };
+  }
   delete s.dismiss;
   return s;
 }
@@ -280,8 +300,8 @@ export function undoChange(state, at, cp, now = Date.now()) {
 // You set CP yourself (Settings): that's the new anchor, compared from today's runs on.
 export function setByYou(state, from, to, res, now = Date.now()) {
   const s = { ...state, log: [{ at: now, from, to, method: 'you' }, ...(state.log || [])].slice(0, 30), since: now };
-  s.anchor = { cp: to, at: now, prefAt: now, pref: res?.recRaw ?? null, refHr: res?.ref?.refHr ?? null, slope: res?.ref?.slope ?? null, why: 'you' };
-  if (!s.anchor.refHr || !s.anchor.slope) { s.anchor.pref = null; delete s.anchor.refHr; delete s.anchor.slope; }
+  const f = res?.fresh;
+  s.anchor = f ? { cp: to, at: now, prefAt: now, pref: f.rec ?? null, refHr: f.refHr, slope: f.slope, why: 'you' } : { cp: to, at: now, prefAt: now, pref: null, why: 'you' };
   delete s.dismiss;
   return s;
 }

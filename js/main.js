@@ -676,7 +676,8 @@ function showToast(msg, act) {
   const done = () => { clearTimeout(toastT); t.hidden = true; ui.toastActUntil = 0; const n = toastQ.shift(); if (n) showToast(n.msg, n.act); };
   if (act) {
     const b = document.createElement('button'); b.className = 'chip'; b.style.marginLeft = '10px'; b.textContent = act.label;
-    b.onclick = () => { done(); act.fn(); }; t.appendChild(b);
+    // the button's own action first (it may show its own toast, e.g. "back to 230 W"); waiting toasts follow it
+    b.onclick = () => { clearTimeout(toastT); t.hidden = true; ui.toastActUntil = 0; act.fn(); if (t.hidden) done(); }; t.appendChild(b);
   }
   clearTimeout(toastT); toastT = setTimeout(done, act ? 8000 : 3500);
 }
@@ -1378,7 +1379,7 @@ function saveSettingsForm() {
   const before = { ftp: settings.ftp, cp: settings.cp };
   settings.ftp = clamp(+f.ftp.value, 50, 600, settings.ftp);
   settings.cp = clamp(+f.cp.value, 50, 700, settings.cp);
-  if (before.cp !== settings.cp) runCpSetByYou(before.cp);
+  if (before.cp !== settings.cp) { runCpSetByYou(before.cp); setTimeout(updateRunCp); }
   noteFitness(before);
   settings.weight = clamp(+f.weightLb.value / LB, 36, 180, settings.weight);
   Object.assign(settings, { autoPause: f.autoPause.checked, sounds: f.sounds.checked, voice: f.voice.checked, simulate: f.simulate.checked });
@@ -2048,14 +2049,19 @@ const onWatch = () => watchLink();
 // floor. Forge only SUGGESTS: the Run tab card says "Forge thinks your CP is now X W" with Use it / Not now (like FTP),
 // and a one-time toast points there. Accepted changes can be undone and go to Progress.
 // Data: each Stryd run on Strava (relay app-8 `/strava/streams`, read once, kept per run) and each watch run's own record.
-const RUNPW = 'forge.runpw.v1';
+const RUNPW = 'forge.runpw.v2', RUNCP = 'forge.runcp.v2';
+// An earlier test build kept these elsewhere (and could change CP by itself): start clean.
+try { localStorage.removeItem('forge.runpw.v1'); if (settings.cyc?.runCp) delete settings.cyc.runCp; } catch {}
 const runPwStore = () => { try { return JSON.parse(localStorage.getItem(RUNPW)) || {}; } catch { return {}; } };
 function saveRunPw(m) {
   const cut = Date.now() - 130 * 864e5;
   const keep = Object.fromEntries(Object.entries(m).filter(([, x]) => x.at >= cut));
   try { localStorage.setItem(RUNPW, JSON.stringify(keep)); } catch {}
 }
-const runCpState = () => (cyc().runCp ||= { log: [] });
+// This device's run-CP bookkeeping (not synced: CP itself syncs, and a CP that arrives from elsewhere counts as yours).
+let runCpMem = null;
+const runCpState = () => (runCpMem ||= (() => { try { return JSON.parse(localStorage.getItem(RUNCP)) || { log: [] }; } catch { return { log: [] }; } })());
+const setRunCp = (st) => { runCpMem = st; try { localStorage.setItem(RUNCP, JSON.stringify(st)); } catch {} };
 // Stryd recorded it (true), something else did (false: a watch's own power is on another scale), or unknown (null).
 const strydOf = (a) => (/stryd/i.test(a.summary?.device || '') ? true : a.summary?.device ? false : null);
 // Is this Strava run still to be read? New ones; one that failed (up to 3 tries); a "no power" answer once more after a day.
@@ -2084,9 +2090,13 @@ async function fetchRunPower() {
         have[k] = j.watts?.length ? { at: a.startedAt, name: a.name || '', secs: a.summary.secs, stryd: strydOf(a), ...RCP.runFacts(j) }
           : { at: a.startedAt, none: true, noneAt: now, tries: (h?.tries || 0) + 1 };
       } catch (e) {
-        // This one failed (counted, so one bad activity can't block the rest); stop for now — rate limit, offline, old relay.
+        // Stop for now. Only Strava refusing this one activity counts against it (3 strikes, then retried once a day
+        // later) — no connection, a rate limit or a server hiccup says nothing about the run (offshore Wi-Fi drops).
         console.warn('run power', e);
-        have[k] = (h?.fails || 0) + 1 >= 3 ? { at: a.startedAt, none: true, noneAt: now, tries: 2 } : { at: a.startedAt, fails: (h?.fails || 0) + 1 };
+        const m = /failed \((\d{3})\)/.exec(e.message || ''), code = m && +m[1];
+        if (e.status === 502 && code >= 400 && code < 500 && code !== 401 && code !== 429) {
+          have[k] = (h?.fails || 0) + 1 >= 3 ? { at: a.startedAt, none: true, noneAt: now, tries: 1 } : { at: a.startedAt, fails: (h?.fails || 0) + 1 };
+        }
         failed = true; break;
       }
     }
@@ -2127,11 +2137,13 @@ function updateRunCp() {
   if (res.re) st.re = res.re;
   if (res.tau && res.method === 'test') st.tau = res.tau;
   st.checkedAt = Date.now();
-  store.saveSettings(settings);                   // local only: no sync push, so it can't overwrite newer settings elsewhere
-  const show = RCP.shouldSuggest(st, res, settings.cp);
-  // A one-time nudge for each new suggestion (the card on the Run tab has the details).
-  if (show && st.toldCp !== res.cp) {
-    st.toldCp = res.cp; store.saveSettings(settings);
+  const show = RCP.shouldSuggest(st, res, settings.cp), now = Date.now();
+  // A nudge for a new suggestion (the card on the Run tab has the details) — not again for a number within 2% of the
+  // last one told, unless 2 weeks have passed.
+  const told = st.toldCp != null && Math.abs(res.cp - st.toldCp) < Math.max(2, settings.cp * 0.02) && now - (st.toldAt || 0) < 14 * 864e5;
+  if (show && !told) st.toldCp = res.cp, st.toldAt = now;
+  setRunCp(st);                                   // this device only: nothing pushed, so it can't overwrite newer settings
+  if (show && !told) {
     toast(`Run CP check: Forge thinks ${res.cp} W (now ${settings.cp})`, { label: 'Review', fn: () => { openTab('run'); setTimeout(() => $('#run-cp')?.scrollIntoView({ block: 'center' }), 50); } });
   }
   if ($('#view-run')?.classList.contains('active')) renderRunTab();
@@ -2142,7 +2154,7 @@ function acceptRunCp() {
   const next = RCP.acceptEstimate(st, res, settings.cp);
   if (!next) return;
   const before = { ftp: settings.ftp, cp: settings.cp };
-  cyc().runCp = { ...next, cpSeen: res.cp }; settings.cp = res.cp;
+  setRunCp({ ...next, cpSeen: res.cp }); settings.cp = res.cp;
   noteFitness(before); saveCyc(); fillSettings();
   const at = next.log[0].at;
   toast(`Run CP ${before.cp} → ${settings.cp} W`, { label: 'Undo', fn: () => undoRunCp(at) });
@@ -2151,7 +2163,7 @@ function acceptRunCp() {
 }
 function dismissRunCp() {
   const res = ui.runCpRes; if (!res) return;
-  runCpState().dismiss = { cp: res.cp, at: Date.now() }; saveCyc(); renderRunTab();
+  setRunCp({ ...runCpState(), dismiss: { cp: res.cp, at: Date.now() } }); renderRunTab();
 }
 // Undo one accepted change (the toast's Undo is tied to that change, so a second tap can't undo an older one too).
 function undoRunCp(at) {
@@ -2159,27 +2171,29 @@ function undoRunCp(at) {
   const u = last != null && RCP.undoChange(st, last, settings.cp);
   if (!u) return;
   const before = { ftp: settings.ftp, cp: settings.cp };
-  cyc().runCp = { ...u.state, cpSeen: u.cp }; settings.cp = u.cp;
+  setRunCp({ ...u.state, cpSeen: u.cp }); settings.cp = u.cp;
   noteFitness(before); saveCyc(); fillSettings();
   toast(`Run CP back to ${settings.cp} W`);
   updateRunCp(); renderToday(); renderRunTab();
 }
 // Set by hand (Settings, ?cp=): that's the new base; the next estimate measures from today's runs.
 function runCpSetByYou(from) {
-  cyc().runCp = { ...RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes), cpSeen: settings.cp };
+  setRunCp({ ...RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes), cpSeen: settings.cp });
 }
 const fmtRace = (t) => (t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
 const runCpHow = (m, conf) => (m === 'test' ? (conf >= 0.9 ? 'from your CP test' : 'from your hard efforts') : m === 'hr' ? 'from heart rate vs power on your runs'
   : m === 'floor' ? 'from a long steady effort' : m === 'you' ? 'set by you' : '');
 function runCpCard() {
-  const res = ui.runCpRes, st = cyc().runCp || {}, cp = settings.cp;
+  const res = ui.runCpRes, st = runCpState(), cp = settings.cp;
   const log = (st.log || []).slice(0, 4);
   const last = log.find((l) => l.method !== 'you' && !l.undone && l.to === cp && Date.now() - l.at < 14 * 864e5);
   const dt = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sugg = RCP.shouldSuggest(st, res, cp);
   const have = res?.runs > 0;
   const status = sugg ? ''
-    : !ui.stravaConnected && !have ? (navigator.onLine ? 'Connect Strava (Settings) so Forge can check your CP from your Stryd runs.' : 'Offline — Forge checks your runs when you’re back online.')
+    : !have && !navigator.onLine ? 'Offline — Forge checks your runs when you’re back online.'
+    : ui.stravaConnected === false && !have ? 'Connect Strava (Settings) so Forge can check your CP from your Stryd runs.'
+    : ui.stravaConnected === undefined && !have ? 'Checking your runs…' 
     : ui.stravaConnected && !ui.stravaStreams && !have ? 'Your relay needs its update (Cloudflare → forge-relay, version app-8) before Forge can read your runs’ power.'
     : !res ? 'Checking your runs…'
     : res.waitUntil ? `Heart rate suggests ${res.cp} W — Forge waits until ${dt(res.waitUntil)} (5 days after the last change) before suggesting it.`
@@ -3960,7 +3974,7 @@ function renderResume() {
   if (!['ftp', 'cp', 'lb'].some((k) => q.has(k))) return;
   const set = [];
   if (q.has('ftp')) { settings.ftp = clamp(+q.get('ftp'), 50, 600, settings.ftp); set.push(`FTP ${settings.ftp} W`); }
-  if (q.has('cp')) { const was = settings.cp; settings.cp = clamp(+q.get('cp'), 50, 700, settings.cp); if (was !== settings.cp) runCpSetByYou(was); set.push(`CP ${settings.cp} W`); }
+  if (q.has('cp')) { const was = settings.cp; settings.cp = clamp(+q.get('cp'), 50, 700, settings.cp); if (was !== settings.cp) { runCpSetByYou(was); setTimeout(updateRunCp); } set.push(`CP ${settings.cp} W`); }
   if (q.has('lb')) { settings.weight = clamp(+q.get('lb') / LB, 36, 180, settings.weight); set.push(`${Math.round(settings.weight * LB)} lb`); }
   store.saveSettings(settings);
   ['ftp', 'cp', 'lb'].forEach((k) => q.delete(k));
@@ -4021,7 +4035,7 @@ async function pullSync() {
   history = fresh.length ? [...fresh, ...r.history].sort((a, b) => b.startedAt - a.startedAt) : r.history;
   if (fresh.length) store.saveHistory(history);
   renderHistory(); renderToday();
-  if (r.settingsChanged) { fillSettings(); renderList(); }
+  if (r.settingsChanged) { fillSettings(); renderList(); updateRunCp(); }
   if (bodyMod) renderBody();
 }
 pullSync();

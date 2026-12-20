@@ -46,11 +46,11 @@ const base = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + p * 0.25 }
 const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15) * 0.25 });   // ~15 W more at the same HR
 {
   // Where Forge started, 40 days ago, from the runs before it.
-  const old = [base(41), base(45), base(50)];
+  const old = [base(41), base(44), base(47), base(50), base(53)];
   const start = R.estimateCp(old, { cp: 240 }, { now: NOW - 40 * DAY });
   assert.ok(start.anchor && start.anchor.refHr && start.anchor.slope, 'start anchor keeps its heart-rate reference');
   const st = { anchor: start.anchor };
-  const runs = [...old, fitter(2), fitter(6), fitter(11)];
+  const runs = [...old, fitter(2), fitter(5), fitter(8), fitter(11), fitter(14)];
   const res = R.estimateCp(runs, { cp: 240, ...st }, { now: NOW });
   assert.equal(res.method, 'hr');
   assert.ok(res.change > 0 && res.cp <= Math.round(240 * 1.03), 'hr: capped at +3%: ' + res.cp);
@@ -122,9 +122,9 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   assert.equal(r5.ready, false, 'set by you: ' + r5.method + ' ' + r5.cp);
   // "Not now" hides about the same number for 14 days; a clearly different one shows.
   const st = { dismiss: { cp: 250, at: NOW } };
-  assert.equal(R.shouldSuggest(st, { ready: true, cp: 251 }, 240, NOW + DAY), false);
-  assert.equal(R.shouldSuggest(st, { ready: true, cp: 258 }, 240, NOW + DAY), true);
-  assert.equal(R.shouldSuggest(st, { ready: true, cp: 251 }, 240, NOW + 15 * DAY), true);
+  assert.equal(R.shouldSuggest(st, { ready: true, from: 240, cp: 251 }, 240, NOW + DAY), false);
+  assert.equal(R.shouldSuggest(st, { ready: true, from: 240, cp: 258 }, 240, NOW + DAY), true);
+  assert.equal(R.shouldSuggest(st, { ready: true, from: 240, cp: 251 }, 240, NOW + 15 * DAY), true);
   // Power not from a Stryd is left out; a Stryd copy of the same run wins.
   const w = run(3, { mins: 50, steady: 300 }); w.stryd = false;
   assert.notEqual(R.estimateCp([w], { cp: 230 }, { now: NOW }).method, 'floor');
@@ -142,5 +142,39 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   assert.ok(first.anchor && first.ready);
   const second = R.estimateCp(runs, { cp: 230, anchor: first.anchor }, { now: NOW + 60e3 });
   assert.ok(second.ready && second.method === 'test', 'still suggested on the next look: ' + second.method);
+}
+// A result worked out for another CP (you just typed a new one) is never offered or accepted.
+{
+  const res = R.estimateCp([run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)], { cp: 230 }, { now: NOW });
+  assert.ok(R.shouldSuggest({}, res, 230, NOW));
+  assert.equal(R.shouldSuggest({}, res, 240, NOW), false, 'stale result not shown');
+  assert.equal(R.acceptEstimate({}, res, 240, NOW), null, 'stale result not accepted');
+}
+// Heart rate that only wobbles day to day (no real change) rarely suggests anything.
+{
+  let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const gauss = () => { let u = 0; for (let i = 0; i < 12; i++) u += rnd(); return u - 6; };
+  let shown = 0; const trials = 100;
+  for (let k = 0; k < trials; k++) {
+    const runs = []; for (let d = 80; d >= 0; d -= 3) { const hr = Math.round(150 + 3 * gauss()); runs.push({ id: 'r' + d, at: NOW - d * DAY, secs: 2700, mmp: {}, blocks: Array.from({ length: 6 }, () => ({ p: 200, hr, v: 2.7 })) }); }
+    let st = {}, any = false;
+    for (let day = 50; day >= 0; day--) { const now = NOW - day * DAY, res = R.estimateCp(runs.filter((r) => r.at <= now), { cp: 250, ...st }, { now }); if (res.anchor) st.anchor = res.anchor; if (R.shouldSuggest(st, res, 250, now)) any = true; }
+    if (any) shown++;
+  }
+  // (3 bpm day-to-day scatter, a check every day for 50 days: about one stray suggestion a year is the price of noticing ~5% changes)
+  assert.ok(shown / trials <= 0.2, `noise alone suggested a change in ${shown}% of trials`);
+}
+// A test accepted later keeps the heart-rate power from the test's own days, so fitness gained since still shows.
+{
+  const pre = [26, 29, 32, 35, 38].map((d) => base(d));
+  const t = run(30, { name: 'CP test 3/9', hard: 180 }); t.mmp = { ...run(30, { hard: 540 }).mmp, 180: t.mmp[180] };
+  const post = [2, 5, 8, 11, 14].map((d) => fitter(d));
+  const runs = [...pre, t, ...post];
+  const res = R.estimateCp(runs, { cp: 235 }, { now: NOW - 26 * DAY });
+  assert.equal(res.method, 'test');
+  const a = R.acceptEstimate({}, res, 235, NOW - 26 * DAY);
+  assert.equal(a.anchor.prefAt, t.at, 'anchor measured at the test');
+  const later = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW });
+  assert.equal(later.method, 'hr'); assert.ok(later.ready && later.change > 0, 'gain since the test suggested: ' + later.basis);
 }
 console.log('runcp tests passed');
