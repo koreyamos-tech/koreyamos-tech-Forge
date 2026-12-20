@@ -221,7 +221,9 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
     const sd = Math.max(R.sd, AW?.sd ?? 0, 0.02 * anchor.pref), nA = AW?.n ?? R.n;
     const noise = 2.5 * 1.25 * sd * Math.sqrt(1 / R.n + 1 / nA);
     const real = recN >= 5 && Math.abs(rec - anchor.pref) >= Math.max(0.03 * anchor.pref, noise);
-    est = real ? anchor.cp * ratio : cp0; method = 'hr'; confidence = 0.6;
+    // …and the new number must also be clearly away from today's CP (else it would follow every wobble after a change)
+    const moved = Math.abs(anchor.cp * ratio - cp0) >= Math.max(0.02 * cp0, (noise * anchor.cp) / anchor.pref);
+    est = real && moved ? anchor.cp * ratio : cp0; method = 'hr'; confidence = 0.6;
     basis = `heart rate vs power on your last ${recN} runs: at ${Math.round(ref.refHr)} bpm you now hold ${Math.round(rec)} W vs ${Math.round(anchor.pref)} W ${anchor.why === 'test' ? 'after your last hard efforts' : 'when this CP was set'} (${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).toFixed(1)}%${real ? '' : recN < 5 ? ', needs 5 runs in 3 weeks to count' : ', within day-to-day scatter'})`;
   }
   // 3) Floor from long steady efforts newer than the last change (assumes a generous W′ of 90 s × CP): only raises CP.

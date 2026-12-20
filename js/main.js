@@ -1897,7 +1897,7 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams; }
+    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams; }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');
@@ -2059,9 +2059,11 @@ function saveRunPw(m) {
   try { localStorage.setItem(RUNPW, JSON.stringify(keep)); } catch {}
 }
 // This device's run-CP bookkeeping (not synced: CP itself syncs, and a CP that arrives from elsewhere counts as yours).
+// Cached in memory, dropped when another tab of Forge saves it, so one tab can't write a stale copy over the other's.
 let runCpMem = null;
 const runCpState = () => (runCpMem ||= (() => { try { return JSON.parse(localStorage.getItem(RUNCP)) || { log: [] }; } catch { return { log: [] }; } })());
 const setRunCp = (st) => { runCpMem = st; try { localStorage.setItem(RUNCP, JSON.stringify(st)); } catch {} };
+window.addEventListener('storage', (e) => { if (e.key === RUNCP) runCpMem = null; });
 // Stryd recorded it (true), something else did (false: a watch's own power is on another scale), or unknown (null).
 const strydOf = (a) => (/stryd/i.test(a.summary?.device || '') ? true : a.summary?.device ? false : null);
 // Is this Strava run still to be read? New ones; one that failed (up to 3 tries); a "no power" answer once more after a day.
@@ -2093,9 +2095,12 @@ async function fetchRunPower() {
         // Stop for now. Only Strava refusing this one activity counts against it (3 strikes, then retried once a day
         // later) — no connection, a rate limit or a server hiccup says nothing about the run (offshore Wi-Fi drops).
         console.warn('run power', e);
-        const m = /failed \((\d{3})\)/.exec(e.message || ''), code = m && +m[1];
+        const m = /streams failed \((\d{3})\)/.exec(e.message || ''), code = m && +m[1];
         if (e.status === 502 && code >= 400 && code < 500 && code !== 401 && code !== 429) {
-          have[k] = (h?.fails || 0) + 1 >= 3 ? { at: a.startedAt, none: true, noneAt: now, tries: 1 } : { at: a.startedAt, fails: (h?.fails || 0) + 1 };
+          // that run only: struck (a day-later retry that fails again is final), and the others still get read
+          have[k] = h?.none ? { at: a.startedAt, none: true, noneAt: now, tries: 2 }
+            : (h?.fails || 0) + 1 >= 3 ? { at: a.startedAt, none: true, noneAt: now, tries: 1 } : { at: a.startedAt, fails: (h?.fails || 0) + 1 };
+          continue;
         }
         failed = true; break;
       }
@@ -2193,7 +2198,8 @@ function runCpCard() {
   const status = sugg ? ''
     : !have && !navigator.onLine ? 'Offline — Forge checks your runs when you’re back online.'
     : ui.stravaConnected === false && !have ? 'Connect Strava (Settings) so Forge can check your CP from your Stryd runs.'
-    : ui.stravaConnected === undefined && !have ? 'Checking your runs…' 
+    : !settings.relayUrl && !have ? 'Connect Strava (Settings) so Forge can check your CP from your Stryd runs.'
+    : ui.stravaConnected === undefined && !have ? (ui.stravaStatusFailed ? 'Couldn’t reach Strava just now — Forge checks your runs again next time.' : 'Checking your runs…') 
     : ui.stravaConnected && !ui.stravaStreams && !have ? 'Your relay needs its update (Cloudflare → forge-relay, version app-8) before Forge can read your runs’ power.'
     : !res ? 'Checking your runs…'
     : res.waitUntil ? `Heart rate suggests ${res.cp} W — Forge waits until ${dt(res.waitUntil)} (5 days after the last change) before suggesting it.`
