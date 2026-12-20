@@ -27,6 +27,36 @@ export function mmpOf(p, durs = DURS) {
   }
   return out;
 }
+// Strava streams come with a time stream (samples can be seconds apart): one value per second, a gap over 5 s is a stop
+// (power 0 there, so an effort can't span it).
+export function perSecond(time, vals, maxGap = 5) {
+  if (!vals?.length) return [];
+  if (!time?.length) return vals.map((x) => (x > 0 ? x : 0));
+  const n = Math.min(time.length, vals.length), T = Math.min(Math.round(time[n - 1]) + 1, 6 * 3600);
+  const out = new Array(Math.max(T, 0)).fill(0);
+  for (let i = 0; i < n; i++) {
+    const s = Math.round(time[i]); let e = i + 1 < n ? Math.round(time[i + 1]) : s + 1;
+    if (e - s > maxGap) e = s + 1;
+    const x = vals[i] > 0 ? vals[i] : 0;
+    for (let k = Math.max(s, 0); k < e && k < T; k++) out[k] = x;
+  }
+  return out;
+}
+// What the estimate needs from one run: its best powers and its steady stretches.
+export function runFacts({ time, watts, hr, v }) {
+  const p = perSecond(time, watts);
+  return { mmp: mmpOf(p), blocks: steadyBlocks(p, perSecond(time, hr), perSecond(time, v)) };
+}
+// A watch run's record (rows [t, dist m, power, hr, ...], missing = -1) → the same.
+export function trackFacts(rows) {
+  if (!rows?.length) return { mmp: {}, blocks: [] };
+  const time = rows.map((r) => r[0]), v = rows.map((r, i) => {
+    if (!i) return 0; const dt = r[0] - rows[i - 1][0], dd = r[1] - rows[i - 1][1];
+    return dt > 0 && dt <= 5 && r[1] >= 0 && rows[i - 1][1] >= 0 ? dd / dt : 0;
+  });
+  return runFacts({ time, watts: rows.map((r) => r[2]), hr: rows.map((r) => r[3]), v });
+}
+
 // Steady 5-minute stretches between minute 10 and 45 (power varies < 8%), with heart rate and speed.
 export function steadyBlocks(p, hr, v, { from = 600, to = 2700, len = 300 } = {}) {
   const out = [];
@@ -172,7 +202,7 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
   const tau = hard ? clamp(hard.wp / hard.cp, 20, 150) : state.tau || 60;
 
   const lastRun = runs.length ? runs[runs.length - 1].at : null;
-  const out = { cp: cp0, change: 0, ready: false, method, basis, confidence, anchor: newAnchor, re, tau: Math.round(tau), refHr: refHr && Math.round(refHr),
+  const out = { cp: cp0, change: 0, ready: false, method, basis, confidence, anchor: newAnchor, rec: rec && Math.round(rec), re, tau: Math.round(tau), refHr: refHr && Math.round(refHr),
     runs: runs.length, withPower: runs.filter((r) => r.mmp && Object.keys(r.mmp).length).length, lastRun,
     stale: !lastRun || now - lastRun > 21 * DAY, curve: DURS.map((d) => best(d)).filter(Boolean).map((b) => ({ d: b.d, w: Math.round(b.w), at: b.at })) };
   if (est == null) { out.need = runs.length ? 'A few more runs with your Stryd and a heart-rate strap or watch (3 in the last 3 weeks), or a CP test.' : 'Runs with your Stryd on Strava (power + heart rate).'; return out; }

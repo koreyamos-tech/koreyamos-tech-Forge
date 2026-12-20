@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-7', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-8', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -100,7 +100,7 @@ export default {
         }
         if (url.pathname === '/strava/status') {
           const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
-          return json({ connected: !!t, athlete: t?.athlete || null, manual: 7 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files
+          return json({ connected: !!t, athlete: t?.athlete || null, manual: 7, streams: 1 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files; streams = /strava/streams (app-8)
         }
         if (url.pathname === '/strava/disconnect' && req.method === 'POST') {
           const tk = await stravaToken(env).catch(() => null);
@@ -111,6 +111,12 @@ export default {
         if (url.pathname === '/strava/activities') {
           const days = Math.min(120, +url.searchParams.get('days') || 42);
           return json(await stravaActivities(env, days));
+        }
+        // app-8: one run's power, heart rate and speed (for Forge's run-CP estimate; the phone does the maths).
+        if (url.pathname === '/strava/streams') {
+          const id = url.searchParams.get('id') || '';
+          if (!/^\d{1,20}$/.test(id)) return json({ error: 'Bad id' }, 400);
+          return json(await stravaStreams(env, id));
         }
         if (url.pathname === '/strava/upload' && req.method === 'POST') {
           const body = await req.json();
@@ -741,6 +747,15 @@ async function stravaToken(env) {
 }
 
 const SPORT = { Ride: 'bike', VirtualRide: 'bike', EBikeRide: null, GravelRide: 'bike', MountainBikeRide: 'bike', Run: 'run', VirtualRun: 'run', TrailRun: 'run', Swim: 'swim' };
+
+async function stravaStreams(env, id) {
+  const tk = await stravaToken(env);
+  const r = await fetch(`https://www.strava.com/api/v3/activities/${id}/streams?keys=time,watts,heartrate,velocity_smooth&key_by_type=true`, { headers: { Authorization: `Bearer ${tk}` } });
+  if (r.status === 404) return { id, none: true };
+  if (!r.ok) throw new Error(`Strava streams failed (${r.status})`);
+  const j = await r.json();
+  return { id, time: j.time?.data || [], watts: j.watts?.data || [], hr: j.heartrate?.data || [], v: j.velocity_smooth?.data || [] };
+}
 
 async function stravaActivities(env, days) {
   const tk = await stravaToken(env);

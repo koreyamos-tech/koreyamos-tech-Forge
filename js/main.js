@@ -23,6 +23,7 @@ import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
 import * as RX from './runs.js';
+import * as RCP from './runcp.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
 import * as RD from './readiness.js';
@@ -660,11 +661,19 @@ $('#sheet').addEventListener('click', (e) => {
 });
 
 let toastT;
-function toast(msg) {
+// act = { label, fn }: a button in the toast (e.g. Undo), shown 8 s.
+function toast(msg, act) {
+  // A toast with a button (Undo) isn't covered by a plain one: that one waits until it's gone.
+  if (!act && ui.toastActUntil > Date.now()) { setTimeout(() => toast(msg), ui.toastActUntil - Date.now() + 100); return; }
+  ui.toastActUntil = act ? Date.now() + 8000 : 0;
   let t = $('#toast');
   if (!t) { t = document.createElement('div'); t.id = 'toast'; t.style.cssText = 'position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#2a2d33;border:1px solid #3a3d44;color:#f2f1ee;padding:10px 14px;border-radius:12px;z-index:60;max-width:90vw;font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.4)'; document.body.appendChild(t); }
   t.textContent = msg; t.hidden = false;
-  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3500);
+  if (act) {
+    const b = document.createElement('button'); b.className = 'chip'; b.style.marginLeft = '10px'; b.textContent = act.label;
+    b.onclick = () => { t.hidden = true; ui.toastActUntil = 0; act.fn(); }; t.appendChild(b);
+  }
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), act ? 8000 : 3500);
 }
 
 // ---------------------------------------------------------------- sound / wake lock
@@ -1364,6 +1373,7 @@ function saveSettingsForm() {
   const before = { ftp: settings.ftp, cp: settings.cp };
   settings.ftp = clamp(+f.ftp.value, 50, 600, settings.ftp);
   settings.cp = clamp(+f.cp.value, 50, 700, settings.cp);
+  if (before.cp !== settings.cp) runCpSetByYou(before.cp);
   noteFitness(before);
   settings.weight = clamp(+f.weightLb.value / LB, 36, 180, settings.weight);
   Object.assign(settings, { autoPause: f.autoPause.checked, sounds: f.sounds.checked, voice: f.voice.checked, simulate: f.simulate.checked });
@@ -1860,7 +1870,7 @@ async function renderStrava() {
   if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
   try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
-  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7;
+  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams;
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
@@ -1881,11 +1891,12 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; }
+    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams; }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');
     pushStravaSoon();   // after a fresh list, so a run Strava already has isn't sent again
+    fetchRunPower();    // run CP: power + heart rate of new Stryd runs, then the estimate
     renderHistory(); renderToday(); if (bodyMod) renderBody();
     if ($('#view-health').classList.contains('active')) renderHealthTab();
     if ($('#view-race').classList.contains('active')) renderRaceTab();
@@ -2026,6 +2037,103 @@ const RUN_ZONES = [['Easy', 0, 0.8], ['Moderate', 0.8, 0.9], ['Threshold', 0.9, 
 const runZone = (pct) => RUN_ZONES.find(([, lo, hi], i) => pct < hi || i === RUN_ZONES.length - 1)[0];
 const onWatch = () => watchLink();
 
+// ---------------------------------------------------------------- run CP, kept current from training (js/runcp.js)
+// Korey's Stryd CP only moves after near-maximal efforts, so Forge keeps it current itself: hard efforts / a CP test
+// set it, heart rate vs power on ordinary runs nudges it (≤ 3% per change, ≤ 1 change per 5 days), a long steady effort
+// proves a floor. Changes are applied automatically with Undo (toast + Run tab card), and logged for Progress.
+// Data: each Stryd run on Strava (relay app-8 `/strava/streams`, read once, kept per run) and each watch run's own record.
+const RUNPW = 'forge.runpw.v1';
+const runPwStore = () => { try { return JSON.parse(localStorage.getItem(RUNPW)) || {}; } catch { return {}; } };
+function saveRunPw(m) {
+  const cut = Date.now() - 130 * 864e5;
+  const keep = Object.fromEntries(Object.entries(m).filter(([, x]) => x.at >= cut));
+  try { localStorage.setItem(RUNPW, JSON.stringify(keep)); } catch {}
+}
+const runCpState = () => (cyc().runCp ||= { log: [] });
+async function fetchRunPower() {
+  if (!ui.stravaStreams || ui.runPwBusy || !navigator.onLine) { updateRunCp(); return; }
+  ui.runPwBusy = true;
+  try {
+    const have = runPwStore(), cut = Date.now() - 120 * 864e5;
+    // Newest first, 8 per go (Strava allows 100 reads per 15 min; the rest come next time).
+    const want = (strava.cached()?.activities || []).filter((a) => a.sport === 'run' && a.summary?.avgPower && (a.summary.secs || 0) >= 600
+      && a.startedAt >= cut && !strava.isOwn(a) && !have['s' + a.stravaId]).sort((a, b) => b.startedAt - a.startedAt).slice(0, 8);
+    for (const a of want) {
+      try {
+        const j = await strava.streams(settings, a.stravaId);
+        have['s' + a.stravaId] = j.watts?.length ? { at: a.startedAt, name: a.name || '', secs: a.summary.secs, ...RCP.runFacts(j) } : { at: a.startedAt, none: true };
+      } catch (e) { console.warn('run power', e); break; }   // old relay / rate limit / offline: next time
+    }
+    saveRunPw(have);
+    if (want.length === 8) setTimeout(fetchRunPower, 60e3);
+  } finally { ui.runPwBusy = false; }
+  updateRunCp();
+}
+// A watch run's own record (second by second from the watch) counts too — it's there even when Strava's copy isn't.
+function noteTrackFacts(x) {
+  if (!x?.rows?.length || x.at == null) return;
+  const r = (settings.runLog || []).find((y) => y.at === x.at);
+  const f = RCP.trackFacts(x.rows);
+  if (!Object.keys(f.mmp).length) return;
+  const have = runPwStore();
+  have['wr' + Math.round(x.at)] = { at: x.start || r?.start || x.at, name: r?.wk?.name || r?.name || '', secs: x.rows[x.rows.length - 1][0], ...f };
+  saveRunPw(have); updateRunCp();
+}
+function updateRunCp() {
+  const runs = Object.entries(runPwStore()).filter(([, x]) => !x.none && x.mmp).map(([id, x]) => ({ id, ...x }));
+  const st = runCpState();
+  const res = RCP.estimateCp(runs, { ...st, cp: settings.cp }, { kg: settings.weight || 80 });
+  ui.runCpRes = res;
+  const { state, changed } = RCP.applyEstimate({ ...st, cp: settings.cp }, res);
+  const { cp: _cp, ...keep } = state;
+  if (changed) {
+    const before = { ftp: settings.ftp, cp: settings.cp };
+    settings.cp = state.cp; cyc().runCp = keep; noteFitness(before); saveCyc();
+    toast(`Run CP ${before.cp} → ${settings.cp} W — ${runCpHow(res.method, res.confidence)}`, { label: 'Undo', fn: undoRunCp });
+    renderRunTab(); renderToday();
+  } else { cyc().runCp = keep; store.saveSettings(settings); if ($('#view-run')?.classList.contains('active')) renderRunTab(); }
+}
+const runCpHow = (m, conf) => (m === 'test' ? (conf >= 0.9 ? 'from your CP test' : 'from your hard efforts') : m === 'hr' ? 'from heart rate vs power on your runs'
+  : m === 'floor' ? 'from a long steady effort' : m === 'you' ? 'set by you' : m === 'undo' ? 'undone' : '');
+// Undo the newest automatic change: CP goes back, and the CP you kept becomes the base for later changes (so the same
+// evidence doesn't move it straight back).
+function undoRunCp() {
+  const st = runCpState(), last = st.log?.find((l) => l.auto && !l.undone);
+  if (!last || settings.cp !== last.to) return;
+  const before = { ftp: settings.ftp, cp: settings.cp };
+  last.undone = Date.now(); settings.cp = last.from;
+  const rec = ui.runCpRes?.rec;
+  st.anchor = { cp: last.from, at: Date.now(), pref: rec || st.anchor?.pref || null, why: 'you' };
+  if (!st.anchor.pref) delete st.anchor;
+  noteFitness(before); saveCyc();
+  toast(`Run CP back to ${settings.cp} W`); renderRunTab(); renderToday();
+}
+// Set by hand in Settings: that's the new base (the next estimate measures from today's runs).
+function runCpSetByYou(from) {
+  const st = runCpState();
+  st.log = [{ at: Date.now(), from, to: settings.cp, method: 'you' }, ...(st.log || [])].slice(0, 30);
+  delete st.anchor;
+}
+const fmtRace = (t) => (t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+function runCpCard() {
+  const res = ui.runCpRes, st = cyc().runCp || {}, cp = settings.cp;
+  const log = (st.log || []).slice(0, 4);
+  const last = log.find((l) => l.auto && !l.undone && l.to === cp && Date.now() - l.at < 14 * 864e5);
+  const dt = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const status = !ui.stravaConnected && !res?.runs ? 'Connect Strava (Settings) so Forge can keep your CP current from your Stryd runs.'
+    : !ui.stravaStreams && !res?.runs ? 'Your relay needs its update (Cloudflare → forge-relay, version app-8) before Forge can read your runs’ power.'
+    : !res ? 'Checking your runs…'
+    : res.ready && res.cp !== cp ? `Next change: ${res.cp} W (${runCpHow(res.method, res.confidence)}) — Forge waits at least 5 days between heart-rate changes.`
+    : res.need ? res.need
+    : res.method ? `Up to date — ${runCpHow(res.method, res.confidence)}: ${res.basis}.`
+    : 'Up to date.';
+  const kg = settings.weight || 80, re = res?.re || st.re;
+  const preds = re ? RCP.RACES.map(([k, n, m]) => { const p = RCP.predict(m, { cp, tau: st.tau || 60, re, kg }); return p ? `<div><b style="display:block;font-size:20px">${fmtRace(p.secs)}</b><span class="fine">${n} · ${p.watts} W</span></div>` : ''; }).join('') : '';
+  return `<div class="card" id="run-cp" style="text-align:left"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:18px">Run CP · ${cp} W</b>${last ? `<button class="chip" id="cp-undo">Undo change</button>` : ''}</div>
+    <p class="fine" style="text-align:left">${esc(status)}${res?.runs ? ` From ${res.withPower} run${res.withPower === 1 ? '' : 's'} with Stryd power in the last 4 months${res.stale ? ' — none in 3 weeks, so it holds where it is' : ''}.` : ''}</p>
+    ${log.length ? `<div class="fine" style="margin-top:6px;text-align:left">${log.map((l) => `${dt(l.at)}: ${l.from} → ${l.to} W · ${runCpHow(l.method, l.method === 'test' ? 0.8 : 0)}${l.undone ? ' (undone)' : ''}`).join('<br>')}</div>` : ''}
+    ${preds ? `<h3 class="lib-h" style="margin-top:12px">Race times at this CP</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px">${preds}</div><p class="fine" style="text-align:left">From your CP, weight (${Math.round(kg * LB)} lb) and how far each watt takes you on your runs. Flat course, a good day.</p>` : ''}</div>`;
+}
 function renderRunTab() {
   const el = $('#run-info');
   if (!el) return;
@@ -2037,8 +2145,10 @@ function renderRunTab() {
     ${tw ? `<h3 class="lib-h">Today</h3><button class="card wcard" data-run-today><div class="row1"><span class="tag">${tw.cat} · ${ui.todaySlot?.run && ui.todayRes[ui.todaySlot.run.itemId]?.swapped ? 'changed by you' : 'from your calendar'}</span><span class="meta">${fmtDur(compile(tw, 1).total)}</span></div><div class="name">${tw.name}</div>${profileSVG(tw)}</button>` : ''}
     <div class="card wk-pick" id="run-pick"></div>
     <div class="run-zones">${RUN_ZONES.map(([n, lo, hi]) => `<div style="border-top-color:${zoneColor(lo + 0.001, 'run')}"><b>${n}</b>${!lo ? `<${Math.round(hi * cp)}` : hi >= 1.3 ? `${Math.round(lo * cp)}+` : `${Math.round(lo * cp)}–${Math.round(hi * cp)}`} W</div>`).join('')}</div>
-    <p class="fine">Zones from your CP of <b>${cp} W</b> (Settings). Runs on the watch save to Apple Health.</p>`;
+    <p class="fine">Zones from your CP of <b>${cp} W</b>. Runs on the watch save to Apple Health.</p>
+    ${runCpCard()}`;
   $('[data-run-today]', el)?.addEventListener('click', () => chooseWhere(tw, null));
+  $('#cp-undo', el)?.addEventListener('click', undoRunCp);
   renderPicker('run', $('#run-pick', el));
 }
 
@@ -2259,7 +2369,7 @@ function showRunLive(m) {
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 if (watchLink()) onWatchSwim((x) => logSwim({ ...x, watch: true })).catch(() => {});
 if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
-if (watchLink()) onWatchRunTrack((x) => saveTrack(x)).catch(() => {});
+if (watchLink()) onWatchRunTrack((x) => { saveTrack(x); noteTrackFacts(x); }).catch(() => {});
 try { pruneTracks(); } catch (e) { console.warn('tracks', e); }
 if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
 if (watchLink()) onWatchGym((x) => watchGymDone(x)).catch(() => {});

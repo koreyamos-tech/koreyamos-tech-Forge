@@ -54,6 +54,9 @@ export async function uploadRun(s, { tcx, name, externalId, description, trainer
   return call(s, '/strava/upload', { tcx, name, externalId, description, trainer, sport: 'Run', start, secs, tz });
 }
 
+// One run's power, heart rate and speed streams (relay app-8), for the run-CP estimate.
+export async function streams(s, id) { return call(s, `/strava/streams?id=${encodeURIComponent(id)}`); }
+
 // A gym session as a manual Weight Training activity (relay app-4+; an older relay answers "Not found").
 export async function uploadGym(s, act) { return call(s, '/strava/manual', act); }
 
