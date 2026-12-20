@@ -612,6 +612,7 @@ extension WorkoutManager {
         if let v = s.over { d["over"] = v }
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
+        d["outdoor"] = outdoor      // treadmill vs outdoor, for the Strava upload
         // Which workout it was (Korey: "It needs to list the name and description of the workouts"); none = free run.
         // Its description, zone and steps go along: ids like "tri:run-long:auto" mean a different workout later.
         if let v = s.workoutId { d["workoutId"] = v }
