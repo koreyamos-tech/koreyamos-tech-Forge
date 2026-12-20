@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-6', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-7', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -100,7 +100,7 @@ export default {
         }
         if (url.pathname === '/strava/status') {
           const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
-          return json({ connected: !!t, athlete: t?.athlete || null, manual: 6 });   // manual: 6 = /strava/manual takes runs (distance, trainer)
+          return json({ connected: !!t, athlete: t?.athlete || null, manual: 7 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files
         }
         if (url.pathname === '/strava/disconnect' && req.method === 'POST') {
           const tk = await stravaToken(env).catch(() => null);
@@ -774,16 +774,22 @@ async function stravaActivities(env, days) {
   return { athlete: (JSON.parse((await env.HEALTH.get('strava:tokens')) || '{}')).athlete || null, activities: out.sort((a, b) => b.startedAt - a.startedAt) };
 }
 
-async function stravaUpload(env, { tcx, name, externalId, description }) {
+// app-7: a watch run's file too — `trainer` false for an outdoor run (true / absent = indoor, as rides always were),
+// and with sport/start/secs the same duplicate check as a manual activity (Stryd / Apple Health copy already there).
+async function stravaUpload(env, { tcx, name, externalId, description, trainer, sport, start, secs, tz }) {
   if (!tcx) throw new Error('No ride file');
   const tk = await stravaToken(env);
+  if (sport && start && secs) {
+    const hit = await findTwin(tk, SAME_SPORT[sport] || [sport], start, secs, tz);
+    if (hit) return { ok: true, duplicate: true, activityId: hit.id };
+  }
   const fd = new FormData();
   fd.append('file', new Blob([tcx], { type: 'application/xml' }), `${externalId || 'forge'}.tcx`);
   fd.append('data_type', 'tcx');
   if (name) fd.append('name', name);
   if (description) fd.append('description', description);
   if (externalId) fd.append('external_id', externalId);
-  fd.append('trainer', '1');
+  fd.append('trainer', trainer === false ? '0' : '1');
   const r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
   const j = await r.json();
   if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
@@ -805,26 +811,29 @@ async function stravaUpload(env, { tcx, name, externalId, description }) {
 // same type starting within 5 minutes (a retry, another device, or Strava's own Apple Health import), that one is used.
 // app-6: also a watch run (sportType Run, distance in metres, trainer = treadmill); any kind of run counts as its twin.
 const SAME_SPORT = { Run: ['Run', 'VirtualRun', 'TrailRun'] };
+// An activity of one of these Strava sport types already there for the same workout: same start (UTC or wall clock,
+// ±5 min) or overlapping most of the shorter one. Looks ±14 h: a manual activity's UTC start depends on the Strava
+// profile's time zone, which may not be the phone's (offshore / travel).
+async function findTwin(tk, same, start, secs, tz) {
+  const t0 = Math.floor(start / 1000);
+  const L = Date.parse(new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z'));
+  const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 14 * 3600}&before=${t0 + 14 * 3600}&per_page=100`, { headers: { Authorization: `Bearer ${tk}` } });
+  if (!near.ok) return null;
+  const overlaps = (a) => { const s1 = Date.parse(a.start_date) / 1000, e1 = s1 + (a.elapsed_time || a.moving_time || 0), e0 = t0 + secs;
+    const o = Math.min(e0, e1) - Math.max(t0, s1), sh = Math.min(secs, e1 - s1); return sh > 0 && o / sh >= 0.6; };
+  return (await near.json()).find((a) => same.includes(a.sport_type || a.type)
+    && (Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300 || Math.abs(Date.parse(a.start_date_local) - L) <= 300e3 || overlaps(a))) || null;
+}
+
 async function stravaManual(env, { name, sportType = 'WeightTraining', start, secs, description, tz, distance, trainer }) {
   if (!start || !secs) throw new Error('Missing start or duration');
   if (!/^[A-Za-z]+$/.test(sportType)) throw new Error('Bad sport type');
   const same = SAME_SPORT[sportType] || [sportType];
   const tk = await stravaToken(env);
-  const t0 = Math.floor(start / 1000);
   // start_date_local is the phone's wall clock (tz = minutes offset from getTimezoneOffset, sign flipped).
   const local = new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z');
-  // Look ±14 h and match on the real start (UTC) or the wall clock: a manual activity's UTC start depends on the
-  // Strava profile's time zone, which may not be the phone's (offshore / travel).
-  const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 14 * 3600}&before=${t0 + 14 * 3600}&per_page=100`, { headers: { Authorization: `Bearer ${tk}` } });
-  if (near.ok) {
-    const L = Date.parse(local);
-    // Same start (UTC or wall clock, ±5 min), or overlapping most of the shorter one (a run with pauses can start minutes apart).
-    const overlaps = (a) => { const s1 = Date.parse(a.start_date) / 1000, e1 = s1 + (a.elapsed_time || a.moving_time || 0), e0 = t0 + secs;
-      const o = Math.min(e0, e1) - Math.max(t0, s1), sh = Math.min(secs, e1 - s1); return sh > 0 && o / sh >= 0.6; };
-    const hit = (await near.json()).find((a) => same.includes(a.sport_type || a.type)
-      && (Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300 || Math.abs(Date.parse(a.start_date_local) - L) <= 300e3 || overlaps(a)));
-    if (hit) return { ok: true, duplicate: true, activityId: hit.id };
-  }
+  const hit = await findTwin(tk, same, start, secs, tz);
+  if (hit) return { ok: true, duplicate: true, activityId: hit.id };
   const r = await fetch('https://www.strava.com/api/v3/activities', {
     method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: String(name || 'Strength').slice(0, 120), sport_type: sportType, start_date_local: local, elapsed_time: Math.round(secs),

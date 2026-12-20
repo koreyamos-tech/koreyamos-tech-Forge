@@ -47,6 +47,11 @@ export async function upload(s, ride, tcx) {
     description: `${ride.sport === 'run' ? 'Run' : 'Ride'} from Forge · ${ride.summary.tss} ${ride.sport === 'run' ? 'RSS' : 'TSS'} · NP ${ride.summary.np} W` });
 }
 
+// A watch run's file (TCX from its second-by-second record; relay app-7: trainer flag + duplicate check by time).
+export async function uploadRun(s, { tcx, name, externalId, description, trainer, start, secs, tz }) {
+  return call(s, '/strava/upload', { tcx, name, externalId, description, trainer, sport: 'Run', start, secs, tz });
+}
+
 // A gym session as a manual Weight Training activity (relay app-4+; an older relay answers "Not found").
 export async function uploadGym(s, act) { return call(s, '/strava/manual', act); }
 
@@ -55,7 +60,7 @@ export async function uploadGym(s, act) { return call(s, '/strava/manual', act);
 const OWN = 'forge.stravaOwn.v1';
 const ownIds = () => safe(() => JSON.parse(localStorage.getItem(OWN)), null) || [];
 export function markOwn(id) { if (id == null) return; const l = ownIds(); if (!l.includes(String(id))) safe(() => localStorage.setItem(OWN, JSON.stringify([...l, String(id)].slice(-200)))); }
-export const isOwn = (a) => a?.stravaId != null && ownIds().includes(String(a.stravaId));
+export const isOwn = (a) => (a?.stravaId != null && ownIds().includes(String(a.stravaId))) || /^forge-wr/.test(a?.external || '');
 
 // ---- one workout, one entry ----
 // The same session often reaches Strava twice (Stryd + Apple Watch, Zwift + Forge). Peloton copies are already gone.

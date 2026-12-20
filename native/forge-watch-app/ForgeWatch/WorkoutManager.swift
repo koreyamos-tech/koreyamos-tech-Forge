@@ -4,6 +4,7 @@
 import Foundation
 import HealthKit
 import WatchKit
+import CoreLocation
 
 enum Mode { case run, ride, swim, lift }
 enum TargetState { case inZone, under, over }
@@ -190,7 +191,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount), HKObjectType.workoutType(),
         ]
         let share: Set<HKSampleType> = [HKObjectType.workoutType(), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
-                                        HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount)]
+                                        HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount), HKSeriesType.workoutRoute()]
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
@@ -297,6 +298,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             outdoor = cfg.locationType == .outdoor
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
             if m == .run {
+                RunTrack.shared.prepare(outdoor: outdoor, store: store)
                 // Stryd check first (Korey: "a Stryd pop before starting run … to show it's connected"): the session is
                 // only prepared, so nothing is timed or recorded until Start.
                 Stryd.shared.start()
@@ -341,6 +343,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         holding = false
         timer?.invalidate(); timer = nil
         Stryd.shared.stop()
+        RunTrack.shared.stop(); RunTrack.shared.takeRoute()?.discard()
         s.end()
         session = nil; builder = nil
         PhoneLink.shared.send(["mode": "run", "ended": true, "cancelled": true])
@@ -357,12 +360,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         autoSaveTimer?.invalidate(); autoSaveTimer = nil; autoSaveAt = nil
         if save { sendRun(sum); WKInterfaceDevice.current().play(.success) }
         summary = nil
-        guard let s = runSession, let b = runBuilder else { return }
+        let route = RunTrack.shared.takeRoute()
+        guard let s = runSession, let b = runBuilder else { route?.discard(); return }
         runSession = nil; runBuilder = nil
         // Paused since End, so the time on the finish screen isn't counted as running time.
         s.end()
         b.endCollection(withEnd: Date()) { _, _ in
-            if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
+            if save {
+                // The GPS route goes with the workout into Apple Health (map in the Fitness app too).
+                b.finishWorkout { w, _ in if let w = w { route?.finishRoute(with: w, metadata: nil) { _, _ in } } else { route?.discard() } }
+            } else { b.discardWorkout(); route?.discard() }
         }
     }
 
@@ -410,6 +417,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout)
             summary = sum
             Stryd.shared.stop()
+            RunTrack.shared.stop()
             // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard), and
             // saves by itself if neither is tapped. The session is paused (not ended) meanwhile so Forge stays running.
             runSession = s; runBuilder = b; runChoice = nil
@@ -436,6 +444,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if m == .run && (holding || paused) {
             // The phone's live card shows the Stryd check / "Paused" (and offers Start / Resume).
             lastTick = nil
+            RunTrack.shared.live = false
             var msg: [String: Any] = ["mode": "run", "t": Int(elapsed), "name": workout?.name ?? "Free run"]
             if holding {
                 let st = Stryd.shared
@@ -480,6 +489,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             distance = strydDistance > 0 ? strydDistance : builderDistance
             if let v = st.speed { msg["speed"] = v }
             followPlan(now: now, dt: dt)
+            // Second by second for the Strava file (map, splits, pace graph): wall-clock time since the start, so pauses
+            // show as gaps; power = the last second's average of the pod's readings.
+            RunTrack.shared.live = true
+            RunTrack.shared.add(t: now.timeIntervalSince(runStart), dist: distance, power: st.average(over: max(1, dt), at: now),
+                                hr: hr, cad: now.timeIntervalSince(st.lastData) < 4 ? st.cadence : nil,
+                                step: !steps.isEmpty && !finishedPlan ? stepIndex : -1)
             // So the phone can show the run live (Run tab).
             msg["dist"] = Int(distance.rounded())
             msg["name"] = workout?.name ?? "Free run"
@@ -603,7 +618,8 @@ extension WorkoutManager {
 
     // The run's numbers → Forge on the phone (queued until the phone app opens): it shows a run check and asks how it felt.
     func sendRun(_ s: RunSummary) {
-        var d: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "start": runStart.timeIntervalSince1970 * 1000,
+        let at = (Date().timeIntervalSince1970 * 1000).rounded()
+        var d: [String: Any] = ["at": at, "start": runStart.timeIntervalSince1970 * 1000,
                                 "name": s.name, "secs": Int(s.time.rounded()), "miles": (s.miles * 100).rounded() / 100]
         if let v = s.avgPower { d["avgPower"] = v }
         if let v = s.avgHr { d["avgHr"] = v }
@@ -613,6 +629,12 @@ extension WorkoutManager {
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
         d["outdoor"] = outdoor      // treadmill vs outdoor, for the Strava upload
+        // The second-by-second record goes as a file (WatchConnectivity file transfer, queued like the result); the phone
+        // turns it into the Strava upload with map, splits and graphs. `track` tells the phone to wait for it.
+        if let url = RunTrack.shared.write(at: at, start: runStart.timeIntervalSince1970 * 1000, outdoor: outdoor) {
+            d["track"] = true
+            PhoneLink.shared.sendTrack(url: url, at: at)
+        }
         // Which workout it was (Korey: "It needs to list the name and description of the workouts"); none = free run.
         // Its description, zone and steps go along: ids like "tri:run-long:auto" mean a different workout later.
         if let v = s.workoutId { d["workoutId"] = v }
@@ -1017,4 +1039,66 @@ enum RunHistory {
         }
         return out
     }
+}
+
+// A run second by second (Korey: map, splits and pace graphs on Strava — "I want Forge to do it all"):
+// [t s since the start (wall clock), distance m, power W, heart rate, cadence spm, step index (-1 = none),
+//  latitude, longitude, altitude m] — missing values are -1, the last three only on outdoor runs with a GPS fix.
+// Outdoor runs also build an Apple Health route (HKWorkoutRouteBuilder), saved with the workout.
+final class RunTrack: NSObject, CLLocationManagerDelegate {
+    static let shared = RunTrack()
+    private let loc = CLLocationManager()
+    private(set) var rows: [[Double]] = []
+    private var last: CLLocation?
+    private var gps = false
+    private var route: HKWorkoutRouteBuilder?
+    var live = false        // recording (not on the Stryd check, not paused): only then do fixes go into the route
+
+    func prepare(outdoor: Bool, store: HKHealthStore) {
+        rows = []; last = nil; live = false; gps = outdoor
+        route?.discard(); route = nil
+        guard outdoor else { return }
+        loc.delegate = self
+        loc.desiredAccuracy = kCLLocationAccuracyBest
+        loc.activityType = .fitness
+        loc.distanceFilter = kCLDistanceFilterNone
+        if loc.authorizationStatus == .notDetermined { loc.requestWhenInUseAuthorization() }
+        loc.startUpdatingLocation()      // warms up during the Stryd check, so the fix is there at Start
+        route = HKWorkoutRouteBuilder(healthStore: store, device: nil)
+    }
+    func stop() { live = false; if gps { loc.stopUpdatingLocation() } }
+    // The route of the run just finished (the next run's prepare must not touch it).
+    @discardableResult func takeRoute() -> HKWorkoutRouteBuilder? { let r = route; route = nil; return r }
+
+    func add(t: Double, dist: Double, power: Int?, hr: Int?, cad: Int?, step: Int) {
+        guard rows.count < 6 * 3600 else { return }       // 6 h is plenty
+        var r: [Double] = [t.rounded(), (dist * 10).rounded() / 10, Double(power ?? -1), Double(hr ?? -1), Double(cad ?? -1), Double(step)]
+        if gps, let l = last, Date().timeIntervalSince(l.timestamp) < 5 {
+            r += [(l.coordinate.latitude * 1e6).rounded() / 1e6, (l.coordinate.longitude * 1e6).rounded() / 1e6,
+                  l.verticalAccuracy >= 0 ? (l.altitude * 10).rounded() / 10 : -9999]
+        }
+        if let p = rows.last, p[0] == r[0] { rows[rows.count - 1] = r } else { rows.append(r) }
+    }
+
+    // Written to a file for WatchConnectivity (at least a minute of running), kept until the phone has it.
+    func write(at: Double, start: Double, outdoor: Bool) -> URL? {
+        guard rows.count >= 60 else { return nil }
+        let o: [String: Any] = ["v": 1, "at": at, "start": start, "outdoor": outdoor, "rows": rows]
+        guard let data = try? JSONSerialization.data(withJSONObject: o),
+              let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("tracks") else { return nil }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("track-\(Int64(at)).json")
+        do { try data.write(to: url, options: .atomic) } catch { return nil }
+        return url
+    }
+
+    func locationManager(_ m: CLLocationManager, didUpdateLocations ls: [CLLocation]) {
+        let good = ls.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= 50 }
+        guard let newest = good.last else { return }
+        DispatchQueue.main.async {
+            self.last = newest
+            if self.live, let r = self.route { r.insertRouteData(good) { _, _ in } }
+        }
+    }
+    func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
 }

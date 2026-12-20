@@ -32,6 +32,8 @@
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Forge connects to your Stryd footpod for running power, pace and cadence.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Forge records your route on outdoor runs, for the map in Apple Health and on Strava.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Forge reads your heart rate and distance during runs and rides.</string>
 	<key>NSHealthUpdateUsageDescription</key>

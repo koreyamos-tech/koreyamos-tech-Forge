@@ -107,6 +107,52 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         }
     }
 
+    // MARK: run tracks (second-by-second files for the Strava upload)
+    // Sent with transferFile and kept (7 days) until the phone lists "runTrack:<at>" in `got`; sent again if missing.
+    struct TrackItem: Codable { let id: String; let file: String; let at: Double; let t: Double; var sentAt: Double; var tries: Int }
+    private let trackKey = "forge.tracks.v1"
+    private func tracks() -> [TrackItem] {
+        guard let d = UserDefaults.standard.data(forKey: trackKey), let a = try? JSONDecoder().decode([TrackItem].self, from: d) else { return [] }
+        return a
+    }
+    private func trackURL(_ file: String) -> URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("tracks").appendingPathComponent(file)
+    }
+    private func saveTracks(_ a: [TrackItem]) {
+        let cut = Date().timeIntervalSince1970 - 7 * 86400
+        let keep = Array(a.filter { $0.t >= cut }.suffix(20))
+        for x in a where !keep.contains(where: { $0.id == x.id }) { if let u = trackURL(x.file) { try? FileManager.default.removeItem(at: u) } }
+        if let d = try? JSONEncoder().encode(keep) { UserDefaults.standard.set(d, forKey: trackKey) }
+    }
+    func sendTrack(url: URL, at: Double) {
+        DispatchQueue.main.async {
+            let now = Date().timeIntervalSince1970
+            var a = self.tracks()
+            let id = "runTrack:\(Int64(at.rounded()))"
+            guard !a.contains(where: { $0.id == id }) else { return }
+            a.append(TrackItem(id: id, file: url.lastPathComponent, at: at, t: now, sentAt: now, tries: 1))
+            self.saveTracks(a)
+            let s = WCSession.default
+            if s.activationState == .activated { s.transferFile(url, metadata: ["kind": "runTrack", "at": at]) }
+        }
+    }
+    private func reconcileTracks(_ have: Set<String>) {
+        let now = Date().timeIntervalSince1970
+        var a = tracks()
+        for x in a where have.contains(x.id) { if let u = trackURL(x.file) { try? FileManager.default.removeItem(at: u) } }
+        a = a.filter { !have.contains($0.id) }
+        let s = WCSession.default
+        if s.activationState == .activated {
+            let queued = Set(s.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
+            for i in a.indices where now - a[i].t > 180 && now - a[i].sentAt > 600 && a[i].tries < 6 && !queued.contains(a[i].file) {
+                guard let u = trackURL(a[i].file), FileManager.default.fileExists(atPath: u.path) else { continue }
+                s.transferFile(u, metadata: ["kind": "runTrack", "at": a[i].at])
+                a[i].sentAt = now; a[i].tries += 1
+            }
+        }
+        saveTracks(a)
+    }
+
     // MARK: outbox
     struct OutItem: Codable { let id: String; let key: String; let json: String; let t: Double; var sentAt: Double }
     private let outKey = "forge.outbox.v1"
@@ -149,6 +195,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
                 }
             }
             self.saveOut(a)
+            self.reconcileTracks(have)
         }
     }
     // Once, on the first start of this version: the runs of the last 4 days from the watch's own run record go into

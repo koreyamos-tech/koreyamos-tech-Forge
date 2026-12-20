@@ -165,6 +165,12 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
     public func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         notifyListeners("live", data: message)
     }
+    // A run's second-by-second record (file transfer) → JS as {runTrack: JSON}, kept until the page listens. The file
+    // is deleted when this returns, so it's read here.
+    public func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard (file.metadata?["kind"] as? String) == "runTrack", let json = try? String(contentsOf: file.fileURL, encoding: .utf8) else { return }
+        notifyListeners("info", data: ["runTrack": json], retainUntilConsumed: true)
+    }
     public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         // Kept until Forge's page listens (a swim result can arrive before the page has loaded).
         notifyListeners("info", data: userInfo, retainUntilConsumed: true)

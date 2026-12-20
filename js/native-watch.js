@@ -107,7 +107,7 @@ function runInfo(key, json) {
 }
 function ackSoon() { clearTimeout(gotTimer); gotTimer = setTimeout(() => { try { gotHook?.(); } catch (e) { console.warn(e); } }, 600); }
 function dispatchInfo(m) {
-  for (const key of ['gymDone', 'runDone', 'swimDone', 'liftHr']) {
+  for (const key of ['gymDone', 'runDone', 'swimDone', 'liftHr', 'runTrack']) {
     if (typeof m?.[key] !== 'string') continue;
     if (!runInfo(key, m[key])) infoWaiting.push([key, m[key]]);
   }
@@ -127,6 +127,8 @@ export const onWatchLiftHr = (cb) => onInfo('liftHr', cb);
 export const onWatchGym = (cb) => onInfo('gymDone', cb);
 // A run finished on the watch ({ runDone: JSON {at, start, name, secs, miles, avgPower, avgHr, comp, under, over, drift} }).
 export const onWatchRunDone = (cb) => onInfo('runDone', cb);
+// A watch run second by second ({ runTrack: JSON {v, at, start, outdoor, rows} }; same `at` as its runDone), for Strava.
+export const onWatchRunTrack = (cb) => onInfo('runTrack', cb);
 // A swim finished on the watch ({ swimDone: JSON {at, id, name, level, meters, secs, done, feel} }).
 export const onWatchSwim = (cb) => onInfo('swimDone', cb);
 

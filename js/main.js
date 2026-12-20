@@ -6,7 +6,7 @@ const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Co
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
-import { summarize, toTCX, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
+import { summarize, toTCX, trackTCX, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
@@ -18,7 +18,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth, readDay } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, onWatchGot, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
+import { watchLink, watchStatus, watchContext, sendWatchContext, onWatchGot, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, onWatchRunTrack, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
@@ -1677,9 +1677,42 @@ function runStravaActivity(r) {
   return { name, sportType: 'Run', start: r.start, secs: Math.round(r.secs), distance: (+r.miles || 0) * 1609.34,
     ...(r.outdoor === true ? { trainer: false } : {}), tz: -new Date(r.start).getTimezoneOffset(), description };
 }
+// A watch run second by second (map, splits, graphs on Strava; Korey: "I want Forge to do it all"): the watch sends it
+// as a file after the run (`runTrack`, same `at` as its runDone, which carries `track: true`). Kept in localStorage only
+// until it is on Strava (8 days at most); if storage is full, the oldest go first, then it's held in memory.
+const TRACK_PRE = 'forge.track.v1.', TRACK_WAIT = 2 * 3600e3;
+const trackKey = (at) => TRACK_PRE + Math.round(+at);
+const trackKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(TRACK_PRE)).sort();
+function saveTrack(x) {
+  if (!x || x.at == null || !Array.isArray(x.rows)) return;
+  const k = trackKey(x.at), v = JSON.stringify(x);
+  for (;;) {
+    try { localStorage.setItem(k, v); break; } catch {
+      const old = trackKeys().find((y) => y !== k);
+      if (!old) { (ui.trackMem ||= {})[k] = x; break; }
+      localStorage.removeItem(old);
+    }
+  }
+  pushStravaSoon();
+}
+function loadTrack(at) {
+  const k = trackKey(at);
+  if (ui.trackMem?.[k]) return ui.trackMem[k];
+  try { return JSON.parse(localStorage.getItem(k)) || null; } catch { return null; }
+}
+function dropTrack(at) { const k = trackKey(at); try { localStorage.removeItem(k); } catch {} if (ui.trackMem) delete ui.trackMem[k]; }
+function pruneTracks(now = Date.now()) { for (const k of trackKeys()) if (now - +k.slice(TRACK_PRE.length) > 8 * 864e5) localStorage.removeItem(k); }
+// How each due run goes: its file (relay app-7), wait for the file (≤ 2 h after the end), the plain run (relay app-6),
+// or held for the relay update.
+function runRoute(r, now = Date.now()) {
+  const tr = !r.trackBad && loadTrack(r.at);
+  if (tr) return ui.stravaTrack ? { r, tr } : { r, hold: 'relay' };
+  if (r.track && !r.trackBad && now - r.at < TRACK_WAIT) return { r, hold: 'track', wait: r.at + TRACK_WAIT - now };
+  return ui.stravaRuns ? { r } : { r, hold: 'relay' };
+}
 function markRunStrava(at, info) {
   const r = (settings.runLog || []).find((x) => x.at === at); if (!r) return;
-  r.strava = { id: info?.activityId || null, at: Date.now(), ...(info?.duplicate ? { dup: true } : {}) };
+  r.strava = { id: info?.activityId || null, at: Date.now(), ...(info?.duplicate ? { dup: true } : {}), ...(info?.file ? { file: true } : {}) };
   if (!info?.duplicate) strava.markOwn(info?.activityId);
   store.saveSettings(settings);
 }
@@ -1695,25 +1728,41 @@ async function pushToStrava() {
   try {
     // Watch runs go only through a relay that takes them (app-6: distance, treadmill flag); an older one would make
     // bare copies with no distance, marked as sent for good — so they wait (a week) for the relay update.
-    const runsDue = runStravaCand(now).filter((r) => now - r.at >= STRAVA_WAIT);
+    pruneTracks(now);
+    const routes = runStravaCand(now).filter((r) => now - r.at >= STRAVA_WAIT).map((r) => runRoute(r, now));
+    const runsDue = routes.filter((x) => !x.hold);
     // Check against a fresh Strava list first, so a run Strava already has (Stryd / Apple Health) isn't sent again.
-    if (runsDue.length && ui.stravaRuns) await strava.refresh(settings).catch(() => null);
+    if (runsDue.length) await strava.refresh(settings).catch(() => null);
     const sv = (strava.cached()?.activities || []).filter((a) => !strava.isOwn(a));
     const jobs = [
       ...gym.stravaPending(now).map((x) => ({ name: x.name, at: x.startedAt, act: () => gym.stravaActivity(x), done: (r) => gym.markStrava(x.id, r) })),
-      ...(ui.stravaRuns ? runsDue : []).map((r) => ({ run: r, name: runStravaActivity(r).name, at: r.start, act: () => runStravaActivity(r), done: (res) => markRunStrava(r.at, res) })),
+      ...runsDue.map(({ r, tr }) => {
+        const a = runStravaActivity(r);
+        if (!tr) return { run: r, name: a.name, at: r.start, act: () => a, done: (res) => markRunStrava(r.at, res) };
+        // The file: map (outdoor), splits, pace / heart-rate / cadence / power graphs, a lap per workout step.
+        return { run: r, file: true, name: a.name, at: r.start,
+          act: () => { const tcx = trackTCX(tr, { name: a.name }); if (!tcx) throw Object.assign(new Error('The run’s record was empty'), { bad: true });
+            return { tcx, name: a.name, externalId: `forge-wr${Math.round(r.at)}`, description: a.description, trainer: !tr.outdoor, start: r.start, secs: r.secs, tz: a.tz }; },
+          send: (x) => strava.uploadRun(settings, x),
+          done: (res) => { markRunStrava(r.at, { ...res, file: true }); dropTrack(r.at); } };
+      }),
     ].sort((a, b) => a.at - b.at);
     for (const j of jobs) {
       // Strava already has this run (Stryd / Apple Health copy): nothing to send.
       const twin = j.run && sv.find((a) => a.sport === 'run' && strava.sameWorkout(a, { sport: 'run', startedAt: j.run.start, summary: { secs: j.run.secs } }));
-      if (twin) { j.done({ ok: true, duplicate: true, activityId: twin.stravaId || null }); changed = true; continue; }
+      if (twin) { j.done({ ok: true, duplicate: true, activityId: twin.stravaId || null }); if (j.run) dropTrack(j.run.at); changed = true; continue; }
       try {
-        const r = await strava.uploadGym(settings, j.act());
+        const r = await (j.send ? j.send(j.act()) : strava.uploadGym(settings, j.act()));
         if (r?.ok) {
-          j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate });
+          j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file });
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
+        } else if (j.file && r?.error) {
+          // Strava couldn't read the file: the run goes as a plain run next time (no map / graphs, but it's there).
+          j.run.trackBad = true; store.saveSettings(settings); changed = true;
+          noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the run’s file (${r.error}) — sending it as a plain run instead.` });
         }
       } catch (e) {
+        if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); continue; }
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); break; }
         console.warn('Strava upload', e);
         if (!e.status) break;      // offline / relay unreachable: try again later
@@ -1723,7 +1772,8 @@ async function pushToStrava() {
         if (!(ui.stravaErrShown ||= new Set()).has(k)) { ui.stravaErrShown.add(k); toast(`Couldn’t send ${j.name} to Strava: ${e.message || e.status}`); }
       }
     }
-    waits = [gym.stravaWait(now), ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now)].filter((w) => w != null);
+    waits = [gym.stravaWait(now), ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now),
+      ...routes.filter((x) => x.hold === 'track').map((x) => x.wait)].filter((w) => w != null);
   } finally { stravaBusy = false; }
   renderStravaNote();
   // Something still waiting out its 20 min: come back for it then (also on open / when the app comes back).
@@ -1733,10 +1783,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ui
 // The last upload, under the Strava switch — so a failure isn't silent.
 function renderStravaNote() {
   const el = $('#strava-up'); if (!el) return;
-  const n = stravaUpNote(), held = ui.stravaRuns === false ? runStravaCand().length : 0;
+  const n = stravaUpNote(), held = ui.stravaConnected ? runStravaCand().filter((r) => runRoute(r).hold === 'relay').length : 0;
   const hold = held ? `<br><span style="color:var(--warn, #d9a400)">${held} watch run${held > 1 ? 's' : ''} waiting: the relay needs its update (Cloudflare → forge-relay) before runs can go to Strava.</span>` : '';
   const when = n ? new Date(n.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-  el.innerHTML = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : ''} · ${when} ✓`
+  el.innerHTML = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : n.file ? ' with map, splits and graphs' : ''} · ${when} ✓`
     : `<span style="color:var(--bad)">Last upload failed</span> · ${esc(n.name)} · ${when}: ${esc(n.err)} Forge tries again when you open the app.`;
   el.innerHTML += hold;
 }
@@ -1747,7 +1797,7 @@ async function renderStrava() {
   if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
   try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
-  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6;
+  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7;
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
@@ -1768,7 +1818,7 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; }
+    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');
@@ -2146,6 +2196,7 @@ function showRunLive(m) {
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 if (watchLink()) onWatchSwim((x) => logSwim(x)).catch(() => {});
 if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
+if (watchLink()) onWatchRunTrack((x) => saveTrack(x)).catch(() => {});
 if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
 if (watchLink()) onWatchGym((x) => watchGymDone(x)).catch(() => {});
 if (watchLink()) onWatchLift((m) => gym.watchLiftEvent(m)).catch(() => {});

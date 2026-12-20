@@ -124,6 +124,48 @@ export function toTCX(ride) {
 </Activity></Activities></TrainingCenterDatabase>`;
 }
 
+// A watch run's second-by-second record → TCX for Strava (map, splits, pace / heart-rate / cadence / power graphs).
+// track = {start (ms), outdoor, rows: [[t s, dist m, power, hr, cadence spm, step, lat, lon, alt]]} (missing = -1,
+// altitude -9999 when unknown; lat/lon/alt only with a GPS fix). One lap per workout step (step -1 = free running).
+export function trackTCX(track, { name = 'Run' } = {}) {
+  const rows = (track?.rows || []).filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(+r[0]));
+  if (rows.length < 2) return null;
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const at = (r) => track.start + r[0] * 1000;
+  const val = (v) => (v != null && +v >= 0 ? +v : null);
+  const laps = [];
+  for (const r of rows) { const st = r[5]; if (!laps.length || laps[laps.length - 1].step !== st) laps.push({ step: st, rows: [] }); laps[laps.length - 1].rows.push(r); }
+  let out = '', prev = [];
+  for (const lap of laps) {
+    const rs = lap.rows, hrs = rs.map((r) => val(r[3])).filter(Boolean);
+    const d0 = val(rs[0][1]) ?? 0, d1 = val(rs[rs.length - 1][1]) ?? d0;
+    let pts = '';
+    for (const r of rs) {
+      prev.push(r); if (prev.length > 6) prev.shift();
+      const a = prev[0], dt = r[0] - a[0], dd = (val(r[1]) ?? 0) - (val(a[1]) ?? 0);
+      const speed = dt > 0 && dd >= 0 ? dd / dt : 0;
+      const hr = val(r[3]), cad = val(r[4]), pw = val(r[2]);
+      const pos = r.length >= 8 && Math.abs(+r[6]) <= 90 && Math.abs(+r[7]) <= 180 && !(+r[6] === 0 && +r[7] === 0);
+      pts += `<Trackpoint><Time>${iso(at(r))}</Time>` +
+        (pos ? `<Position><LatitudeDegrees>${(+r[6]).toFixed(6)}</LatitudeDegrees><LongitudeDegrees>${(+r[7]).toFixed(6)}</LongitudeDegrees></Position>` : '') +
+        (pos && r.length >= 9 && +r[8] > -1000 ? `<AltitudeMeters>${(+r[8]).toFixed(1)}</AltitudeMeters>` : '') +
+        (val(r[1]) != null ? `<DistanceMeters>${(+r[1]).toFixed(1)}</DistanceMeters>` : '') +
+        (hr ? `<HeartRateBpm><Value>${Math.round(hr)}</Value></HeartRateBpm>` : '') +
+        `<Extensions><ns3:TPX><ns3:Speed>${speed.toFixed(2)}</ns3:Speed>` +
+        (cad ? `<ns3:RunCadence>${Math.round(cad / 2)}</ns3:RunCadence>` : '') +
+        (pw != null ? `<ns3:Watts>${Math.round(pw)}</ns3:Watts>` : '') + `</ns3:TPX></Extensions></Trackpoint>`;
+    }
+    out += `<Lap StartTime="${iso(at(rs[0]))}"><TotalTimeSeconds>${Math.max(1, rs[rs.length - 1][0] - rs[0][0] + 1)}</TotalTimeSeconds><DistanceMeters>${Math.max(0, d1 - d0).toFixed(1)}</DistanceMeters>` +
+      (hrs.length ? `<AverageHeartRateBpm><Value>${Math.round(avg(hrs))}</Value></AverageHeartRateBpm><MaximumHeartRateBpm><Value>${Math.max(...hrs)}</Value></MaximumHeartRateBpm>` : '') +
+      `<Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod><Track>${pts}</Track></Lap>`;
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2">
+<Activities><Activity Sport="Running"><Id>${iso(at(rows[0]))}</Id>${out}<Notes>${esc(name)} — Forge</Notes>
+<Creator xsi:type="Device_t" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Name>Forge (Apple Watch + Stryd)</Name><UnitId>0</UnitId><ProductID>0</ProductID></Creator>
+</Activity></Activities></TrainingCenterDatabase>`;
+}
+
 // Heart-rate drift (%): power per beat in the first half vs the second half of the moving time (needs 20 min with HR).
 export function hrDrift(samples) {
   const xs = samples.filter((s) => s.hr > 60 && (s.power || 0) > 0);
