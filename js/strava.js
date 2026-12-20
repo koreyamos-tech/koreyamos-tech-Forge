@@ -42,9 +42,11 @@ export async function refresh(s, { force = false } = {}) {
   return out;
 }
 
+// Named after the workout ridden (its snapshot `wk` when there is one), with its description and steps.
 export async function upload(s, ride, tcx) {
-  return call(s, '/strava/upload', { tcx, name: ride.name, externalId: `forge-${ride.id}`,
-    description: `${ride.sport === 'run' ? 'Run' : 'Ride'} from Forge · ${ride.summary.tss} ${ride.sport === 'run' ? 'RSS' : 'TSS'} · NP ${ride.summary.np} W` });
+  const wk = ride.wk || null, nums = `${ride.sport === 'run' ? 'Run' : 'Ride'} from Forge · ${ride.summary.tss} ${ride.sport === 'run' ? 'RSS' : 'TSS'} · NP ${ride.summary.np} W`;
+  return call(s, '/strava/upload', { tcx, name: wk?.name || ride.name, externalId: `forge-${ride.id}`,
+    description: [wk?.desc || '', wk?.steps || '', nums].filter(Boolean).join('\n') });
 }
 
 // A watch run's file (TCX from its second-by-second record; relay app-7: trainer flag + duplicate check by time).

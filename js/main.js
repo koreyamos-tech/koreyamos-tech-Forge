@@ -1669,13 +1669,57 @@ const pushStravaSoon = () => { clearTimeout(stravaT); stravaT = setTimeout(pushT
 function runStravaCand(now = Date.now()) {
   return (settings.runLog || []).filter((r) => r.start && r.secs >= 300 && !r.strava && now - r.at < RUN_DAYS);
 }
+// What Forge calls a finished workout — the same name, description and steps line History shows (Korey: "It needs to
+// be named after the workout" — a run from an older watch build went up as "Watch run"). A workout that didn't say
+// what it was is named from the plan for that day. h = the activity as allActivities has it. → { info, item } | null.
+function planInfoFor(h) {
+  try {
+    const d = P.iso(new Date(h.startedAt)), pl = gym.planState(), k = actKey(h);
+    const acts = actsByDate(d, d)[d] || [];
+    let a = acts.find((x) => x.h && actKey(x.h) === k);
+    if (!a) { a = { kind: h.source === 'gym' ? 'gym' : h.sport, name: h.name, h }; acts.push(a); }
+    const items = d >= (pl.since || '0000') ? P.itemsOn(pl, d, settings.location) : [];
+    const item = P.matchDay(items, acts).planned.find((x) => x.act === a)?.item || null;
+    return { info: actInfo(a, item), item };
+  } catch (e) { console.warn('planInfoFor', e); return null; }
+}
+const UNNAMED = /^(watch run|workout|run|swim|strength( · apple watch)?)$/i;
+const stravaText = (I, nums, tail) => [I?.desc || '', I?.steps || '', I?.fromPlan ? 'Name and description from your plan for that day.' : '',
+  `${nums}${nums ? ' · ' : ''}${tail}`].filter(Boolean).join('\n');
 function runStravaActivity(r) {
-  const wk = r.wk || null, name = wk?.name || runIdOf(r).name || 'Run';
+  const I = r.wk ? { name: r.wk.name, desc: r.wk.desc, steps: r.wk.steps } : planInfoFor({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', startedAt: r.start, summary: { secs: r.secs } })?.info;
+  const base = runIdOf(r).name;
+  const name = (I?.name && !UNNAMED.test(I.name) && I.name) || (!UNNAMED.test(base) && base) || (r.outdoor === true ? 'Outdoor run' : r.outdoor === false ? 'Treadmill run' : 'Run');
   const nums = [r.avgPower ? `avg ${r.avgPower} W` : '', r.avgHr ? `avg heart rate ${r.avgHr}` : '', r.comp != null ? `${r.comp}% on target (±${RUN_PCT}%)` : '',
     r.drift != null ? `HR drift ${r.drift > 0 ? '+' : ''}${r.drift}%` : '', r.kcal ? `${Math.round(r.kcal)} kcal` : ''].filter(Boolean).join(' · ');
-  const description = [wk?.desc || '', wk?.steps || '', `${nums}${nums ? ' · ' : ''}recorded with Forge on Apple Watch`].filter(Boolean).join('\n');
+  const description = stravaText(I && I.name === name ? I : null, nums, 'recorded with Forge on Apple Watch');
   return { name, sportType: 'Run', start: r.start, secs: Math.round(r.secs), distance: (+r.miles || 0) * 1609.34,
     ...(r.outdoor === true ? { trainer: false } : {}), tz: -new Date(r.start).getTimezoneOffset(), description };
+}
+// A gym session's Strava name: the workout ("Legs A · heavy"), or — a watch session that didn't say — the plan's.
+function gymStravaName(x) {
+  const own = gym.stravaName(x);
+  if (own && !UNNAMED.test(own)) return own;
+  const it = planInfoFor({ id: x.id, source: 'gym', sport: 'strength', name: x.name, startedAt: x.startedAt, summary: {} })?.item;
+  return it && it.kind === 'gym' ? gym.splitLabel(it.focus) || capFirst(P.sessionName(it).replace(/^gym /, '')) : 'Strength';
+}
+// Swims from the watch go to Strava too (a hand-logged one has no real time, so it doesn't).
+function swimStravaCand(now = Date.now()) {
+  return (settings.swim?.log || []).filter((l) => !l.hand && !l.strava && l.secs >= 300 && now - l.at < RUN_DAYS);
+}
+function swimStravaActivity(l) {
+  const start = l.at - (l.secs || 0) * 1000;
+  const I = planInfoFor({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', ref: swimRef(l), wk: l.wk || null, startedAt: start, summary: { secs: l.secs, distance: l.meters } })?.info;
+  const name = (I?.name && !UNNAMED.test(I.name) && I.name) || l.wk?.name || l.name || 'Pool swim';
+  const nums = [l.meters ? `${l.meters.toLocaleString()} m` : '', l.level ? `swim level ${l.level}` : ''].filter(Boolean).join(' · ');
+  return { name, sportType: 'Swim', start, secs: Math.round(l.secs), distance: l.meters || 0, trainer: false,
+    tz: -new Date(start).getTimezoneOffset(), description: stravaText(I && I.name === name ? I : null, nums, 'recorded with Forge on Apple Watch') };
+}
+function markSwimStrava(at, info) {
+  const l = (settings.swim?.log || []).find((x) => x.at === at); if (!l) return;
+  l.strava = { id: info?.activityId || null, at: Date.now(), ...(info?.duplicate ? { dup: true } : {}) };
+  if (!info?.duplicate) strava.markOwn(info?.activityId);
+  saveCyc();
 }
 // A watch run second by second (map, splits, graphs on Strava; Korey: "I want Forge to do it all"): the watch sends it
 // as a file after the run (`runTrack`, same `at` as its runDone, which carries `track: true`). Kept in localStorage only
@@ -1742,10 +1786,11 @@ async function pushToStrava() {
     const routes = runStravaCand(now).filter((r) => now - r.at >= STRAVA_WAIT).map((r) => runRoute(r, now));
     const runsDue = routes.filter((x) => !x.hold);
     // Check against a fresh Strava list first, so a run Strava already has (Stryd / Apple Health) isn't sent again.
-    if (runsDue.length) await strava.refresh(settings).catch(() => null);
+    if (runsDue.length || swimStravaCand(now).some((l) => now - l.at >= STRAVA_WAIT)) await strava.refresh(settings).catch(() => null);
     const sv = (strava.cached()?.activities || []).filter((a) => !strava.isOwn(a));
     const jobs = [
-      ...gym.stravaPending(now).map((x) => ({ name: x.name, at: x.startedAt, act: () => gym.stravaActivity(x), done: (r) => gym.markStrava(x.id, r) })),
+      ...gym.stravaPending(now).map((x) => { const name = gymStravaName(x); return { name, at: x.startedAt, act: () => ({ ...gym.stravaActivity(x), name }), done: (r) => gym.markStrava(x.id, r) }; }),
+      ...swimStravaCand(now).filter((l) => now - l.at >= STRAVA_WAIT).map((l) => { const a = swimStravaActivity(l); return { swim: l, name: a.name, at: a.start, act: () => a, done: (res) => markSwimStrava(l.at, res) }; }),
       ...runsDue.map(({ r, tr }) => {
         const a = runStravaActivity(r);
         if (!tr) return { run: r, name: a.name, at: r.start, act: () => a, done: (res) => markRunStrava(r.at, res) };
@@ -1760,7 +1805,8 @@ async function pushToStrava() {
     for (const j of jobs) {
       // Strava already has this run (Stryd / Apple Health copy): nothing to send.
       const twin = j.run && sv.find((a) => a.sport === 'run' && strava.sameWorkout(a, { sport: 'run', startedAt: j.run.start, summary: { secs: j.run.secs } }));
-      if (twin) { j.done({ ok: true, duplicate: true, activityId: twin.stravaId || null }); if (j.run) dropTrack(j.run.at); changed = true; continue; }
+      const swimTwin = j.swim && sv.find((a) => a.sport === 'swim' && strava.sameWorkout(a, { sport: 'swim', startedAt: j.at, summary: { secs: j.swim.secs } }));
+      if (twin || swimTwin) { j.done({ ok: true, duplicate: true, activityId: (twin || swimTwin).stravaId || null }); if (j.run) dropTrack(j.run.at); changed = true; continue; }
       try {
         const r = await (j.send ? j.send(j.act()) : strava.uploadGym(settings, j.act()));
         if (j.file && r?.pending) {
@@ -1789,7 +1835,7 @@ async function pushToStrava() {
         if (!(ui.stravaErrShown ||= new Set()).has(k)) { ui.stravaErrShown.add(k); toast(`Couldn’t send ${j.name} to Strava: ${e.message || e.status}`); }
       }
     }
-    waits = [...waits, again ? 3000 : null, gym.stravaWait(now), ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now),
+    waits = [...waits, again ? 3000 : null, gym.stravaWait(now), ...[...runStravaCand(now), ...swimStravaCand(now)].filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now),
       ...routes.filter((x) => x.hold === 'track').map((x) => x.wait)].filter((w) => w != null);
   } finally { stravaBusy = false; }
   renderStravaNote();
@@ -2879,7 +2925,7 @@ function swimSheet(w, whyToday) {
     <div class="btnrow"><button class="btn" id="swim-cal">Add to calendar</button><button class="btn ghost" data-close>Done</button></div>`, (b) => {
     $('#swim-cal', b).onclick = () => calendarSheet([w.id]);
     b.querySelectorAll('[data-feel]').forEach((x) => (x.onclick = () => {
-      logSwim({ name: w.name, id: w.id, level: w.level, meters: w.meters, secs: w.minutes * 60, at: Date.now(), done: 1, feel: x.dataset.feel });
+      logSwim({ name: w.name, id: w.id, level: w.level, meters: w.meters, secs: w.minutes * 60, at: Date.now(), done: 1, feel: x.dataset.feel, hand: true });
       closeSheet();
     }));
   });
@@ -2889,7 +2935,7 @@ function logSwim(x) {
   const st = swimState();
   if (st.log.some((l) => l.at === x.at)) return;
   const sw = byIdSafe(swimRef(x));
-  st.log.push({ at: x.at, name: x.name, id: x.id, wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
+  st.log.push({ at: x.at, name: x.name, id: x.id, ...(x.hand ? { hand: true } : {}), wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
   st.log = st.log.slice(-200);
   if (x.feel) recordFeel({ key: 'sw' + x.at, sport: 'swim', name: x.name, feel: x.feel, done: x.done ?? 1, at: x.at });
   else { saveCyc(); renderFocus(); toast('Swim saved — tell Forge how it felt on the Train tab'); }

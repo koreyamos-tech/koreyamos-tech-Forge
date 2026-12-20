@@ -183,6 +183,14 @@ export function stravaWait(now = Date.now()) {
   const w = stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => x.endedAt + WATCH_WAIT - now);
   return w.length ? Math.min(...w) : null;
 }
+// A session's name on Strava: the workout ("Legs A · heavy", "Pull"), without the gym it was done in.
+export function stravaName(x) {
+  const lab = G.SPLITS[x.split]?.label;
+  if (lab) return lab;
+  let n = String(x.name || '').trim();
+  for (const p of state.profiles) if (p.name && n.endsWith(' · ' + p.name)) n = n.slice(0, -(p.name.length + 3));
+  return n;
+}
 // The manual Strava activity for a session: Weight Training, its time, and every exercise's working sets.
 export function stravaActivity(x) {
   const lines = [];
@@ -193,7 +201,7 @@ export function stravaActivity(x) {
   }
   const sm = x.summary || G.summarize(x, bodyLb(), []);
   const tail = [`${sm.sets} sets`, sm.volume ? `${Math.round(sm.volume).toLocaleString()} lb lifted` : '', x.avgHr ? `avg heart rate ${x.avgHr}` : ''].filter(Boolean).join(' · ');
-  return { name: x.name || 'Strength', sportType: 'WeightTraining', start: x.startedAt, secs: Math.round((x.endedAt - x.startedAt) / 1000),
+  return { name: stravaName(x) || 'Strength', sportType: 'WeightTraining', start: x.startedAt, secs: Math.round((x.endedAt - x.startedAt) / 1000),
     tz: -new Date(x.startedAt).getTimezoneOffset(), description: `${lines.join('\n')}\n${tail} · from Forge` };
 }
 export function markStrava(id, info) {
