@@ -50,6 +50,13 @@ export async function upload(s, ride, tcx) {
 // A gym session as a manual Weight Training activity (relay app-4+; an older relay answers "Not found").
 export async function uploadGym(s, act) { return call(s, '/strava/manual', act); }
 
+// Activities Forge itself created on Strava (watch runs): bare copies with no power or heart rate, so the watch run
+// stays the record on this device and the copy is never shown or counted as a second workout.
+const OWN = 'forge.stravaOwn.v1';
+const ownIds = () => safe(() => JSON.parse(localStorage.getItem(OWN)), null) || [];
+export function markOwn(id) { if (id == null) return; const l = ownIds(); if (!l.includes(String(id))) safe(() => localStorage.setItem(OWN, JSON.stringify([...l, String(id)].slice(-200)))); }
+export const isOwn = (a) => a?.stravaId != null && ownIds().includes(String(a.stravaId));
+
 // ---- one workout, one entry ----
 // The same session often reaches Strava twice (Stryd + Apple Watch, Zwift + Forge). Peloton copies are already gone.
 // Two activities of the same sport whose times overlap for most of the shorter one are the same workout.
@@ -87,7 +94,7 @@ export function extras(history) {
   const c = cached();
   if (!c) return [];
   const mine = history.filter((h) => h.source !== 'strava');
-  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-/.test(a.external)) && !mine.some((h) => sameWorkout(h, a)));
+  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-/.test(a.external)) && !isOwn(a) && !mine.some((h) => sameWorkout(h, a)));
   return dedupe(fromStrava);
 }
 

@@ -1662,12 +1662,12 @@ $('#offline-save').onclick = async () => {
 // so a Health/Stryd copy that does arrive lands first — the relay then finds it and makes no second one.
 // Retried on open / when the app comes back / after a Strava sync, at most one run at a time.
 let stravaBusy = false, stravaT = null;
-const STRAVA_WAIT = 20 * 60e3, STRAVA_DAYS = 3 * 864e5;
+const STRAVA_WAIT = 20 * 60e3, RUN_DAYS = 7 * 864e5;   // runs: a week, so they wait out a relay update
 const STRAVA_UP = 'forge.stravaUp.v1';
 const pushStravaSoon = () => { clearTimeout(stravaT); stravaT = setTimeout(pushToStrava, 2500); };
-// Watch runs of the last 3 days not on Strava yet (≥ 5 min).
+// Watch runs of the last 7 days not on Strava yet (≥ 5 min).
 function runStravaCand(now = Date.now()) {
-  return (settings.runLog || []).filter((r) => r.start && r.secs >= 300 && !r.strava && now - r.at < STRAVA_DAYS);
+  return (settings.runLog || []).filter((r) => r.start && r.secs >= 300 && !r.strava && now - r.at < RUN_DAYS);
 }
 function runStravaActivity(r) {
   const wk = r.wk || null, name = wk?.name || runIdOf(r).name || 'Run';
@@ -1680,6 +1680,7 @@ function runStravaActivity(r) {
 function markRunStrava(at, info) {
   const r = (settings.runLog || []).find((x) => x.at === at); if (!r) return;
   r.strava = { id: info?.activityId || null, at: Date.now(), ...(info?.duplicate ? { dup: true } : {}) };
+  if (!info?.duplicate) strava.markOwn(info?.activityId);
   store.saveSettings(settings);
 }
 function noteStravaUp(x) { try { localStorage.setItem(STRAVA_UP, JSON.stringify({ ...x, at: Date.now() })); } catch {} }
@@ -1689,13 +1690,19 @@ async function pushToStrava() {
   // An old relay (no /strava/manual) answered "Not found": wait 15 min (or until the app comes back) before asking again.
   if (ui.stravaOldAt && Date.now() - ui.stravaOldAt < 15 * 60e3) return;
   stravaBusy = true;
-  const now = Date.now(), sv = strava.cached()?.activities || [];
-  const jobs = [
-    ...gym.stravaPending(now).map((x) => ({ name: x.name, at: x.startedAt, act: () => gym.stravaActivity(x), done: (r) => gym.markStrava(x.id, r) })),
-    ...runStravaCand(now).filter((r) => now - r.at >= STRAVA_WAIT).map((r) => ({ run: r, name: runStravaActivity(r).name, at: r.start, act: () => runStravaActivity(r), done: (res) => markRunStrava(r.at, res) })),
-  ].sort((a, b) => a.at - b.at);
-  let changed = false;
+  const now = Date.now();
+  let changed = false, waits = [];
   try {
+    // Watch runs go only through a relay that takes them (app-6: distance, treadmill flag); an older one would make
+    // bare copies with no distance, marked as sent for good — so they wait (a week) for the relay update.
+    const runsDue = runStravaCand(now).filter((r) => now - r.at >= STRAVA_WAIT);
+    // Check against a fresh Strava list first, so a run Strava already has (Stryd / Apple Health) isn't sent again.
+    if (runsDue.length && ui.stravaRuns) await strava.refresh(settings).catch(() => null);
+    const sv = (strava.cached()?.activities || []).filter((a) => !strava.isOwn(a));
+    const jobs = [
+      ...gym.stravaPending(now).map((x) => ({ name: x.name, at: x.startedAt, act: () => gym.stravaActivity(x), done: (r) => gym.markStrava(x.id, r) })),
+      ...(ui.stravaRuns ? runsDue : []).map((r) => ({ run: r, name: runStravaActivity(r).name, at: r.start, act: () => runStravaActivity(r), done: (res) => markRunStrava(r.at, res) })),
+    ].sort((a, b) => a.at - b.at);
     for (const j of jobs) {
       // Strava already has this run (Stryd / Apple Health copy): nothing to send.
       const twin = j.run && sv.find((a) => a.sport === 'run' && strava.sameWorkout(a, { sport: 'run', startedAt: j.run.start, summary: { secs: j.run.secs } }));
@@ -1710,26 +1717,28 @@ async function pushToStrava() {
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); break; }
         console.warn('Strava upload', e);
         if (!e.status) break;      // offline / relay unreachable: try again later
-        // A Strava error on this one: say so (once per workout per app start), go on with the others; retried next time (3 days).
+        // A Strava error on this one: say so (once per workout per app start), go on with the others; retried next time (gym 3 days, runs 7).
         noteStravaUp({ ok: false, name: j.name, err: e.message || `Strava said ${e.status}` });
         const k = `${j.name}@${j.at}`;
         if (!(ui.stravaErrShown ||= new Set()).has(k)) { ui.stravaErrShown.add(k); toast(`Couldn’t send ${j.name} to Strava: ${e.message || e.status}`); }
       }
     }
+    waits = [gym.stravaWait(now), ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now)].filter((w) => w != null);
   } finally { stravaBusy = false; }
-  if (changed) renderStravaNote();
+  renderStravaNote();
   // Something still waiting out its 20 min: come back for it then (also on open / when the app comes back).
-  const waits = [gym.stravaWait(now), ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now)].filter((w) => w != null);
   if (waits.length) { clearTimeout(stravaT); stravaT = setTimeout(pushToStrava, Math.min(...waits) + 2000); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ui.stravaOldAt = 0; pushStravaSoon(); } });
 // The last upload, under the Strava switch — so a failure isn't silent.
 function renderStravaNote() {
   const el = $('#strava-up'); if (!el) return;
-  const n = stravaUpNote();
+  const n = stravaUpNote(), held = ui.stravaRuns === false ? runStravaCand().length : 0;
+  const hold = held ? `<br><span style="color:var(--warn, #d9a400)">${held} watch run${held > 1 ? 's' : ''} waiting: the relay needs its update (Cloudflare → forge-relay) before runs can go to Strava.</span>` : '';
   const when = n ? new Date(n.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   el.innerHTML = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : ''} · ${when} ✓`
     : `<span style="color:var(--bad)">Last upload failed</span> · ${esc(n.name)} · ${when}: ${esc(n.err)} Forge tries again when you open the app.`;
+  el.innerHTML += hold;
 }
 
 // ---------------------------------------------------------------- Strava settings
@@ -1738,8 +1747,7 @@ async function renderStrava() {
   if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
   try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
-  ui.stravaConnected = !!st.connected;
-  if (st.connected) pushStravaSoon();
+  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6;
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
@@ -1760,7 +1768,7 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; }
+    if (ui.stravaConnected === undefined) { const st = await strava.status(settings); ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');
@@ -2269,7 +2277,7 @@ function watchRunActs() {
   const sv = strava.cached()?.activities || [];
   return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runNameOf(r), startedAt: r.start, ref: r.workoutId || null,
     summary: { secs: r.secs, distance: (+r.miles || 0) * 1609.34, avgPower: r.avgPower || null, avgHr: r.avgHr || null, tss: watchRunTss(r) || 0, compliance: r.comp ?? null } }))
-    .filter((h) => !sv.some((a) => strava.sameWorkout(a, h)));
+    .filter((h) => !sv.some((a) => !strava.isOwn(a) && strava.sameWorkout(a, h)));   // Forge's own upload never stands in for it
 }
 // A logged swim's workout id at the level it was swum (":auto" would resolve at today's level).
 const swimRef = (l) => (l?.id && l.level ? String(l.id).replace(/:auto$/, `:${l.level}`) : l?.id || null);

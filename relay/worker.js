@@ -100,7 +100,7 @@ export default {
         }
         if (url.pathname === '/strava/status') {
           const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
-          return json({ connected: !!t, athlete: t?.athlete || null });
+          return json({ connected: !!t, athlete: t?.athlete || null, manual: 6 });   // manual: 6 = /strava/manual takes runs (distance, trainer)
         }
         if (url.pathname === '/strava/disconnect' && req.method === 'POST') {
           const tk = await stravaToken(env).catch(() => null);
@@ -818,8 +818,11 @@ async function stravaManual(env, { name, sportType = 'WeightTraining', start, se
   const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 14 * 3600}&before=${t0 + 14 * 3600}&per_page=100`, { headers: { Authorization: `Bearer ${tk}` } });
   if (near.ok) {
     const L = Date.parse(local);
+    // Same start (UTC or wall clock, ±5 min), or overlapping most of the shorter one (a run with pauses can start minutes apart).
+    const overlaps = (a) => { const s1 = Date.parse(a.start_date) / 1000, e1 = s1 + (a.elapsed_time || a.moving_time || 0), e0 = t0 + secs;
+      const o = Math.min(e0, e1) - Math.max(t0, s1), sh = Math.min(secs, e1 - s1); return sh > 0 && o / sh >= 0.6; };
     const hit = (await near.json()).find((a) => same.includes(a.sport_type || a.type)
-      && (Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300 || Math.abs(Date.parse(a.start_date_local) - L) <= 300e3));
+      && (Math.abs(Date.parse(a.start_date) / 1000 - t0) <= 300 || Math.abs(Date.parse(a.start_date_local) - L) <= 300e3 || overlaps(a)));
     if (hit) return { ok: true, duplicate: true, activityId: hit.id };
   }
   const r = await fetch('https://www.strava.com/api/v3/activities', {
