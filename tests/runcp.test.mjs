@@ -41,19 +41,38 @@ assert.ok(tf.blocks.length >= 1 && Math.abs(tf.blocks[0].v - 3) < 0.01, 'speed f
   assert.equal(res.method, 'test'); assert.equal(res.confidence, 0.9);
   assert.ok(/CP test/.test(res.basis), res.basis);
 }
-// 3) Heart-rate trend: same heart rate, more power than at the anchor → up, at most 3% per update.
+// 3) Heart-rate trend: same heart rate, more power than at the anchor → up, at most 3% per update; suggested, not applied.
+const base = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + p * 0.25 });
+const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15) * 0.25 });   // ~15 W more at the same HR
 {
-  const anchor = { cp: 240, at: NOW - 40 * DAY, pref: 190, why: 'start' };
-  const fitter = (d) => run(d, { steady: 200, hrAt: (p) => 100 + (p - 15) * 0.25 });   // ~15 W more at the same HR
-  const res = R.estimateCp([fitter(2), fitter(6), fitter(11)], { cp: 240, anchor }, { now: NOW });
+  // Where Forge started, 40 days ago, from the runs before it.
+  const old = [base(41), base(45), base(50)];
+  const start = R.estimateCp(old, { cp: 240 }, { now: NOW - 40 * DAY });
+  assert.ok(start.anchor && start.anchor.refHr && start.anchor.slope, 'start anchor keeps its heart-rate reference');
+  const st = { anchor: start.anchor };
+  const runs = [...old, fitter(2), fitter(6), fitter(11)];
+  const res = R.estimateCp(runs, { cp: 240, ...st }, { now: NOW });
   assert.equal(res.method, 'hr');
   assert.ok(res.change > 0 && res.cp <= Math.round(240 * 1.03), 'hr: capped at +3%: ' + res.cp);
   assert.ok(res.rec > 190, 'rec exposed: ' + res.rec);
-  // Applied once, then not again within 5 days.
-  const a = R.applyEstimate({ cp: 240, anchor }, res, NOW);
-  assert.ok(a.changed && a.state.cp === res.cp && a.state.log[0].auto);
-  const res2 = R.estimateCp([fitter(2), fitter(6), fitter(11)], a.state, { now: NOW + DAY });
-  assert.equal(R.applyEstimate(a.state, res2, NOW + DAY).changed, false, 'no second heart-rate move within 5 days');
+  assert.ok(R.shouldSuggest(st, res, 240, NOW));
+  // Accepted: logged, anchor kept (heart-rate changes don't re-base), and no second one within 5 days.
+  const a = R.acceptEstimate(st, res, 240, NOW);
+  assert.equal(a.log[0].to, res.cp); assert.equal(a.anchor.at, start.anchor.at); assert.equal(a.since, NOW);
+  const res2 = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW + DAY });
+  assert.equal(res2.ready, false, 'no second heart-rate change within 5 days');
+  // After 5 days the rest of the gap (capped again) may come; it measures from the same anchor, so it doesn't overshoot.
+  const res3 = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW + 6 * DAY });
+  assert.ok(res3.cp <= Math.round(240 * 1.08) + 1, 'never past the anchor × 1.08: ' + res3.cp);
+  // Undo: CP, anchor and since back; that number set aside for 14 days.
+  const u = R.undoChange(a, a.log[0].at, res.cp, NOW + 60e3);
+  assert.equal(u.cp, 240); assert.equal(u.state.since, undefined); assert.equal(u.state.anchor.at, start.anchor.at);
+  assert.equal(R.shouldSuggest(u.state, R.estimateCp(runs, { cp: 240, ...u.state }, { now: NOW + 2 * DAY }), 240, NOW + 2 * DAY), false, 'undo sticks');
+  assert.equal(R.undoChange(u.state, a.log[0].at, 240, NOW), null, 'undo twice does nothing');
+  // Reading more runs later (backfill) doesn't move it: both sides use the anchor's own reference.
+  const more = [...runs, base(43, 230), base(47, 170), fitter(4, 230), fitter(8, 170)];
+  const res4 = R.estimateCp(more, { cp: 240, ...st }, { now: NOW });
+  assert.ok(Math.abs(res4.cp - res.cp) <= 2, `backfill: ${res.cp} → ${res4.cp}`);
 }
 // 4) Not enough data → says what it needs, no change.
 {
@@ -71,5 +90,57 @@ assert.ok(tf.blocks.length >= 1 && Math.abs(tf.blocks[0].v - 3) < 0.01, 'speed f
   const p5 = R.predict(5000, { cp: 250, kg: 75, re: 1 }), pm = R.predict(42195, { cp: 250, kg: 75, re: 1 });
   assert.ok(p5.secs > 900 && p5.secs < 1800, '5K ' + p5.secs);
   assert.ok(pm.secs / 42.195 > p5.secs / 5 && pm.pct < p5.pct);
+}
+// 7) Regressions from the review.
+{
+  // Sub-max interval sessions (pieces at 90% of what all-out would be) don't lower CP, labelled or not.
+  const subMax = (d, hard, name) => { const r = run(d, { hard, name }); for (const k of Object.keys(r.mmp)) r.mmp[k] = Math.round(r.mmp[k] * 0.9); return r; };
+  for (const name of ['Threshold intervals', 'Easy run 12/3', 'Tempo 3/9 x2']) {
+    const res = R.estimateCp([subMax(3, 180, name), subMax(8, 540, name), run(12)], { cp: 250 }, { now: NOW });
+    assert.ok(res.cp >= 250, `${name}: no drop (${res.method} ${res.cp})`);
+  }
+  // A date in a title isn't a test; "3/12 test" uses the 12-minute piece.
+  const t = run(4, { name: 'Stryd 3/12 test', hard: 180 }); t.mmp = { ...run(4, { hard: 720 }).mmp, 180: t.mmp[180] };
+  const rt = R.estimateCp([t, run(10), run(15)], { cp: 240 }, { now: NOW });
+  assert.equal(rt.method, 'test'); assert.ok(/12 min/.test(rt.basis), rt.basis);
+  // Accept a test → its efforts don't count again; the anchor holds the CP actually set (capped), not the raw fit.
+  const lowCp = 215;
+  const rh = R.estimateCp([run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)], { cp: lowCp }, { now: NOW });
+  const ah = R.acceptEstimate({}, rh, lowCp, NOW);
+  assert.equal(ah.anchor.cp, rh.cp); assert.equal(rh.cp, Math.round(lowCp * 1.15));
+  const again = R.estimateCp([run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)], { cp: rh.cp, ...ah }, { now: NOW + 7 * DAY });
+  assert.ok(again.method !== 'test' && !(again.ready && again.change < 0), 'old efforts not reused: ' + again.method + ' ' + again.cp);
+  // A floor accepted doesn't flip-flop with the heart-rate path.
+  const fr = [run(3, { mins: 50, steady: 255 }), base(5), base(9), base(13)];
+  const f1 = R.estimateCp(fr, { cp: 230 }, { now: NOW });
+  assert.equal(f1.method, 'floor');
+  const af = R.acceptEstimate({ anchor: f1.anchor }, f1, 230, NOW);
+  for (const d of [1, 6, 12]) { const r = R.estimateCp(fr, { cp: f1.cp, ...af }, { now: NOW + d * DAY }); assert.equal(r.ready, false, `floor then day ${d}: ${r.method} ${r.cp}`); }
+  // Your own CP in Settings stands: older evidence doesn't override it.
+  const sy = R.setByYou({}, 230, 236, f1, NOW + DAY);
+  const r5 = R.estimateCp(fr, { cp: 236, ...sy }, { now: NOW + 2 * DAY });
+  assert.equal(r5.ready, false, 'set by you: ' + r5.method + ' ' + r5.cp);
+  // "Not now" hides about the same number for 14 days; a clearly different one shows.
+  const st = { dismiss: { cp: 250, at: NOW } };
+  assert.equal(R.shouldSuggest(st, { ready: true, cp: 251 }, 240, NOW + DAY), false);
+  assert.equal(R.shouldSuggest(st, { ready: true, cp: 258 }, 240, NOW + DAY), true);
+  assert.equal(R.shouldSuggest(st, { ready: true, cp: 251 }, 240, NOW + 15 * DAY), true);
+  // Power not from a Stryd is left out; a Stryd copy of the same run wins.
+  const w = run(3, { mins: 50, steady: 300 }); w.stryd = false;
+  assert.notEqual(R.estimateCp([w], { cp: 230 }, { now: NOW }).method, 'floor');
+  const sCopy = run(3, { mins: 20 }); sCopy.stryd = true; const other = run(3, { mins: 50, steady: 300 });
+  assert.equal(R.estimateCp([other, sCopy], { cp: 230 }, { now: NOW }).runs, 1);
+  assert.notEqual(R.estimateCp([other, sCopy], { cp: 230 }, { now: NOW }).method, 'floor');
+  // Smart recording (a sample every 3 s) isn't read as stops.
+  const ps = R.perSecond([0, 3, 6, 9, 12], [200, 200, 200, 200, 200]);
+  assert.ok(ps.slice(0, 12).every((x) => x === 200), 'smart recording: ' + ps.join(','));
+}
+// Forge's own starting point (saved on the first look) doesn't hide efforts older than it.
+{
+  const runs = [run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)];
+  const first = R.estimateCp(runs, { cp: 230 }, { now: NOW });
+  assert.ok(first.anchor && first.ready);
+  const second = R.estimateCp(runs, { cp: 230, anchor: first.anchor }, { now: NOW + 60e3 });
+  assert.ok(second.ready && second.method === 'test', 'still suggested on the next look: ' + second.method);
 }
 console.log('runcp tests passed');
