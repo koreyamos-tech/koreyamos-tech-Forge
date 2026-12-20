@@ -1703,9 +1703,9 @@ function gymStravaName(x) {
   const it = planInfoFor({ id: x.id, source: 'gym', sport: 'strength', name: x.name, startedAt: x.startedAt, summary: {} })?.item;
   return it && it.kind === 'gym' ? gym.splitLabel(it.focus) || capFirst(P.sessionName(it).replace(/^gym /, '')) : 'Strength';
 }
-// Swims from the watch go to Strava too (a hand-logged one has no real time, so it doesn't).
+// Swims the watch recorded go to Strava too (`watch: true`; a hand-logged one has no real time, so it doesn't).
 function swimStravaCand(now = Date.now()) {
-  return (settings.swim?.log || []).filter((l) => !l.hand && !l.strava && l.secs >= 300 && now - l.at < RUN_DAYS);
+  return (settings.swim?.log || []).filter((l) => l.watch && !l.strava && l.secs >= 300 && now - l.at < RUN_DAYS);
 }
 function swimStravaActivity(l) {
   const start = l.at - (l.secs || 0) * 1000;
@@ -1786,11 +1786,11 @@ async function pushToStrava() {
     const routes = runStravaCand(now).filter((r) => now - r.at >= STRAVA_WAIT).map((r) => runRoute(r, now));
     const runsDue = routes.filter((x) => !x.hold);
     // Check against a fresh Strava list first, so a run Strava already has (Stryd / Apple Health) isn't sent again.
-    if (runsDue.length || swimStravaCand(now).some((l) => now - l.at >= STRAVA_WAIT)) await strava.refresh(settings).catch(() => null);
+    if (runsDue.length || (ui.stravaRuns && swimStravaCand(now).some((l) => now - l.at >= STRAVA_WAIT))) await strava.refresh(settings).catch(() => null);
     const sv = (strava.cached()?.activities || []).filter((a) => !strava.isOwn(a));
     const jobs = [
       ...gym.stravaPending(now).map((x) => { const name = gymStravaName(x); return { name, at: x.startedAt, act: () => ({ ...gym.stravaActivity(x), name }), done: (r) => gym.markStrava(x.id, r) }; }),
-      ...swimStravaCand(now).filter((l) => now - l.at >= STRAVA_WAIT).map((l) => { const a = swimStravaActivity(l); return { swim: l, name: a.name, at: a.start, act: () => a, done: (res) => markSwimStrava(l.at, res) }; }),
+      ...(ui.stravaRuns ? swimStravaCand(now) : []).filter((l) => now - l.at >= STRAVA_WAIT).map((l) => { const a = swimStravaActivity(l); return { swim: l, name: a.name, at: a.start, act: () => a, done: (res) => markSwimStrava(l.at, res) }; }),
       ...runsDue.map(({ r, tr }) => {
         const a = runStravaActivity(r);
         if (!tr) return { run: r, name: a.name, at: r.start, act: () => a, done: (res) => markRunStrava(r.at, res) };
@@ -2257,7 +2257,7 @@ function showRunLive(m) {
   runLiveT = setTimeout(() => { el.hidden = true; }, m.waiting ? 45e3 : 20e3);
 }
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
-if (watchLink()) onWatchSwim((x) => logSwim(x)).catch(() => {});
+if (watchLink()) onWatchSwim((x) => logSwim({ ...x, watch: true })).catch(() => {});
 if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
 if (watchLink()) onWatchRunTrack((x) => saveTrack(x)).catch(() => {});
 try { pruneTracks(); } catch (e) { console.warn('tracks', e); }
@@ -2925,7 +2925,7 @@ function swimSheet(w, whyToday) {
     <div class="btnrow"><button class="btn" id="swim-cal">Add to calendar</button><button class="btn ghost" data-close>Done</button></div>`, (b) => {
     $('#swim-cal', b).onclick = () => calendarSheet([w.id]);
     b.querySelectorAll('[data-feel]').forEach((x) => (x.onclick = () => {
-      logSwim({ name: w.name, id: w.id, level: w.level, meters: w.meters, secs: w.minutes * 60, at: Date.now(), done: 1, feel: x.dataset.feel, hand: true });
+      logSwim({ name: w.name, id: w.id, level: w.level, meters: w.meters, secs: w.minutes * 60, at: Date.now(), done: 1, feel: x.dataset.feel });
       closeSheet();
     }));
   });
@@ -2935,11 +2935,12 @@ function logSwim(x) {
   const st = swimState();
   if (st.log.some((l) => l.at === x.at)) return;
   const sw = byIdSafe(swimRef(x));
-  st.log.push({ at: x.at, name: x.name, id: x.id, ...(x.hand ? { hand: true } : {}), wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
+  st.log.push({ at: x.at, name: x.name, id: x.id, ...(x.watch ? { watch: true } : {}), wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
   st.log = st.log.slice(-200);
   if (x.feel) recordFeel({ key: 'sw' + x.at, sport: 'swim', name: x.name, feel: x.feel, done: x.done ?? 1, at: x.at });
   else { saveCyc(); renderFocus(); toast('Swim saved — tell Forge how it felt on the Train tab'); }
   renderHistory?.();
+  if (x.watch) pushStravaSoon();   // its 20 min wait starts now
 }
 // Put one workout (or a brick's ride + run) on a day in the next week.
 function calendarSheet(ids) {
