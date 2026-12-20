@@ -803,7 +803,9 @@ async function stravaUpload(env, { tcx, name, externalId, description, trainer, 
     const dup = /duplicate/i.test(j.error);
     return { ok: dup, duplicate: dup, error: dup ? null : j.error, activityId: j.activity_id || null };
   }
-  return { ok: true, activityId: j.activity_id || null, status: j.status };
+  // Still being read by Strava: say so (a watch run's file keeps its record and is checked again).
+  if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status };
+  return { ok: true, activityId: j.activity_id, status: j.status };
 }
 
 // A workout with no GPS/power file (a Forge gym session): created as a manual Strava activity — Weight Training,

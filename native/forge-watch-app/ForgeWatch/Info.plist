@@ -30,6 +30,10 @@
 	<array>
 		<string>workout-processing</string>
 	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Forge connects to your Stryd footpod for running power, pace and cadence.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

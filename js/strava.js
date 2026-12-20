@@ -99,7 +99,9 @@ export function extras(history) {
   const c = cached();
   if (!c) return [];
   const mine = history.filter((h) => h.source !== 'strava');
-  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-/.test(a.external)) && !isOwn(a) && !mine.some((h) => sameWorkout(h, a)));
+  // A watch run's file (forge-wr…) shows when nothing here stands for it (another device, or a run that has left
+  // this phone's run log); Forge's plain run copies (by id) and its ride uploads never do.
+  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-(?!wr)/.test(a.external)) && !(a.stravaId != null && ownIds().includes(String(a.stravaId))) && !mine.some((h) => sameWorkout(h, a)));
   return dedupe(fromStrava);
 }
 

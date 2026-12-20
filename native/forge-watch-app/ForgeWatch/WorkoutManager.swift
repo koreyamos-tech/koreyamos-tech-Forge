@@ -281,6 +281,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // Also used when the iPhone launches the watch app with a workout configuration (Ride HR from Forge).
     func begin(_ cfg: HKWorkoutConfiguration, mode m: Mode, workout w: RunWorkout?) {
         guard session == nil else { return }
+        // A finished run still waiting for ✓ (e.g. the phone starts the next one within the 3 min): save it first,
+        // or the new workout would wipe it — never sent, its record and route lost.
+        if summary != nil && runChoice == nil { keepRun(true) }
         do {
             let s = try HKWorkoutSession(healthStore: store, configuration: cfg)
             let b = s.associatedWorkoutBuilder()
@@ -1062,6 +1065,8 @@ final class RunTrack: NSObject, CLLocationManagerDelegate {
         loc.desiredAccuracy = kCLLocationAccuracyBest
         loc.activityType = .fitness
         loc.distanceFilter = kCLDistanceFilterNone
+        // Fixes keep coming with the wrist down (needs UIBackgroundModes "location" in Info.plist — set together, or it crashes).
+        loc.allowsBackgroundLocationUpdates = true
         if loc.authorizationStatus == .notDetermined { loc.requestWhenInUseAuthorization() }
         loc.startUpdatingLocation()      // warms up during the Stryd check, so the fix is there at Start
         route = HKWorkoutRouteBuilder(healthStore: store, device: nil)
@@ -1072,7 +1077,9 @@ final class RunTrack: NSObject, CLLocationManagerDelegate {
 
     func add(t: Double, dist: Double, power: Int?, hr: Int?, cad: Int?, step: Int) {
         guard rows.count < 6 * 3600 else { return }       // 6 h is plenty
-        var r: [Double] = [t.rounded(), (dist * 10).rounded() / 10, Double(power ?? -1), Double(hr ?? -1), Double(cad ?? -1), Double(step)]
+        // Never backwards (the distance source can switch from the watch's to the Stryd's mid-run).
+        let d = max((dist * 10).rounded() / 10, rows.last?[1] ?? 0)
+        var r: [Double] = [t.rounded(), d, Double(power ?? -1), Double(hr ?? -1), Double(cad ?? -1), Double(step)]
         if gps, let l = last, Date().timeIntervalSince(l.timestamp) < 5 {
             r += [(l.coordinate.latitude * 1e6).rounded() / 1e6, (l.coordinate.longitude * 1e6).rounded() / 1e6,
                   l.verticalAccuracy >= 0 ? (l.altitude * 10).rounded() / 10 : -9999]
@@ -1083,8 +1090,8 @@ final class RunTrack: NSObject, CLLocationManagerDelegate {
     // Written to a file for WatchConnectivity (at least a minute of running), kept until the phone has it.
     func write(at: Double, start: Double, outdoor: Bool) -> URL? {
         guard rows.count >= 60 else { return nil }
-        let o: [String: Any] = ["v": 1, "at": at, "start": start, "outdoor": outdoor, "rows": rows]
-        guard let data = try? JSONSerialization.data(withJSONObject: o),
+        let o: [String: Any] = ["v": 1, "at": at, "start": start, "outdoor": outdoor, "rows": rows.map { $0.map { $0.isFinite ? $0 : -1 } }]
+        guard JSONSerialization.isValidJSONObject(o), let data = try? JSONSerialization.data(withJSONObject: o),
               let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("tracks") else { return nil }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("track-\(Int64(at)).json")
