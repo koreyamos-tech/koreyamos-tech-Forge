@@ -149,6 +149,24 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(Math.abs(T.feedbackBias(mk(4, 1.3)).bike) <= 0.5, 'the nudge is small');
 }
 
+// "Hard is hard then that's ok" (Korey): votes are relative to what the workout was for (js/howwent.js voteOf).
+{
+  const DAY2 = 864e5, now2 = Date.now();
+  const mk = (n, feel, int, o = {}, sport = 'bike') => Array.from({ length: n }, (_, i) => ({ key: 'h' + i, sport, feel, int, at: now2 - (n - i) * DAY2, ...o }));
+  const held = { comp: 92, under: 4, over: 4, drift: 4 };
+  ok(T.feedbackBias(mk(3, 'hard', 'hard', held)).bike === 0 && T.feedbackBias(mk(6, 'hard', 'hard', held)).bike === 0, '3 (or 6) Hards on threshold/VO2 sessions that held up → no easing');
+  ok(T.feedbackBias(mk(3, 'hard', 'easy', held)).bike === -0.25, '3 Hards on easy rides → eases a quarter step');
+  ok(T.feedbackBias(mk(3, 'hard', 'mod', held)).bike === 0 && T.feedbackBias(mk(6, 'hard', 'mod', held)).bike === -0.25, 'Hard on tempo is half a vote: 3 → nothing, 6 → a quarter step');
+  ok(T.feedbackBias(mk(3, 'hard', 'hard', { comp: 40, under: 55, over: 5, drift: 10 })).bike === -0.25, '3 Hards on hard sessions that were a struggle → eases, as before');
+  ok(T.feedbackBias(mk(3, 'good', 'hard', held)).bike === 0 && T.feedbackBias(mk(6, 'good', 'hard', held)).bike === 0.25, 'Good on hard sessions that held up: half up each — 6 in a row → a quarter step');
+  ok(T.feedbackBias(mk(6, 'good', 'hard', held)).bike <= 0.25, 'no big jump from Good on hard days');
+  ok(T.feedbackBias([...mk(2, 'hard', 'easy', held), { key: 'x', sport: 'bike', feel: 'fail', int: 'hard', at: now2 }]).bike === -0.25, 'one Couldn’t finish still eases a quarter at once');
+  ok(T.feedbackBias(mk(3, 'easy', 'hard', held, 'run')).run === 0.25, 'Too easy unchanged: 3 → a quarter step up');
+  ok(T.feedbackBias(mk(3, 'hard', undefined, held)).bike === -0.25, 'old entries (no int): Hard counts down as before');
+  const st = T.feedbackState(mk(3, 'hard', 'easy', held), 'bike');
+  ok(st.down === 3 && st.net === -3 && st.bias === -0.25, 'feedbackState: the sport’s tally ' + JSON.stringify(st));
+}
+
 // ---- intensity builds as the race gets closer (Korey: "as a race target gets closer training should reflect intensity")
 {
   const rpTime = (w) => w.steps.filter((s) => /race power|run power/i.test(s.label)).reduce((t, s) => t + s.d, 0) / 60;

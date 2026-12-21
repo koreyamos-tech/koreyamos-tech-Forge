@@ -815,6 +815,17 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .re-v { font-size: 26px; font-variant-numeric: tabular-nums; }
 .re-card .fine { text-align: left; margin: 4px 0 0; }
 .re-high .re-v { color: var(--warn); } .re-low .re-v { color: var(--good); }
+/* "How it went" after a ride or run: the numbers in words, then how the feel answer lines up */
+.survey.how .fc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.survey.how .fc-head h3 { margin: 0 0 4px; }
+.re-v.sm { font-size: 18px; }
+.hw-text { text-align: left; margin: 4px 0 8px; font-size: 14px; line-height: 1.4; color: #d9dade; }
+.hw-q { margin: 10px 0 6px; }
+.hw-match { text-align: left; margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 14px; line-height: 1.4; background: rgba(255,255,255,.04); border-left: 3px solid var(--line); }
+.hw-match.m-agree { border-left-color: var(--good); }
+.hw-match.m-harder, .hw-match.m-easier { border-left-color: var(--ember2); }
+.hw-match.m-struggle { border-left-color: var(--warn); }
+.rate-it .hw-text { font-size: 13px; margin: 0 0 6px; }
 .lift-hr { color: #ff5a5f; font-variant-numeric: tabular-nums; }
 
 .r-from { font-size: 12.5px; color: var(--mute); margin-top: 2px; }

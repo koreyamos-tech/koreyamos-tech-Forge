@@ -7,6 +7,7 @@
 // ranges are starting points to refine in brick sessions.
 
 import { resolveRun } from './runs.js';
+import { FEEL_SCORE, voteOf } from './howwent.js';
 
 const DAY = 864e5, MIN = 60;
 export const RACE = { swim: 1900, bike: 90000, run: 21097 };
@@ -533,73 +534,60 @@ function resolveRaw(id, opts = {}) {
 export const SWIM_IDS = ['tri:swim-tech:auto', 'tri:swim-aer:auto', 'tri:swim-long:auto'];
 
 // ---------------------------------------------------------------- learning from "How did that feel?"
-// Every workout gets a feel: easy / good / hard / fail (couldn't finish); Forge-recorded runs add how they went
-// against the power target and heart-rate drift (runAdj). Korey's rule: feedback may adjust, but **no big jumps
-// either way until it's built up consistently**. So the bias is gradual, −1…+1 in quarter steps, from the last 6
-// rated workouts per sport in 3 weeks: nothing moves until 3 of them agree (one great or awful day is noise), then
-// each further agreeing workout adds a quarter step and each one pointing the other way takes one back —
-// 3 agreeing → ±0.25, 4 → ±0.5, 5 → ±0.75, 6 → ±1 (the full step). "Good" means the level is right and doesn't
-// push either way. The one exception: a workout you couldn't finish eases a quarter step straight away.
-const FEEL_SCORE = { easy: 1, good: 0.25, hard: -0.5, fail: -1 };
+// Every workout gets a feel: easy / good / hard / fail (couldn't finish). Korey's rule: feedback may adjust, but **no
+// big jumps either way until it's built up consistently**. So the bias is gradual, −1…+1 in quarter steps, from the
+// last 6 rated workouts per sport in 3 weeks: each casts a vote (js/howwent.js voteOf: +1 up, −1 down, ±0.5 half,
+// 0 none), nothing moves until the votes add up to 3 one way (one great or awful day is noise), then each further
+// agreeing vote adds a quarter step and each one pointing the other way takes one back — net 3 → ±0.25, 4 → ±0.5,
+// 5 → ±0.75, 6 → ±1 (the full step). The one exception: a workout you couldn't finish eases a quarter step at once.
+// Rides and runs vote relative to what they were for (Korey: "if hard is hard then that's ok"): "Hard" on a hard
+// session that held up is no vote at all, on a tempo / race-pace session half a vote, on an easy one a full vote;
+// "Good" on a hard session that went well is half a vote up. Entries saved before Dec 2026 (no `int`), Too easy and
+// Couldn't finish score as before: the feel, plus runs' compliance and drift (runAdj), plus relative effort (effortAdj).
+export { FEEL_SCORE, effortAdj, voteOf } from './howwent.js';
 export const FEELS = [['easy', 'Too easy'], ['good', 'Good'], ['hard', 'Hard'], ['fail', 'Couldn’t finish']];
+// The tally of one list of feedback entries: summed up / down votes of the last 6, net, and the bias they give.
+export function tally(list) {
+  const l = list.slice(-6);
+  let up = 0, down = 0;
+  for (const f of l) { const v = voteOf(f); if (v > 0) up += v; else down -= v; }
+  const net = up - down, steps = (x) => Math.max(0, Math.floor(x - 2 + 1e-9)) * 0.25;
+  let b = net > 0 ? steps(net) : net < 0 ? -steps(-net) : 0;
+  if (b === 0 && l.length && l[l.length - 1].feel === 'fail') b = -0.25;
+  return { up, down, net, bias: Math.max(-1, Math.min(1, b)) || 0, n: l.length };
+}
+const recentFb = (fb, now) => fb.filter((f) => f && now - f.at < 21 * DAY && FEEL_SCORE[f.feel] != null).sort((a, b) => a.at - b.at);
 export function feedbackBias(fb = [], now = Date.now()) {
-  const recent = fb.filter((f) => f && now - f.at < 21 * DAY && FEEL_SCORE[f.feel] != null).sort((a, b) => a.at - b.at);
-  const score = (list) => {
-    const l = list.slice(-6);
-    if (!l.length) return 0;
-    const s = l.map((f) => FEEL_SCORE[f.feel] + runAdj(f) + effortAdj(f));
-    const up = s.filter((x) => x >= 0.5).length, down = s.filter((x) => x <= -0.25).length;
-    let b = 0;
-    if (up > down) b = Math.max(0, up - down - 2) * 0.25;
-    else if (down > up) b = -Math.max(0, down - up - 2) * 0.25;
-    if (b === 0 && l[l.length - 1].feel === 'fail') b = -0.25;
-    return Math.max(-1, Math.min(1, b));
-  };
+  const recent = recentFb(fb, now);
+  const score = (list) => tally(list).bias;
   return {
     all: score(recent), swim: score(recent.filter((f) => f.sport === 'swim')), bike: score(recent.filter((f) => f.sport === 'bike')),
     run: score(recent.filter((f) => f.sport === 'run')), strength: score(recent.filter((f) => f.sport === 'strength')), n: recent.length,
   };
 }
+// One sport's tally (what "How it went" says Forge does with an answer).
+export const feedbackState = (fb = [], sport, now = Date.now()) => tally(recentFb(fb, now).filter((f) => f.sport === sport));
 // Whole-notch choices (quality-ride tier) only move once the bias is nearly full: consistent feedback, not a hunch.
 // upAt: how full the "too easy" side must be to move a notch (0.75 = 5 agreeing answers; the Aggressive push setting
 // passes 0.5 — one answer sooner). Easing always needs 0.75.
 export const biasNotch = (b, upAt = 0.75) => (b >= upAt ? 1 : b <= -0.75 ? -1 : 0);
 
-// Runs recorded by Forge (watch or phone) also carry how they went against the power target (±8%) and heart-rate
-// drift; that moves a run's score along with how it felt. Under target a lot = it was too hard to hold;
-// big drift = the effort cost more and more (too long or too hard); steady and on target = room to push.
-function runAdj(f) {
-  if (f.sport !== 'run') return 0;
-  let a = 0;
-  if (f.comp != null) {
-    // The band is ±8% (was ±15%): a tighter band leaves fewer seconds on target, so the bars sit lower.
-    if (f.comp < 50 && (f.under || 0) > (f.over || 0)) a -= 0.5;
-    else if (f.comp >= 75) a += 0.15;
-  }
-  if (f.drift != null) { if (f.drift > 8) a -= 0.35; else if (f.drift < 3) a += 0.1; }
-  return a;
-}
-// Relative effort (strain.relativeEffort): heart rate vs the watts, against his usual. Small on purpose — it tips a
-// workout's vote (a "Good" that cost much more than usual counts as hard-ish), and feedbackBias still needs 3 agreeing.
-export function effortAdj(f) {
-  if (f.reVs == null || (f.sport !== 'bike' && f.sport !== 'run')) return 0;
-  if (f.reVs > 1.2) return -0.5;
-  if (f.reVs < 0.85) return 0.3;
-  return 0;
-}
-// What a finished run says, in plain words (run summary on the phone, and after a watch run).
+// What a finished run says, in plain words (run summary on the phone, and after a watch run). `keyed` tags each
+// line (comp / cpLow / drift / hr) so a screen that also shows "How it went" (howwent.js, which says the compliance
+// and drift in its own words) keeps only what that doesn't — the "CP may be set too low" hint.
 export function runVerdict({ comp, under, over, drift, avgHr, cp } = {}) {
-  const lines = [];
+  const keyed = [];
+  const add = (k, t) => keyed.push({ k, t });
   if (comp != null) {
-    if (comp >= 75) lines.push(`On target ${comp}% of the time — well paced.`);
-    else if ((under || 0) >= (over || 0)) lines.push(`Under the target ${under}% of the time — if that was effort, not the treadmill speed, the target is a stretch right now; Forge eases a notch if it keeps happening.`);
-    else lines.push(`Over the target ${over}% of the time — hold back to the range; going harder doesn't build the 70.3 engine faster and costs the next session.`);
-    if ((over || 0) >= 50 && (drift == null || drift < 5)) lines.push(`You held above target with steady heart rate — your CP${cp ? ` (${cp} W)` : ''} may be set too low. Check it in Settings.`);
+    if (comp >= 75) add('comp', `On target ${comp}% of the time — well paced.`);
+    else if ((under || 0) >= (over || 0)) add('comp', `Under the target ${under}% of the time — if that was effort, not the treadmill speed, the target is a stretch right now; Forge eases a notch if it keeps happening.`);
+    else add('comp', `Over the target ${over}% of the time — hold back to the range; going harder doesn't build the 70.3 engine faster and costs the next session.`);
+    if ((over || 0) >= 50 && (drift == null || drift < 5)) add('cpLow', `You held above target with steady heart rate — your CP${cp ? ` (${cp} W)` : ''} may be set too low. Check it in Settings.`);
   }
   if (drift != null) {
-    if (drift > 8) lines.push(`Heart rate drifted ${drift}% (power per beat fell in the second half) — heat, fuel, or the run was long for your current fitness. Forge holds the long run where it is.`);
-    else if (drift > 5) lines.push(`Heart-rate drift ${drift}% — a little; normal on long or hot runs.`);
-    else lines.push(`Heart-rate drift ${drift}% — aerobically solid.`);
-  } else if (avgHr) lines.push(`Average heart rate ${avgHr} bpm (drift needs 20+ minutes of heart rate and power).`);
-  return { lines };
+    if (drift > 8) add('drift', `Heart rate drifted ${drift}% (power per beat fell in the second half) — heat, fuel, or the run was long for your current fitness. Forge holds the long run where it is.`);
+    else if (drift > 5) add('drift', `Heart-rate drift ${drift}% — a little; normal on long or hot runs.`);
+    else add('drift', `Heart-rate drift ${drift}% — aerobically solid.`);
+  } else if (avgHr) add('hr', `Average heart rate ${avgHr} bpm (drift needs 20+ minutes of heart rate and power).`);
+  return { lines: keyed.map((x) => x.t), keyed };
 }

@@ -6,7 +6,7 @@ const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Co
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { Session } from './engine.js';
-import { summarize, toTCX, trackTCX, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
+import { summarize, toTCX, trackTCX, trackFIT, toBase64, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
@@ -31,6 +31,7 @@ import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
 import * as H from './history.js';
 import * as GD from './guard.js';
+import * as HW from './howwent.js';
 import { byId as EX_BY_ID } from './gym/exercises.js';
 import { workingSets as gymWorkingSetsList } from './gym/engine.js';
 const gymWorkingSets = (x) => gymWorkingSetsList(x).length;
@@ -538,24 +539,31 @@ function adaptiveRide(item, status, rd, g = null) {
   return { id: `gen:${zone}:${lvl}:${mins}`, reason: why };
 }
 
-// Post-ride: "How did that feel?" moves the zone level; then check FTP.
+// Post-ride: "How it went" (the numbers in words) and "How did that feel?" — for zone rides the answer also moves
+// the zone level; then check FTP.
 function surveyHtml(ride) {
-  const c = ride.summary.cyc;
-  if (ride.sport === 'run') { const s = ride.summary; return runCheckHtml({ comp: s.compliance, under: s.under, over: s.over, drift: s.drift, avgHr: s.avgHr, avgPower: s.avgPower, cp: ride.ref }) + feelCardHtml({ key: 'f' + ride.id, sport: 'run', name: ride.name, at: ride.startedAt, comp: s.compliance, under: s.under, over: s.over, drift: s.drift, secs: s.secs, avgHr: s.avgHr, powerTss: s.tss }); }
-  const s = ride.summary;
-  if (!c?.zone || c.test || ride.sport !== 'bike') return feelCardHtml({ key: 'f' + ride.id, sport: 'bike', name: ride.name, at: ride.startedAt, secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null });
-  if ((c.done ?? 1) < 0.5) return `<div class="card survey done"><h3>Ended early</h3><div class="fine">Levels only move on rides you get at least halfway through, so this one doesn’t count against you.</div></div>`;
+  const s = ride.summary, c = s.cyc, sport = ride.sport === 'run' ? 'run' : 'bike', key = 'f' + ride.id;
+  const effIn = { secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null };
+  const eff = effortOf(sport, effIn), how = howOfRide(ride);
+  const meta = { key, sport, name: ride.name, at: ride.startedAt, ...effIn, how };
+  if (sport === 'run') return runCheckHtml({ comp: s.compliance, under: s.under, over: s.over, drift: s.drift, avgHr: s.avgHr, avgPower: s.avgPower, cp: ride.ref }, true) + feelCardHtml(meta, eff);
+  if (!c?.zone || c.test || ride.sport !== 'bike') return feelCardHtml(meta, eff);
+  const had = fbState().find((f) => f.key === key);
+  if ((c.done ?? 1) < 0.5) return howCardHtml(howAnalysis(how, { eff }), { eff, title: 'Ended early', note: 'Levels only move on rides you get at least halfway through, so this one doesn’t count against you.' });
   if (c.rating) {
     const ch = c.change;
-    return `<div class="card survey done"><h3>Felt ${C.RATINGS.find((r) => r[0] === c.rating)?.[1].toLowerCase() || c.rating}</h3>
-      <div class="lvl-move">${c.zone} level <b>${ch ? ch.from.toFixed(1) : '–'}</b> → <b class="${ch && ch.to > ch.from ? 'up' : ch && ch.to < ch.from ? 'down' : ''}">${ch ? ch.to.toFixed(1) : '–'}</b></div>
-      <div class="fine">${!c.completed ? 'Counted as not completed (held under 70% in the zone, ended early or lowered the intensity) — the next one will be a touch easier.' : ch && ch.to > ch.from ? 'Nice — the next workouts in this zone will step up.' : 'Level holds — repeat work at this level before stepping up.'}</div></div>`;
+    const lvl = `<div class="lvl-move">${c.zone} level <b>${ch ? ch.from.toFixed(1) : '–'}</b> → <b class="${ch && ch.to > ch.from ? 'up' : ch && ch.to < ch.from ? 'down' : ''}">${ch ? ch.to.toFixed(1) : '–'}</b></div>
+      <div class="fine">${!c.completed ? 'Counted as not completed (held under 70% in the zone, ended early or lowered the intensity) — the next one will be a touch easier.' : ch && ch.to > ch.from ? 'Nice — the next workouts in this zone will step up.' : 'Level holds — repeat work at this level before stepping up.'}</div>`;
+    const lab = ratingLabel(c.rating, c.completed);
+    return howCardHtml(had?.an ? null : howAnalysis({ ...how, levels: true }, { eff, feel: had?.feel, label: lab }), { entry: had, eff, title: `Felt ${(C.RATINGS.find((r) => r[0] === c.rating)?.[1] || c.rating).toLowerCase()}`, extra: lvl });
   }
-  return `<div class="card survey" id="survey"><h3>How did that feel?</h3>
-    <p class="fine" style="margin-top:0">This workout was <b>${c.zone} level ${c.level.toFixed(1)}</b>. Your answer moves your level (now ${C.currentLevels(cyc().levels)[c.zone].toFixed(1)}) — it’s how Forge picks what’s next.</p>
-    <div class="cyc-rate">${C.RATINGS.map(([k, t, sub], i) => `<button class="cyc-rb r${i}" data-rate="${k}"><b>${t}</b><span>${sub}</span></button>`).join('')}</div></div>`;
+  const ask = `<h3 class="hw-q">How did that feel?</h3><p class="fine" style="margin-top:0">This workout was <b>${c.zone} level ${c.level.toFixed(1)}</b>. Your answer moves your level (now ${C.currentLevels(cyc().levels)[c.zone].toFixed(1)}) — it’s how Forge picks what’s next.</p>
+    <div class="cyc-rate">${C.RATINGS.map(([k, t, sub], i) => `<button class="cyc-rb r${i}" data-rate="${k}"><b>${t}</b><span>${sub}</span></button>`).join('')}</div>`;
+  return howCardHtml(howAnalysis(how, { eff }), { eff, ask, id: 'survey' });
 }
-async function rateRide(ride, rating, quiet) {
+// What a zone-ride rating is called in "How it went" (its own words, not the Too easy / Good / Hard it counts as).
+const ratingLabel = (rating, completed = true) => (!completed ? 'Couldn’t finish' : rating === 'hard' ? 'Hard (just right)' : C.RATINGS.find((r) => r[0] === rating)?.[1] || null);
+async function rateRide(ride, rating, quiet, label = null) {
   const s = ride.summary, c = s.cyc;
   const completed = (c.done ?? 1) >= 0.9 && (s.compliance == null || s.compliance >= 70) && (c.bias ?? 100) >= 97;
   const u = C.updateLevels(cyc().levels, { zone: c.zone, level: c.level, rating, completed });
@@ -565,7 +573,8 @@ async function rateRide(ride, rating, quiet) {
   history = history.map((h) => (h.id === ride.id ? { ...h, summary: { ...h.summary, cyc: c } } : h));
   store.saveHistory(history);
   const feel = !completed ? 'fail' : { easy: 'easy', moderate: 'good', hard: 'good', 'very-hard': 'hard', 'all-out': 'hard' }[rating] || 'good';
-  recordFeel({ key: 'f' + ride.id, sport: 'bike', name: ride.name, feel, at: ride.startedAt, secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null }, true);
+  recordFeel({ key: 'f' + ride.id, sport: 'bike', name: ride.name, feel, at: ride.startedAt, secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null,
+    how: { ...howOfRide(ride), levels: true }, feelLabel: !completed ? ratingLabel(rating, false) : label || ratingLabel(rating) }, true);
   if (!quiet) showSummary(ride);
   renderList();
 }
@@ -1143,7 +1152,6 @@ function showSummary(ride) {
   $('#sum-body').innerHTML = `
     ${ramp}
     ${surveyHtml(ride)}
-    ${effortHtml(effortOf(isRun ? 'run' : 'bike', { secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null }))}
     ${ftpCard(fc, 'sum-ftp')}
     <div class="stats">
       ${stat('Time', fmtDur(s.secs))}${stat('Avg W', s.avgPower)}${stat(isRun ? 'Norm. W' : 'NP', s.np)}${stat('IF', s.IF.toFixed(2))}
@@ -1293,13 +1301,15 @@ const infoHtml = (I) => `${I.desc ? `<div class="h-desc">${esc(I.desc)}</div>` :
 // A finished workout's details: what it was (description, every step / set) and its numbers.
 function doneSheet(a, I, stats) {
   const w = I.w, r = I.run;
+  const hw = a?.h ? howForAct(a.h, I) : '';
   sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Done${I.fromPlan ? ' · the workout planned for this day' : ''}</div>
     <h2>${esc(I.name)}</h2><div class="meta">${stats}</div>
     ${I.desc ? `<p class="desc">${esc(I.desc)}</p>` : ''}
     ${w?.sport === 'swim' ? `${swimSVG(w, 'profile lg')}<ol class="swim-sets">${(w.sets || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`
       : w && !w.free ? `${profileSVG(w, 'profile lg')}<div class="steps">${wStepsHtml(w)}</div>`
       : I.steps ? `<p class="fine">${esc(I.steps)}</p>` : ''}
-    ${r ? runCheckHtml({ comp: r.comp, under: r.under, over: r.over, drift: r.drift, avgHr: r.avgHr, avgPower: r.avgPower, cp: settings.cp }) : ''}
+    ${r ? runCheckHtml({ comp: r.comp, under: r.under, over: r.over, drift: r.drift, avgHr: r.avgHr, avgPower: r.avgPower, cp: settings.cp }, !!hw) : ''}
+    ${hw}
     ${!I.desc && !I.steps && !w ? '<p class="fine">Forge has no more detail for this one.</p>' : ''}
     ${a?.h?.source === 'watch-run' ? stravaRowHtml({ run: +a.h.id.slice(2) }) : a?.h?.source === 'forge-swim' ? stravaRowHtml({ swim: +a.h.id.slice(2) }) : ''}`);
 }
@@ -1863,8 +1873,11 @@ async function pushToStrava(opts = {}) {
         if (!tr) return { run: r, name: a.name, at: r.start, act: () => a, done: (res) => markRunStrava(r.at, res) };
         // The file: map (outdoor), splits, pace / heart-rate / cadence / power graphs, a lap per workout step.
         return { run: r, file: true, name: a.name, at: r.start,
-          act: () => { const tcx = trackTCX(tr, { name: a.name }); if (!tcx) throw Object.assign(new Error('The run’s record was empty'), { bad: true });
-            return { tcx, name: a.name, externalId: `forge-wr${Math.round(r.at)}`, description: a.description, trainer: !tr.outdoor, start: r.start, secs: r.secs, tz: a.tz }; },
+          // FIT through relay app-9 (local time + the watch's calories); TCX before that.
+          act: () => { const kcal = r.kcal > 0 ? r.kcal : null;
+            const fit = ui.stravaFit ? trackFIT(tr, { kcal, tz: a.tz }) : null, tcx = fit ? null : trackTCX(tr, { name: a.name, kcal });
+            if (!fit && !tcx) throw Object.assign(new Error('The run’s record was empty'), { bad: true });
+            return { ...(fit ? { fit: toBase64(fit) } : { tcx }), name: a.name, externalId: `forge-wr${Math.round(r.at)}`, description: a.description, trainer: !tr.outdoor, start: r.start, secs: r.secs, tz: a.tz }; },
           send: (x) => strava.uploadRun(settings, x),
           done: (res) => { markRunStrava(r.at, { ...res, file: true }); dropTrack(r.at); } };
       }),
@@ -2034,7 +2047,7 @@ async function renderStrava() {
   if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
   try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
-  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams;
+  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaStreams = !!st.streams;
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
@@ -2056,7 +2069,7 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
+    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');
@@ -2761,13 +2774,14 @@ function watchRunDone(x) {
   if (x.recovered) { toast(`${xi.name} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
   const key = 'wr' + x.at;
-  const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) };
-  ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn } };
-  sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
+  const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) }, eff = effortOf('run', effIn);
+  const meta = { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn, how: howOfRun(x) };
+  const show = () => sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
     ${xi.wk ? infoHtml(xi.wk) : ''}
-    ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp })}
-    ${effortHtml(effortOf('run', effIn))}
-    <h3 style="margin-top:12px">How did that feel?</h3>${feelButtons(key)}`, (b) => bindFeel(b, closeSheet));
+    ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp }, true)}
+    ${feelCardHtml(meta, eff)}
+    ${fbState().some((f) => f.key === key) ? '<div class="btnrow"><button class="btn" data-close>Done</button></div>' : ''}`, (b) => bindFeel(b, show));
+  show();
 }
 
 // ---------------------------------------------------------------- Where you are: Home / Offshore · days / Offshore · nights
@@ -2845,10 +2859,22 @@ function swimLogActs() {
 const actKey = (h) => (h.source === 'strava' ? 's' + h.stravaId : h.source === 'forge-swim' || h.source === 'watch-run' ? h.id : 'f' + h.id);
 const actSport = (h) => (h.source === 'gym' ? 'strength' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike');
 function recordFeel(f, quiet) {
+  // A ride or run also gets "How it went": what it was for (int), its numbers, and how the answer lines up (an).
+  if (!f.how && f.feel !== 'skip' && (f.sport === 'bike' || f.sport === 'run')) f = { ...actFeelMeta(f.key, f.sport), ...f };
+  const hw = f.how || {};
+  const comp = f.comp ?? hw.comp ?? null, drift = f.drift ?? hw.drift ?? null;
   const list = fbState().filter((x) => x.key !== f.key);
-  list.push({ key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '',
-    ...(f.comp != null ? { comp: f.comp, under: f.under, over: f.over } : {}), ...(f.drift != null ? { drift: f.drift } : {}), ...effortFields(f) });
+  const entry = { key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '',
+    ...(comp != null ? { comp, under: f.under ?? hw.under ?? null, over: f.over ?? hw.over ?? null } : {}), ...(drift != null ? { drift } : {}), ...effortFields(f),
+    ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}) };
+  const an = f.how && f.feel !== 'skip' ? howAnalysis(f.how, { reVs: entry.reVs }) : null;
+  if (an?.intended) entry.int = an.intended;
+  list.push(entry);
   settings.fb = list.sort((a, b) => a.at - b.at).slice(-120);
+  if (an) {
+    const a = howAnalysis(f.how, { reVs: entry.reVs, feel: f.feel, label: f.feelLabel, state: T.feedbackState(settings.fb, f.sport) });
+    entry.an = { match: a.match, intended: a.intended, text: a.text, matchText: a.matchText, v: a.vote };
+  }
   let msg = '';
   // A swim also moves the swim level.
   if (f.sport === 'swim' && f.feel !== 'skip') {
@@ -2868,9 +2894,11 @@ function effortFields(f) {
   return e ? { re: e.re, ...(e.ratio != null ? { reRatio: e.ratio, reIf: e.intensity } : {}), ...(e.vs != null ? { reVs: e.vs } : {}) } : {};
 }
 // After a run: how well it matched the power target (±8%), heart-rate drift, and what Forge makes of it.
-function runCheckHtml(x) {
+function runCheckHtml(x, merged = false) {
   const v = T.runVerdict(x);
   if (!v.lines.length) return '';
+  // "How it went" says the compliance and drift in its own words (and its advice); keep only the CP hint here.
+  if (merged) v.lines = v.keyed.filter((l) => l.k === 'cpLow').map((l) => l.t);
   return `<div class="card run-check"><h3>Run check</h3>
     <div class="rc-grid">${x.comp != null ? `<div><b>${x.comp}%</b><span>on target ±${RUN_PCT}%</span></div><div><b>${x.under ?? 0}% / ${x.over ?? 0}%</b><span>under / over</span></div>` : ''}${x.avgHr ? `<div><b>${x.avgHr}</b><span>avg bpm</span></div>` : ''}${x.drift != null ? `<div><b>${x.drift > 0 ? '+' : ''}${x.drift}%</b><span>HR drift</span></div>` : ''}</div>
     ${v.lines.map((l) => `<p class="fine" style="margin:6px 0 0">${esc(l)}</p>`).join('')}</div>`;
@@ -2878,9 +2906,10 @@ function runCheckHtml(x) {
 function feelButtons(key) {
   return `<div class="feel-row">${T.FEELS.map(([k, t]) => `<button class="feel-b f-${k}" data-feel="${k}" data-key="${esc(key)}">${t}</button>`).join('')}</div>`;
 }
-function feelCardHtml(w) {
+function feelCardHtml(w, eff = null) {
   const had = fbState().find((f) => f.key === w.key);
   ui.feelMeta = { ...(ui.feelMeta || {}), [w.key]: w };
+  if (w.how) return howCardHtml(had?.an ? null : howAnalysis(w.how, { eff, feel: had?.feel }), { entry: had, eff, ask: `<h3 class="hw-q">How did that feel?</h3>${feelButtons(w.key)}` });
   if (had) return `<div class="card survey done"><h3>Felt ${FEEL_LABEL[had.feel]?.toLowerCase() || 'noted'}</h3><div class="fine">Forge uses this to set your next ${w.sport === 'run' ? 'runs' : w.sport === 'swim' ? 'swims' : 'rides'}.</div></div>`;
   return `<div class="card survey"><h3>How did that feel?</h3><p class="fine" style="margin-top:0">Your answer shapes what Forge gives you next.</p>${feelButtons(w.key)}</div>`;
 }
@@ -2889,13 +2918,14 @@ function bindFeel(root, after) {
     e.stopPropagation();
     const key = b.dataset.key, feel = b.dataset.feel, meta = ui.feelMeta?.[key];
     if (!meta) return;
+    if (feel !== 'skip' && b.closest('#rate-card')) (ui.rateShown ||= new Set()).add(key);
     // A Forge ride with a zone level goes through the cycling levels too.
     if (meta.zoneRide && feel !== 'skip') {
       const ride = (await store.getRide(meta.id)) || (await sync.getRemoteRide(settings, meta.id).catch(() => null));
       if (ride?.summary?.cyc?.zone && !ride.summary.cyc.rating) {
         const rating = { easy: 'easy', good: 'moderate', hard: 'very-hard', fail: 'all-out' }[feel];
         if (feel === 'fail') ride.summary.cyc.done = Math.min(ride.summary.cyc.done ?? 1, 0.6);
-        await rateRide(ride, rating, true); toast(`Thanks — ${FEEL_LABEL[feel].toLowerCase()} noted`); after?.(); return;
+        await rateRide(ride, rating, true, FEEL_LABEL[feel]); toast(`Thanks — ${FEEL_LABEL[feel].toLowerCase()} noted`); renderRateCard(); after?.(); return;
       }
     }
     recordFeel({ ...meta, feel }); after?.();
@@ -2911,25 +2941,31 @@ function unrated() {
   const since = Date.now() - 3 * 864e5;
   const rated = new Set(fbState().map((f) => f.key));
   const acts = allActivities().filter((h) => h.startedAt >= since && (h.summary?.secs || 0) >= 300).map((h) => ({
-    key: actKey(h), sport: actSport(h), name: h.name, at: h.startedAt, secs: h.summary?.secs, id: h.id,
+    key: actKey(h), sport: actSport(h), name: h.name, at: h.startedAt, secs: h.summary?.secs, id: h.id, h,
     zoneRide: h.source !== 'strava' && h.source !== 'gym' && h.source !== 'forge-swim' && !!h.summary?.cyc?.zone && !h.summary?.cyc?.test,
     rated: !!h.summary?.cyc?.rating, ...watchRunNear(h), ...effortInput(h) }));
   const tw = (tonal.cached()?.workouts || []).filter((w) => Date.parse(w.start) >= since)
     .map((w) => ({ key: 't' + (w.id || w.start), sport: 'strength', name: `Tonal · ${w.name || 'workout'}`, at: Date.parse(w.start), secs: w.duration }));
   const near = (x) => fbState().some((f) => f.sport === x.sport && Math.abs(f.at - x.at) < 30 * 60e3);
-  return [...acts, ...tw].filter((x) => !rated.has(x.key) && !x.rated && !near(x)).sort((a, b) => b.at - a.at).slice(0, 3);
+  return [...acts, ...tw].filter((x) => !rated.has(x.key) && !x.rated && !near(x)).sort((a, b) => b.at - a.at).slice(0, 3)
+    .map((x) => (x.h && (x.sport === 'bike' || x.sport === 'run') ? { ...x, how: howOfAct(x.h, true) } : x));
 }
 function renderRateCard() {
   try { renderStrain(); } catch (e) { console.warn(e); }
   const el = $('#rate-card'); if (!el) return;
   const list = unrated();
-  el.hidden = !list.length;
-  if (!list.length) { el.innerHTML = ''; return; }
+  // Answered here this visit: the card turns into "How it went" for that workout until it's closed (✕).
+  const done = [...(ui.rateShown || [])].map((k) => fbState().find((f) => f.key === k)).filter((f) => f?.an?.matchText);
+  el.hidden = !list.length && !done.length;
+  if (!list.length && !done.length) { el.innerHTML = ''; return; }
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(list.map((x) => [x.key, x])) };
   const when = (t) => { const d = Math.round((P.dayNum(P.iso()) - P.dayNum(P.iso(new Date(t))))); return d === 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString([], { weekday: 'long' }); };
-  el.innerHTML = `<div class="fc-head"><span class="fc-title">How did ${list.length > 1 ? 'these' : 'that'} feel?</span><span class="meta">Forge learns from it</span></div>
-    ${list.map((x) => `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${(() => { const e = effortOf(x.sport, x); return e ? ` · relative effort ${e.re}${e.k === 'high' ? ' (high for the watts)' : e.k === 'low' ? ' (low for the watts)' : ''}` : ''; })()}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${feelButtons(x.key)}</div>`).join('')}`;
+  const reTxt = (e) => (e ? ` · relative effort ${e.re}${e.k === 'high' ? ' (high for the watts)' : e.k === 'low' ? ' (low for the watts)' : ''}` : '');
+  el.innerHTML = `<div class="fc-head"><span class="fc-title">${list.length ? `How did ${list.length > 1 ? 'these' : 'that'} feel?` : 'How it went'}</span><span class="meta">Forge learns from it</span></div>
+    ${done.map((f) => `<div class="rate-it hw-done"><div class="ri-n">${esc(f.name || 'Workout')}<span class="meta"> · ${when(f.at)} · you said ${esc((FEEL_LABEL[f.feel] || f.feel).toLowerCase())}</span><button class="linkbtn ri-skip" data-hw-close="${esc(f.key)}" aria-label="Close">✕</button></div>${howBody(f.an, f.an)}</div>`).join('')}
+    ${list.map((x) => { const a = x.how ? howAnalysis(x.how, { eff: effortOf(x.sport, x) }) : null; return `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${reTxt(effortOf(x.sport, x))}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${a?.text ? `<p class="fine hw-text">${esc(a.text)}</p>` : ''}${feelButtons(x.key)}</div>`; }).join('')}`;
   bindFeel(el);
+  el.querySelectorAll('[data-hw-close]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); ui.rateShown?.delete(b.dataset.hwClose); renderRateCard(); }));
 }
 
 // ---------------------------------------------------------------- Strain: today's training vs a target from readiness
@@ -2960,10 +2996,90 @@ function effortInput(h) {
   return { secs: x.secs || w?.secs || 0, avgHr: x.avgHr || w?.avgHr || null, powerTss: powerTss || (w ? watchRunTss(w) : null) };
 }
 const watchRunTss = (r) => (r.avgPower && settings.cp ? Math.round(((r.secs || 0) / 36) * (r.avgPower / settings.cp) ** 2) : null);
-function effortHtml(e) {
-  if (!e) return '';
-  return `<div class="card re-card re-${e.k}"><div class="fc-head"><span class="fc-title">Relative effort</span><b class="re-v">${e.re}</b></div>
-    <p class="fine">${esc(e.text)}</p></div>`;
+// ---------------------------------------------------------------- "How it went" after a ride or run (js/howwent.js)
+// Korey: "a description after run and cycle of analysis and how it matches my rating of them if hard is hard then
+// that's ok". The inputs come from the ride/run itself (phone summary, history entry, watch run, Strava activity);
+// the workout's zone says what it was for (else the plan's role, else the numbers).
+function workRange(ride) {
+  const s = ride.summary || {}, ref = ride.ref;
+  const t = (s.intervals || []).filter((i) => ref && i.target >= ref * 0.75 && i.secs >= 60).map((i) => i.target);
+  if (!t.length) return null;
+  const lo = Math.min(...t), hi = Math.max(...t);
+  if (hi - lo > ref * 0.15) return null;   // different targets (over-unders, ramps): no single range to name
+  return [lo - bandW(ride.sport, lo), hi + bandW(ride.sport, hi)];
+}
+// A Forge ride or phone run (the full ride, or its history entry).
+function howOfRide(ride) {
+  const s = ride.summary || {}, c = s.cyc || {}, sport = ride.sport === 'run' ? 'run' : 'bike';
+  const last = ride.steps?.at?.(-1), total = last ? last.start + last.d : 0;
+  const done = c.done ?? (ride.wk && total && s.secs ? Math.min(1, Math.round((s.secs / total) * 100) / 100) : null);
+  return { sport, cat: ride.wk?.cat || c.zone || null, test: !!(ride.test || c.test), secs: s.secs || 0,
+    comp: s.compliance ?? null, under: s.under ?? null, over: s.over ?? null, drift: s.drift ?? null, avgHr: s.avgHr || null,
+    power: sport === 'run' ? s.avgPower || null : s.np || s.avgPower || null, ref: typeof ride.ref === 'number' ? ride.ref : refFor(sport),
+    done, lowered: c.bias != null && c.bias < 97 ? c.bias : null, range: workRange(ride) };
+}
+// A run recorded on the watch (its runLog entry). A free run has no zone: it goes by the numbers.
+function howOfRun(r) {
+  const id = r.wk ? null : runIdOf(r);
+  return { sport: 'run', cat: r.wk?.cat || (id && !id.free ? id.w?.cat : null) || null, secs: r.secs || 0, comp: r.comp ?? null, under: r.under ?? null, over: r.over ?? null,
+    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp };
+}
+// Any ride or run as allActivities has it; plan = also look up the plan's workout / role for that day when the
+// activity itself doesn't say what it was (Strava, a nameless watch run).
+function howOfAct(h, plan = false, info = null) {
+  if (!h || h.source === 'gym' || (h.sport !== 'bike' && h.sport !== 'run')) return null;
+  let how;
+  if (h.source !== 'strava' && h.source !== 'watch-run') how = howOfRide(h);
+  else {
+    const s = h.summary || {}, sport = h.sport;
+    const r = sport === 'run' ? (settings.runLog || []).find((x) => (h.source === 'watch-run' ? 'wr' + x.at === h.id : Math.abs(x.start - h.startedAt) < 30 * 60e3)) : null;
+    how = r ? { ...howOfRun(r), secs: s.secs || r.secs || 0, avgHr: s.avgHr || r.avgHr || null, power: r.avgPower || s.avgPower || null }
+      : { sport, cat: h.wk?.cat || null, secs: s.secs || 0, avgHr: s.avgHr || null, power: sport === 'run' ? s.avgPower || null : s.np || s.avgPower || null, ref: refFor(sport) };
+  }
+  if (!how.cat && (info || plan)) {
+    const p = info ? { info, item: null } : planInfoFor(h);
+    how.cat = p?.info?.cat && !p.info.free ? p.info.cat : null;
+    how.role = p?.item?.role || null;
+  }
+  return how;
+}
+// What recordFeel needs for an activity known only by its feedback key (Train card, strain sheet).
+function actFeelMeta(key, sport) {
+  const h = allActivities().find((x) => actKey(x) === key && actSport(x) === sport);
+  return h ? { how: howOfAct(h, true), ...effortInput(h) } : {};
+}
+function howAnalysis(how, { eff = null, reVs = undefined, feel = null, label = null, state = null } = {}) {
+  if (!how) return null;
+  return HW.analyse({ ...how, hrMax: hrBounds().max, re: eff?.re ?? null, reVs: reVs !== undefined ? reVs : eff?.vs ?? null,
+    feel: feel && feel !== 'skip' ? feel : null, feelLabel: label, state });
+}
+// The answer part: a short verdict and the sentence on what Forge does with it.
+const howBody = (text, ans) => `${text?.text ? `<p class="hw-text">${esc(text.text)}</p>` : ''}${ans?.matchText ? `<p class="hw-match m-${ans.match}"><b>${esc(HW.MATCH_WORD[ans.match] || '')}.</b> ${esc(ans.matchText)}</p>` : ''}`;
+// The "How it went" card. a = a fresh analysis (when the entry has none stored); entry = the feedback entry once
+// answered (its stored analysis wins, so a later FTP/CP change doesn't rewrite it); ask = the question and buttons.
+function howCardHtml(a, { entry = null, eff = null, ask = '', title = 'How it went', note = '', extra = '', id = '' } = {}) {
+  const t = entry?.an?.text ? entry.an : a;
+  const ans = entry?.an?.matchText ? entry.an : entry && a?.matchText ? a : null;
+  // Relative effort: its number in the corner; its words only where the description doesn't already say them.
+  const reNote = !eff ? '' : eff.k === 'new' ? 'Relative effort: Forge is still learning your usual heart rate for these watts.'
+    : eff.k === 'hr' ? 'Relative effort is from heart rate only — no power to compare it with.' : eff.k === 'ok' && !/than usual for these watts/.test(t?.text || '') ? 'Heart rate matched the watts like usual.' : '';
+  return `<div class="card survey how${ans ? ' done' : ''}"${id ? ` id="${id}"` : ''}>
+    <div class="fc-head"><h3>${esc(title)}</h3>${eff ? `<span class="meta">relative effort <b class="re-v sm">${eff.re}</b></span>` : ''}</div>
+    ${howBody(t, null)}${extra}
+    ${reNote ? `<p class="fine">${reNote}</p>` : ''}
+    ${note ? `<p class="fine">${esc(note)}</p>` : ''}
+    ${ans ? howBody(null, ans) : ask}</div>`;
+}
+// History / Today: a finished ride or run that has a feel answer → its "How it went" card.
+function howForAct(h, I = null) {
+  if (h.source === 'gym' || (h.sport !== 'bike' && h.sport !== 'run')) return '';
+  const k = actKey(h), sport = actSport(h);
+  const f = fbState().find((x) => x.key === k) || fbState().find((x) => x.sport === sport && Math.abs(x.at - h.startedAt) < 30 * 60e3);
+  if (!f || f.feel === 'skip' || !FEEL_LABEL[f.feel]) return '';
+  if (f.an?.matchText) return howCardHtml(null, { entry: f, title: `How it went · you said ${FEEL_LABEL[f.feel].toLowerCase()}` });
+  const how = howOfAct(h, !I, I);
+  const a = how && howAnalysis(how, { reVs: f.reVs ?? null, feel: f.feel });
+  return a ? howCardHtml(a, { entry: f, title: `How it went · you said ${FEEL_LABEL[f.feel].toLowerCase()}` }) : '';
 }
 function strainWorkouts(dayIso = P.iso()) {
   return strainByDay(Date.parse(dayIso + 'T00:00:00') - 864e5, dayIso)[dayIso] || [];
