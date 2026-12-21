@@ -1,6 +1,6 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
-import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak } from '../js/gym/engine.js';
+import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem } from '../js/gym/engine.js';
 import { byId } from '../js/gym/exercises.js';
 
 let fails = 0;
@@ -127,6 +127,11 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const yoyo = lifts.flatMap((id, i) => [50, 45, 50, 45, 50].map((w, k) => S(45 - k * 4 - i, id, w, 10)));
   ok(pushRecord(exerciseStats(yoyo, B)).held + pushRecord(exerciseStats(yoyo, B)).failed <= 4, 'weight going back and forth is not a string of pushes');
   ok(pushRecord(undefined).after === 2, 'no stats: default');
+  {
+    const st2 = exerciseStats([S(10, 'bb-bench', 135, 8), S(3, 'bb-bench', 135, 9)], B), like = { sets: 3, rir: 3, rest: 180 };
+    ok(makeItem('bb-bench', like, st2, profile, B, 'muscle').push, 'swap on a normal day with the day scheme\'s rir 3 can still push');
+    ok(!makeItem('bb-bench', like, st2, profile, B, 'muscle', true).push && !makeItem('bb-bench', null, st2, profile, B, 'muscle', true).push, 'swap / add on an easy or race-week day never pushes');
+  }
   // No runaway: 20 sessions of finishing the plan with every set Just right on bench climbs a step every few sessions, not every one.
   {
     const ss = [], realNow = Date.now, t0 = realNow() - 90 * DAY; const ws = [];

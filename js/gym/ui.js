@@ -340,7 +340,7 @@ export function renderBuilder(el) {
     else if (g === 'start') start(plan);
     else if (g === 'watch') { if (H.mirrorLift) start(plan); else H.startLiftOnWatch?.(toWatchLift(plan, { profile: p })); }
     else if (g === 'resume') openLive();
-    else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal)], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
+    else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal, !!(plan.easy || plan.deload))], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
     else if (g === 'howto') howToSheet(t.dataset.ex);
     else if (g === 'swap') swapSheet(plan, +t.dataset.b, +t.dataset.i, () => renderBuilder(el));
     else if (g === 'remove') {
@@ -429,7 +429,7 @@ function swapSheet(plan, bi, ii, done) {
     <div class="btnrow" style="margin-top:12px"><button class="btn ghost" data-never>Don’t suggest ${esc(byId[it.ex].name)} again</button><button class="btn" data-close>Cancel</button></div>`, (root) => {
     root.onclick = (e) => {
       const a = e.target.closest('[data-alt]');
-      if (a) { plan.blocks[bi].items[ii] = G.makeItem(a.dataset.alt, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal); H.closeSheet(); done(); return; }
+      if (a) { plan.blocks[bi].items[ii] = G.makeItem(a.dataset.alt, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal, !!(plan.easy || plan.deload)); H.closeSheet(); done(); return; }
       if (e.target.closest('[data-never]')) {
         excludeAndReplace(plan, bi, ii);
         H.closeSheet(); H.toast(`${byId[it.ex].name} won’t be suggested again (undo under Never suggest)`); done();
@@ -444,7 +444,7 @@ function excludeAndReplace(plan, bi, ii) {
   state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save();
   const used = plan.blocks.flatMap((b) => b.items.map((x) => x.ex));
   const alt = G.alternatives(it.ex, profile(), state.prefs, used)[0];
-  if (alt) plan.blocks[bi].items[ii] = G.makeItem(alt.id, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal);
+  if (alt) plan.blocks[bi].items[ii] = G.makeItem(alt.id, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal, !!(plan.easy || plan.deload));
   else {
     const b = plan.blocks[bi]; b.items.splice(ii, 1);
     if (!b.items.length) plan.blocks.splice(bi, 1); else if (b.items.length === 1) b.kind = 'single';
@@ -534,7 +534,7 @@ function start(plan, { profile: p = profile(), startedAt = Date.now() } = {}) {
   const blocks = structuredClone(plan.blocks);
   // Warm-up sets for the first loaded lift.
   for (const b of blocks) for (const it of b.items) if (it.warmup) it.warm = G.warmups(byId[it.ex], it.plan[0].w, it.plan[0].reps).map((x) => ({ ...x, warmup: true }));
-  live = { id: 'g' + startedAt, name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes,
+  live = { id: 'g' + startedAt, name: `${G.SPLITS[plan.split].label} · ${p.name}`, split: plan.split, goal: plan.goal, profileId: p.id, minutes: plan.minutes, light: !!(plan.easy || plan.deload),
     startedAt, blocks, restEnd: null, restFor: null, focus: 0, notes: {} };
   uids();
   // Korey: "make sure watch heart rate starts when starting strength session" + "phone and watch gym screens should
@@ -814,7 +814,7 @@ function onLiveClick(e) {
   if (a === 'rest-15') { live.restEnd -= 15000; saveLive(); return; }
   if (a === 'rest+30') { live.restEnd += 30000; live.restFor += 30; saveLive(); return; }
   if (a === 'rest-skip') { live.restEnd = null; saveLive(); tickLive(); return; }
-  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
+  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal, !!live.light)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
   const { b, it, ex, k, warm } = target(t);
   if (a === 'howto') { howToSheet(it.ex); return; }
   if (a === 'w-' || a === 'w+' || a === 'r-' || a === 'r+') {
@@ -841,7 +841,7 @@ function onLiveClick(e) {
         if (root.querySelector('#swap-never')?.checked) { state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save(); }
         const idx = b.items.indexOf(it);
         const left = it.sets - it.done.length;
-        const repl = x ? G.makeItem(x.dataset.alt, { ...it, sets: left, warmup: false }, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal) : null;
+        const repl = x ? G.makeItem(x.dataset.alt, { ...it, sets: left, warmup: false }, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal, !!live.light) : null;
         if (it.done.length) { it.sets = it.done.length; it.plan.length = it.sets; if (repl) b.items.splice(idx + 1, 0, repl); }
         else if (repl) b.items[idx] = repl; else b.items.splice(idx, 1);
         if (!b.items.length) live.blocks.splice(live.blocks.indexOf(b), 1);

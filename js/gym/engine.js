@@ -562,12 +562,12 @@ export function alternatives(id, profile, prefs = {}, usedIds = []) {
     && (o.pattern === ex.pattern || (o.muscles[main] || 0) >= 0.9))
     .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
 }
-export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle') {
+export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle', light = false) {   // light: the day is easy / race week (no push)
   const ex = byId[id], cfg = GOALS[goal];
   const tier = ex.kind === 'big' ? cfg.big : ex.kind === 'compound' ? cfg.compound : cfg.iso;
   const [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
   const sets = like?.sets || tier.sets, rir = like?.rir ?? tier.rir;
-  const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: rir > tier.rir });
+  const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: !!light });
   return { ex: id, sets, lo, hi, rir, rest: like?.rest || tier.rest, warmup: !!like?.warmup && ex.kind !== 'iso' && ex.load !== 'bw', fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] };
 }
 // Warm-ups ramp one way (Korey: "I don't like how the weights are going back and forth … 8 reps then 3 reps"):
