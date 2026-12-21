@@ -1867,7 +1867,16 @@ function renderStravaNote() {
   const when = n ? new Date(n.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   el.innerHTML = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : n.file ? ' with map, splits and graphs' : ''} · ${when} ✓`
     : `<span style="color:var(--bad)">Last upload failed</span> · ${esc(n.name)} · ${when}: ${esc(n.err)} Forge tries again when you open the app.`;
-  el.innerHTML += hold;
+  // Workouts done on the watch wait 20 min before they go (so Strava's own Apple Health copy can land first): say so.
+  const now = Date.now(), at = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const waiting = !ui.stravaConnected || settings.stravaAuto === false ? [] : [
+    ...gym.stravaWaiting(now).map(({ x, due }) => ({ name: gymStravaName(x), due })),
+    ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => ({ name: runStravaActivity(r).name, due: r.at + STRAVA_WAIT })),
+    ...(ui.stravaRuns ? swimStravaCand(now) : []).filter((l) => now - l.at < STRAVA_WAIT).map((l) => ({ name: swimStravaActivity(l).name, due: l.at + STRAVA_WAIT })),
+  ].sort((a, b) => a.due - b.due);
+  const wait = waiting.map((w) => `<br>Next: <b>${esc(w.name)}</b> goes to Strava at ${at(w.due)} (it waits 20 min after a watch workout so Strava’s own Apple Health copy isn’t doubled; open Forge then if it’s closed).`).join('');
+  el.innerHTML += hold + wait;
+  if (waiting.length) { clearTimeout(ui.stravaNoteT); ui.stravaNoteT = setTimeout(renderStravaNote, Math.max(5e3, waiting[0].due - now + 3e3)); }
 }
 
 // ---------------------------------------------------------------- Strava settings

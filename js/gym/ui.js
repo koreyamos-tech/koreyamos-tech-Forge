@@ -183,6 +183,10 @@ export function stravaWait(now = Date.now()) {
   const w = stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => x.endedAt + WATCH_WAIT - now);
   return w.length ? Math.min(...w) : null;
 }
+// Sessions still in that 20-min wait, with when each is due (shown under the Strava switch, so it doesn't look lost).
+export function stravaWaiting(now = Date.now()) {
+  return stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => ({ x, due: x.endedAt + WATCH_WAIT }));
+}
 // A session's name on Strava: the workout ("Legs A · heavy", "Pull"), without the gym it was done in.
 export function stravaName(x) {
   const lab = G.SPLITS[x.split]?.label;
