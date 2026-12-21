@@ -286,10 +286,10 @@ main { flex: 1; padding: 14px 16px calc(90px + var(--safe-b)); max-width: 760px;
 .body-head .h { margin: 6px 0 10px; }
 .when { margin: 0; flex: 0 1 260px; }
 .when button { padding: 6px 4px; font-size: 12.5px; }
-.body3d { position: relative; padding: 0; overflow: hidden; height: min(62vh, 460px);
-  background: radial-gradient(120% 80% at 50% 30%, #23262d 0%, #17191d 70%); }
+.body3d { position: relative; padding: 0; overflow: hidden; height: min(66vh, 540px);
+  background: radial-gradient(70% 55% at 50% 42%, #2b303a 0%, #1a1c21 60%, #131417 100%); }
 .body3d canvas { width: 100%; height: 100%; display: block; touch-action: none; }
-.body-ctrls { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; }
+.body-ctrls { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
 .body-ctrls .chip { background: rgba(18,19,22,.7); backdrop-filter: blur(6px); }
 .pick { position: absolute; right: 10px; top: 10px; max-width: 62%; background: rgba(18,19,22,.85); border: 1px solid var(--line); border-radius: 12px; padding: 9px 11px; font-size: 13px; backdrop-filter: blur(6px); }
 .pick b { font-size: 15px; }

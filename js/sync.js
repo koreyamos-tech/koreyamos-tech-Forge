@@ -33,9 +33,83 @@ export async function getRemoteRide(s, id) {
   try { const r = await call(s, `/forge/ride?id=${encodeURIComponent(id)}`); await store.putRide(r); return r; } catch (e) { return null; }
 }
 
+// ---------------------------------------------------------------- settings: merged item by item, never copied whole
+// Each device remembers what the relay last held (`base`, this device only). An item changed here since then is kept and
+// sent on; one changed on the other device is taken; both changed → the later edit wins. So an edit made offline (the
+// race moved with no signal) survives another device syncing first, and a device that never had a race can't wipe one.
+const BASE = 'forge.syncbase.v1';
+const DOC = ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice', 'cyc', 'push'];
+// The same whatever order the keys are in (the two devices add them in different orders).
+const stable = (v) => (v && typeof v === 'object' ? (Array.isArray(v) ? `[${v.map((x) => stable(x ?? null)).join()}]`
+  : `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join()}}`) : JSON.stringify(v ?? null));
+export const same = (a, b) => stable(a) === stable(b);
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const blank = (x) => x == null || x === '';
+const loadBase = (s) => { const b = safe(() => JSON.parse(localStorage.getItem(BASE)), null); return b && b.relay === base(s) ? b.doc : null; };
+const saveBase = (s, remote) => safe(() => localStorage.setItem(BASE, JSON.stringify({ relay: base(s), doc: Object.fromEntries(DOC.filter((k) => k in remote).map((k) => [k, remote[k]])) })));
+
+// One item. b = what both had last (undefined + !known = never synced: an empty side never replaces a filled one).
+function pick(l, r, b, known, remoteWins) {
+  if (same(l, r)) return l;
+  if (known) {
+    if (same(l, b)) return r;
+    if (same(r, b)) return l;
+  } else if (blank(r)) return l; else if (blank(l)) return r;
+  return remoteWins ? r : l;
+}
+function mergeObj(l, r, b, known, remoteWins, deep = {}) {
+  const out = {};
+  for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
+    const kb = known ? b?.[k] : undefined;
+    const v = deep[k] && (isObj(l[k]) || isObj(r[k])) ? deep[k](l[k] || {}, r[k] || {}, kb, known, remoteWins) : pick(l[k], r[k], kb, known, remoteWins);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+// A cycling level carries when it was earned (`at`): the later one stands.
+const mergeLevels = (l, r) => Object.fromEntries([...new Set([...Object.keys(l), ...Object.keys(r)])].map((z) => [z, !l[z] ? r[z] : !r[z] ? l[z] : (r[z].at || 0) > (l[z].at || 0) ? r[z] : l[z]]));
+const mergeCyc = (l, r, b, known, remoteWins) => mergeObj(l, r, b, known, remoteWins, { levels: mergeLevels, plan: mergeObj });
+// Changes `s` in place; → true when anything here changed.
+export function mergeDoc(s, remote, base_, remoteWins) {
+  let changed = false;
+  for (const k of DOC) {
+    if (!(k in remote)) continue;
+    const known = !!base_ && k in base_;
+    const v = k === 'cyc' && isObj(s.cyc) && isObj(remote.cyc) ? mergeCyc(s.cyc, remote.cyc, base_?.cyc, known, remoteWins) : pick(s[k], remote[k], base_?.[k], known, remoteWins);
+    if (!same(v, s[k])) { s[k] = v; changed = true; }
+  }
+  return changed;
+}
+
+// Read the relay's copy, merge, and send ours back only when it holds something the relay's doesn't. One at a time.
+// `sv=2` tells the relay (app-10) this Forge merges; older ones aren't given the race plan, which they'd copy whole.
+let line = Promise.resolve();
+const syncSettings = (s) => (line = line.then(() => syncOnce(s), () => syncOnce(s)));
+async function syncOnce(s) {
+  const remote = await call(s, '/forge/settings?sv=2');
+  // An answer older than what this device last sent (the relay's storage can lag a few seconds) says nothing new.
+  const stale = !!remote.updatedAt && remote.updatedAt < (s.syncedAt || 0);
+  let changed = false;
+  if (remote.updatedAt && !stale) {
+    const newer = remote.updatedAt > (s.syncedAt || 0) && !(s.localEditAt > remote.updatedAt);
+    const doc = mergeDoc(s, remote, loadBase(s), newer), lists = mergeShared(s, remote, newer);
+    changed = doc || lists;
+    s.syncedAt = remote.updatedAt; saveBase(s, remote);
+  }
+  // Only what this relay stores counts as missing there: an older one drops the rest, and would be sent it for ever.
+  const keeps = remote.keeps >= 9 ? [...DOC, ...SHARED] : DOC.filter((k) => k !== 'cyc' && k !== 'push');
+  const behind = !remote.updatedAt || keeps.some((k) => s[k] !== undefined && !same(s[k], remote[k]));
+  if (changed) store.saveSettings(s);
+  if (behind) {
+    const r = await call(s, '/forge/settings?sv=2', s);
+    s.syncedAt = r.updatedAt; saveBase(s, r); store.saveSettings(s);
+  }
+  return changed;
+}
+
 export async function pushSettings(s) {
   if (!ok(s)) return;
-  try { const r = await call(s, '/forge/settings', s); s.syncedAt = r.updatedAt; store.saveSettings(s); } catch (e) {}
+  try { await syncSettings(s); } catch (e) {}   // no signal: `base` still shows what's unsent, so the next sync sends it
 }
 
 // Lists that both devices add to, merged on every pull instead of one device's copy replacing the other's:
@@ -46,7 +120,7 @@ export async function pushSettings(s) {
 const SHARED = ['fb', 'tonalSeen', 'swim', 'todaySwap'];
 export function mergeShared(s, remote, remoteNewer = false) {
   let changed = false;
-  const put = (k, v) => { if (JSON.stringify(v) !== JSON.stringify(s[k])) { s[k] = v; changed = true; } };
+  const put = (k, v) => { if (!same(v, s[k])) { s[k] = v; changed = true; } };
   if (Array.isArray(remote.fb)) {
     const by = new Map();
     for (const f of [...(remoteNewer ? s.fb || [] : remote.fb), ...(remoteNewer ? remote.fb : s.fb || [])]) if (f && f.key) by.set(f.key, f);
@@ -62,7 +136,12 @@ export function mergeShared(s, remote, remoteNewer = false) {
     const mine = s.swim || { level: 1, credit: 0, log: [] };
     const lead = last(remote.swim) > last(mine) || (last(remote.swim) === last(mine) && remoteNewer) ? remote.swim : mine;
     const log = new Map();
-    for (const l of [...(lead === mine ? remote.swim.log || [] : mine.log || []), ...(lead.log || [])]) if (l && l.at) log.set(l.at, l);
+    for (const l of [...(lead === mine ? remote.swim.log || [] : mine.log || []), ...(lead.log || [])]) {
+      if (!l || !l.at) continue;
+      // Sent to Strava, as either device knows it: a copy without the mark mustn't send the swim again.
+      const mark = l.strava || log.get(l.at)?.strava;
+      log.set(l.at, mark ? { ...l, strava: mark } : l);
+    }
     put('swim', { ...lead, log: [...log.values()].sort((a, b) => a.at - b.at).slice(-200) });
   }
   if (remote.todaySwap && typeof remote.todaySwap === 'object') {
@@ -78,24 +157,7 @@ export async function pull(s, history) {
   if (!ok(s)) return { history, settingsChanged: false, ok: true };
   let settingsChanged = false;
   try {
-    const remote = await call(s, '/forge/settings');
-    const newer = !!(remote.updatedAt && remote.updatedAt > (s.syncedAt || 0) && !(s.localEditAt > remote.updatedAt));
-    // Answers, swims and swaps from both devices are kept whichever copy is newer.
-    const merged = mergeShared(s, remote, newer);
-    // This device has answers / swims / a swap the relay's copy lacks: send them on.
-    // Only a relay that stores these (app-9, `keeps: 9`); an older one drops them, so sending would repeat every pull.
-    const ahead = () => remote.keeps >= 9 && SHARED.some((k) => JSON.stringify(s[k] ?? null) !== JSON.stringify(remote[k] ?? null));
-    if (newer) {
-      for (const k of ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice', 'cyc', 'push']) if (k in remote) s[k] = remote[k];
-      s.syncedAt = remote.updatedAt; store.saveSettings(s); settingsChanged = true;
-      if (ahead()) await pushSettings(s);
-    } else if (!remote.updatedAt || (s.localEditAt && s.localEditAt > remote.updatedAt)) {
-      await pushSettings(s);
-      settingsChanged = merged;
-    } else if (merged || ahead()) {
-      store.saveSettings(s); settingsChanged = merged;
-      if (ahead()) await pushSettings(s);
-    }
+    settingsChanged = await syncSettings(s);
   } catch (e) {}
   let merged = history, ridesOk = false;
   try {

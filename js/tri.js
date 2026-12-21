@@ -7,6 +7,7 @@
 // ranges are starting points to refine in brick sessions.
 
 import { resolveRun } from './runs.js';
+import { LIFT } from './runpush.js';
 import { FEEL_SCORE, voteOf } from './howwent.js';
 
 const DAY = 864e5, MIN = 60;
@@ -394,14 +395,14 @@ function whyFor(kind, R, pace) {
 // feedback would give (run intervals one variant down, race-pace power −2%). The hard-session guard uses it.
 // Flags after the third part of an id (Today only, from the hard-session guard and make-ups):
 // ':ease' = a notch easier (as if feedback said "too hard" once more); ':up' = race-power blocks in a long ride / long
-// run / brick one step longer (Aggressive, green day, 12–3 weeks out); ':rpN' = N more minutes at race power in a long
+// run / brick one step longer, or one more rep in a quality run (Aggressive, green day); ':rpN' = N more minutes at race power in a long
 // session (a missed quality session folded in, made up).
 const flagsOf = (id) => String(id).split(':').slice(3);
 export function resolve(id, opts = {}) {
   const fl = flagsOf(id);
   if (fl.includes('ease')) {
     const b = opts.bias || {};
-    opts = { ...opts, ease: true, bias: { ...b, run: (b.run || 0) - 1, bike: (b.bike || 0) - 1 } };
+    opts = { ...opts, ease: true, runStep: 0, bias: { ...b, run: (b.run || 0) - 1, bike: (b.bike || 0) - 1 } };
   }
   const rpf = fl.find((f) => /^rp\d+$/.test(f));
   if (fl.includes('up') || rpf) opts = { ...opts, up: fl.includes('up'), plus: rpf ? Math.min(30, +rpf.slice(2)) : 0 };
@@ -410,6 +411,8 @@ export function resolve(id, opts = {}) {
   if (w && !w.why) w.why = (opts.raceType ? whyFor(kind, raceOf(opts.raceType), true) : WHY[kind]) || (w.sport === 'swim' ? WHY.swim : '');
   return w;
 }
+// One more rep in a quality run: from step 2, or today's green-day push (':up'). Never both, never in the taper.
+const morePush = (opts, ph) => ph !== 'taper' && ph !== 'race' && !opts.ease && (opts.up || (opts.runStep || 0) >= 2);
 function resolveRaw(id, opts = {}) {
   if (!String(id).startsWith('tri:')) return null;
   const [, kind, arg] = String(id).split(':');
@@ -483,7 +486,8 @@ function resolveRaw(id, opts = {}) {
     // Faster races get shorter reps with more rest: 5K pace 4 min / 2 min, 10K 6 / 2, slower races 10 / 2 — at race
     // power in the race-specific phase. Earlier the reps are shorter (×0.75 in base) and fewer, and a little under race power.
     const len0 = rP >= 1.02 ? 4 : rP >= 0.95 ? 6 : 10, gap = 2, maxN = rP >= 1.02 ? 6 : rP >= 0.95 ? 5 : 4;
-    const pw = +(rPx + 0.02 * (opts.bias?.run || 0)).toFixed(3);
+    // Steps earned by the last quality runs (opts.runStep, js/runpush.js): +1% power each, with feedback at most +4%.
+    const pw = +(rPx + Math.min(0.04, 0.02 * (opts.bias?.run || 0) + LIFT * (opts.runStep || 0))).toFixed(3);
     if (ph === 'race') {
       const len = rP >= 1.02 ? 2 : 3, m = Math.max(25, min || 30), wu = Math.max(8, m - 5 - (len + gap) * 3);
       return { ...base, sport: 'run', cat: 'Tempo', name: `${nm} race-week opener 3×${len}`,
@@ -496,6 +500,7 @@ function resolveRaw(id, opts = {}) {
     let blocks = Math.max(2, Math.min(capN, maxN, Math.round((m - 15) / (len + gap))));
     while (blocks > 2 && m - 5 - (len + gap) * blocks + gap < 8) blocks--;
     const wu = Math.max(8, m - 5 - (len + gap) * blocks + gap);   // the last jog is the cool-down
+    if (morePush(opts, ph) && (blocks + 1) * len <= 50) blocks++;   // one more rep makes the run that much longer
     return { ...base, sport: 'run', cat: rP >= 0.95 ? 'Threshold' : 'Tempo', name: `${nm} run power ${blocks}×${len}`,
       desc: `${Math.round(pw * 100)}% CP (race power ${pctTxt(RT.run || [0.82, 0.87])}) in ${len}-minute blocks with short easy jogs.${note}`,
       steps: [R(wu, 0.6, 0.78, 'Warm-up'), ...rep(blocks, [S(len, pw, rpr), S(gap, 0.7, 'Easy')]).slice(0, -1), S(5, 0.65, 'Cool-down')] };
@@ -518,7 +523,7 @@ function resolveRaw(id, opts = {}) {
     // ':ease' = one variant below what feedback picks (the bias notch only moves at ±0.75, so bias − 1 alone often
     // changed nothing).
     v = Math.max(0, Math.min(2, v + biasNotch((opts.bias?.run || 0) + (opts.ease ? 1 : 0), opts.notchUp)) - (opts.ease ? 1 : 0));
-    const w = resolveRun(`rx:${type}:${v}:${m}`);
+    const w = resolveRun(`rx:${type}:${v}:${m}`, { lift: LIFT * (opts.runStep || 0), more: morePush(opts, ph) ? 1 : 0 });
     if (!w) return null;
     const { variant, why, ...rest } = w;
     return { ...rest, ...base, sport: 'run', desc: `${w.desc}${note}`,

@@ -10,6 +10,8 @@
 //   3. A floor: holding P for d seconds proves CP ≥ P − W′/d, so long steady efforts can only push CP up.
 // Old efforts count less after 6 weeks (like Stryd's depreciation) and drop out after 120 days.
 
+import { repsOf } from './runpush.js';
+
 export const DURS = [60, 120, 180, 300, 420, 540, 600, 720, 900, 1200, 1800, 2400, 3600];
 const DAY = 864e5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -46,18 +48,19 @@ export function perSecond(time, vals, maxGap = 5) {
   return out;
 }
 // What the estimate needs from one run: its best powers and its steady stretches.
-export function runFacts({ time, watts, hr, v }) {
-  const p = perSecond(time, watts);
-  return { mmp: mmpOf(p), blocks: steadyBlocks(p, perSecond(time, hr), perSecond(time, v)) };
+// cp: also its work intervals with their settled heart rate (js/runpush.js).
+export function runFacts({ time, watts, hr, v }, cp = 0) {
+  const p = perSecond(time, watts), h = perSecond(time, hr);
+  return { mmp: mmpOf(p), blocks: steadyBlocks(p, h, perSecond(time, v)), ...(cp ? { reps: repsOf(p, h, cp) } : {}) };
 }
 // A watch run's record (rows [t, dist m, power, hr, ...], missing = -1) → the same.
-export function trackFacts(rows) {
+export function trackFacts(rows, cp = 0) {
   if (!rows?.length) return { mmp: {}, blocks: [] };
   const time = rows.map((r) => r[0]), v = rows.map((r, i) => {
     if (!i) return 0; const dt = r[0] - rows[i - 1][0], dd = r[1] - rows[i - 1][1];
     return dt > 0 && dt <= 5 && r[1] >= 0 && rows[i - 1][1] >= 0 ? dd / dt : 0;
   });
-  return runFacts({ time, watts: rows.map((r) => r[2]), hr: rows.map((r) => r[3]), v });
+  return runFacts({ time, watts: rows.map((r) => r[2]), hr: rows.map((r) => r[3]), v }, cp);
 }
 
 // Steady 5-minute stretches between minute 10 and 45 (power varies < 8%), with heart rate and speed.

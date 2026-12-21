@@ -25,17 +25,20 @@ const WHY = {
 
 // n repeats of (work + rest) in the time between warm-up and cool-down: work shrinks (to ≥ 1.5 min) when the run is
 // short, and leftover time on a long run becomes easy running before the main set.
-function blocks(left, work, rest, lo, hi, p, label, restP, restLabel) {
+// more: one rep on top of what fits (the run gets that much longer), while the work stays within `most` minutes.
+function blocks(left, work, rest, lo, hi, p, label, restP, restLabel, more = 0, most = 40) {
   let n = Math.max(lo, Math.min(hi, Math.floor((left + rest) / (work + rest))));
   let w = work;
   const step = work >= 5 ? 1 : 0.5; // whole minutes for long blocks (no “15.5 min”)
   if (n * w + (n - 1) * rest > left) w = Math.max(1.5, Math.floor((left - (n - 1) * rest) / n / step) * step);
   const used = n * w + (n - 1) * rest, extra = Math.round(left - used);
+  if (more && (n + 1) * w <= most) n++;
   const set = rep(n, [S(w, p, label), S(rest, restP, restLabel)]).slice(0, -1);
   return { n, w, steps: [...(extra >= 2 ? [S(extra, 0.74, 'Easy')] : []), ...set] };
 }
 
-function build(type, v, min) {
+// push = { lift: added to the target (0.02 = +2% CP), more: 1 = one more rep } — js/runpush.js.
+function build(type, v, min, { lift = 0, more = 0 } = {}) {
   const wu = min >= 60 ? 12 : 10, cd = 5;
   const warm = [R(wu, 0.6, 0.78, 'Warm-up')], cool = [S(cd, 0.65, 'Cool-down')];
   const left = min - wu - cd;
@@ -55,30 +58,39 @@ function build(type, v, min) {
   }
   if (type === 'sweetspot') {
     const [work, rest, p] = [[10, 3, 0.88], [12, 3, 0.9], [20, 4, 0.9]][v];
-    const b = blocks(left, work, rest, 2, 5, p, 'Sweet Spot', 0.68, 'Easy');
+    const b = blocks(left, work, rest, 2, 5, +(p + lift).toFixed(3), 'Sweet Spot', 0.68, 'Easy', more, 60);
     return { name: `Sweet Spot ${b.n}×${b.w}`, steps: [...warm, ...b.steps, ...cool],
-      desc: `${b.n} × ${b.w} min at ${Math.round(p * 100)}% CP — strong but controlled — with ${rest}-min easy jogs.` };
+      desc: `${b.n} × ${b.w} min at ${Math.round((p + lift) * 100)}% CP — strong but controlled — with ${rest}-min easy jogs.` };
   }
   if (type === 'threshold') {
     const [work, rest, p] = [[6, 2, 0.95], [8, 2, 0.97], [12, 3, 0.97]][v];
-    const b = blocks(left, work, rest, 2, 5, p, 'Threshold', 0.65, 'Jog');
+    const b = blocks(left, work, rest, 2, 5, +(p + lift).toFixed(3), 'Threshold', 0.65, 'Jog', more, 40);
     return { name: `Threshold ${b.n}×${b.w}`, steps: [...warm, ...b.steps, ...cool],
-      desc: `${b.n} × ${b.w} min at ${Math.round(p * 100)}% CP with ${rest}-min jogs.` };
+      desc: `${b.n} × ${b.w} min at ${Math.round((p + lift) * 100)}% CP with ${rest}-min jogs.` };
   }
   if (type === 'vo2') {
     const [work, rest, p] = [[2, 2, 1.05], [3, 2, 1.06], [4, 3, 1.08]][v];
-    const b = blocks(left, work, rest, 3, 8, p, 'Interval', 0.62, 'Jog');
+    // Already over CP, where 1% costs far more: half the lift, and never more than 24 min of it.
+    const q = +(p + lift / 2).toFixed(3), b = blocks(left, work, rest, 3, 8, q, 'Interval', 0.62, 'Jog', more, 24);
     return { name: `VO2 ${b.n}×${b.w}`, steps: [...warm, ...b.steps, ...cool],
-      desc: `${b.n} hard repeats of ${b.w} min at ${Math.round(p * 100)}% CP; jog easy between.` };
+      desc: `${b.n} hard repeats of ${b.w} min at ${Math.round(q * 100)}% CP; jog easy between.` };
   }
   return null;
 }
 
-export function resolveRun(id) {
+// CP test, 3 and 9 minutes all-out (the pair with the lowest error in recreational triathletes). The watts are only a
+// starting point — `test` turns the target nudges off; js/runcp.js reads the result and suggests the new CP.
+export const CP_TEST = { id: 'rx:cptest', sport: 'run', cat: 'Test', test: 'cp', name: 'CP test 3/9', generated: true,
+  desc: 'Two all-out efforts: 3 minutes, a full recovery, then 9 minutes. Start each a touch under what you think you can hold and empty the tank by the end. The watts shown are only where to start — go past them if you can.',
+  why: 'Every run target is a share of your CP. If CP is set too low, every run is too easy; this finds the real number.',
+  steps: [R(12, 0.6, 0.8, 'Warm-up'), ...rep(3, [S(0.5, 1.05, 'Quick'), S(1, 0.6, 'Easy')]), S(3, 0.6, 'Easy — get ready'), S(3, 1.18, 'All-out 3 min'), S(15, 0.6, 'Recover — walk or jog'), S(9, 1.06, 'All-out 9 min'), S(6, 0.6, 'Cool-down')] };
+
+export function resolveRun(id, push) {
+  if (id === CP_TEST.id) return { ...CP_TEST, steps: CP_TEST.steps.map((s) => ({ ...s })) };
   const [pre, type, v, min] = String(id).split(':');
   if (pre !== 'rx' || !TYPE_NAME[type]) return null;
   const vi = Math.max(0, Math.min(2, +v || 0)), m = Math.max(25, Math.min(120, +min || 45));
-  const b = build(type, vi, m);
+  const b = build(type, vi, m, push);
   return b && { id: `rx:${type}:${vi}:${m}`, sport: 'run', generated: true, cat: TYPE_NAME[type], variant: VARIANTS[vi], why: WHY[type], ...b };
 }
 

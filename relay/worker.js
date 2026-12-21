@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-9', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-10', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -135,6 +135,7 @@ export default {
       if (!env.HEALTH) return json({ error: 'Storage not bound on the relay' }, 500);
       const KV = env.HEALTH;
       if (url.pathname === '/forge/settings') {
+        const merges = +url.searchParams.get('sv') >= 2, NEWER = ['cyc', 'push', 'fb', 'tonalSeen', 'swim', 'todaySwap'];
         if (req.method === 'POST') {
           const body = await req.json().catch(() => null);
           if (!body || typeof body !== 'object') return json({ error: 'Bad settings' }, 400);
@@ -142,12 +143,20 @@ export default {
           // seen and today's swap — before, only the first seven were kept, so those never reached another device.
           const keep = ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice', 'cyc', 'push', 'fb', 'tonalSeen', 'swim', 'todaySwap'];
           const clean = Object.fromEntries(keep.filter((k) => k in body).map((k) => [k, body[k]]));
+          // app-10: a Forge that merges item by item says sv=2. An older one sends and copies the document whole, so its
+          // copy never replaces the race plan, levels or answers stored here (and below it isn't given them).
+          if (!merges) {
+            const cur = JSON.parse((await KV.get('forge:settings')) || '{}');
+            for (const k of NEWER) { delete clean[k]; if (k in cur) clean[k] = cur[k]; }
+          }
           if (JSON.stringify(clean).length > 2e6) return json({ error: 'Settings too large' }, 413);
           clean.updatedAt = Date.now(); clean.keeps = 9;
           await KV.put('forge:settings', JSON.stringify(clean));
           return json(clean);
         }
-        return json({ ...JSON.parse((await KV.get('forge:settings')) || '{}'), keeps: 9 });
+        const doc = JSON.parse((await KV.get('forge:settings')) || '{}');
+        if (!merges) for (const k of NEWER) delete doc[k];
+        return json({ ...doc, keeps: 9 });
       }
       // Gym + calendar: equipment profiles, preferences, the training calendar and every logged strength session (merged, so Safari and Bluefy can both write).
       if (url.pathname === '/forge/gym') {

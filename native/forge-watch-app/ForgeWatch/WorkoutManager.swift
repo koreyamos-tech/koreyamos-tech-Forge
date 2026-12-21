@@ -184,6 +184,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var lastTick: Date?
     private var builderDistance: Double = 0
     private var strydDistance: Double = 0
+    private var podSpeed: Double = 0            // the pod's last speed, to bridge the first seconds of a dropout
+    private var gapAt: Date?                    // pod gone since (this dropout), nil while it's sending
+    private var gapWristAt: Date?               // the wrist has been measuring this dropout since
+    private var gapWrist: Double?               // Apple Health's distance at the last look during a dropout
     // Treadmill run with the Stryd: Apple Health gets the pod's distance, not the wrist's own guess (Dec 21 run: Health
     // 4.78 mi from the wrist, Forge and Strava 4.33 from the Stryd). Added in pieces every 30 s and at the end.
     // Decided as the run goes: on once the pod has sent speed for 5 s (at Start if it already is) and Health lets Forge
@@ -349,7 +353,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         elapsed = 0; hr = nil; hrAt = nil; hrStats = HrStats(); power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
-        lastTick = nil; builderDistance = 0; strydDistance = 0; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
+        lastTick = nil; builderDistance = 0; strydDistance = 0; podSpeed = 0; gapAt = nil; gapWristAt = nil; gapWrist = nil; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         efP = []; efH = []; runStart = Date()
@@ -413,6 +417,19 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             ds.disableCollection(for: walkRun)
             strydHealth = true; healthDist = strydDistance; healthAt = now
         }
+    }
+
+    // The pod went quiet mid-run: the distance keeps going from the wrist (it used to stand still until the pod came
+    // back). On a treadmill the wrist only takes over in Apple Health after 15 s (strydToHealth), and the pod's last
+    // piece lands in Health's total a moment later — so the first seconds go by the pod's last speed, and the wrist's
+    // gain counts from 3 s after it took over, never the pod's own piece twice.
+    private func podGap(now: Date, dt: Double) {
+        if gapAt == nil { gapAt = now }
+        if !strydHealth && gapWristAt == nil { gapWristAt = now }
+        if let w = gapWristAt, outdoor || now.timeIntervalSince(w) >= 3 {
+            if let last = gapWrist, builderDistance > last { strydDistance += builderDistance - last }
+            gapWrist = builderDistance
+        } else if let g = gapAt, now.timeIntervalSince(g) < 20 { strydDistance += podSpeed * dt }
     }
 
     // The Stryd distance since the last piece, as one Apple Health sample on the workout.
@@ -567,8 +584,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 powerSum += Double(raw ?? p); powerN += 1
                 msg["power"] = p
             } else { power3 = nil }
-            if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 { strydDistance += v * dt }
             strydToHealth(now)
+            if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 {
+                // A pod that joins late carries on from the wrist's distance instead of starting again at zero.
+                if strydDistance == 0 && v > 0 { strydDistance = builderDistance; if strydHealth { healthDist = strydDistance } }
+                strydDistance += v * dt
+                podSpeed = v; gapAt = nil; gapWristAt = nil; gapWrist = nil
+            } else if strydDistance > 0 { podGap(now: now, dt: dt) }
             distance = strydDistance > 0 ? strydDistance : builderDistance
             // Distance takes every speed reading as it comes; the pace shown (here and on the phone) is steadied.
             paceSpeed = st.paceSpeed()
@@ -652,6 +674,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // A tap on the wrist when you've been out of the band: under it for 3 s (Korey: "vibrate if I get too low on power
         // for more than three seconds"; again every 10 s while still low), over it for 10 s (at most every 25 s). Quiet in the
         // first 5 s of a step (power is still coming up; 15 s for over) and in the last 10 s before a step change.
+        // An all-out piece of a CP test has no upper limit: the watts are only where to start, so no taps either way.
+        if s.label.lowercased().contains("all-out") { targetState = .inZone }
         if targetState == .inZone { offSince = nil; return }
         if offSince == nil || offWas != targetState { offSince = now; offWas = targetState }   // over → under restarts the 3 s
         let low = targetState == .under && s.pct >= 0.75   // quick "too low" on work steps; easy jogs keep the slow nudge

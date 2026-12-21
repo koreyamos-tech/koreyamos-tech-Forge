@@ -71,15 +71,17 @@ export function measuredInt({ sport, power, ref, IF, avgHr, hrMax } = {}) {
 // What the numbers say about how it went: a struggle (stopped early, turned the intensity down, mostly under target —
 // a point each; heart-rate drift over 8% — half a point), cost more than usual (heart rate > 1.2× his usual for the
 // watts), light (heart rate < 0.85× usual, or on target ≥ 75% with drift under 3%), or ok. null = nothing measured.
-export function numbersOf({ comp = null, under = null, over = null, drift = null, reVs = null, done = null, lowered = null } = {}) {
+export function numbersOf({ comp = null, under = null, over = null, drift = null, reVs = null, done = null, lowered = null, room = null } = {}) {
   const flags = [];
   let pts = 0;
   if (done != null && done < 0.9) { pts += 1; flags.push('early'); }
   if (lowered != null && lowered < 97) { pts += 1; flags.push('lowered'); }
   if (comp != null && comp < 50 && (under || 0) > (over || 0)) { pts += 1; flags.push('under'); }
   if (drift != null && drift > 8) { pts += 0.5; flags.push('drift'); }
-  if (comp == null && drift == null && reVs == null && done == null && lowered == null) return { how: null, pts, flags };
+  if (comp == null && drift == null && reVs == null && done == null && lowered == null && room == null) return { how: null, pts, flags };
   if (pts) return { how: 'struggle', pts, flags };
+  // Work intervals 10+ beats below the usual cost of that power (js/runpush.js): light, whatever the whole-run average says.
+  if (room != null && room >= 10) return { how: 'light', pts, flags: [...flags, 'room'] };
   if (reVs != null && reVs > 1.2) return { how: 'costly', pts, flags };
   const light = (reVs != null && reVs < 0.85) || (comp != null && comp >= 75 && drift != null && drift < 3);
   return { how: light ? 'light' : 'ok', pts, flags };
@@ -151,7 +153,8 @@ export function analyse(x = {}) {
   if (!intended && ROLE_INT[x.role]) { intended = ROLE_INT[x.role]; from = 'plan'; }
   if (!intended && x.role === 'Q') { intended = m?.int === 'hard' ? 'hard' : 'mod'; from = 'plan'; }
   if (!intended && m) { intended = m.int; from = m.from; }
-  const n = numbersOf(x);
+  const rep = x.rep || null;
+  const n = numbersOf({ ...x, room: rep?.room ?? null });
   const known = !!KIND[cat] || (x.test && 'Test');
   const kind = KIND[cat]?.[sport] || (x.test ? 'a test' : intended ? `${BY_INT[intended]} ${sport === 'run' ? 'run' : 'ride'}` : `a ${sport === 'run' ? 'run' : 'ride'}`);
   const LV = ['easy', 'mod', 'hard', 'max'];
@@ -167,6 +170,8 @@ export function analyse(x = {}) {
     + (x.avgHr ? `, average heart rate ${x.avgHr} bpm` : '')
     + (!known && m ? ` — ${m.int === 'easy' ? 'an easy' : m.int === 'mod' ? 'a moderate' : 'a hard'} effort${m.from === 'heart rate' ? ' by heart rate' : ''}` : '');
   lines.push(what + '.');
+  // What the work itself cost: the average above has the warm-up and the easy jogs in it.
+  if (rep) lines.push(`Work intervals: ${rep.p} W (${rep.pct}% of CP) at ${rep.hr} bpm once settled${rep.room >= 10 ? ` — about ${rep.room} beats below what that power usually costs, so there’s room to push` : rep.room <= -10 ? ` — about ${-rep.room} beats above what that power usually costs` : ' — about what that power should cost'}.`);
   const parts = [];
   const under_ = n.flags.includes('under');
   if (comp != null) {
@@ -190,7 +195,7 @@ export function analyse(x = {}) {
   if (n.flags.includes('drift')) extra.push('Heat, fuel or the length for your current fitness are the usual causes.');
   else if ((over || 0) >= 50 && comp != null && comp < 75) extra.push('Hold back to the range — going harder doesn’t build the engine faster and costs the next session.');
   else if (under_ && sport === 'run') extra.push('If that was effort, not the treadmill speed, the target is a stretch right now.');
-  lines.push(...extra.slice(0, 4 - lines.length));
+  lines.push(...extra.slice(0, Math.max(0, (rep ? 5 : 4) - lines.length)));
   const text = lines.join(' ');
 
   const out = { intended, intendedFrom: from, kind, measured, text, match: null, matchText: null, vote: null };
@@ -198,11 +203,12 @@ export function analyse(x = {}) {
 
   // ---- how the answer lines up with the numbers
   const feel = x.feel, L = x.feelLabel || FEEL_WORD[feel], same = x.levels ? 'nothing else changes' : 'nothing changes';
-  const vote = voteOf({ sport, feel, int: intended, comp, under, over, drift, reVs, done, lowered });
+  const vote = voteOf({ sport, feel, int: intended, comp, under, over, drift, reVs, done, lowered, room: rep?.room ?? null });
   const eff = effectWords(vote, x.state, sport, feel);
   const onT = comp != null && comp >= 75, steady = drift != null && drift <= 5, lowHr = reVs != null && reVs <= 0.9;
+  const cheap = rep?.room >= 10;
   const goodList = [onT && 'on target', steady && 'steady heart rate', lowHr && `heart rate ${pctOff(reVs)}% lower than usual for the watts`].filter(Boolean);
-  const goodClause = onT && steady ? 'you held target with steady heart rate' : onT ? 'you held target' : steady ? 'heart rate stayed steady'
+  const goodClause = cheap ? `the work intervals settled at only ${rep.hr} bpm` : onT && steady ? 'you held target with steady heart rate' : onT ? 'you held target' : steady ? 'heart rate stayed steady'
     : lowHr ? `heart rate ran ${pctOff(reVs)}% lower than usual for the watts` : done != null && done >= 0.9 ? 'you finished it' : '';
   const bad = (() => {
     const b = [];

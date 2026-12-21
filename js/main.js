@@ -23,6 +23,7 @@ import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
 import * as RX from './runs.js';
+import * as RP from './runpush.js';
 import * as RCP from './runcp.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
@@ -1698,7 +1699,7 @@ async function renderOffline(st) {
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
   const appOk = st.shell === st.shellTotal;
   box.innerHTML = `<p class="help-p">${appOk ? '✓' : '○'} App: ${appOk ? 'saved for offline' : `${st.shell} of ${st.shellTotal} files saved`}<br>
-    ${st.model ? '✓' : '○'} 3D anatomy (exercise demos and Body tab, 2 MB): ${st.model ? 'saved' : 'not downloaded yet'}<br>
+    ${st.model ? '✓' : '○'} 3D anatomy (exercise demos and Body tab, 4 MB): ${st.model ? 'saved' : 'not downloaded yet'}<br>
     ${appOk && st.model ? '<b>Ready for offshore.</b> Workouts, the gym planner and the 3D demos work with no internet. Tonal, Strava and Apple Health catch up when you’re back online.' : 'Tap the button on good Wi-Fi before you leave.'}
     ${persisted ? '' : '<br><span style="color:var(--mute)">Tip: add Forge to your Home Screen from Safari so iPhone doesn’t clear the saved copy when storage runs low.</span>'}</p>`;
   btn.hidden = false; btn.disabled = false; btn.className = `btn ${appOk && st.model ? 'ghost' : 'primary'}`; btn.textContent = appOk && st.model ? 'Download again (check for updates)' : 'Download everything for offshore';
@@ -1750,9 +1751,9 @@ const stravaText = (I, nums, tail) => [I?.desc || '', I?.steps || '', I?.fromPla
   `${nums}${nums ? ' · ' : ''}${tail}`].filter(Boolean).join('\n');
 function runStravaActivity(r) {
   const I = r.wk ? { name: r.wk.name, desc: r.wk.desc, steps: r.wk.steps } : planInfoFor({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', startedAt: r.start, summary: { secs: r.secs } })?.info;
-  const base = runIdOf(r).name;
+  const base = runIdOf(r).name, reps = r.start ? repsAt(r.start) : null;
   const name = (I?.name && !UNNAMED.test(I.name) && I.name) || (!UNNAMED.test(base) && base) || (r.outdoor === true ? 'Outdoor run' : r.outdoor === false ? 'Treadmill run' : 'Run');
-  const nums = [r.avgPower ? `avg ${r.avgPower} W` : '', r.avgHr ? `avg heart rate ${r.avgHr}` : '', r.comp != null ? `${r.comp}% on target (±${RUN_PCT}%)` : '',
+  const nums = [r.avgPower ? `avg ${r.avgPower} W` : '', r.avgHr ? `avg heart rate ${r.avgHr}` : '', reps ? `work intervals ${reps.p} W at ${reps.hr} bpm` : '', r.comp != null ? `${r.comp}% on target (±${RUN_PCT}%)` : '',
     r.drift != null ? `HR drift ${r.drift > 0 ? '+' : ''}${r.drift}%` : '', r.kcal ? `${Math.round(r.kcal)} kcal` : ''].filter(Boolean).join(' · ');
   const description = stravaText(I && I.name === name ? I : null, nums, 'recorded with Forge on Apple Watch');
   return { name, sportType: 'Run', start: r.start, secs: Math.round(r.secs), distance: (+r.miles || 0) * 1609.34,
@@ -1826,6 +1827,13 @@ function runRoute(r, now = Date.now(), manual = false) {
   if (!manual && r.track && !r.trackBad && now - r.at < TRACK_WAIT) return { r, hold: 'track', wait: r.at + TRACK_WAIT - now };
   return ui.stravaRuns ? { r } : { r, hold: 'relay' };
 }
+// Strava won't take this run's file: FIT → TCX (same map, splits and graphs) → a plain run (time, distance, calories).
+function fileRefused(run) {
+  const next = run.sentFit && !run.fitBad ? 'another kind of file' : 'a plain run';
+  if (next === 'a plain run') run.trackBad = true; else run.fitBad = true;
+  delete run.fileFails; delete run.pendN; store.saveSettings(settings);
+  return next;
+}
 function markRunStrava(at, info) {
   const r = (settings.runLog || []).find((x) => x.at === at); if (!r) return;
   r.strava = { id: info?.activityId || null, at: Date.now(), ...(info?.duplicate ? { dup: true } : {}), ...(info?.file ? { file: true } : {}) };
@@ -1888,7 +1896,10 @@ async function pushToStrava(opts = {}) {
         return { run: r, file: true, name: a.name, at: r.start,
           // FIT through relay app-9 (local time + the watch's calories); TCX before that.
           act: () => { const kcal = r.kcal > 0 ? r.kcal : null;
-            const fit = ui.stravaFit ? trackFIT(tr, { kcal, tz: a.tz }) : null, tcx = fit ? null : trackTCX(tr, { name: a.name, kcal });
+            let fit = null;
+            if (ui.stravaFit && !r.fitBad) try { fit = trackFIT(tr, { kcal, tz: a.tz }); } catch (e) { console.warn('fit', e); }
+            const tcx = fit ? null : trackTCX(tr, { name: a.name, kcal });
+            r.sentFit = !!fit;   // which kind Strava is judging (kept with the run: it may still be reading it after a restart)
             if (!fit && !tcx) throw Object.assign(new Error('The run’s record was empty'), { bad: true });
             return { ...(fit ? { fit: toBase64(fit) } : { tcx }), name: a.name, externalId: `forge-wr${Math.round(r.at)}`, description: a.description, trainer: !tr.outdoor, start: r.start, secs: r.secs, tz: a.tz }; },
           send: (x) => strava.uploadRun(settings, x),
@@ -1915,15 +1926,15 @@ async function pushToStrava(opts = {}) {
           j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file });
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
         } else if (j.file && r?.error) {
-          // Strava couldn't read the file: the run goes as a plain run next time (no map / graphs, but it's there).
-          j.run.trackBad = true; store.saveSettings(settings); changed = true; again = true; retry.push({ run: j.run.at });
-          if (manual) toast(`Strava couldn’t read ${j.name}’s map file — sending it as a plain run…`);
-          noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the run’s file (${r.error}) — sending it as a plain run instead.` });
+          // Strava couldn't read the file: the other kind next (still with graphs), then a plain run.
+          const next = fileRefused(j.run); changed = true; again = true; retry.push({ run: j.run.at });
+          if (manual) toast(`Strava couldn’t read ${j.name}’s file — sending it as ${next}…`);
+          noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the run’s file (${r.error}) — sending it as ${next} instead.` });
         }
       } catch (e) {
         if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; retry.push({ run: j.run.at }); if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
-        // Strava refused the file outright three times: it goes as a plain run.
-        if (j.file && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { j.run.trackBad = true; again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
+        // Strava refused the file outright three times: the other kind of file, then a plain run.
+        if (j.file && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
         res.failed++;
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); if (manual) toast('Couldn’t send: the relay needs its update.'); break; }
         console.warn('Strava upload', e);
@@ -2112,7 +2123,8 @@ function rundown(rd) { return !!rd && (rd.ill || (rd.score != null && rd.score <
 // Korey: "consider workout recommendations if too many vo2 or endurance in a row could be harmful … Pushing is ok but
 // explain it". Only today's not-yet-done quality rides / runs (and the long run's cap) are touched; the calendar's other
 // days show the plan as it is. Push setting (Race tab): settings.push = conservative | standard | aggressive.
-const pushSetting = () => GD.pushMode(settings.push);
+// Aggressive unless he picks another (Korey, Dec 2026: "I do need to be pushed more").
+const pushSetting = () => GD.pushMode(settings.push || 'aggressive');
 // What the guard sees of a finished workout: the zone it was built for and its steps when Forge knows them.
 function guardShape(a, now) {
   const recent = now - a.startedAt < 8 * 864e5;
@@ -2299,6 +2311,7 @@ function syncWatch(planned) {
   if (ui.view === 'run') renderRunTab();
   if (!watchLink()) return;
   const runs = LIBRARY.filter((w) => w.sport === 'run');
+  runs.push(RX.resolveRun(RX.CP_TEST.id));
   const tw = todayId && workoutById(todayId);
   if (tw && tw.sport === 'run' && !runs.includes(tw)) runs.unshift(tw);
   // Swims: today's from the calendar first, then the three kinds at your level (only offered at home on the phone, but
@@ -2374,7 +2387,7 @@ const strydOf = (a) => (/stryd/i.test(a.summary?.device || '') ? true : a.summar
 // Is this Strava run still to be read? New ones; one that failed (up to 3 tries); a "no power" answer once more after a day.
 function runPwWanted(h, now) {
   if (!h) return true;
-  if (h.mmp) return false;
+  if (h.mmp) return !h.reps && now - h.at < 42 * 864e5;   // read before Forge looked at its work intervals
   if (h.none) return (h.tries || 1) < 2 && now - (h.noneAt || 0) > 864e5;
   return (h.fails || 0) < 3;
 }
@@ -2394,8 +2407,8 @@ async function fetchRunPower() {
       const k = 's' + a.stravaId, h = have[k];
       try {
         const j = await strava.streams(settings, a.stravaId);
-        have[k] = j.watts?.length ? { at: a.startedAt, name: a.name || '', secs: a.summary.secs, stryd: strydOf(a), ...RCP.runFacts(j) }
-          : { at: a.startedAt, none: true, noneAt: now, tries: (h?.tries || 0) + 1 };
+        have[k] = j.watts?.length ? { at: a.startedAt, name: a.name || '', secs: a.summary.secs, stryd: strydOf(a), ...RCP.runFacts(j, settings.cp) }
+          : h?.mmp ? { ...h, reps: [] } : { at: a.startedAt, none: true, noneAt: now, tries: (h?.tries || 0) + 1 };
       } catch (e) {
         // Stop for now. Only Strava refusing this one activity counts against it (3 strikes, then retried once a day
         // later) — no connection, a rate limit or a server hiccup says nothing about the run (offshore Wi-Fi drops).
@@ -2403,6 +2416,7 @@ async function fetchRunPower() {
         const m = /streams failed \((\d{3})\)/.exec(e.message || ''), code = m && +m[1];
         if (e.status === 502 && code >= 400 && code < 500 && code !== 401 && code !== 429) {
           // that run only: struck (a day-later retry that fails again is final), and the others still get read
+          if (h?.mmp) { h.reps = []; continue; }   // keep what it already gave
           have[k] = h?.none ? { at: a.startedAt, none: true, noneAt: now, tries: 2 }
             : (h?.fails || 0) + 1 >= 3 ? { at: a.startedAt, none: true, noneAt: now, tries: 1 } : { at: a.startedAt, fails: (h?.fails || 0) + 1 };
           continue;
@@ -2420,11 +2434,38 @@ async function fetchRunPower() {
 // Strava's copy isn't.
 function noteTrackFacts(x) {
   if (!x?.rows?.length || x.at == null) return;
-  const f = RCP.trackFacts(x.rows);
+  const f = RCP.trackFacts(x.rows, settings.cp);
   if (!Object.keys(f.mmp).length) return;
   const have = runPwStore();
   have['wr' + Math.round(x.at)] = { at: x.start || x.at, runAt: x.at, name: '', secs: x.rows[x.rows.length - 1][0], stryd: true, ...f };
-  saveRunPw(have); updateRunCp();
+  saveRunPw(have); triCache.at = 0; updateRunCp();
+}
+// ---------------------------------------------------------------- runs that move on (js/runpush.js)
+// What a run's work intervals cost (settled heart rate, not the whole-run average), by its start time. null = no
+// intervals of 4 min+ with heart rate.
+function repsAt(at, store = runPwStore()) {
+  const x = Object.values(store).filter((r) => r.reps?.length && Math.abs(r.at - at) < 30 * 60e3).sort((a, b) => b.reps.length - a.reps.length)[0];
+  return x ? RP.roomOf(x.reps, { cp: settings.cp, hrMax: hrBounds().max }) : null;
+}
+// The steps his last quality runs have earned. They start again when CP changes: that already moves every target.
+function runStepNow() {
+  const log = settings.fitLog || [];
+  let since = 0;
+  for (let i = 1; i < log.length; i++) if (log[i].cp !== log[i - 1].cp) since = log[i].at;
+  const store = runPwStore();
+  return RP.runStep(fbState(), { since, mode: pushSetting(), numbers: HW.numbersOf, room: (e) => e.room ?? repsAt(e.at, store)?.room ?? null });
+}
+function runTestDue() {
+  const st = runCpState(), runs = runCpRuns(), store = runPwStore();
+  const tests = [...runs.filter((r) => RP.isCpTest(r.name)).map((r) => r.at), ...(st.log || []).filter((l) => l.method === 'test' && !l.undone).map((l) => l.at)];
+  const seen = [], rooms = [];
+  for (const x of Object.values(store).filter((r) => r.reps?.length).sort((a, b) => b.at - a.at)) {
+    if (seen.some((t) => Math.abs(t - x.at) < 30 * 60e3)) continue;
+    seen.push(x.at);
+    const r = repsAt(x.at, store); if (r) rooms.push({ at: x.at, ...r });
+  }
+  const rc = raceCtx();
+  return RP.testDue({ tests, rooms, phase: rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 ? rc.phase : null });
 }
 // The runs as the estimate wants them; a watch run's name is looked up now (its record can arrive before the result).
 function runCpRuns() {
@@ -2500,6 +2541,7 @@ function runCpCard() {
   const dt = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sugg = RCP.shouldSuggest(st, res, cp);
   const have = res?.runs > 0;
+  const due = have && !sugg ? runTestDue() : null;
   const status = sugg ? ''
     : !have && !navigator.onLine ? 'Offline — Forge checks your runs when you’re back online.'
     : ui.stravaConnected === false && !have ? 'Connect Strava (Settings) so Forge can check your CP from your Stryd runs.'
@@ -2519,7 +2561,10 @@ function runCpCard() {
     ${sugg ? `<div class="callout ftp-ai" style="margin-top:8px"><div class="ftp-ai-h">${up ? '▲' : '▼'} Forge thinks your CP is now <b>${res.cp} W</b> <span class="mute">(${up ? '+' : ''}${res.change} from ${cp})</span></div>
       <div class="sub">Why: ${esc(res.basis)}. ${up ? 'Run targets will rise to match.' : 'Run targets will ease to match.'}</div>
       <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="cp-ok">Use ${res.cp} W</button><button class="btn ghost" id="cp-no">Not now</button></div></div>` : ''}
-    ${status ? `<p class="fine" style="text-align:left">${esc(status)}${have ? ` From ${res.withPower} run${res.withPower === 1 ? '' : 's'} with Stryd power in the last 4 months${res.stale ? ' — none in 3 weeks' : ''}.` : ''}</p>` : ''}
+    ${due ? `<div class="callout ftp-ai" id="cp-due" style="margin-top:8px"><div class="ftp-ai-h">${due.strong ? 'Your runs may be too easy — test your CP' : 'Time for a CP test'}</div>
+      <div class="sub">${esc(due.why)} Do it in place of your next intervals or race-pace run, on a day your legs are fresh (about 50 min). Skip it if anything hurts or you’re ill.</div>
+      <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="cp-test">Set up the CP test</button></div></div>` : ''}
+    ${status && !(due?.strong && /^Your CP looks right/.test(status)) ? `<p class="fine" style="text-align:left">${esc(status)}${have ? ` From ${res.withPower} run${res.withPower === 1 ? '' : 's'} with Stryd power in the last 4 months${res.stale ? ' — none in 3 weeks' : ''}.` : ''}</p>` : ''}
     ${log.length ? `<div class="fine" style="margin-top:6px;text-align:left">${log.map((l) => `${dt(l.at)}: ${l.from} → ${l.to} W · ${runCpHow(l.method, l.method === 'test' ? 0.8 : 0)}${l.undone ? ' (undone)' : ''}`).join('<br>')}</div>` : ''}
     ${preds ? `<h3 class="lib-h" style="margin-top:12px">Race times at this CP</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px">${preds}</div><p class="fine" style="text-align:left">From your CP, weight (${Math.round(kg * LB)} lb) and how far each watt takes you on your runs. Flat course, a good day.</p>` : ''}</div>`;
 }
@@ -2538,6 +2583,7 @@ function renderRunTab() {
     ${runCpCard()}`;
   $('[data-run-today]', el)?.addEventListener('click', () => chooseWhere(tw, null));
   $('#cp-undo', el)?.addEventListener('click', (e) => undoRunCp(+e.currentTarget.dataset.at));
+  $('#cp-test', el)?.addEventListener('click', () => chooseWhere(RX.resolveRun(RX.CP_TEST.id), null));
   $('#cp-ok', el)?.addEventListener('click', acceptRunCp);
   $('#cp-no', el)?.addEventListener('click', dismissRunCp);
   renderPicker('run', $('#run-pick', el));
@@ -2870,11 +2916,11 @@ const swimState = () => settings.swim || (settings.swim = { level: 1, credit: 0,
 let triCache = { at: 0, key: '', opts: null };
 function triOpts() {
   const acts = allActivities(), fb = fbState();
-  const key = [acts.length, acts[0]?.startedAt, fb.length, fb.at?.(-1)?.at, swimState().level, whereNow(), cyc().plan.event, raceType(), pushSetting()].join('|');
+  const key = [acts.length, acts[0]?.startedAt, fb.length, fb.at?.(-1)?.at, swimState().level, whereNow(), cyc().plan.event, raceType(), pushSetting(), settings.cp].join('|');
   if (triCache.opts && triCache.key === key && Date.now() - triCache.at < 60e3) return triCache.opts;
   triCache = { at: Date.now(), key, opts: { swimLevel: swimState().level, raceType: raceType() } };   // guards against re-entry while analysing
   const tr = triAnalysis().r;
-  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), next: tr.next, ramp: tr.ramp, notchUp: pushSetting() === 'aggressive' ? 0.5 : 0.75 };
+  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), next: tr.next, ramp: tr.ramp, notchUp: pushSetting() === 'aggressive' ? 0.5 : 0.75, runStep: runStepNow().step };
   return triCache.opts;
 }
 // Swims recorded with Forge on the watch (or logged by hand) count like any other workout.
@@ -2920,7 +2966,7 @@ function recordFeel(f, quiet) {
   const list = fbState().filter((x) => x.key !== f.key);
   const entry = { key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '', ...(f.said ? { said: f.said } : {}),
     ...(comp != null ? { comp, under: f.under ?? hw.under ?? null, over: f.over ?? hw.over ?? null } : {}), ...(drift != null ? { drift } : {}), ...effortFields(f),
-    ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}) };
+    ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}), ...(hw.rep ? { room: hw.rep.room } : {}) };
   const an = f.how && f.feel !== 'skip' ? howAnalysis(f.how, { reVs: entry.reVs }) : null;
   if (an?.intended) entry.int = an.intended;
   list.push(entry);
@@ -3081,7 +3127,7 @@ function howOfRide(ride) {
 function howOfRun(r) {
   const id = r.wk ? null : runIdOf(r);
   return { sport: 'run', cat: r.wk?.cat || (id && !id.free ? id.w?.cat : null) || null, secs: r.secs || 0, comp: r.comp ?? null, under: r.under ?? null, over: r.over ?? null,
-    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp };
+    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp, rep: r.start ? repsAt(r.start) : null };
 }
 // Any ride or run as allActivities has it; plan = also look up the plan's workout / role for that day when the
 // activity itself doesn't say what it was (Strava, a nameless watch run).
@@ -3093,7 +3139,7 @@ function howOfAct(h, plan = false, info = null) {
     const s = h.summary || {}, sport = h.sport;
     const r = sport === 'run' ? (settings.runLog || []).find((x) => (h.source === 'watch-run' ? 'wr' + x.at === h.id : Math.abs(x.start - h.startedAt) < 30 * 60e3)) : null;
     how = r ? { ...howOfRun(r), secs: s.secs || r.secs || 0, avgHr: s.avgHr || r.avgHr || null, power: r.avgPower || s.avgPower || null }
-      : { sport, cat: h.wk?.cat || null, secs: s.secs || 0, avgHr: s.avgHr || null, power: sport === 'run' ? s.avgPower || null : s.np || s.avgPower || null, ref: refFor(sport) };
+      : { sport, cat: h.wk?.cat || null, secs: s.secs || 0, avgHr: s.avgHr || null, power: sport === 'run' ? s.avgPower || null : s.np || s.avgPower || null, ref: refFor(sport), rep: sport === 'run' ? repsAt(h.startedAt) : null };
   }
   if (!how.cat && (info || plan)) {
     const p = info ? { info, item: null } : planInfoFor(h);
@@ -3363,7 +3409,17 @@ function runFor(item, rd, g = null) {
     if (same) return { ...r, reason: `${r.reason} Already the shortest version, so it stays as planned: ${gd.why}` };
     return { id, reason: `${r.reason} Eased a notch (${easeTxt(w, e)}): ${gd.why}` };
   }
+  // Runs get a push on a green day too, as rides always have: one more rep (Aggressive, not in the taper).
+  if (gd.act === 'ok' && g.push === 'aggressive' && rd?.status === 'green') {
+    const push = GD.pushWhy(g), id = `${r.id}:up`, u = push && r.id.startsWith('tri:') ? workoutById(id) : null;
+    if (u && JSON.stringify(u.steps) !== JSON.stringify(w.steps)) return { id, reason: `${r.reason} One more rep today (${u.name}). ${push}` };
+  }
   return gd.why ? { ...r, reason: `${r.reason} ${gd.why}` } : r;
+}
+// "Step 2 of 4": what his last quality runs have earned, for Today's reason.
+function runStepTxt(power) {
+  const s = triOpts().runStep || 0, m = RP.MAX_STEP[pushSetting()];
+  return s ? ` Step ${s} of ${m}: ${power(s)}${s >= 2 ? ' and one more rep' : ''}, because you’ve handled your last quality runs.` : '';
 }
 function runForPlan(item, rd) {
   if (!item.tri) return { id: item.ref, reason: 'From your calendar.' };
@@ -3371,8 +3427,8 @@ function runForPlan(item, rd) {
   const b = T.feedbackBias(fbState()).run;
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
   const why = {
-    runQ: `Race-power blocks at ${runQPct(item)}% CP${['base', 'build'].includes(triOpts().ramp?.phase) ? ' — a little under race power this early; it climbs to race power as the race gets closer' : ''}${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.`,
-    runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.`,
+    runQ: `Race-power blocks at ${runQPct(item)}% CP${['base', 'build'].includes(triOpts().ramp?.phase) ? ' — a little under race power this early; it climbs to race power as the race gets closer' : ''}${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.${runStepTxt((n) => `+${n}% power`)}`,
+    runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.${runStepTxt(() => 'a little more power')}`,
     runL: `Long run: 10 min past your longest recent run${fbTxt(`, plus ${Math.round(10 * b)} because runs have kept feeling easy`, `, minus ${Math.round(-10 * b)} because runs have kept feeling hard`)}, capped at the phase target.`,
     runE: P.weekKind(gym.planState()) === 'tri' && P.locationOn(gym.planState(), item.date || P.iso(), settings.location) === 'hitch'
       ? 'Easy run: time on your feet without stress (no pool offshore, so a short run takes the swim’s place).'
@@ -3783,6 +3839,7 @@ function renderRaceTab() {
         <li><b>Only very low readiness</b> (under 35) or possible illness swaps a ride or run for an easy one. Low readiness alone doesn’t cancel anything — you’ll be told to stay at the bottom of the range.</li>
         <li><b>${has('bike') && has('run') ? 'Long ride and long run' : has('run') ? 'The long run' : 'The long ride'}</b> grow${has('bike') && has('run') ? '' : 's'} from your longest recent one (${[has('bike') && '+20 min ride', has('run') && '+10 min run'].filter(Boolean).join(', ')} each time), capped at the phase target (${[has('bike') && `${T.fmtMin(Tg.bike.long)} ride`, has('run') && `${T.fmtMin(Tg.run.long)} run`].filter(Boolean).join(', ')} now).</li>
         <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±8% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
+        <li><b>Quality runs move on</b> as you handle them: each step adds 1% power (half that on VO2 repeats), and from step 2 one more rep — up to ${RP.MAX_STEP[pushSetting()]} step${RP.MAX_STEP[pushSetting()] === 1 ? '' : 's'} on your setting. Forge goes by your answer and by your heart rate on the work intervals, not the whole-run average. A struggle takes one step back, and a new CP starts the steps again. Rate your runs: an unrated one doesn’t count.</li>
         <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%${RT.run ? `, ${RT.short} race power ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}%` : ''}.${has('bike') && has('run') ? ' Bricks are two separate workouts — ride, change, then start the run.' : ''}</li>
       </ul>
     </div>

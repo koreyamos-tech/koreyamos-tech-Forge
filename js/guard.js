@@ -17,8 +17,8 @@ const endOf = (a) => (a.startedAt || 0) + (a.summary?.secs || 0) * 1000;
 // ---------------------------------------------------------------- Push setting (Race tab)
 export const PUSH_MODES = [
   ['conservative', 'Conservative', 'Green days get the productive version, never a third hard session in 7 days, 72 h between hard runs, first 3 nights of a hitch capped at productive, long runs strictly within 10% of your last month’s longest.'],
-  ['standard', 'Standard', 'Green → stretch. A third hard session in 7 days only on the bike on a green day. First 2 nights capped at productive.'],
-  ['aggressive', 'Aggressive', 'On green days 12 to 3 weeks out, longer race-power blocks in the long ride and long run. A third hard session for rides on green or amber (runs on green, 72 h after the last hard run). Only the first night capped. “Too easy” moves things a notch sooner. The long-run cap only warns.'],
+  ['standard', 'Standard', 'Green → stretch. A third hard session in 7 days only on the bike on a green day. Runs move on up to 2 steps (+1% power each) as you handle them. First 2 nights capped at productive.'],
+  ['aggressive', 'Aggressive', 'On green days 12 to 3 weeks out, longer race-power blocks in the long ride and long run, and one more rep in quality runs. Runs move on up to 4 steps (+1% power each) as you handle them. A third hard session for rides on green or amber (runs on green, 72 h after the last hard run). Only the first night capped. “Too easy” moves things a notch sooner. The long-run cap only warns.'],
 ];
 export const pushMode = (p) => (PUSH_MODES.some(([k]) => k === p) ? p : 'standard');
 const MODE_NAME = Object.fromEntries(PUSH_MODES.map(([k, n]) => [k, n]));
@@ -30,7 +30,7 @@ export const NIGHT_DAYS = { conservative: 3, standard: 2, aggressive: 1 };
 const LEG_SPLITS = new Set(['lower', 'lowerA', 'lowerB', 'legs', 'Legs']);
 const LEG_MUSCLES = ['Quads', 'Glutes', 'Hamstrings', 'Calves'];
 const ZONE = { recovery: 'Recovery', endurance: 'Endurance', tempo: 'Tempo', 'sweet spot': 'Sweet Spot', sweetspot: 'Sweet Spot', threshold: 'Threshold',
-  vo2: 'VO2', vo2max: 'VO2', 'vo2 max': 'VO2', anaerobic: 'VO2', hiit: 'VO2' };
+  test: 'VO2', vo2: 'VO2', vo2max: 'VO2', 'vo2 max': 'VO2', anaerobic: 'VO2', hiit: 'VO2' };
 const catOf = (c) => (c ? ZONE[String(c).toLowerCase()] || null : null);
 const RACE_NAME = /\b(race|5k|10k|half marathon|marathon|triathlon|duathlon|ironman|parkrun)\b/i;
 // Not a race even with "5k" / "10k" / "marathon" in it: Forge's own workout names ("10K run power 4×6") and everyday

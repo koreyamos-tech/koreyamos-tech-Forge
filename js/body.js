@@ -4,11 +4,11 @@ import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
 import { MUSCLES, fatigueRGB } from './fatigue.js';
-import { loadLifter } from './lifter.js';
 export * from './fatigue.js';
 
 // ---------------------------------------------------------------- 3D anatomy
-// The same real-muscle figure as the exercise demos (js/lifter.js: Z-Anatomy, CC BY-SA 4.0), standing in the atlas pose.
+// A trained body wearing its real muscles (models/build-body.py: Z-Anatomy, CC BY-SA 4.0): a smooth dark mannequin with a
+// proper head, hands and feet, no bones showing. Korey, Dec 2026, on the old one: "that pathetic body map skeleton".
 // Fresh muscle is a cool neutral grey (Korey: the natural red tone looked too close to fatigued red); fatigue tints it
 // (blue → green → yellow → orange → red) and makes it glow.
 const MUSCLE_TONE = [0x8c, 0x95, 0xa3];
@@ -18,6 +18,30 @@ function tint(v) {
   return MUSCLE_TONE.map((x, i) => Math.round(x + (c[i] - x) * t));
 }
 
+const MODEL_URL = new URL('../models/body.bin.gz', import.meta.url).href;
+let modelPromise = null;
+function loadBody() {
+  return (modelPromise ||= (async () => {
+    const res = await fetch(MODEL_URL);
+    if (!res.ok) throw new Error(`model ${res.status}`);
+    if (!('DecompressionStream' in window)) throw new Error('this browser can’t unpack the model');
+    const buf = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const hlen = new Uint32Array(buf, 0, 1)[0], head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
+    const base = 4 + hlen, [lo, hi] = head.bounds, groups = {};
+    for (const g of head.groups) {
+      const q = new Int16Array(buf, base + g.pos, g.count * 3), pos = new Float32Array(g.count * 3), ao = new Uint8Array(buf, base + g.ao, g.count), col = new Uint8Array(g.count * 3);
+      for (let i = 0; i < pos.length; i++) { const a = i % 3; pos[i] = ((q[i] + 32768) / 65535) * (hi[a] - lo[a]) + lo[a]; col[i] = ao[(i / 3) | 0]; }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(buf, base + g.nor, g.count * 3), 3, true));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));   // the shade in the creases, baked in
+      geo.setIndex(new THREE.BufferAttribute(g.big ? new Uint32Array(buf, base + g.idx, g.index) : new Uint16Array(buf, base + g.idx, g.index), 1));
+      groups[g.name] = geo;
+    }
+    return groups;
+  })().catch((e) => { modelPromise = null; throw e; }));
+}
+
 export function createBody(canvas, onPick, onStatus) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -25,13 +49,19 @@ export function createBody(canvas, onPick, onStatus) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 20);
-  camera.position.set(0.9, 1.05, 3.9);
+  camera.position.set(1.3, 1.05, 3.8);
 
-  scene.add(new THREE.HemisphereLight(0xf2f4ff, 0x30261f, 1.25));
-  const key = new THREE.DirectionalLight(0xfff4e8, 2.6); key.position.set(1.6, 2.8, 2.4); scene.add(key);
-  const fill = new THREE.DirectionalLight(0xdfe8ff, 0.8); fill.position.set(-2, 1.2, 1.5); scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xffb27a, 1.6); rim.position.set(-1.5, 2.2, -2.6); scene.add(rim);
-  const rim2 = new THREE.DirectionalLight(0x9fc4ff, 1.0); rim2.position.set(2, 1.5, -2.5); scene.add(rim2);
+  scene.add(new THREE.HemisphereLight(0xe8eeff, 0x1a1512, 0.9));
+  const key = new THREE.DirectionalLight(0xfff1e2, 2.7); scene.add(key);
+  const fill = new THREE.DirectionalLight(0xc9d8ff, 0.75); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xff9a5c, 2.6); scene.add(rim);
+  const rim2 = new THREE.DirectionalLight(0x8fb8ff, 2.2); scene.add(rim2);
+  // The lights turn with the view, so the back is lit as well as the front.
+  const LIGHTS = [[key, -1.7, 2.6, 2.4], [fill, 2.2, 0.8, 1.6], [rim, 1.9, 1.6, -2.4], [rim2, -2.1, 1.8, -2.2]];
+  function aimLights() {
+    const a = Math.atan2(camera.position.x, camera.position.z), c = Math.cos(a), n = Math.sin(a);
+    for (const [l, x, y, z] of LIGHTS) l.position.set(x * c + z * n, y, z * c - x * n);
+  }
 
   const g = document.createElement('canvas'); g.width = g.height = 128;
   const gc = g.getContext('2d'); const grad = gc.createRadialGradient(64, 64, 4, 64, 64, 64);
@@ -44,14 +74,13 @@ export function createBody(canvas, onPick, onStatus) {
   let current = {}, picked = null, ready = false;
 
   onStatus?.('Loading anatomy…');
-  loadLifter().then(({ groups }) => {
-    const tissue = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.46, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.4,
-      sheen: 0.5, sheenColor: new THREE.Color(0xdfe6ee), sheenRoughness: 0.5, emissive: 0x000000, ...o });
+  loadBody().then((groups) => {
+    const muscle = (c) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.5, metalness: 0, clearcoat: 0.25, clearcoatRoughness: 0.45, emissive: 0x000000, vertexColors: true });
+    const matte = (c, r) => new THREE.MeshStandardMaterial({ color: c, roughness: r, vertexColors: true });
     const box = new THREE.Box3();
     for (const [name, geo] of Object.entries(groups)) {
-      const m = name === 'Bone' ? new THREE.MeshStandardMaterial({ color: 0xe4d8c2, roughness: 0.68 })
-        : name === 'Tendon' ? tissue(0xe9e1d3, { roughness: 0.32, sheen: 0.2 })
-        : tissue(MUSCLES.includes(name) ? 0x8c95a3 : 0x7d8593);   // untracked muscles (neck, inner thigh, shins) stay grey too
+      const m = name === 'Skin' ? matte(0x666d79, 0.6) : name === 'Tendon' ? matte(0x767e8b, 0.55)
+        : muscle(MUSCLES.includes(name) ? 0x8c95a3 : 0x6d7582);   // muscles Forge doesn't track (neck, inner thigh, shins)
       const mesh = new THREE.Mesh(geo, m);
       mesh.userData.muscle = MUSCLES.includes(name) ? name : null;
       body.add(mesh);
@@ -67,9 +96,9 @@ export function createBody(canvas, onPick, onStatus) {
   }).catch((e) => onStatus?.(`Couldn’t load the anatomy model (${e.message}).`));
 
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(0, 0.95, 0);
+  controls.target.set(0, 0.89, 0);
   controls.enablePan = false; controls.enableDamping = true; controls.dampingFactor = 0.08;
-  controls.minDistance = 0.9; controls.maxDistance = 4.8;
+  controls.minDistance = 0.9; controls.maxDistance = 6;
   controls.minPolarAngle = 0.3; controls.maxPolarAngle = 2.0;
   controls.autoRotate = true; controls.autoRotateSpeed = 1.0;
   controls.addEventListener('start', () => { controls.autoRotate = false; });
@@ -101,12 +130,16 @@ export function createBody(canvas, onPick, onStatus) {
     }
   }
 
+  // Far enough back for head to toe (1.76 m) and hand to hand to just fit.
+  let framed = false;
+  const fitDist = () => { const t = Math.tan((camera.fov * Math.PI) / 360); return Math.max(0.93 / t, 0.45 / (t * camera.aspect)) + 0.08; };
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     const pr = renderer.getPixelRatio();
     if (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr)) {
       renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+      if (!framed) { framed = true; camera.position.sub(controls.target).setLength(fitDist()).add(controls.target); }
     }
   }
 
@@ -119,11 +152,11 @@ export function createBody(canvas, onPick, onStatus) {
     if (ready) for (const name of MUSCLES) {
       const m = meshes[name]?.mat; if (!m) continue;
       const v = current[name] || 0;
-      const base = v < 12 ? 0 : 0.05 + (v / 100) * 0.4;
+      const base = v < 12 ? 0 : 0.04 + (v / 100) * 0.26;
       const pulse = v > 70 ? 0.14 * (0.5 + 0.5 * Math.sin(t * 2.2)) : 0;
       m.emissiveIntensity = base + pulse + (picked === name ? 0.28 + 0.2 * Math.sin(t * 6) : 0);
     }
-    controls.update();
+    controls.update(); aimLights();
     renderer.render(scene, camera);
   }
   frame();
@@ -132,9 +165,9 @@ export function createBody(canvas, onPick, onStatus) {
     setFatigue,
     view(side) {
       controls.autoRotate = false;
-      const d = camera.position.distanceTo(controls.target);
+      const d = fitDist();
       const a = side === 'back' ? Math.PI : 0;
-      camera.position.set(Math.sin(a) * d, 1.0, Math.cos(a) * d);
+      camera.position.set(Math.sin(a) * d, 1.05, Math.cos(a) * d);
       controls.update();
     },
     spin() { controls.autoRotate = !controls.autoRotate; return controls.autoRotate; },
