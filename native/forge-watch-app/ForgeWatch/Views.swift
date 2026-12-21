@@ -949,7 +949,9 @@ struct SetPanel: View {
     }
 }
 
-// After a set (Korey: "only ask if easier or harder after set is done"): two buttons, nothing to tap when it was right.
+// After a set: Easier / Just right / Harder (Korey: "Weight sets need to have just right with easier or harder after
+// each set"). Easier = the set felt easy → the rest of this exercise's sets go up; Harder → they come down; Just right
+// keeps them. Not answering still counts as just right.
 struct RateRow: View {
     let prompt: String
     @ObservedObject var wm = WorkoutManager.shared
@@ -957,19 +959,26 @@ struct RateRow: View {
     var body: some View {
         VStack(spacing: 2) {
             if !prompt.isEmpty { Text(prompt).font(.system(size: 10)).foregroundStyle(.secondary) }
-            HStack(spacing: 4) {
-                button("easy", "Easier", "arrow.up", .blue)
-                button("max", "Harder", "arrow.down", .orange)
+            HStack(spacing: 3) {
+                button("easy", "Easier", .blue)
+                button("right", "Just right", .green)
+                button("max", "Harder", .orange)
             }
         }
     }
 
-    private func button(_ k: String, _ t: String, _ icon: String, _ c: Color) -> some View {
+    private func button(_ k: String, _ t: String, _ c: Color) -> some View {
         let on = wm.lastRating == k
         return Button { wm.rateSet(k) } label: {
-            Label(t, systemImage: on ? "checkmark" : icon).font(.system(size: 13, weight: .semibold)).lineLimit(1).frame(maxWidth: .infinity)
+            HStack(spacing: 2) {
+                if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                Text(t).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+            }
+            .foregroundStyle(on ? .black : .white)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .background(RoundedRectangle(cornerRadius: 9).fill(on ? c : Color.white.opacity(0.14)))
         }
-        .buttonStyle(.bordered).tint(on ? c : .gray)
+        .buttonStyle(.plain)
     }
 }
 

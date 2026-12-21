@@ -838,15 +838,15 @@ extension WorkoutManager {
         return elapsed
     }
 
-    // The rating of the set a rating is for (the newest done one), if it was rated Easier / Harder.
+    // The rating of the set a rating is for (the newest done one), if it was rated Easier / Just right / Harder.
     var lastRating: String? {
         guard !liftDone.isEmpty else { return nil }
         let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
         return liftDone[di].rating
     }
-    // Korey: "only ask if easier or harder after set is done". Easier = "easy" (next sets go up), Harder = "max"
-    // (they come down); no answer is "right". Tapping the lit one again takes it back to "right".
-    func rateSet(_ k: String) { rateLast(lastRating == k ? "right" : k) }
+    // Easier = "easy" (next sets go up), Just right = "right", Harder = "max" (they come down); no answer is "right".
+    // Tapping a lit Easier / Harder again takes it back to "right".
+    func rateSet(_ k: String) { rateLast(lastRating == k && k != "right" ? "right" : k) }
     func liftExercise(_ s: LiftSet) -> LiftExercise? { lift.flatMap { s.e < $0.exercises.count ? $0.exercises[s.e] : nil } }
 
     // "Set 2 of 4" for the current exercise (working sets), or "Warm-up".
