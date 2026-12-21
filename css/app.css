@@ -758,6 +758,7 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .wk-pick .chips { padding-bottom: 8px; flex-wrap: wrap; overflow: visible; }
 .wk-pick .wp-now { font-size: 13.5px; color: var(--mute); margin-bottom: 8px; }
 .wk-pick .wp-now b { color: var(--text); }
+.wk-pick .wp-guard { margin: 6px 0 2px; color: #f0b44c; }
 .wk-pick .wp-out { display: grid; gap: 8px; }
 .wk-pick .wcard { cursor: pointer; }
 .wk-pick [data-wp-use] { margin-top: 8px; width: 100%; padding: 9px 12px; font-size: 14px; }

@@ -389,7 +389,21 @@ function whyFor(kind, R, pace) {
     'run-easy': WHY['run-easy'],
   }[kind];
 }
+// A trailing ':ease' (e.g. 'tri:run-race:auto:ease') is the same workout one notch easier — what consistently "hard"
+// feedback would give (run intervals one variant down, race-pace power −2%). The hard-session guard uses it.
+// Flags after the third part of an id (Today only, from the hard-session guard and make-ups):
+// ':ease' = a notch easier (as if feedback said "too hard" once more); ':up' = race-power blocks in a long ride / long
+// run / brick one step longer (Aggressive, green day, 12–3 weeks out); ':rpN' = N more minutes at race power in a long
+// session (a missed quality session folded in, made up).
+const flagsOf = (id) => String(id).split(':').slice(3);
 export function resolve(id, opts = {}) {
+  const fl = flagsOf(id);
+  if (fl.includes('ease')) {
+    const b = opts.bias || {};
+    opts = { ...opts, bias: { ...b, run: (b.run || 0) - 1, bike: (b.bike || 0) - 1 }, notchUp: undefined };
+  }
+  const rpf = fl.find((f) => /^rp\d+$/.test(f));
+  if (fl.includes('up') || rpf) opts = { ...opts, up: fl.includes('up'), plus: rpf ? Math.min(30, +rpf.slice(2)) : 0 };
   const w = resolveRaw(id, opts);
   const kind = String(id).split(':')[1];
   if (w && !w.why) w.why = (opts.raceType ? whyFor(kind, raceOf(opts.raceType), true) : WHY[kind]) || (w.sport === 'swim' ? WHY.swim : '');
@@ -416,10 +430,14 @@ function resolveRaw(id, opts = {}) {
     const m = Math.max(60, Math.min(cap, min || 120)), main = m - 15, bp = Math.min(bPx, 0.8);
     // Race-power blocks late in the ride: base 2×10 → build 2×15 / 2×20 → race-specific 3×20 → taper 2×10.
     let n = ph === 'specific' ? 3 : 2, len = ph === 'base' || ph === 'taper' || ph === 'race' ? 10 : ph === 'build' ? (rp0.f < 0.5 ? 15 : 20) : 20;
+    if (opts.up) { if (len < 20) len += 5; else n++; }   // one step up the ladder: 2×15 → 2×20 → 3×20 → 4×20
     while (main - n * len - (n - 1) * 10 < 30 && (n > 1 || len > 10)) { if (len > 15) len -= 5; else n--; }
-    const late = m >= 90 ? [S(main - n * len - (n - 1) * 10, 0.68, 'Endurance'), ...rep(n, [S(len, bp, rp), S(10, 0.66, 'Easy')]).slice(0, -1)] : [S(main, 0.68, 'Endurance')];
+    // A missed quality session made up here: extra race-power minutes as one more block (only if 30 min steady remain).
+    const plus = m >= 90 ? Math.min(opts.plus || 0, Math.max(0, main - n * len - (n - 1) * 10 - 10 - 30)) : 0;
+    const extra = plus >= 5 ? [S(10, 0.66, 'Easy'), S(plus, bp, `${rp} (made up)`)] : [];
+    const late = m >= 90 ? [S(main - n * len - (n - 1) * 10 - (extra.length ? 10 + plus : 0), 0.68, 'Endurance'), ...rep(n, [S(len, bp, rp), S(10, 0.66, 'Easy')]).slice(0, -1), ...extra] : [S(main, 0.68, 'Endurance')];
     return { ...base, sport: 'bike', cat: 'Endurance', name: `${nm} long ride ${fmtMin(m)}`,
-      desc: `Steady Zone 2 with race-power blocks late, when you’re tired — like race day. Eat and drink every 20 minutes as you would racing.${m >= 90 ? note : ''}`,
+      desc: `Steady Zone 2 with race-power blocks late, when you’re tired — like race day. Eat and drink every 20 minutes as you would racing.${m >= 90 ? note : ''}${extra.length ? ` Includes ${plus} extra minutes at race power, made up from a missed quality session.` : ''}`,
       steps: [R(10, 0.5, 0.68, 'Warm-up'), ...late, R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'bike-race') {
@@ -438,9 +456,10 @@ function resolveRaw(id, opts = {}) {
       steps: [R(10, 0.5, 0.7, 'Warm-up'), ...(pad >= 1 ? [S(pad, 0.65, 'Endurance')] : []), ...rep(blocks, [S(len2, bPx, rp), S(5, 0.6, 'Easy')]).slice(0, -1), R(5, 0.6, 0.45, 'Cool-down')] };
   }
   if (kind === 'brick-bike') {
-    const m = Math.max(45, min || 60), fin = ph === 'specific' && m >= 60 ? 20 : 15;
+    const m = Math.max(45, min || 60), fin0 = (ph === 'specific' && m >= 60 ? 20 : 15) + (opts.up ? 5 : 0);
+    const fin = Math.max(10, Math.min(fin0 + (opts.plus || 0), m - 15 - 15)), plus = Math.max(0, fin - Math.min(fin0, m - 30));
     return { ...base, sport: 'bike', cat: 'Tempo', name: `Brick part 1 · ride ${m} min`, brick: 'bike',
-      desc: 'Finish at race power, then change and start Brick part 2 on the treadmill — aim to be running within 15 minutes.',
+      desc: `Finish at race power, then change and start Brick part 2 on the treadmill — aim to be running within 15 minutes.${plus >= 5 ? ` Includes ${plus} extra minutes at race power, made up from a missed quality session.` : ''}`,
       steps: [R(10, 0.5, 0.68, 'Warm-up'), S(m - 15 - fin, 0.7, 'Endurance'), S(fin, bPx, rp), S(5, 0.72, 'Hold steady — run next')] };
   }
   if (kind === 'brick-run') {
@@ -452,11 +471,11 @@ function resolveRaw(id, opts = {}) {
   if (kind === 'run-long') {
     const m = Math.max(40, Math.min(180, min || 75));
     // Race-power finish: base 10 min → build 10–20 → race-specific 20–30 → taper 10 (never more than leaves 20 min steady).
-    const want = ph === 'build' ? r5(10 + 10 * rp0.f) : ph === 'specific' ? r5(20 + 10 * rp0.f) : 10;
-    const fin = Math.max(10, Math.min(want, m - 35));
+    const want = (ph === 'build' ? r5(10 + 10 * rp0.f) : ph === 'specific' ? r5(20 + 10 * rp0.f) : 10) + (opts.up ? 10 : 0);
+    const fin0 = Math.max(10, Math.min(want, m - 35)), fin = Math.max(10, Math.min(want + (opts.plus || 0), m - 35)), plus = fin - fin0;
     const tail = m >= 60 ? [S(m - 15 - fin, 0.77, 'Steady'), S(fin, Math.min(rPx, 0.88), 'Race power — stay relaxed')] : [S(m - 15, 0.77, 'Steady')];
     return { ...base, sport: 'run', cat: 'Endurance', name: `${nm} long run ${fmtMin(m)}`,
-      desc: `Distance builder. Easy and patient; the last ${m >= 60 ? fin : 10} minutes at race power teach you to hold form tired.${m >= 60 ? note : ''}`,
+      desc: `Distance builder. Easy and patient; the last ${m >= 60 ? fin : 10} minutes at race power teach you to hold form tired.${m >= 60 ? note : ''}${m >= 60 && plus >= 5 ? ` ${plus} of those minutes are made up from a missed race-pace session.` : ''}`,
       steps: [R(10, 0.6, 0.76, 'Warm-up'), ...tail, S(5, 0.65, 'Cool-down')] };
   }
   if (kind === 'run-race') {
@@ -495,7 +514,7 @@ function resolveRaw(id, opts = {}) {
     const stepOf = (f) => (f < 0.34 ? 0 : f < 0.67 ? 1 : 2);
     let [type, v] = ph === 'base' ? [fast ? 'threshold' : 'sweetspot', 0] : ph === 'build' ? [fast ? 'vo2' : 'threshold', stepOf(rp0.f)]
       : ph === 'specific' ? [fast ? 'vo2' : 'threshold', 2] : [fast ? 'vo2' : 'threshold', 0];
-    v = Math.max(0, Math.min(2, v + biasNotch(opts.bias?.run || 0)));
+    v = Math.max(0, Math.min(2, v + biasNotch(opts.bias?.run || 0, opts.notchUp)));
     const w = resolveRun(`rx:${type}:${v}:${m}`);
     if (!w) return null;
     const { variant, why, ...rest } = w;
@@ -542,7 +561,9 @@ export function feedbackBias(fb = [], now = Date.now()) {
   };
 }
 // Whole-notch choices (quality-ride tier) only move once the bias is nearly full: consistent feedback, not a hunch.
-export const biasNotch = (b) => (b >= 0.75 ? 1 : b <= -0.75 ? -1 : 0);
+// upAt: how full the "too easy" side must be to move a notch (0.75 = 5 agreeing answers; the Aggressive push setting
+// passes 0.5 — one answer sooner). Easing always needs 0.75.
+export const biasNotch = (b, upAt = 0.75) => (b >= upAt ? 1 : b <= -0.75 ? -1 : 0);
 
 // Runs recorded by Forge (watch or phone) also carry how they went against the power target (±8%) and heart-rate
 // drift; that moves a run's score along with how it felt. Under target a lot = it was too hard to hold;

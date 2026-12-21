@@ -30,6 +30,7 @@ import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
 import * as H from './history.js';
+import * as GD from './guard.js';
 import { byId as EX_BY_ID } from './gym/exercises.js';
 import { workingSets as gymWorkingSetsList } from './gym/engine.js';
 const gymWorkingSets = (x) => gymWorkingSetsList(x).length;
@@ -487,7 +488,7 @@ function planSheet() {
 }
 
 // Quality days on the calendar: the phase picks the zone, your level picks the difficulty, the plan keeps the length.
-function adaptiveRide(item, status, rd) {
+function adaptiveRide(item, status, rd, g = null) {
   const base = workoutById(item.ref);
   const hitch = P.locationOn(gym.planState(), item.date, settings.location) === 'hitch';
   const mins = hitch ? Math.round(compile(base || LIBRARY[0], 1).total / 60) : C.VOLUME_MIN[cyc().plan.volume || 'mid'].Q;
@@ -500,15 +501,40 @@ function adaptiveRide(item, status, rd) {
   const TIERS = ['achievable', 'productive', 'stretch'];
   const fb = T.feedbackBias(settings.fb);
   let t = status === 'red' ? 0 : status === 'amber' ? 1 : 2;
-  const nudge = T.biasNotch(fb.bike || fb.all);
+  const nudge = T.biasNotch(fb.bike || fb.all, pushSetting() === 'aggressive' ? 0.5 : 0.75);
   t = Math.max(0, Math.min(status === 'red' ? 1 : 2, t + nudge));
   if (ph.recovery || ph.taper) t = Math.min(t, 0);
+  // Push setting: Conservative gives a green day the productive version, not the stretch.
+  const cons = !!g && pushSetting() === 'conservative' && t === 2 && status === 'green';
+  if (cons) t = 1;
+  // Hard-session guard (today only): a rule that fires caps it at productive (cap — a reason readiness may already
+  // reflect, so never two tiers for it), takes one tier off (ease) or makes it an endurance ride (easy).
+  let gd = null;
+  const was = t;
+  if (g) {
+    const w0 = workoutById(`gen:${zone}:${C.recommendLevel(cyc().levels, zone, TIERS[t])}:${mins}`);
+    if (w0 && GD.classify(plannedShape(w0), g.ref).int) gd = GD.check({ ...g, kind: 'int', sport: 'bike' });
+    if (gd?.act === 'easy') {
+      const el = C.recommendLevel(cyc().levels, 'Endurance', 'achievable');
+      return { id: `gen:Endurance:${el}:${mins}`, reason: `Easy endurance ride today instead of ${zone.toLowerCase()} — ${gd.why} The ${zone.toLowerCase()} work comes back once you’ve had an easy day.` };
+    }
+    if (gd?.act === 'ease') t = Math.max(0, t - 1);
+    else if (gd?.act === 'cap') t = Math.min(t, 1);
+  }
+  // A make-up next to a hard session in the other sport: a notch easier (unless the guard already took it down).
+  const mu = !!item.easier && (!gd || gd.act === 'ok') && t > 0;
+  if (mu) t -= 1;
   const kind = TIERS[t];
   const lvl = C.recommendLevel(cyc().levels, zone, kind);
   const now = C.currentLevels(cyc().levels)[zone].toFixed(1);
   const rdTxt = status === 'green' ? 'readiness is good' : status === 'amber' ? 'readiness is middling' : status === 'red' ? 'readiness is low' : 'no readiness today';
   const fbTxt = nudge > 0 ? ' and workouts have kept feeling easy, so one notch harder' : nudge < 0 ? ' and workouts have kept feeling hard, so one notch easier' : '';
-  const why = `${ph.phase}${ph.recovery ? ' recovery week' : ' phase'}: ${zone} level ${lvl.toFixed(1)} (you’re ${now}) — ${ph.recovery || ph.taper ? 'an easier week to absorb the training' : `${rdTxt}${fbTxt}: ${kind === 'stretch' ? 'a stretch past your level' : kind === 'productive' ? 'one step past your level' : 'one you can finish, still real work'}`}.`;
+  let why = `${ph.phase}${ph.recovery ? ' recovery week' : ' phase'}: ${zone} level ${lvl.toFixed(1)} (you’re ${now}) — ${ph.recovery || ph.taper ? 'an easier week to absorb the training' : `${rdTxt}${fbTxt}: ${kind === 'stretch' ? 'a stretch past your level' : kind === 'productive' ? 'one step past your level' : 'one you can finish, still real work'}`}.`;
+  if (cons && !(ph.recovery || ph.taper)) why += ' Conservative: green readiness still gets the productive version.';
+  if (gd?.act === 'ease' || gd?.act === 'cap') why += was > t ? ` ${gd.act === 'cap' ? 'Capped' : 'Eased'} from ${TIERS[was]} to ${kind}: ${gd.why}` : ` Kept at ${kind}: ${gd.why}`;
+  else if (gd?.why) why += ` ${gd.why}`;
+  else if (g && kind === 'stretch') { const pw = GD.pushWhy(g); if (pw) why += ` ${pw}`; }
+  if (mu) why += ` Made up from a missed session next to ${item.easier}, so a notch easier: ${kind} instead of ${TIERS[t + 1]}.`;
   return { id: `gen:${zone}:${lvl}:${mins}`, reason: why };
 }
 
@@ -2047,11 +2073,83 @@ async function loadStrava(force) {
 // the details — which ride, which Tonal class, which gym focus — still adapt to readiness and muscle recovery.
 const rdTag = (rd) => rd.tag || `Readiness ${rd.score}`;
 function rundown(rd) { return !!rd && (rd.ill || (rd.score != null && rd.score < 35)); }
-function rideFor(item, plan, status, rd) {
-  if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${rundown(rd) ? ' Readiness is very low — an easy spin may serve you better today.' : ''}` };
-  if (item.quality) return adaptiveRide(item, status, rd);
+
+// ---------------------------------------------------------------- hard-session guard (js/guard.js)
+// Korey: "consider workout recommendations if too many vo2 or endurance in a row could be harmful … Pushing is ok but
+// explain it". Only today's not-yet-done quality rides / runs (and the long run's cap) are touched; the calendar's other
+// days show the plan as it is. Push setting (Race tab): settings.push = conservative | standard | aggressive.
+const pushSetting = () => GD.pushMode(settings.push);
+// What the guard sees of a finished workout: the zone it was built for and its steps when Forge knows them.
+function guardShape(a, now) {
+  const recent = now - a.startedAt < 8 * 864e5;
+  if (a.source === 'watch-run') {
+    const r = (settings.runLog || []).find((x) => 'wr' + x.at === a.id);
+    const w = recent && r?.workoutId ? sameW({ name: a.name }, byIdSafe(r.workoutId)) : null;
+    return { ...a, wk: r?.wk || null, cat: r?.wk?.cat || r?.cat || w?.cat || null, w, brick: /brick-run/.test(r?.workoutId || '') };
+  }
+  if (a.source === 'gym' || a.sport === 'swim' || a.source === 'strava') return a;
+  const w = recent && a.workoutId ? sameW(a.wk || { name: a.name }, byIdSafe(a.workoutId)) : null;
+  return { ...a, cat: a.wk?.cat || a.summary?.cyc?.zone || LIBRARY.find((x) => x.name === a.name)?.cat || null, w, brick: /brick-run/.test(a.workoutId || '') };
+}
+function guardActs(now = Date.now()) {
+  const from = now - 61 * 864e5;   // the long-run cap looks back 60 days; the spacing rules a week
+  const acts = allActivities().filter((a) => a.startedAt >= from && a.startedAt < now).map((a) => guardShape(a, now));
+  for (const w of tonal.cached()?.workouts || []) {
+    const t = Date.parse(w.start);
+    if (t >= from && t < now) acts.push({ source: 'tonal', sport: 'strength', name: w.name, targetArea: w.targetArea, startedAt: t, summary: { secs: w.durationSec || 0 } });
+  }
+  return acts;
+}
+// Everything the guard needs for today: what's been done, readiness, the race, the Push setting, the hitch day.
+function guardCtx(rd) {
+  const now = Date.now(), rc = raceCtx(), pl = gym.planState(), today = P.iso();
+  const wk = rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 ? rc.weeksToGo : null;
+  const off = (d) => P.locationOn(pl, d, settings.location) === 'hitch';
+  const hitch = off(today) ? GD.hitchDay(today, { hitchOn: (d) => (off(d) ? P.hitchOn(pl, d) : null), shiftOn: (d) => P.shiftOn(pl, d) }) : null;
+  return { now, acts: guardActs(now), status: rd?.status || null, weeksToGo: wk, phase: wk == null ? null : rc.phase, push: pushSetting(), hitch,
+    ref: { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null } };
+}
+// A planned workout in the shape classify() reads.
+const plannedShape = (w) => ({ sport: w.sport, name: w.name, cat: w.cat, w, startedAt: 0, summary: { secs: compile(w, 1).total } });
+// A heads-up for a workout you picked yourself (calendar or "Use for today"): never changed, just explained.
+function guardNote(w, g) {
+  if (!g || !w || (w.sport !== 'bike' && w.sport !== 'run') || !GD.classify(plannedShape(w), g.ref).int) return '';
+  const c = GD.check({ ...g, kind: 'int', sport: w.sport });
+  return c.act === 'ok' ? '' : ` Heads-up: ${c.why} An easier version may serve you better today.`;
+}
+// Strength on a day with a key ride / run still to do: do the cardio first (Doma 2013).
+function liftFirstNote(why, focus, key) {
+  if (!key || !/lower|Legs/.test(focus || '')) return why;
+  const what = key.kind === 'run' ? 'run' : 'ride', q = key.quality || key.role === 'runQ' || key.role === 'runI';
+  return `${String(why || '').replace(/ ?Lift after today’s endurance session\./, '')} Do the ${what} first and lift after — 6 h later if you can; heavy legs right before ${q ? 'intervals' : 'a long session'} cost you the session.`.trim();
+}
+// Race-power time in a long session: "2×20" (equal blocks) or "25 min".
+function rpTxt(w) {
+  const b = (w?.steps || []).filter((x) => /race power/i.test(x.label || '')).map((x) => Math.round(x.d / 60));
+  if (!b.length) return '';
+  return b.length > 1 && b.every((x) => x === b[0]) ? `${b.length}×${b[0]}` : `${b.reduce((a, c) => a + c, 0)} min`;
+}
+// A missed quality session folded into this long session (plan make-up, ':rpN').
+const madeUpTxt = (w) => (/made up from a missed/.test(w?.desc || '') ? ` ${w.desc.match(/(Includes [^.]*|\d+ of those minutes[^.]*)\./)?.[0] || ''}` : '');
+// Aggressive's offer: on a green day 12 to 3 weeks out, the race-power blocks in today's long ride / brick / long run
+// go one step longer (':up'). For a 70.3 the push that pays is more race-pace time inside the long sessions, not a third
+// interval day. → { id, why } or null.
+function upLong(item, id, status, g) {
+  if (!g || g.push !== 'aggressive' || status !== 'green' || !['L', 'brickB', 'runL'].includes(item.role)) return null;
+  if (g.weeksToGo == null || g.weeksToGo < 3 || g.weeksToGo > 12 || ['taper', 'race'].includes(g.phase)) return null;
+  if (!String(id).startsWith('tri:') || String(id).split(':').length < 3 || /:up(:|$)/.test(id)) return null;
+  const up = `${id}:up`, a = rpTxt(workoutById(id)), b = rpTxt(workoutById(up));
+  if (!a || !b || a === b) return null;
+  return { id: up, why: `Aggressive: race power ${b} instead of ${a} today — readiness is green and with ${Math.round(g.weeksToGo)} weeks to go, more race-pace time inside the long sessions is the push that pays off most for your race.` };
+}
+function rideFor(item, plan, status, rd, g = null) {
+  if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${rundown(rd) ? ' Readiness is very low — an easy spin may serve you better today.' : guardNote(workoutById(item.ref), g)}` };
+  if (item.quality) return adaptiveRide(item, status, rd, g);
   if (rundown(rd) && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness' : rdTag(rd)} — the planned ride becomes an easy spin.` };
-  if (item.tri) { const w = workoutById(item.ref); return { id: item.ref, reason: item.role === 'brickB' ? 'Brick part 1 — finish at race power, then change and run.' : `Long ride — ${w ? T.fmtMin(Math.round(compile(w, 1).total / 60)) : ''}: 20 min past your longest recent ride${((b) => b > 0 ? ` plus ${Math.round(15 * b)} because rides have kept feeling easy` : b < 0 ? ` minus ${Math.round(-15 * b)} because rides have kept feeling hard` : '')(T.feedbackBias(settings.fb).bike)}, capped at the phase target.${status === 'red' ? ' Readiness is low — ride it, but keep the race-power blocks at the low end.' : ''}` }; }
+  if (item.tri) {
+    const u = upLong(item, item.ref, status, g), id = u ? u.id : item.ref, w = workoutById(id);
+    return { id, reason: (item.role === 'brickB' ? 'Brick part 1 — finish at race power, then change and run.' : `Long ride — ${w ? T.fmtMin(Math.round(compile(w, 1).total / 60)) : ''}: 20 min past your longest recent ride${((b) => b > 0 ? ` plus ${Math.round(15 * b)} because rides have kept feeling easy` : b < 0 ? ` minus ${Math.round(-15 * b)} because rides have kept feeling hard` : '')(T.feedbackBias(settings.fb).bike)}, capped at the phase target.${status === 'red' ? ' Readiness is low — ride it, but keep the race-power blocks at the low end.' : ''}`) + madeUpTxt(w) + (u ? ` ${u.why}` : '') };
+  }
   return { id: item.ref, reason: item.role === 'R' ? 'Easy spin — loosens the legs and adds aerobic time without stress.' : item.role === 'L' ? 'Long steady ride — the bread and butter of endurance.' : 'Steady aerobic ride for distance.' };
 }
 
@@ -2076,21 +2174,29 @@ function todayContext() {
   const rc = pl.tri !== false ? raceCtx() : null;
   const sMin = (base, item) => (rc ? T.strengthMinutes(base, { type: rc.type, phase: rc.phase, keyDay: !!item.keyDay }) : base);
   const shortNote = (base, m) => (m < base ? ` Kept to ${m} min (${T.PHASE_LABEL[rc.phase].toLowerCase()} for your ${rc.R.short}) so the cardio work gets your best legs — strength is never dropped.` : '');
+  // Hard-session guard: today's not-yet-done rides and runs are checked against what you've done lately.
+  let g = null;
+  const gNeed = () => (g ||= guardCtx(rd));
+  ui.guard = null;
+  // A key ride / run still to do today (strength that day gets "do it first, lift after").
+  const keyToday = planned.find(({ item, act }) => !act && (item.kind === 'bike' || item.kind === 'run') && (P.KEY_ROLES.includes(item.role) || item.quality))?.item || null;
   for (const { item, act } of planned) {
     if (item.kind === 'bike' || item.kind === 'run') {
-      const r = item.kind === 'bike' ? rideFor(item, plan, rd?.status, rd) : runFor(item, rd);
+      const gi = act || rundown(rd) ? null : gNeed();
+      const r = item.kind === 'bike' ? rideFor(item, plan, rd?.status, rd, gi) : runFor(item, rd, gi);
       const planRef = workoutById(r.id) ? r.id : item.ref;
       // The first not-yet-done ride / run of the day can be changed from the Bike or Run tab ("Use for today").
       const slot = !act && !ui.todaySlot[item.kind];
       if (slot) ui.todaySlot[item.kind] = { itemId: item.id, planRef };
       const sw = slot && swap[item.kind] && workoutById(swap[item.kind]);
-      ui.todayRes[item.id] = sw ? { ref: sw.id, swapped: true, planRef, why: `You changed today’s ${item.kind === 'bike' ? 'ride' : 'run'} to a ${sw.cat.toLowerCase()} workout. The plan had “${workoutById(planRef)?.name || 'another workout'}”.` }
+      ui.todayRes[item.id] = sw ? { ref: sw.id, swapped: true, planRef, why: `You changed today’s ${item.kind === 'bike' ? 'ride' : 'run'} to a ${sw.cat.toLowerCase()} workout. The plan had “${workoutById(planRef)?.name || 'another workout'}”.${gi ? guardNote(sw, gi) : ''}` }
         : { ref: planRef, why: r.reason };
     } else if (item.kind === 'gym') {
       const sg = gym.suggestion(item.profile);
       const m = item.minutes ? Math.max(30, item.minutes) : sMin(sg.minutes, item), extra = rc && !item.minutes ? shortNote(sg.minutes, m) : '';
       ui.todayRes[item.id] = item.auto && !item.fixedFocus ? { focus: sg.split, why: sg.reason + extra, minutes: m, profileName: sg.profile.name }
         : { focus: item.focus, why: (item.fixedFocus ? strengthWhy(item.focus, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${m}-min session.` : 'You picked this focus in the calendar.')) + extra, minutes: m, profileName: sg.profile.name };
+      if (!act) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, ui.todayRes[item.id].focus, keyToday);
     } else if (item.kind === 'tonal') {
       const auto = item.auto && !item.fixedFocus;
       const group = auto ? plan.strength.group : item.focus;
@@ -2103,8 +2209,10 @@ function todayContext() {
       const pick = chosen || alts[0] || null;
       if (pick) noteTonalSeen(pick.id, today);
       ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
+      if (!act && !(auto && plan.strength.light)) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, group, keyToday);
     }
   }
+  ui.guard = g;
   try { notePlanSnap(today, planned); } catch (e) { console.warn(e); }
   return { tc, rd, today, pl, loc, plan, planned, extra, legsDue: plan.strength.group === 'Legs' && !plan.strength.light };
 }
@@ -2407,6 +2515,10 @@ function renderPicker(sport, el) {
   if (ui.todaySlot) ui.pick[sport] = st;
   const opts = pickOptions(sport, st.type, st.min);
   const ref = sport === 'bike' ? settings.ftp : settings.cp;
+  // A hard option on a day the guard wouldn't clear one: say so on the card (the choice stays yours).
+  const g = slot ? ui.guard : null;
+  const gchk = g && GD.check({ ...g, kind: 'int', sport });
+  const heads = (w) => (gchk && gchk.act !== 'ok' && GD.classify(plannedShape(w), g.ref).int ? `<div class="fine wp-guard">⚠ Heads-up for today: ${esc(gchk.why)}</div>` : '');
   el.innerHTML = `
     <div class="k">${slot ? `Change today’s ${what}` : `Suggest a ${what}`}</div>
     ${cur ? `<div class="wp-now">${res.swapped ? `Today: <b>${esc(cur.name)}</b> — you changed it. <button class="linkbtn" data-wp-undo>Back to the plan</button>` : `Today’s plan: <b>${esc(cur.name)}</b>`}</div>` : ''}
@@ -2415,7 +2527,7 @@ function renderPicker(sport, el) {
     ${st.type === 'sweetspot' ? `<div class="fine">Sweet Spot = ${sport === 'bike' ? '88–94% FTP' : '88–92% CP'}: hard enough to lift threshold, easy enough to do a lot of it.</div>` : ''}
     <div class="wp-out">${opts.map(({ label, w }) => `<div class="card wcard gen" role="button" tabindex="0" data-wp-open="${w.id}">
       <div class="row1"><span class="tag">${label}</span><span class="meta">${w.level ? `Lvl ${w.level.toFixed(1)} · ` : ''}${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, ref).TSS} ${sport === 'run' ? 'RSS' : 'TSS'}</span></div>
-      <div class="name">${esc(w.name)}</div>${profileSVG(w)}
+      <div class="name">${esc(w.name)}</div>${profileSVG(w)}${heads(w)}
       ${slot ? `<button class="btn small" data-wp-use="${w.id}">${res?.ref === w.id ? '✓ Today’s ' + what : 'Use for today'}</button>` : ''}</div>`).join('')}</div>`;
   el.onclick = (e) => {
     const t = e.target.closest('[data-t]'), m = e.target.closest('[data-m]');
@@ -2690,11 +2802,11 @@ const swimState = () => settings.swim || (settings.swim = { level: 1, credit: 0,
 let triCache = { at: 0, key: '', opts: null };
 function triOpts() {
   const acts = allActivities(), fb = fbState();
-  const key = [acts.length, acts[0]?.startedAt, fb.length, fb.at?.(-1)?.at, swimState().level, whereNow(), cyc().plan.event, raceType()].join('|');
+  const key = [acts.length, acts[0]?.startedAt, fb.length, fb.at?.(-1)?.at, swimState().level, whereNow(), cyc().plan.event, raceType(), pushSetting()].join('|');
   if (triCache.opts && triCache.key === key && Date.now() - triCache.at < 60e3) return triCache.opts;
   triCache = { at: Date.now(), key, opts: { swimLevel: swimState().level, raceType: raceType() } };   // guards against re-entry while analysing
   const tr = triAnalysis().r;
-  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), next: tr.next, ramp: tr.ramp };
+  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), next: tr.next, ramp: tr.ramp, notchUp: pushSetting() === 'aggressive' ? 0.5 : 0.75 };
   return triCache.opts;
 }
 // Swims recorded with Forge on the watch (or logged by hand) count like any other workout.
@@ -3027,7 +3139,50 @@ function runQPct(item) {
   const w = workoutById(item.ref), ps = (w?.steps || []).filter((s) => /power/i.test(s.label || '')).map((s) => s.p);
   return ps.length ? +(Math.max(...ps) * 100).toFixed(1) : 85;
 }
-function runFor(item, rd) {
+// What easing a run changed: "83% CP instead of 85%", or the new workout's name.
+function easeTxt(w, e) {
+  if (e.name !== w.name) return `${e.name} instead of ${w.name}`;
+  const top = (x) => Math.max(0, ...(x.steps || []).filter((s) => !/warm|cool|easy/i.test(s.label || '')).map((s) => s.p || 0));
+  const a = top(w), b = top(e);
+  return a && b && a !== b ? `${+(b * 100).toFixed(1)}% CP instead of ${+(a * 100).toFixed(1)}%` : 'a little less power';
+}
+function runFor(item, rd, g = null) {
+  const r = runForPlan(item, rd);
+  if (!g || !item.tri || rundown(rd)) return item.tri || !g ? r : { ...r, reason: r.reason + guardNote(workoutById(r.id), g) };
+  // Long run: no more than about 110% of the recent longest run (Frandsen 2025; Aggressive: a warning only).
+  if (item.role === 'runL') {
+    const u = upLong(item, r.id, rd?.status || g.status, g);
+    const r1 = u ? { id: u.id, reason: `${r.reason} ${u.why}` } : r;
+    const w = workoutById(r1.id), cap = GD.longRunCap(g.acts, g.now, { push: g.push });
+    const m = w ? Math.round(compile(w, 1).total / 60) : 0;
+    const mu = madeUpTxt(w);
+    if (!cap || m <= cap.min) return { ...r1, reason: r1.reason + mu };
+    if (cap.warn) return { ...r1, reason: `${r1.reason}${mu} Heads-up: ${cap.why}` };
+    const p = r1.id.split(':'); p[2] = String(cap.min);
+    const capped = p.join(':'), wc = workoutById(capped);
+    return { id: capped, reason: `Long run: ${T.fmtMin(cap.min)} today instead of ${T.fmtMin(m)}. ${cap.why}${u ? ` ${u.why}` : ''}${madeUpTxt(wc)}` };
+  }
+  if (item.role !== 'runQ' && item.role !== 'runI') return r;
+  const w = workoutById(r.id);
+  if (!w || !GD.classify(plannedShape(w), g.ref).int) return r;
+  const gd0 = GD.check({ ...g, kind: 'int', sport: 'run' });
+  // A make-up next to a hard session in the other sport: a notch easier (unless the guard already took it down).
+  const gd = gd0.act === 'ok' && item.easier ? { act: 'ease', rule: 'make-up', why: `Made up from a missed session next to ${item.easier}, so a notch easier.` } : gd0;
+  if (gd.act === 'easy') {
+    const m = Math.max(30, Math.min(45, Math.round(compile(w, 1).total / 300) * 5));
+    return { id: `tri:run-easy:${m}`, reason: `Easy ${m}-min run today instead of ${w.name} — ${gd.why} The quality comes back once you’ve had a day.` };
+  }
+  if (gd.act === 'ease' || (gd.act === 'cap' && (rd?.status || g.status) !== 'red')) {
+    // cap = no harder than productive: runs have no readiness tiers, so that's the eased version — unless readiness is
+    // red, which already takes the run to the bottom of each range.
+    const id = `${r.id}:ease`, e = workoutById(id);
+    const same = !e || JSON.stringify(e.steps) === JSON.stringify(w.steps);
+    if (same) return { ...r, reason: `${r.reason} Kept at its easiest version: ${gd.why}` };
+    return { id, reason: `${r.reason} Eased a notch (${easeTxt(w, e)}): ${gd.why}` };
+  }
+  return gd.why ? { ...r, reason: `${r.reason} ${gd.why}` } : r;
+}
+function runForPlan(item, rd) {
   if (!item.tri) return { id: item.ref, reason: 'From your calendar.' };
   if (rundown(rd) && item.role !== 'runE') return { id: 'tri:run-easy:30', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `${rdTag(rd)}${rd.manual ? '' : ' — very low'}`}: today’s run becomes 30 min easy.` };
   const b = T.feedbackBias(fbState()).run;
@@ -3428,13 +3583,20 @@ function renderRaceTab() {
       <p class="fine">Level 1 is 25 m at a time with long rests; level 10 swims 1,900 m without stopping. Freestyle, breaststroke and sidestroke only. It moves slowly, one level at a time: two “Too easy”s (or one plus a “Good”, or three “Good”s) move you up; one “Couldn’t finish” just repeats the level — it only steps back after two (or one plus a “Hard”).</p>
       <div class="btnrow"><button class="btn ghost sm" id="swim-down">− Level</button><button class="btn ghost sm" id="swim-up">+ Level</button></div>
     </div>` : ''}
+    <div class="card" id="push-card">
+      <div class="fc-title">How hard Forge pushes</div>
+      <div class="chips" data-push>${GD.PUSH_MODES.map(([k, n]) => `<button class="chip ${pushSetting() === k ? 'on' : ''}" data-push-k="${k}">${n}</button>`).join('')}</div>
+      <p class="fine" id="push-desc"><b>${esc(GD.PUSH_MODES.find(([k]) => k === pushSetting())[1])}:</b> ${esc(GD.PUSH_MODES.find(([k]) => k === pushSetting())[2])}</p>
+      <p class="fine">Whatever the setting, some things never change: nothing hard the same day as, or within 18 h of, another hard session, no hard sessions in the same sport on back-to-back days, never 3 hard days in a row, low readiness or possible illness, and the taper. The long-run cap holds on Conservative and Standard; Aggressive only warns.</p>
+    </div>
     <div class="card">
       <div class="fc-title">How Forge picks your rides and runs</div>
       <ul class="why-list">
-        <li><b>The week</b> is fixed so the key sessions land fresh: ${wk === 'run' ? 'intervals Tue, race-pace run Thu, long run Sun, easy runs Mon and Fri, an easy ride Wed and Sat' : wk === 'bike' ? 'quality rides Tue and Thu, long ride Sat, steady rides Mon and Wed, an easy run Sun' : `quality ride Tue, race-power run Thu, long ride + brick run Sat, long run Sun${wk === 'du' ? ', easy runs where the swims would be' : ''}`}; heavy legs Tue and Thu (after the endurance session, 48 h before the weekend), pull Mon, push Fri. Strength 4× a week.</li>
+        <li><b>The week</b> is fixed so the key sessions land fresh: ${wk === 'run' ? 'intervals Tue, race-pace run Thu, long run Sun, easy runs Mon and Fri, an easy ride Wed and Sat' : wk === 'bike' ? 'quality rides Tue and Thu, long ride Sat, steady rides Mon and Wed, an easy run Sun' : `quality ride Tue, race-power run Thu, long ride + brick run Sat, long run Sun${wk === 'du' ? ', easy runs where the swims would be' : ''} (offshore, with Tuesday off: the race-power run Wed on fresh legs, the quality ride Thu)`}; heavy legs Tue and Thu (after the endurance session, 48 h before the weekend), pull Mon, push Fri. Strength 4× a week.</li>
         ${wk === 'run' ? `<li><b>Rides</b> on a ${esc(RT.short)} week are easy aerobic work (Wed and Sat${home ? '' : ', BikeErg offshore'}) — fitness without the pounding of a 6th run. Hard days are the runs.</li>` : ''}
         ${wk === 'run' ? '' : `<li><b>Quality rides</b> come from your cycling levels and the phase (Base → sweet spot, tempo, threshold · Build → threshold and sweet spot with some VO2 · Race-specific → threshold and sweet spot — no sprint work for endurance racing). Readiness sets the starting point: <b>green → a stretch</b> past your level, <b>amber → one step past</b>, <b>red → one you can finish</b> (still real work).</li>`}
         <li><b>As the race gets closer</b> the race-pace work builds: in base it's a little under race power (−3%) with shorter, fewer blocks; through the build the blocks get longer and the power climbs to race power; the race-specific phase has the most of it (${has('run') ? `long run finishing with 20–30 min at race power` : ''}${has('run') && has('bike') ? ', ' : ''}${has('bike') ? 'long ride with up to 3 × 20 min at race power' : ''}${wk === 'run' ? `, intervals at their longest — ${RT.run && RT.run[0] >= 0.95 ? 'threshold in base, then VO2 repeats from 2 to 4 min' : 'sweet spot in base, then threshold blocks from 6 to 12 min'}` : ''}). The taper keeps the intensity and cuts the time; race week is short openers. ${r.ramp ? `<b>Now: ${T.PHASE_LABEL[r.ramp.phase]}${r.ramp.phase === 'build' || r.ramp.phase === 'specific' ? ` (${Math.round(r.ramp.f * 100)}% through)` : ''}.</b>` : ''}</li>
+        <li><b>Hard sessions are spaced</b> (the hard-session guard, today only): about 48 h between hard sessions (VO2, threshold, long race-pace work, races), two a week by default — a third only on the bike on a green day — never 3 hard days in a row, 72 h between hard runs on an amber day, no heavy legs in the 24 h before a key run, and the first nights of a night hitch (and the day after a swap back to days) no harder than productive. When a rule fires Today says which rule and why: a hard session in the same sport the day before, heavy legs or a full week take one notch off; a night start, a swap day or a hard session in the other sport only cap it at productive, so the same reason never costs two notches. On a green day with nothing in the way, Today says why it’s pushing. Long runs stay within about 10% of your recent longest (rounded up to the next 5 min). A missed key session is made up only where it keeps its spacing — the next day is fine after a hard session in the other sport (a notch easier) — else its race-power minutes go into the weekend’s long session.</li>
         <li><b>Only very low readiness</b> (under 35) or possible illness swaps a ride or run for an easy one. Low readiness alone doesn’t cancel anything — you’ll be told to stay at the bottom of the range.</li>
         <li><b>${has('bike') && has('run') ? 'Long ride and long run' : has('run') ? 'The long run' : 'The long ride'}</b> grow${has('bike') && has('run') ? '' : 's'} from your longest recent one (${[has('bike') && '+20 min ride', has('run') && '+10 min run'].filter(Boolean).join(', ')} each time), capped at the phase target (${[has('bike') && `${T.fmtMin(Tg.bike.long)} ride`, has('run') && `${T.fmtMin(Tg.run.long)} run`].filter(Boolean).join(', ')} now).</li>
         <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±8% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
@@ -3453,6 +3615,12 @@ function renderRaceTab() {
   $('#race-clear')?.addEventListener('click', () => { p.event = null; saveCyc(); renderRaceTab(); renderToday(); renderCycCard(); });
   const lv = (d) => { const st = swimState(); st.level = Math.max(1, Math.min(10, st.level + d)); st.credit = 0; triCache.at = 0; saveCyc(); renderRaceTab(); renderFocus(); toast(`Swim level ${st.level}`); };
   if ($('#swim-up')) { $('#swim-up').onclick = () => lv(1); $('#swim-down').onclick = () => lv(-1); }
+  $('[data-push]')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-push-k]'); if (!b) return;
+    settings.push = b.dataset.pushK; triCache.at = 0; saveCyc();
+    renderRaceTab(); renderToday(); renderCycCard(); renderRunTab();
+    toast(`Push: ${GD.PUSH_MODES.find(([k]) => k === settings.push)[1]}`);
+  });
   if ($('#tri-week')) $('#tri-week').onchange = (e) => { gym.setPlan({ ...gym.planState(), tri: e.target.checked }); renderToday(); renderCalendarTab(); toast(e.target.checked ? `Calendar follows the ${RT.short} week` : 'Back to the cycling + strength week'); };
   bindTri(root);
 }
@@ -3665,7 +3833,7 @@ function tonalSheet(item) {
       ${pk.regions?.length ? `<div class="chips wrap">${pk.regions.map((m) => `<span class="chip">${esc(m)}</span>`).join('')}</div>` : ''}
       <p class="fine">Open the Tonal app → search “${esc(pk.title)}”. Forge rotates recent coach-led classes: nothing you did in the last 4 weeks, and not the same class it suggested in the last week.</p>`
       : `<p class="desc">${ui.libLoading ? 'Finding Tonal classes…' : ui.libErr ? `Couldn’t load Tonal’s classes (${esc(ui.libErr)}). Pick any ${esc((r.focus || '').toLowerCase())} class on Tonal for now.` : `No ${esc((r.focus || '').toLowerCase())} class fits today — pick any on Tonal.`}</p>`}
-    ${whyBlock(r.why, item.fixedFocus ? strengthWhy(r.focus, item.date) : '')}
+    ${whyBlock(r.why, item.fixedFocus && !String(r.why || '').startsWith(strengthWhy(r.focus, item.date)) ? strengthWhy(r.focus, item.date) : '')}
     ${alts.length ? `<div class="fc-title" style="margin-top:12px">Other classes</div>${alts.map((w) => `<button class="card alt-class" data-alt="${w.id}"><b>${esc(w.title)}</b><span class="meta">${w.min} min · ${lvl(w.level)}${w.regions?.length ? ' · ' + esc(w.regions.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}` : ''}
     ${!pk && !ui.libLoading ? '<div class="btnrow"><button class="btn" id="lib-retry">Try loading classes again</button></div>' : ''}
     <div class="btnrow"><button class="btn ghost" data-close>Done</button></div>`, (b) => {
@@ -3802,7 +3970,16 @@ function runCompensate() {
   if (pl.comp?.ran === today) return;
   if (session) { clearTimeout(compT); compT = setTimeout(runCompensate, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
-  const r = P.compensate(pl, { today, fallback: fb, acts: actsByDate(P.addDays(today, -8), today), raceDate: cyc().plan.event || null });
+  // Done workouts marked hard (the guard's classify), so a make-up keeps 48 h from them too.
+  const acts = actsByDate(P.addDays(today, -8), today), now = Date.now();
+  const ref = { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null };
+  for (const list of Object.values(acts)) for (const e of list) {
+    if (!e.h || (e.kind !== 'bike' && e.kind !== 'run')) continue;
+    try { const c = GD.classify(guardShape(e.h, now), ref); e.int = !!c.int; e.vol = !!c.vol; } catch (err) { console.warn(err); }
+  }
+  // A planned session's minutes, so a weekend long session counts as a hard day only when it really is long.
+  const minutesOf = (it) => { try { const w = it.kind === 'bike' || it.kind === 'run' ? workoutById(it.ref) : null; return w ? Math.round(compile(w, 1).total / 60) : null; } catch { return null; } };
+  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, minutesOf });
   r.plan.comp.ran = today;
   gym.setPlan(r.plan);
   if (r.notes.length) {

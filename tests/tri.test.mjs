@@ -197,5 +197,26 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(ra.ramp && ra.ramp.phase === ra.phase && ra.next['run-race'] === 60, `analysis ramp ${JSON.stringify(ra.ramp)}, race-pace run ${ra.next['run-race']} min`);
 }
 
+// Today-only flags: ':up' (Aggressive, green, 12–3 weeks out) = race-power blocks one step longer; ':rpN' = N minutes
+// folded in from a missed quality session (max 30); both keep the session's length.
+{
+  const rp = (w) => w.steps.filter((x) => /race power/i.test(x.label || '')).map((x) => x.d / 60);
+  const mins = (w) => Math.round(compile(w, 1).total / 60);
+  const build = { ramp: { phase: 'build', f: 0.3, x: 0.5 }, raceType: '703' };
+  const b0 = T.resolve('tri:bike-long:180', build), bu = T.resolve('tri:bike-long:180:up', build);
+  ok(rp(b0).join() === '15,15' && rp(bu).join() === '20,20' && mins(bu) === 180, `long ride up: 2×15 → 2×20 (${rp(bu)})`);
+  const spec = { ramp: { phase: 'specific', f: 0.5, x: 0.8 }, raceType: '703' };
+  ok(rp(T.resolve('tri:bike-long:180:up', spec)).length === 4, 'race-specific: 3×20 → 4×20');
+  const r0 = T.resolve('tri:run-long:100', build), ru = T.resolve('tri:run-long:100:up', build);
+  ok(rp(ru)[0] === rp(r0)[0] + 10 && mins(ru) === 100, `long run up: +10 min at race power (${rp(r0)} → ${rp(ru)})`);
+  const bf = T.resolve('tri:bike-long:180:rp10', build);
+  ok(rp(bf).reduce((a, c) => a + c, 0) === 40 && mins(bf) === 180 && /made up from a missed quality session/.test(bf.desc), 'long ride +10 min race power folded in');
+  ok(rp(T.resolve('tri:bike-long:180:rp50', build)).reduce((a, c) => a + c, 0) <= 60, 'folded minutes capped at 30');
+  ok(rp(T.resolve('tri:run-long:100:rp10', build))[0] === rp(r0)[0] + 10, 'long run +10 folded in');
+  ok(rp(T.resolve('tri:brick-bike:60:rp10', build))[0] === 25, 'brick ride +10 folded in');
+  const e0 = T.resolve('tri:run-race:auto', build), ee = T.resolve('tri:run-race:auto:ease', build);
+  ok(Math.max(...ee.steps.map((x) => x.p)) < Math.max(...e0.steps.map((x) => x.p)), 'race-pace run :ease is a notch easier');
+}
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

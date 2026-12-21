@@ -35,35 +35,119 @@ for (const rt of ['703', '10k', 'bike', 'duathlon']) {
   ok(P.normalize({}).noGo.hitch[0] === 1, 'Tuesday is the default no-go day');
 }
 
+// Offshore week with Tuesday off: the race-pace run goes first (Wednesday, fresh legs after the off day), the quality
+// ride the day after; the legs rules still hold.
+for (const rt of ['703', 'duathlon']) {
+  const plan = { ...P.defaultPlan(), raceType: rt, hitches: [hitch] };
+  for (const mon of ['2027-01-04', '2027-01-11']) {
+    const w = week(plan, mon);
+    const wed = w[2].items, thu = w[3].items;
+    ok(wed.some((i) => i.role === 'runQ' && i.noGoSwap) && thu.some((i) => i.quality && i.noGoFrom), `${rt} ${mon}: race-pace run Wednesday, quality ride Thursday`);
+    ok(!w[1].items.some(legs) && !w[1].items.some(KEY), `${rt} ${mon}: nothing heavy the day before the run`);
+    ok(w.every((x, i) => !(x.items.some(legs) && w[i + 1]?.items.some(KEY))), `${rt} ${mon}: no heavy legs the day before a key session`);
+  }
+  // At home nothing moves.
+  const hw = week({ ...P.defaultPlan(), raceType: rt }, '2027-02-01');
+  ok(hw[1].items.some((i) => i.quality) && hw[3].items.some((i) => i.role === 'runQ'), `${rt}: home week keeps Tue ride, Thu run`);
+}
 // Missed sessions.
 {
+  // Offshore, the swap-back week: Wednesday's race-pace run missed (the gym done), today Thursday (quality ride today,
+  // brick Saturday). Friday sits next to Thursday's ride — a hard session in the other sport — so the run goes there,
+  // a notch easier, and Today applies it.
   const plan = { ...P.defaultPlan(), raceType: '703', since: '2027-01-13', hitches: [hitch] };
   const wed = P.itemsOn(plan, '2027-01-13', 'home');
-  const q = wed.find((i) => i.quality);
+  const q = wed.find((i) => i.role === 'runQ');
   console.log('  Wednesday:', wed.map(P.sessionName));
-  // Wednesday: did the gym, missed the quality ride. Today = Thursday (the next quality ride is Monday).
   const acts = { '2027-01-13': wed.filter((i) => i !== q).map((i) => ({ kind: i.kind, name: 'x' })) };
   const r = P.compensate(plan, { today: '2027-01-14', fallback: 'home', acts });
   console.log('  notes:', r.notes);
-  const moved = P.itemsIn(r.plan, '2027-01-14', '2027-01-20', 'home').find((i) => i.id === q.id);
-  ok(moved && moved.madeUp === '2027-01-13', `missed quality ride moved to ${moved?.date}`);
-  ok(moved && !P.itemsOn(r.plan, moved.date, 'home').some((i) => i.id !== moved.id && (P.KEY_ROLES.includes(i.role) || i.quality)), 'not stacked on another key session');
-  ok(!P.isNoGo(r.plan, moved.date, 'home'), 'never moved onto a no-go day');
-  ok(P.itemsIn(r.plan, '2027-01-13', '2027-01-13', 'home').every((i) => i.id !== q.id), 'gone from the day it was missed');
+  const fri = P.itemsIn(r.plan, '2027-01-14', '2027-01-20', 'home').find((i) => i.id === q.id && i.madeUp);
+  ok(fri?.date === '2027-01-15' && /quality ride/.test(fri.easier || ''), `missed race-pace run made up the next day after the ride, a notch easier (${fri?.date}, ${fri?.easier})`);
+  ok(r.notes.some((n) => /a notch easier since it sits next to Thu's quality ride — Today takes it down a notch on the day/.test(n)), 'and the note says so');
   const again = P.compensate(r.plan, { today: '2027-01-14', fallback: 'home', acts });
   ok(!again.notes.length, 'each missed session is looked at once');
-  // The ride turns up late (Strava synced after the check): it goes back, and what it replaced comes back too.
-  const late = P.compensate(r.plan, { today: '2027-01-14', fallback: 'home', acts: { '2027-01-13': wed.map((i) => ({ kind: i.kind, name: 'x' })) } });
-  const back = P.itemsIn(late.plan, '2027-01-13', '2027-01-20', 'home');
-  ok(back.find((i) => i.id === q.id)?.date === '2027-01-13' && P.itemsOn(late.plan, moved.date, 'home').length === P.itemsOn(plan, moved.date, 'home').length && late.notes.some((n) => /turned up/.test(n)), 'a session that turns up late is put back');
-  // Late again: the make-up day (Fri) has passed with nothing done, then Wednesday's ride turns up — still put back.
-  const late2 = P.compensate(r.plan, { today: '2027-01-16', fallback: 'home', acts: { '2027-01-13': wed.map((i) => ({ kind: i.kind, name: 'x' })), '2027-01-14': P.itemsOn(r.plan, '2027-01-14', 'home').map((i) => ({ kind: i.kind, name: 'x' })) } });
-  ok(P.itemsIn(late2.plan, '2027-01-13', '2027-01-13', 'home').some((i) => i.id === q.id) && !late2.notes.some((n) => /already a make-up/.test(n)), 'a make-up whose day has passed is still put back when the session turns up');
+}
+{
+  // A missed long run (long sessions keep their own rules): Sunday's long run, today Monday.
+  const plan = { ...P.defaultPlan(), raceType: '703', since: '2027-01-10', hitches: [hitch] };
+  const sun = P.itemsOn(plan, '2027-01-10', 'home');
+  const q = sun.find((i) => i.role === 'runL');
+  const acts = { '2027-01-10': sun.filter((i) => i !== q).map((i) => ({ kind: i.kind, name: 'x' })) };
+  const today = '2027-01-11';
+  const r = P.compensate(plan, { today, fallback: 'home', acts });
+  console.log('  notes:', r.notes);
+  const moved = P.itemsIn(r.plan, today, '2027-01-16', 'home').find((i) => i.id === q.id);
+  ok(moved && moved.madeUp === '2027-01-10', `missed long run moved to ${moved?.date}`);
+  ok(moved && !P.itemsOn(r.plan, moved.date, 'home').some((i) => i.id !== moved.id && (P.KEY_ROLES.includes(i.role) || i.quality)), 'not stacked on another key session');
+  ok(!P.isNoGo(r.plan, moved.date, 'home'), 'never moved onto a no-go day');
+  ok(P.itemsIn(r.plan, '2027-01-10', '2027-01-10', 'home').every((i) => i.id !== q.id), 'gone from the day it was missed');
+  const again = P.compensate(r.plan, { today, fallback: 'home', acts });
+  ok(!again.notes.length, 'each missed session is looked at once');
+  // The run turns up late (Strava synced after the check): it goes back, and what it replaced comes back too.
+  const all = { '2027-01-10': sun.map((i) => ({ kind: i.kind, name: 'x' })) };
+  const late = P.compensate(r.plan, { today, fallback: 'home', acts: all });
+  const back = P.itemsIn(late.plan, '2027-01-10', '2027-01-16', 'home');
+  ok(back.find((i) => i.id === q.id)?.date === '2027-01-10' && P.itemsOn(late.plan, moved.date, 'home').length === P.itemsOn(plan, moved.date, 'home').length && late.notes.some((n) => /turned up/.test(n)), 'a session that turns up late is put back');
+  // Late again: the make-up day has passed with nothing done, then Sunday's run turns up — still put back.
+  const a2 = { ...all };
+  for (let x = today; x < moved.date; x = P.addDays(x, 1)) a2[x] = P.itemsOn(r.plan, x, 'home').map((i) => ({ kind: i.kind, name: 'x' }));
+  const late2 = P.compensate(r.plan, { today: P.addDays(moved.date, 1), fallback: 'home', acts: a2 });
+  ok(P.itemsIn(late2.plan, '2027-01-10', '2027-01-10', 'home').some((i) => i.id === q.id) && !late2.notes.some((n) => /already a make-up/.test(n)), 'a make-up whose day has passed is still put back when the session turns up');
   // Moving a make-up yourself gives back what it replaced.
-  const before15 = P.itemsOn(plan, moved.date, 'home').length;
-  const mv = P.moveItem(r.plan, moved, '2027-01-17');
-  ok(P.itemsOn(mv, moved.date, 'home').length === before15 && !P.itemsIn(mv, '2027-01-17', '2027-01-17', 'home').find((i) => i.id === q.id)?.madeUp, 'moving a make-up brings back the session it replaced');
-  ok(P.itemsOn(P.removeItem(r.plan, moved), moved.date, 'home').length === before15, 'removing a make-up brings back the session it replaced');
+  const beforeN = P.itemsOn(plan, moved.date, 'home').length;
+  const mv = P.moveItem(r.plan, moved, '2027-01-15');
+  ok(P.itemsOn(mv, moved.date, 'home').length === beforeN && !P.itemsIn(mv, '2027-01-15', '2027-01-15', 'home').find((i) => i.id === q.id)?.madeUp, 'moving a make-up brings back the session it replaced');
+  ok(P.itemsOn(P.removeItem(r.plan, moved), moved.date, 'home').length === beforeN, 'removing a make-up brings back the session it replaced');
+}
+{
+  // Home week: a missed Tuesday quality ride with Thursday's race-pace run. Checked Wednesday: Wednesday (the next day,
+  // next to a hard session in the other sport) a notch easier. Checked Thursday: never on Thursday (same day as the
+  // run); Friday only when the weekend isn't two long days (no 3 hard days in a row); else +10 min race power in
+  // Saturday's long ride.
+  const hp = { ...P.defaultPlan(), raceType: '703', since: '2027-02-01' };
+  const tue = P.itemsOn(hp, '2027-02-02', 'home');
+  const qq = tue.find((i) => i.quality);
+  ok(P.itemsOn(hp, '2027-02-04', 'home').some((i) => i.role === 'runQ'), 'home week: race-pace run on Thursday');
+  const a = { '2027-02-02': tue.filter((i) => i !== qq).map((i) => ({ kind: i.kind, name: 'x' })) };
+  const rw = P.compensate(hp, { today: '2027-02-03', fallback: 'home', acts: a });
+  const ww = P.itemsIn(rw.plan, '2027-02-03', '2027-02-09', 'home').find((i) => i.id === qq.id && i.madeUp);
+  ok(ww?.date === '2027-02-03' && ww.easier === "Thu's race-pace run", `checked Wed: made up Wed, a notch easier (${ww?.date})`);
+  const rt = P.compensate(hp, { today: '2027-02-04', fallback: 'home', acts: a });
+  const wt = P.itemsIn(rt.plan, '2027-02-04', '2027-02-09', 'home');
+  ok(!wt.some((i) => i.id === qq.id && i.madeUp), 'checked Thu, long weekend: not made up on its own (Fri would make Thu–Sat three hard days)');
+  const sat = wt.find((i) => i.role === 'L');
+  ok(sat?.rp === 10 && sat.ref === 'tri:bike-long:auto:rp10' && sat.auto, `its race-power minutes go into Saturday's long ride (${sat?.ref})`);
+  ok(rt.notes.some((n) => /so it goes into Sat's long ride instead: \+10 min at race power/.test(n)), 'and the note says so');
+  // A short weekend (long ride 2 h, long run 75 min): Friday isn't a third hard day, so it's made up Friday, a notch easier.
+  const minutesOf = (i) => ({ L: 120, runL: 75, brickR: 20 })[i.role] ?? null;
+  const rs = P.compensate(hp, { today: '2027-02-04', fallback: 'home', acts: a, minutesOf });
+  const ws = P.itemsIn(rs.plan, '2027-02-04', '2027-02-09', 'home').find((i) => i.id === qq.id && i.madeUp);
+  ok(ws?.date === '2027-02-05' && ws.easier, `short weekend: made up Friday, a notch easier (${ws?.date})`);
+  // Never next to the same sport: a missed Tue quality ride with a hard ride done Wednesday stays off Thu.
+  {
+    const bp = { ...P.defaultPlan(), raceType: 'bike', since: '2027-02-01' };
+    const t2 = P.itemsOn(bp, '2027-02-02', 'home'), q3 = t2.find((i) => i.quality);
+    const r3 = P.compensate(bp, { today: '2027-02-04', fallback: 'home', acts: { '2027-02-02': t2.filter((i) => i !== q3).map((i) => ({ kind: i.kind, name: 'x' })), '2027-02-03': [{ kind: 'bike', name: 'Hard group ride', int: true }] } });
+    const w3 = P.itemsIn(r3.plan, '2027-02-04', '2027-02-09', 'home').find((i) => i.id === q3.id && i.madeUp);
+    ok(!w3 || w3.date !== '2027-02-04', `not the day after a hard ride (${w3?.date || 'let go / folded'})`);
+  }
+  // It turns up late: the extra minutes come off Saturday again.
+  const late = P.compensate(rt.plan, { today: '2027-02-05', fallback: 'home', acts: { '2027-02-02': tue.map((i) => ({ kind: i.kind, name: 'x' })) } });
+  ok(!P.itemsIn(late.plan, '2027-02-06', '2027-02-06', 'home').find((i) => i.role === 'L')?.rp && late.notes.some((n) => /extra race-power minutes come off the long ride/.test(n)), 'folded session turns up late: extra minutes come off');
+  // A done activity counts as hard when main.js marks it (the guard's classify): a hard extra ride on Friday blocks
+  // a make-up on Saturday's neighbours too.
+  const plan2 = { ...P.defaultPlan(), raceType: 'bike', since: '2027-02-01' };
+  const tue2 = P.itemsOn(plan2, '2027-02-02', 'home'), q2 = tue2.find((i) => i.quality);
+  const r2 = P.compensate(plan2, { today: '2027-02-03', fallback: 'home', acts: { '2027-02-02': tue2.filter((i) => i !== q2).map((i) => ({ kind: i.kind, name: 'x' })), '2027-02-03': [{ kind: 'run', name: 'Track session', int: true }] } });
+  const w2 = P.itemsIn(r2.plan, '2027-02-03', '2027-02-09', 'home').find((i) => i.id === q2.id && i.madeUp);
+  ok(!w2 || !['2027-02-03', '2027-02-04'].includes(w2.date), `a hard activity done today (marked int) keeps the make-up 48 h away (${w2?.date || 'let go'})`);
+}
+{
+  const plan = { ...P.defaultPlan(), raceType: '703', since: '2027-01-13', hitches: [hitch] };
+  const wed = P.itemsOn(plan, '2027-01-13', 'home');
+  const q = wed.find((i) => i.role === 'runQ');
+  const acts = { '2027-01-13': wed.filter((i) => i !== q).map((i) => ({ kind: i.kind, name: 'x' })) };
   // Something already done today: a make-up never goes onto today (it would take that session's place and its tick).
   {
     const hp = { ...P.defaultPlan(), raceType: '703', since: '2027-02-01' };
@@ -90,6 +174,7 @@ for (const rt of ['703', '10k', 'bike', 'duathlon']) {
 // Brute force: miss everything on one day, make up the next morning — across home + hitch weeks, every race type.
 {
   const bad = [];
+  let made = 0, easier = 0, folded = 0;
   for (const raceType of ['703', '10k', 'bike', 'duathlon']) {
     const plan = { ...P.defaultPlan(), raceType, since: '2026-12-28', hitches: [{ id: 'h', start: '2027-01-06', end: '2027-01-19', shift: 'nights', swapAt: '2027-01-13' }] };
     for (let d = '2026-12-28'; d <= '2027-01-31'; d = P.addDays(d, 1)) {
@@ -97,6 +182,7 @@ for (const rt of ['703', '10k', 'bike', 'duathlon']) {
       const acts = {};
       for (let x = P.addDays(today, -4); x < today; x = P.addDays(x, 1)) if (x !== d) acts[x] = P.itemsOn(plan, x, 'home').map((i) => ({ kind: i.kind, name: 'x' }));
       const r = P.compensate(plan, { today, fallback: 'home', acts });
+      for (const n of r.notes) { if (/moved to/.test(n) && /(quality ride|race-pace run|run intervals) was missed/.test(n)) made++; if (/a notch easier/.test(n)) easier++; if (/goes into/.test(n)) folded++; }
       const legs = (x) => P.itemsOn(r.plan, x, 'home').some((i) => /lower|Legs/.test(i.focus || '') && (i.kind === 'gym' || i.kind === 'tonal'));
       const longOn = (x, role) => P.itemsOn(r.plan, x, 'home').some((i) => i.role === role);
       for (let x = today; x <= P.addDays(today, 6); x = P.addDays(x, 1)) {
@@ -108,10 +194,26 @@ for (const rt of ['703', '10k', 'bike', 'duathlon']) {
         if (mu.some((i) => ['L', 'runL'].includes(i.role) && [-2, -1, 1, 2].some((k) => longOn(P.addDays(x, k), i.role)))) bad.push(`${raceType} ${d}: two long ${x} sessions 2 days apart`);
         if (P.isNoGo(r.plan, x, 'home')) bad.push(`${raceType} ${d}: made up onto a no-go day ${x}`);
         if (P.locationOn(r.plan, x, 'home') === 'hitch' && its.some((i) => i.kind === 'swim')) bad.push(`${raceType} ${d}: swim offshore ${x}`);
+        // A made-up hard session: never on a day with another hard session, never the day before / after one in the
+        // same sport (48 h), next to one in the other sport only marked a notch easier, never a third hard day in a
+        // row (a long ride / long run counts — minutes unknown here; a 60 + 20 brick doesn't). The missed day d counts
+        // as nothing done.
+        const HI = (i) => !isStr(i) && (['Q', 'runQ', 'runI'].includes(i.role) || i.quality);
+        const on = (y, f, self) => y !== d && P.itemsOn(r.plan, y, 'home').some((i) => i.id !== self && f(i));
+        const hardDay = (y, self) => y !== d && (on(y, HI, self) || on(y, (i) => i.role === 'L' || i.role === 'runL', self));
+        for (const m of mu.filter(HI)) {
+          if (on(x, HI, m.id)) bad.push(`${raceType} ${d}: made-up ${m.role || 'quality'} on ${x} on the same day as another hard session`);
+          if ([-1, 1].some((k) => on(P.addDays(x, k), (i) => HI(i) && i.kind === m.kind, m.id))) bad.push(`${raceType} ${d}: made-up ${m.role || 'quality'} on ${x} within 48 h of a hard ${m.kind} session`);
+          if ([-1, 1].some((k) => on(P.addDays(x, k), HI, m.id)) && !m.easier) bad.push(`${raceType} ${d}: made-up ${m.role || 'quality'} on ${x} next to a hard session, not marked easier`);
+          if ([[-2, -1], [-1, 1], [1, 2]].some(([a, b]) => hardDay(P.addDays(x, a), m.id) && hardDay(P.addDays(x, b), m.id))) bad.push(`${raceType} ${d}: made-up ${m.role || 'quality'} makes 3 hard days in a row at ${x}`);
+        }
+        // Folded in: never more than 30 extra minutes.
+        if (its.some((i) => (i.rp || 0) > 30)) bad.push(`${raceType} ${d}: more than 30 min folded into ${x}`);
       }
     }
   }
   if (bad.length) console.log(bad.slice(0, 10).join('\n'));
   ok(!bad.length, `make-ups keep the rules (${bad.length} problems)`);
+  console.log(`  brute force: ${made} hard sessions made up, ${easier} of them a notch easier, ${folded} folded into a long session`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
