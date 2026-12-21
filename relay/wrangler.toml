@@ -1,0 +1,14 @@
+# Cloudflare deploys the relay from this folder whenever `main` changes (Workers Builds, root directory `relay`).
+# Secrets stay in Cloudflare and are never listed here by value; a deploy stops if one of them is missing.
+name = "forge-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+keep_vars = true
+
+[[kv_namespaces]]
+binding = "HEALTH"
+id = "2cba1ab1931e4eb8bdfb59e34923a670"
+
+[secrets]
+required = ["APP_KEY", "TONAL_EMAIL", "TONAL_PASSWORD", "STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET"]
