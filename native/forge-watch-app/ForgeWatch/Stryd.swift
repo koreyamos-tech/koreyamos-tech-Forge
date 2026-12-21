@@ -109,6 +109,7 @@ enum PowerSmooth {
     /// The number to show: `shown` stays while `value` is within ±max(2 W, 1%) of it, is pulled along at that
     /// distance when `value` goes further, and jumps straight to it on a big move (4× that).
     static func stick(_ shown: Int?, _ value: Double) -> Int {
+        if value < 0.5 { return 0 }   // stopped: 0, not held at the slack distance (2 W)
         let d = max(2.0, 0.01 * value)
         guard let was = shown else { return Int(value.rounded()) }
         let s = Double(was)
@@ -148,6 +149,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     @Published var cadence: Int?
     private(set) var lastData = Date.distantPast
     private(set) var lastPowerAt = Date.distantPast   // power only (speed notifications don't keep stale power alive)
+    private(set) var lastSpeedAt = Date.distantPast   // speed only (whether Apple Health can take the pod's distance)
     /// Every power reading the pod sent in the last 35 s, with its arrival time on the steady clock (`Stryd.clock`:
     /// a watch clock correction can't stretch or squeeze the average).
     private var readings: [PowerReading] = []
@@ -381,7 +383,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             // flags, speed uint16 (1/256 m/s), cadence uint8
             let v = Double(UInt16(b[1]) | (UInt16(b[2]) << 8)) / 256
             let up = Stryd.clock
-            speed = v
+            speed = v; lastSpeedAt = Date()
             cadence = Int(b[3])
             noteSpeed(v, at: up)
         }

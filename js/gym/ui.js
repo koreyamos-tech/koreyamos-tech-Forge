@@ -604,7 +604,8 @@ function liftState({ ended = false, discard = false } = {}) {
         const lastInRound = b.items.slice(ii + 1).every((o) => r >= o.sets);
         const rest = b.kind === 'single' ? it.rest : lastInRound ? b.rest : b.between;
         sets.push({ e: exOf(it), w: byId[it.ex].load === 'bw' ? 0 : pl.w, reps: pl.reps, rest: Math.round(rest || 0), warm: false, ref: `${it.u}.${r}`,
-          ...(d ? { d: { w: d.w, reps: d.reps, rating: G.rateKey(d.rating) } } : {}) });
+          // a = answered: a set done on the phone is always rated there (the rate sheet); a watch set once it was rated.
+          ...(d ? { d: { w: d.w, reps: d.reps, rating: G.rateKey(d.rating), ...(!d.inferred && (!d.watch || d.ans) ? { a: true } : {}) } } : {}) });
       });
     }
   });
@@ -663,7 +664,7 @@ export function watchLiftEvent(m) {
       live._cd = null; changed = true;
     } else if (e.ev === 'rate') {
       const t = byRef(e.ref); if (!t || t.warm || !t.it.done[t.k]) continue;
-      t.it.done[t.k].rating = G.rateKey(e.rating); reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true;
+      t.it.done[t.k].rating = G.rateKey(e.rating); t.it.done[t.k].ans = true; reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true;
     }
   }
   if (changed) {

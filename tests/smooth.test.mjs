@@ -179,5 +179,7 @@ ok(stick(200, 240) === 240 && stick(300, 304.5) === 301, 'a big move jumps strai
   ok(b.power3(3000) === 150, 'bike: still the 3 s time-weighted average');
 }
 
+// Stopped: the number goes to 0, not held at the 2 W slack (review: 250 → 60 … 3 → 0 showed "2 W" for ever).
+{ let s = 7; for (const v of [6, 5, 4, 3, 0, 0, 0]) s = stick(s, v); if (s !== 0) { fails++; console.log('FAIL stopped shows 0, got ' + s); } else console.log('PASS stopped shows 0'); }
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

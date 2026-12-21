@@ -1840,7 +1840,16 @@ async function pushToStrava(opts = {}) {
       : ui.stravaConnected === undefined ? 'Couldn’t reach Strava to check the connection — try again in a moment.' : 'Connect Strava in Settings first.');
     renderStravaSend(); return null;
   }
-  if (stravaBusy) { if (manual) { ui.stravaManualQ = opts; if (!opts.follow) toast('Sending to Strava…'); } return null; }
+  if (stravaBusy) {
+    if (manual) {
+      // Taps while a push runs add up: their keys go together; a "Send all" (no `only`) covers everything.
+      const q = ui.stravaManualQ;
+      ui.stravaManualQ = !q ? opts : !q.only || !opts.only ? { manual: true, ...(q.follow && opts.follow ? { follow: true } : {}) }
+        : { manual: true, only: [...[].concat(q.only), ...[].concat(opts.only)], ...(q.follow && opts.follow ? { follow: true } : {}) };
+      if (!opts.follow) toast('Sending to Strava…');
+    }
+    return null;
+  }
   // Not sending now, but the Settings button and the rows still follow what's waiting (auto-upload off = the button is the way).
   if (!manual && settings.stravaAuto === false) { refreshStravaRows(); return null; }
   // An old relay (no /strava/manual) answered "Not found": wait 15 min (or until the app comes back) before asking again.
@@ -1935,7 +1944,12 @@ async function pushToStrava(opts = {}) {
   // doesn't strand it.
   // Only the workouts that need it, so a "Send all" follow-up can't send one that finished since without its waits.
   const follow = manual && retry.length ? { manual: true, only: retry, follow: true } : {};
-  if (waits.length) { clearTimeout(stravaT); stravaT = setTimeout(() => pushToStrava(follow), Math.min(...waits) + 2000); }
+  // The follow-up has its own timer: pushStravaSoon (app back in front, a new record, the switch) replaces stravaT with a
+  // plain push, which does nothing while auto-upload is off.
+  if (waits.length) {
+    if (follow.manual) { clearTimeout(ui.stravaFollowT); ui.stravaFollowT = setTimeout(() => pushToStrava(follow), Math.min(...waits) + 2000); }
+    else { clearTimeout(stravaT); stravaT = setTimeout(() => pushToStrava(follow), Math.min(...waits) + 2000); }
+  }
   if (manual && !opts.follow) {
     if (res.none && res.held) toast('Not sent: watch runs and swims need the relay update first (Cloudflare → forge-relay).');
     else if (res.none) toast(only ? (stravaMark(only) ? 'Already on Strava ✓' : stravaWhyNot(only) || 'Nothing to send for this one.') : 'Nothing to send — everything is on Strava ✓');
@@ -1985,7 +1999,10 @@ function stravaRowInner(key) {
   const k = JSON.stringify(key).replace(/"/g, '&quot;'), now = Date.now();
   // What sending early gives up: a run's map file still on its way from the watch; for a watch-tracked gym session, the
   // 20-min wait that lets Strava's own Apple Health copy land first (the relay can't see a copy that isn't there yet).
-  let note = settings.stravaAuto === false ? '' : 'or it goes by itself shortly';
+  // Only inside the auto push's own reach (gym 3 days, runs / swims 7): older ones go only when sent.
+  const autoReach = key.gym ? gym.stravaPending(now).some((x) => x.id === key.gym)
+    : key.run != null ? runStravaCand(now).some((x) => x.at === key.run) : key.swim != null ? swimStravaCand(now).some((x) => x.at === key.swim) : false;
+  let note = settings.stravaAuto === false || !autoReach ? '' : 'or it goes by itself shortly';
   const r = key.run != null && (settings.runLog || []).find((y) => y.at === key.run);
   if (r && r.track && !r.trackBad && !loadTrack(r.at) && now - r.at < TRACK_WAIT) note = 'The map and splits file hasn’t come from the watch yet — sending now sends the run without them. Wait and it goes with them by itself.';
   const g = key.gym && gym.sessionById(key.gym);

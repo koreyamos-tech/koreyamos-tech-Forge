@@ -69,7 +69,7 @@ struct LiftSet: Codable, Hashable {
     var d: LiftSetDone? = nil    // mirrored sessions: already done (on the phone or here)
     var isWarm: Bool { warm ?? false }
 }
-struct LiftSetDone: Codable, Hashable { let w: Double; let reps: Int; let rating: String? }
+struct LiftSetDone: Codable, Hashable { let w: Double; let reps: Int; let rating: String?; var a: Bool? = nil }   // a = answered (phone), not the default "right"
 
 struct LiftWorkout: Codable, Identifiable, Hashable {
     let id: String

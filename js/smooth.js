@@ -64,6 +64,7 @@ export function shedFirst(vals, margin) {
 /** The number to show: `shown` stays while `value` is within ±max(2 W, 1%) of it, is pulled along at that distance
  *  when `value` goes further, and jumps straight to it on a big move (4× that). */
 export function stick(shown, value) {
+  if (value < 0.5) return 0;   // stopped: 0, not held at the slack distance (2 W)
   const d = Math.max(2, 0.01 * value);
   if (shown == null || Math.abs(value - shown) >= 4 * d) return Math.round(value);
   if (value - shown > d) return Math.round(value - d);

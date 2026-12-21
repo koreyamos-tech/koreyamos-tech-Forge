@@ -215,6 +215,7 @@ export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
       const [, size, inv] = FT[type];
       let n = v == null || !Number.isFinite(+v) ? inv : Math.round(+v);
       if (type === 's32') { if (n !== inv) n = n < 0 ? n + 2 ** 32 : n; }
+      else if (type === 'u32z') n = Math.max(1, Math.min(2 ** 32 - 1, n));   // 0 is the invalid value of a …z type
       else if (n !== inv) n = Math.max(0, Math.min(inv - 1, n));
       put(n, size);
     }
@@ -249,7 +250,8 @@ export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
     }
     const s0 = ts(rs[0]), s1 = ts(rs[rs.length - 1]);
     let lt = 0; for (let i = 1; i < rs.length; i++) { const d = ts(rs[i]) - ts(rs[i - 1]); if (d <= PAUSE) lt += d; }
-    lt = Math.max(1, lt + (li < laps.length - 1 ? Math.min(PAUSE, ts(laps[li + 1].rows[0]) - s1) : 0));
+    const hand = li < laps.length - 1 ? ts(laps[li + 1].rows[0]) - s1 : 0;   // the second into the next lap; a pause there is not moving time
+    lt = Math.max(1, lt + (hand <= PAUSE ? hand : 0));
     const d0 = val(rs[0][1]) ?? 0, d1 = val(rs[rs.length - 1][1]) ?? d0, prevEnd = li ? val(laps[li - 1].rows[laps[li - 1].rows.length - 1][1]) : null;
     const dist = Math.max(0, d1 - (prevEnd ?? d0));
     const hrs = rs.map((r) => val(r[3])).filter(Boolean), pws = rs.map((r) => val(r[2])).filter((v) => v != null);

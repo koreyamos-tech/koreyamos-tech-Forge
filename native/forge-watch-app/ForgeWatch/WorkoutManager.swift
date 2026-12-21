@@ -186,9 +186,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var strydDistance: Double = 0
     // Treadmill run with the Stryd: Apple Health gets the pod's distance, not the wrist's own guess (Dec 21 run: Health
     // 4.78 mi from the wrist, Forge and Strava 4.33 from the Stryd). Added in pieces every 30 s and at the end.
+    // Decided as the run goes: on once the pod has sent speed for 5 s (at Start if it already is) and Health lets Forge
+    // write distance; back to the wrist after 15 s without speed (pod dropped), so Health never loses distance.
     private var strydHealth = false
     private var healthDist: Double = 0
     private var healthAt = Date()
+    private var speedSince: Date?
+    private let walkRun = HKQuantityType(.distanceWalkingRunning)
+    // Strength sets answered (on the watch or the phone) — "right" alone is also the no-answer default. Kept apart
+    // from liftDone, which the phone's state rebuilds.
+    private var answered = Set<String>()
     private var powerSum = 0.0, powerN = 0, hrSum = 0.0, hrN = 0, inZoneSecs = 0.0, workSecs = 0.0, underSecs = 0.0, overSecs = 0.0
     private var efP: [Double] = [], efH: [Double] = []   // per second, when both power and heart rate are there
     private var runStart = Date()
@@ -342,7 +349,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         elapsed = 0; hr = nil; hrAt = nil; hrStats = HrStats(); power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
-        lastTick = nil; builderDistance = 0; strydDistance = 0; strydHealth = false; healthDist = 0
+        lastTick = nil; builderDistance = 0; strydDistance = 0; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         efP = []; efH = []; runStart = Date()
@@ -355,8 +362,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         Stryd.shared.resetStats()
         s.startActivity(with: start)
         let st = Stryd.shared
-        if mode == .run, !outdoor, st.state == .connected, start.timeIntervalSince(st.lastData) < 4, let ds = b.dataSource {
-            ds.disableCollection(for: HKQuantityType(.distanceWalkingRunning))
+        if mode == .run, !outdoor, st.state == .connected, start.timeIntervalSince(st.lastSpeedAt) < 4,
+           store.authorizationStatus(for: walkRun) == .sharingAuthorized, let ds = b.dataSource {
+            ds.disableCollection(for: walkRun)
             strydHealth = true; healthDist = 0; healthAt = start
         }
         b.beginCollection(withStart: start) { _, _ in }
@@ -383,14 +391,35 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         mode = nil
     }
 
-    func pause() { if !holding { session?.pause() } }
+    func pause() { if !holding { flushDistance(builder, upTo: Date()); session?.pause() } }
     func resume() { session?.resume() }
+
+    // Treadmill run: Apple Health takes the pod's distance while it sends speed, the wrist's otherwise.
+    private func strydToHealth(_ now: Date) {
+        guard mode == .run, !outdoor, let b = builder, let ds = b.dataSource else { return }
+        let st = Stryd.shared
+        let fresh = st.state == .connected && now.timeIntervalSince(st.lastSpeedAt) < 4
+        if strydHealth {
+            if fresh { if now.timeIntervalSince(healthAt) >= 30 { flushDistance(b, upTo: now) }; return }
+            guard now.timeIntervalSince(st.lastSpeedAt) >= 15 else { return }
+            flushDistance(b, upTo: min(now, max(healthAt, st.lastSpeedAt)))
+            ds.enableCollection(for: walkRun, predicate: nil)
+            strydHealth = false; speedSince = nil
+        } else {
+            guard fresh else { speedSince = nil; return }
+            if speedSince == nil { speedSince = now }
+            guard let since = speedSince, now.timeIntervalSince(since) >= 5,
+                  store.authorizationStatus(for: walkRun) == .sharingAuthorized else { return }
+            ds.disableCollection(for: walkRun)
+            strydHealth = true; healthDist = strydDistance; healthAt = now
+        }
+    }
 
     // The Stryd distance since the last piece, as one Apple Health sample on the workout.
     private func flushDistance(_ b: HKLiveWorkoutBuilder?, upTo now: Date) {
         guard strydHealth, let b = b, now > healthAt else { return }
         let d = strydDistance - healthDist
-        guard d >= 1 else { return }
+        guard d >= 1 else { healthAt = now; return }
         let q = HKQuantity(unit: .meter(), doubleValue: d)
         b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: healthAt, end: now)]) { _, _ in }
         healthDist = strydDistance; healthAt = now
@@ -539,7 +568,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 msg["power"] = p
             } else { power3 = nil }
             if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 { strydDistance += v * dt }
-            if strydHealth && now.timeIntervalSince(healthAt) >= 30 { flushDistance(builder, upTo: now) }
+            strydToHealth(now)
             distance = strydDistance > 0 ? strydDistance : builderDistance
             // Distance takes every speed reading as it comes; the pace shown (here and on the phone) is steadied.
             paceSpeed = st.paceSpeed()
@@ -640,7 +669,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // MARK: HKWorkoutSessionDelegate
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
         // Only the live session drives "paused" (a finished run waits paused on its finish screen).
-        DispatchQueue.main.async { if workoutSession === self.session { self.paused = toState == .paused } }
+        DispatchQueue.main.async {
+            guard workoutSession === self.session else { return }
+            self.paused = toState == .paused
+            // Back from a pause: the next distance sample starts now, not across the pause.
+            if toState == .running && self.strydHealth { self.healthAt = max(self.healthAt, Date()) }
+        }
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
@@ -829,8 +863,9 @@ extension WorkoutManager {
         let old = Dictionary(liftDone.compactMap { d in d.ref.map { ($0, d) } }, uniquingKeysWith: { a, _ in a })
         liftDone = sets.compactMap { s in
             guard let d = s.d, let r = s.ref else { return nil }
+            if d.a == true || (d.rating.map { $0 != "right" } ?? false) { answered.insert(r) }
             return DoneSet(e: s.e, w: d.w, reps: d.reps, rating: d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r,
-                           rated: (old[r]?.rated ?? false) || (d.rating.map { $0 != "right" } ?? false))
+                           rated: (old[r]?.rated ?? false) || answered.contains(r))
         }
         if let l = w.last { lastRef = l }
         // The current set is the one the phone shows (its open block), else the first not done.
@@ -880,7 +915,7 @@ extension WorkoutManager {
         applyLiftState(w)
         if lastRef == nil { lastRef = keepLast }
         // A Just right given here before the phone's session took over stays answered (the phone only says "right").
-        for (r, d) in placed where d.rated { if let k = liftDone.lastIndex(where: { $0.ref == r }) { liftDone[k].rated = true } }
+        for (r, d) in placed where d.rated { answered.insert(r); if let k = liftDone.lastIndex(where: { $0.ref == r }) { liftDone[k].rated = true } }
     }
     private func tellEdits(e: Int) {
         let list = liftSets.indices.filter { $0 >= liftIdx && liftSets[$0].e == e }.compactMap { i -> [String: Any]? in
@@ -1048,6 +1083,7 @@ extension WorkoutManager {
         let d = liftDone[di]
         liftDone[di].rating = k
         liftDone[di].rated = true
+        if let r = d.ref { answered.insert(r) }
         if let r = d.ref { tell(["ev": "rate", "ref": r, "rating": k]) }
         guard !d.warm, let exs = lift?.exercises, d.e < exs.count else { WKInterfaceDevice.current().play(.click); return }
         let ex = exs[d.e]
