@@ -183,6 +183,10 @@ export function stravaWait(now = Date.now()) {
   const w = stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => x.endedAt + WATCH_WAIT - now);
   return w.length ? Math.min(...w) : null;
 }
+// Not on Strava yet, no wait (Korey: "Forge needs true ability to send to Strava when I want it to"): a manual push.
+export function stravaUnsent(now = Date.now(), days = 30) {
+  return sessions().filter((x) => !x.strava && now - x.startedAt < days * 864e5 && G.workingSets(x).length && (x.endedAt - x.startedAt) >= 5 * 60e3).sort((a, b) => a.startedAt - b.startedAt);
+}
 // Sessions still in that 20-min wait, with when each is due (shown under the Strava switch, so it doesn't look lost).
 export function stravaWaiting(now = Date.now()) {
   return stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => ({ x, due: x.endedAt + WATCH_WAIT }));
@@ -973,6 +977,7 @@ export function showSummary(s, opts = {}) {
     <div class="gym-l">Muscles worked (hard sets)</div><div class="chips wrap">${musc.map(([m, v]) => `<span class="chip">${m} ${Number.isInteger(v) ? v : v.toFixed(1)}</span>`).join('')}</div>
     <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex]; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${G.rateKey(d.rating)}">${G.rateLabel(d.rating).toLowerCase()}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
     ${opts.ask && H.feelAsk ? H.feelAsk({ key: 'f' + s.id, sport: 'strength', name: s.name, at: s.startedAt }) : ''}
+    ${H.stravaRow ? H.stravaRow({ gym: s.id }) : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-close>Done</button>${opts.canDelete ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete workout</button>' : ''}</div>`, (root) => {
     if (opts.ask) H.bindFeel?.(root, () => { const c = root.querySelector('.survey'); if (c) c.innerHTML = '<h3>Thanks — added to today’s strain</h3>'; });
     root.onclick = (e) => {
