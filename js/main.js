@@ -855,7 +855,7 @@ function renderRide() {
   $('#m-left').textContent = fmtDur(Math.ceil(Math.max(0, tot - s.elapsed)));
   $('#m-left-u').textContent = `${Math.min(100, Math.round(s.elapsed / tot * 100))}% done`;
   $('#m-cad').textContent = s.live.cadence ? Math.round(s.live.cadence) : '–';
-  $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.live.speed) : (s.dist / 1609.34).toFixed(2);
+  $('#m-x').textContent = s.sport === 'run' ? fmtPace(s.paceSpeed()) : (s.dist / 1609.34).toFixed(2);
   // Live "in zone" share of work seconds (3 s power; bike within ±15 W, run within ±8% of target).
   for (; ui.comp.seen < s.samples.length; ui.comp.seen++) {
     const i = ui.comp.seen, x = s.samples[i];
@@ -1798,13 +1798,15 @@ const stravaUpNote = () => { try { return JSON.parse(localStorage.getItem(STRAVA
 async function pushToStrava(opts = {}) {
   const manual = !!opts.manual;
   if (!ui.stravaConnected || !navigator.onLine) {
-    if (manual) toast(!navigator.onLine ? 'No internet connection — Strava will get it when you send again online.' : 'Connect Strava in Settings first.');
-    return null;
+    if (manual) toast(!navigator.onLine ? 'No internet connection — Strava will get it when you send again online.'
+      : ui.stravaConnected === undefined ? 'Couldn’t reach Strava to check the connection — try again in a moment.' : 'Connect Strava in Settings first.');
+    renderStravaSend(); return null;
   }
   if (stravaBusy) { if (manual) { ui.stravaManualQ = opts; toast('Sending to Strava…'); } return null; }
-  if (!manual && settings.stravaAuto === false) return null;
+  // Not sending now, but the Settings button and the rows still follow what's waiting (auto-upload off = the button is the way).
+  if (!manual && settings.stravaAuto === false) { refreshStravaRows(); return null; }
   // An old relay (no /strava/manual) answered "Not found": wait 15 min (or until the app comes back) before asking again.
-  if (!manual && ui.stravaOldAt && Date.now() - ui.stravaOldAt < 15 * 60e3) return null;
+  if (!manual && ui.stravaOldAt && Date.now() - ui.stravaOldAt < 15 * 60e3) { refreshStravaRows(); return null; }
   stravaBusy = true;
   const now = Date.now(), only = opts.only || null;
   const res = { sent: 0, dup: 0, failed: 0, held: 0 };
@@ -1847,7 +1849,7 @@ async function pushToStrava(opts = {}) {
         if (j.file && r?.pending) {
           // Strava is still reading the file: keep the record and look again in 2 min (a re-send finds the
           // finished activity — the relay's twin check or Strava's duplicate check — or a refusal → plain run).
-          waits.push(2 * 60e3); res.sent++; if (manual) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
+          waits.push(2 * 60e3); res.sent++; res.pending = true; if (manual && !opts.follow) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
         }
         if (r?.ok) {
           if (r.duplicate) res.dup++; else res.sent++;
@@ -1856,10 +1858,11 @@ async function pushToStrava(opts = {}) {
         } else if (j.file && r?.error) {
           // Strava couldn't read the file: the run goes as a plain run next time (no map / graphs, but it's there).
           j.run.trackBad = true; store.saveSettings(settings); changed = true; again = true;
+          if (manual) toast(`Strava couldn’t read ${j.name}’s map file — sending it as a plain run…`);
           noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the run’s file (${r.error}) — sending it as a plain run instead.` });
         }
       } catch (e) {
-        if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; continue; }
+        if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
         // Strava refused the file outright three times: it goes as a plain run.
         if (j.file && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { j.run.trackBad = true; again = true; } store.saveSettings(settings); }
         res.failed++;
@@ -1875,16 +1878,22 @@ async function pushToStrava(opts = {}) {
     waits = [...waits, again ? 3000 : null, gym.stravaWait(now), ...[...runStravaCand(now), ...swimStravaCand(now)].filter((r) => now - r.at < STRAVA_WAIT).map((r) => r.at + STRAVA_WAIT - now),
       ...routes.filter((x) => x.hold === 'track').map((x) => x.wait)].filter((w) => w != null);
     res.none = !jobs.length;
-  } finally { stravaBusy = false; }
+  } finally {
+    stravaBusy = false;
+    // A tap that came in while this push ran goes next (also if this one threw).
+    if (ui.stravaManualQ) { const q = ui.stravaManualQ; ui.stravaManualQ = null; setTimeout(() => pushToStrava(q), 0); }
+  }
   renderStravaNote(); refreshStravaRows();
-  // Something still waiting out its 20 min: come back for it then (also on open / when the app comes back).
-  if (waits.length) { clearTimeout(stravaT); stravaT = setTimeout(pushToStrava, Math.min(...waits) + 2000); }
-  if (manual) {
+  // Something still waiting out its 20 min: come back for it then (also on open / when the app comes back). A manual
+  // push's own follow-up (file still being read, or to go as a plain run) stays manual, so auto-upload being off
+  // doesn't strand it.
+  const follow = manual && (again || res.pending) ? { manual: true, only, follow: true } : {};
+  if (waits.length) { clearTimeout(stravaT); stravaT = setTimeout(() => pushToStrava(follow), Math.min(...waits) + 2000); }
+  if (manual && !opts.follow) {
     if (res.none && res.held) toast('Not sent: watch runs and swims need the relay update first (Cloudflare → forge-relay).');
     else if (res.none) toast(only ? (stravaMark(only) ? 'Already on Strava ✓' : stravaWhyNot(only) || 'Nothing to send for this one.') : 'Nothing to send — everything is on Strava ✓');
     else if (!res.sent && res.dup && !res.failed) toast('Already on Strava ✓');
   }
-  if (ui.stravaManualQ) { const q = ui.stravaManualQ; ui.stravaManualQ = null; setTimeout(() => pushToStrava(q), 0); }
   return res;
 }
 // ---- Manual push from a workout's detail sheet (gym session, watch run, swim) and from Settings.
@@ -1922,11 +1931,19 @@ function stravaRowInner(key) {
   if (id) return `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${id}" target="_blank" rel="noopener">View on Strava</a>`;
   if (m) return 'Already on Strava ✓';
   const why = stravaWhyNot(key); if (why) return esc(why);
+  if (ui.stravaConnected === undefined) return 'Checking the Strava connection…';
   if (!ui.stravaConnected) return 'Connect Strava in Settings to send it.';
   if (key.run != null && !ui.stravaRuns) return 'Watch runs go to Strava once the relay has its update (Cloudflare → forge-relay).';
   if (key.swim != null && !ui.stravaRuns) return 'Swims go to Strava once the relay has its update (Cloudflare → forge-relay).';
-  const k = JSON.stringify(key).replace(/"/g, '&quot;');
-  return `<button class="btn primary" data-strava-send="${k}">Send to Strava now</button>${settings.stravaAuto === false ? '' : ' <span class="fine">or it goes by itself shortly</span>'}`;
+  const k = JSON.stringify(key).replace(/"/g, '&quot;'), now = Date.now();
+  // What sending early gives up: a run's map file still on its way from the watch; for a watch-tracked gym session, the
+  // 20-min wait that lets Strava's own Apple Health copy land first (the relay can't see a copy that isn't there yet).
+  let note = settings.stravaAuto === false ? '' : 'or it goes by itself shortly';
+  const r = key.run != null && (settings.runLog || []).find((y) => y.at === key.run);
+  if (r && r.track && !r.trackBad && !loadTrack(r.at) && now - r.at < TRACK_WAIT) note = 'The map and splits file hasn’t come from the watch yet — sending now sends the run without them. Wait and it goes with them by itself.';
+  const g = key.gym && gym.sessionById(key.gym);
+  if (g && (g.fromWatch || g.mirrored) && now - g.endedAt < STRAVA_WAIT) note = `If Strava also copies workouts from Apple Health, sending before ${new Date(g.endedAt + STRAVA_WAIT).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} can make two.`;
+  return `<button class="btn primary" data-strava-send="${k}">Send to Strava now</button>${note ? ` <span class="fine">${note}</span>` : ''}`;
 }
 function stravaRowHtml(key) {
   return `<div class="card" style="margin-top:12px"><h3>Strava</h3><div class="strava-row" data-strava-key="${JSON.stringify(key).replace(/"/g, '&quot;')}" style="font-size:14px">${stravaRowInner(key)}</div></div>`;
@@ -1957,19 +1974,23 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ui
 function renderStravaNote() {
   const el = $('#strava-up'); if (!el) return;
   const n = stravaUpNote(), held = ui.stravaConnected ? runStravaCand().filter((r) => runRoute(r).hold === 'relay').length : 0;
-  const hold = held ? `<br><span style="color:var(--warn, #d9a400)">${held} watch run${held > 1 ? 's' : ''} waiting: the relay needs its update (Cloudflare → forge-relay) before runs can go to Strava.</span>` : '';
+  const hold = held ? `<span style="color:var(--warn, #d9a400)">${held} watch run${held > 1 ? 's' : ''} waiting: the relay needs its update (Cloudflare → forge-relay) before runs can go to Strava.</span>` : '';
   const when = n ? new Date(n.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-  el.innerHTML = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : n.file ? ' with map, splits and graphs' : ''} · ${when} ✓`
+  const last = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : n.file ? ' with map, splits and graphs' : ''} · ${when} ✓`
     : `<span style="color:var(--bad)">Last upload failed</span> · ${esc(n.name)} · ${when}: ${esc(n.err)} Forge tries again when you open the app.`;
   // Workouts done on the watch wait 20 min before they go (so Strava's own Apple Health copy can land first): say so.
   const now = Date.now(), at = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const waiting = !ui.stravaConnected || settings.stravaAuto === false ? [] : [
     ...gym.stravaWaiting(now).map(({ x, due }) => ({ name: gymStravaName(x), due })),
-    ...runStravaCand(now).filter((r) => now - r.at < STRAVA_WAIT).map((r) => ({ name: runStravaActivity(r).name, due: r.at + STRAVA_WAIT })),
+    // A run goes 20 min after the end, or once its map file is here (it waits up to 2 h for it); one held for the
+    // relay update is already said above.
+    ...runStravaCand(now).map((r) => ({ r, h: runRoute(r, now) })).filter(({ r, h }) => h.hold !== 'relay' && (now - r.at < STRAVA_WAIT || h.hold === 'track'))
+      .map(({ r, h }) => ({ name: runStravaActivity(r).name, due: h.hold === 'track' ? Math.max(r.at + STRAVA_WAIT, now + 60e3) : r.at + STRAVA_WAIT, track: h.hold === 'track', end: r.at + TRACK_WAIT })),
     ...(ui.stravaRuns ? swimStravaCand(now) : []).filter((l) => now - l.at < STRAVA_WAIT).map((l) => ({ name: swimStravaActivity(l).name, due: l.at + STRAVA_WAIT })),
   ].sort((a, b) => a.due - b.due);
-  const wait = waiting.map((w) => `<br>Next: <b>${esc(w.name)}</b> goes to Strava at ${at(w.due)} (it waits 20 min after a watch workout so Strava’s own Apple Health copy isn’t doubled; open Forge then if it’s closed).`).join('');
-  el.innerHTML += hold + wait;
+  const wait = waiting.map((w) => w.track ? `Next: <b>${esc(w.name)}</b> goes to Strava when its map and splits file arrives from the watch (by ${at(w.end)} at the latest, then without it).`
+    : `Next: <b>${esc(w.name)}</b> goes to Strava at ${at(w.due)} (it waits 20 min after a watch workout so Strava’s own Apple Health copy isn’t doubled; open Forge then if it’s closed).`);
+  el.innerHTML = [last, hold, ...wait].filter(Boolean).join('<br>');
   if (waiting.length) { clearTimeout(ui.stravaNoteT); ui.stravaNoteT = setTimeout(renderStravaNote, Math.max(5e3, waiting[0].due - now + 3e3)); }
 }
 
@@ -2001,7 +2022,7 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams; }
+    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');
@@ -4029,7 +4050,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (b.dataset.view === 'calendar') renderCalendarTab();
   if (b.dataset.view === 'history') { if (ui.histView === 'progress') renderProgressTab(); else renderHistory(); }
   if (b.dataset.view === 'race') renderRaceTab();
-  if (b.dataset.view === 'settings') renderOffline();
+  if (b.dataset.view === 'settings') { renderOffline(); renderStravaNote(); renderStravaSend(); }
 });
 $('#sport-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]'); if (!b) return;

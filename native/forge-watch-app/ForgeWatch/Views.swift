@@ -336,6 +336,10 @@ struct RunMetrics: View {
                             .font(.system(size: 13, weight: .heavy).monospacedDigit()).foregroundStyle(.yellow)
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .accessibilityLabel("Next interval \(n.label), \(Int(n.from.rounded())) watts")
+                    } else if let c = wm.cue, wm.target != nil {
+                        // A ramp's speed change (warm-up building, cool-down easing off): 4 s, with the wrist tap.
+                        Text(c).font(.system(size: 13, weight: .heavy)).foregroundStyle(.yellow)
+                            .lineLimit(1).minimumScaleFactor(0.7)
                     } else if wm.target != nil {
                         Text(stateText).font(.system(size: 13, weight: .heavy)).foregroundStyle(band)
                     }
@@ -358,7 +362,7 @@ struct RunMetrics: View {
             .frame(maxHeight: .infinity)
             HStack {
                 Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
-                Metric(value: fmtPace(stryd.speed), unit: "/mi", color: .primary)
+                Metric(value: fmtPace(wm.paceSpeed), unit: "/mi", color: .primary)
                 Metric(value: fmtMiles(wm.distance), unit: "mi", color: .primary)
             }
         }
@@ -449,7 +453,7 @@ struct PausedOverlay: View {
     }
 }
 
-// Where 3 s power sits against the ±8 % target band (green), on a scale of target ±20 %.
+// Where the shown power sits against the ±8 % target band (green), on a scale of target ±20 %.
 struct BandBar: View {
     let power: Double?
     let target: Double
@@ -968,7 +972,7 @@ struct RateRow: View {
     }
 
     private func button(_ k: String, _ t: String, _ c: Color) -> some View {
-        let on = wm.lastRating == k
+        let on = wm.lastAnswer == k
         return Button { wm.rateSet(k) } label: {
             HStack(spacing: 2) {
                 if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }

@@ -53,6 +53,7 @@ struct DoneSet: Hashable {
     let t: Double
     let warm: Bool
     var ref: String? = nil
+    var rated = false       // answered on the watch (or the phone) — "right" alone is also the no-answer default
 }
 
 struct LiftSummary {
@@ -128,12 +129,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     let autoSaveAfter: TimeInterval = 180
     @Published var elapsed: Double = 0
     @Published var hr: Int?
-    @Published var power3: Int?          // shown power: Stryd's readings averaged over `powerWindow` s (3 / 5 / 10, tap to change)
-    @Published var powerWindow: Int = { let v = UserDefaults.standard.integer(forKey: "forge.powerAvg"); return [3, 5, 10].contains(v) ? v : 5 }()
+    @Published var power3: Int?          // shown power: Stryd's readings averaged over `powerWindow` s (3 / 5 / 10, tap to change), steadied
+    // 10 s unless chosen otherwise (it was 5; Korey: "still inconsistent and bouncing too much" — a real change is
+    // followed at once whatever the time, so 10 s costs almost nothing). A new key, so everyone starts from 10 once.
+    @Published var powerWindow: Int = { let v = UserDefaults.standard.integer(forKey: "forge.powerAvg2"); return [3, 5, 10].contains(v) ? v : 10 }()
+    @Published var paceSpeed: Double?    // shown pace as m/s: the Stryd's speed over 10 s, in steady 5 s/mi steps
     func cyclePowerWindow() {
         powerWindow = powerWindow == 3 ? 5 : powerWindow == 5 ? 10 : 3
-        UserDefaults.standard.set(powerWindow, forKey: "forge.powerAvg")
-        power3 = Stryd.shared.average(over: Double(powerWindow))
+        UserDefaults.standard.set(powerWindow, forKey: "forge.powerAvg2")
+        Stryd.shared.resetShown()
+        power3 = Stryd.shared.shown(over: Double(powerWindow))
         WKInterfaceDevice.current().play(.click)
     }
     @Published var distance: Double = 0  // metres
@@ -181,6 +186,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var offWas: TargetState?   // which side of the band offSince counts
     private var warnedStep = -1      // the step whose "next interval in 10 s" buzz has played
     private var lastCount = 0        // the last 3-2-1 tap before a step change
+    // Ramps (a warm-up that builds, a cool-down that eases off): a tap each time the target has moved enough to change
+    // the treadmill's speed (Korey: "during warm ups or ramp ups there should be a bump to let me know when to speed up
+    // or down"). `rampRef` = the target at the last cue; `cue` = "SPEED UP" / "SLOW DOWN" on the screen for 4 s.
+    private var rampStep = -1
+    private var rampRef: Double = 0
+    @Published var cue: String?
+    private var cueUntil = Date.distantPast
 
     var running: Bool { mode != nil }
     var total: Double { steps.last.map { $0.start + $0.d } ?? 0 }
@@ -316,11 +328,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     private func reset() {
-        elapsed = 0; hr = nil; power3 = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
+        elapsed = 0; hr = nil; power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; builderDistance = 0; strydDistance = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
+        rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
@@ -328,6 +341,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private func go(_ s: HKWorkoutSession, _ b: HKLiveWorkoutBuilder) {
         let start = Date()
         runStart = start
+        Stryd.shared.resetStats()
         s.startActivity(with: start)
         b.beginCollection(withStart: start) { _, _ in }
         WKInterfaceDevice.current().play(.start)
@@ -471,7 +485,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
         var msg: [String: Any] = ["mode": m == .run ? "run" : strengthFeed ? "lift" : "ride", "t": Int(elapsed)]
         if let h = hr { hrSum += Double(h); hrN += 1; hrMax = max(hrMax, h); msg["hr"] = h }
-        if m == .run, let p = Stryd.shared.average(over: 5, at: now), let h = hr, h > 60, p > 0 { efP.append(Double(p)); efH.append(Double(h)) }
+        if m == .run, let p = Stryd.shared.smooth(over: 5), let h = hr, h > 60, p > 0 { efP.append(p); efH.append(Double(h)) }
         if m == .swim { followSwim(); return }   // the phone stays in the locker
         if m == .lift {
             followRest(now: now)
@@ -481,21 +495,25 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
         if m == .run {
             let st = Stryd.shared
-            // Averaged from the pod's own readings by time (Korey: power "moving around a lot" — it used to average
-            // three 1 s samples of the latest value, which counted some readings twice and skipped others).
-            if let p = st.average(over: Double(powerWindow), at: now) {
+            // The pod's own readings, each counted once, with a little slack in the number (Korey: power "moving around
+            // a lot", then "still inconsistent and bouncing too much" — see PowerSmooth in Stryd.swift). The zone
+            // (IN ZONE / PUSH), the wrist taps and the phone's card all go by this same number.
+            let raw = st.raw(over: max(1, dt))
+            if let p = st.shown(over: Double(powerWindow)) {
                 power3 = p
-                powerSum += Double(st.average(over: max(1, dt), at: now) ?? p); powerN += 1
+                powerSum += Double(raw ?? p); powerN += 1
                 msg["power"] = p
             } else { power3 = nil }
             if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 { strydDistance += v * dt }
             distance = strydDistance > 0 ? strydDistance : builderDistance
-            if let v = st.speed { msg["speed"] = v }
+            // Distance takes every speed reading as it comes; the pace shown (here and on the phone) is steadied.
+            paceSpeed = st.paceSpeed()
+            if let v = paceSpeed { msg["speed"] = v }
             followPlan(now: now, dt: dt)
             // Second by second for the Strava file (map, splits, pace graph): wall-clock time since the start, so pauses
-            // show as gaps; power = the last second's average of the pod's readings.
+            // show as gaps; power = the pod's own readings of the last second, unsmoothed.
             RunTrack.shared.live = true
-            RunTrack.shared.add(t: now.timeIntervalSince(runStart), dist: distance, power: st.average(over: max(1, dt), at: now),
+            RunTrack.shared.add(t: now.timeIntervalSince(runStart), dist: distance, power: raw,
                                 hr: hr, cad: now.timeIntervalSince(st.lastData) < 4 ? st.cadence : nil,
                                 step: !steps.isEmpty && !finishedPlan ? stepIndex : -1)
             // So the phone can show the run live (Run tab).
@@ -537,6 +555,24 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let count = Int(left.rounded(.up))
         if endsInto, (1...3).contains(count), count != lastCount { lastCount = count; WKInterfaceDevice.current().play(.click) }
         if count > 3 { lastCount = 0 }
+        if cue != nil, now >= cueUntil { cue = nil }
+        // A ramp: every ~4% the target moves (at least 5 W; about every 1–1½ min on a 10-min warm-up), up taps + SPEED UP
+        // or down taps + SLOW DOWN — unless the power is already at the new target. Not in the 10 s before a step change
+        // (that has its own buzz and NEXT).
+        let ramp = abs(s.to - s.from) >= 0.03 * max(s.from, s.to)
+        if ramp {
+            if rampStep != i { rampStep = i; rampRef = t }
+            else if abs(t - rampRef) >= max(5, 0.04 * rampRef), !(endsInto && left <= 10) {
+                let up = t > rampRef
+                rampRef = t
+                let there = power3.map { up ? Double($0) >= t : Double($0) <= t } ?? false
+                if !there {
+                    WKInterfaceDevice.current().play(up ? .directionUp : .directionDown)
+                    cue = up ? "▲ SPEED UP" : "▼ SLOW DOWN"; cueUntil = now.addingTimeInterval(4)
+                    lastNudge = now; offSince = nil   // the cue stands for the off-band tap
+                }
+            }
+        }
         guard let p = power3 else { offSince = nil; return }   // Stryd dropped out: start the clock again when it's back
         let e = (Double(p) - t) / t
         // 1% hysteresis at the band's edges so a number sitting on the edge doesn't flicker IN ZONE / PUSH.
@@ -554,7 +590,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if targetState == .inZone { offSince = nil; return }
         if offSince == nil || offWas != targetState { offSince = now; offWas = targetState }   // over → under restarts the 3 s
         let low = targetState == .under && s.pct >= 0.75   // quick "too low" on work steps; easy jogs keep the slow nudge
-        let (grace, after, every): (Double, Double, Double) = low ? (5, 3, 10) : (15, 10, 25)
+        // Warm-ups, cool-downs and ramps (Korey: a bump to know when to speed up or down): off the band for 5 s (either
+        // side) taps, again every 15 s — the pace is still being found there, so sooner than an easy jog's 10 s.
+        let name = s.label.lowercased()
+        let lead = ramp || name.contains("warm") || name.contains("cool")
+        let (grace, after, every): (Double, Double, Double) = low ? (5, 3, 10) : lead ? (8, 5, 15) : (15, 10, 25)
         if elapsed - s.start > grace, !(endsInto && left <= 10), let since = offSince, now.timeIntervalSince(since) > after, now.timeIntervalSince(lastNudge) > every {
             lastNudge = now
             WKInterfaceDevice.current().play(targetState == .under ? .directionUp : .directionDown)
@@ -632,6 +672,8 @@ extension WorkoutManager {
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
         d["outdoor"] = outdoor      // treadmill vs outdoor, for the Strava upload
+        // How the Stryd's power came in (readings, gaps, bursts, drops — kept in the phone's run log, `ble`).
+        if Stryd.shared.stats.n > 0 { d["ble"] = Stryd.shared.stats.dict }
         // The second-by-second record goes as a file (WatchConnectivity file transfer, queued like the result); the phone
         // turns it into the Strava upload with map, splits and graphs. `track` tells the phone to wait for it.
         if let url = RunTrack.shared.write(at: at, start: runStart.timeIntervalSince1970 * 1000, outdoor: outdoor) {
@@ -714,7 +756,8 @@ extension WorkoutManager {
         let old = Dictionary(liftDone.compactMap { d in d.ref.map { ($0, d) } }, uniquingKeysWith: { a, _ in a })
         liftDone = sets.compactMap { s in
             guard let d = s.d, let r = s.ref else { return nil }
-            return DoneSet(e: s.e, w: d.w, reps: d.reps, rating: d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r)
+            return DoneSet(e: s.e, w: d.w, reps: d.reps, rating: d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r,
+                           rated: (old[r]?.rated ?? false) || (d.rating.map { $0 != "right" } ?? false))
         }
         if let l = w.last { lastRef = l }
         // The current set is the one the phone shows (its open block), else the first not done.
@@ -838,11 +881,17 @@ extension WorkoutManager {
         return elapsed
     }
 
-    // The rating of the set a rating is for (the newest done one), if it was rated Easier / Just right / Harder.
+    // The rating of the set a rating is for (the newest done one). Every done set starts as "right" (no answer counts as
+    // Just right), so `lastAnswer` is what the buttons light: only a rating actually given.
     var lastRating: String? {
         guard !liftDone.isEmpty else { return nil }
         let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
         return liftDone[di].rating
+    }
+    var lastAnswer: String? {
+        guard !liftDone.isEmpty else { return nil }
+        let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
+        return liftDone[di].rated ? liftDone[di].rating : nil
     }
     // Easier = "easy" (next sets go up), Just right = "right", Harder = "max" (they come down); no answer is "right".
     // Tapping a lit Easier / Harder again takes it back to "right".
@@ -923,6 +972,7 @@ extension WorkoutManager {
         let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
         let d = liftDone[di]
         liftDone[di].rating = k
+        liftDone[di].rated = true
         if let r = d.ref { tell(["ev": "rate", "ref": r, "rating": k]) }
         guard !d.warm, let exs = lift?.exercises, d.e < exs.count else { WKInterfaceDevice.current().play(.click); return }
         let ex = exs[d.e]

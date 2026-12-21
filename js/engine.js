@@ -3,6 +3,10 @@ import { Emitter } from './ble.js';
 import { compile, targetAt } from './workouts.js';
 import { virtualSpeed } from './metrics.js';
 import { saveLive } from './store.js';
+import { PowerSmoother, PaceSmoother } from './smooth.js';
+
+// A phone run shows the Stryd's power the way the watch does by default: 10 s, steadied (js/smooth.js).
+const RUN_AVG = 10;
 
 // ?speed=N fast-forwards the clock (testing only).
 const SPEED = Math.max(1, +new URLSearchParams(globalThis.location?.search || '').get('speed') || 1);
@@ -25,6 +29,8 @@ export class Session extends Emitter {
     this.grade = 0;
     this.live = { power: 0, cadence: 0, hr: null, speed: 0 };
     this.pw = [];                  // [time, watts] of every power reading in the last few seconds → 3 s average
+    this.runPw = new PowerSmoother();   // runs: the Stryd's power and pace, steadied like on the watch
+    this.runPace = new PaceSmoother();
     this.dist = 0;
     this._zeroSince = null;
     this._lastTarget = null;
@@ -59,7 +65,7 @@ export class Session extends Emitter {
     if (src) this._offs.push(src.on('data', (d) => {
       if (d.power != null) { this.live.power = d.power; this._notePower(d.power); }
       if (d.cadence != null && !this._ownCad()) this.live.cadence = d.cadence;
-      if (d.speed != null) this.live.speed = d.speed;
+      if (d.speed != null) { this.live.speed = d.speed; if (this.sport === 'run') this.runPace.add(Date.now() / 1000, d.speed); }
       if (d.distance != null) this.live.deviceDist = d.distance;
       if (d.hr != null && !(this.hr && this.hr.state === 'connected')) this.live.hr = d.hr;
     }));
@@ -144,10 +150,14 @@ export class Session extends Emitter {
   // riding or paused. A PM5 sends one number per stroke and a KICKR about 4 a second, so a plain mean of readings
   // would lean towards whichever sends more often.
   _notePower(p, now = Date.now()) {
+    if (this.sport === 'run') this.runPw.add(now / 1000, p, (this.live.speed || 0) > 1);
     this.pw.push([now, Math.max(0, p)]);
     while (this.pw.length > 2 && this.pw[1][0] <= now - 3000) this.pw.shift();
   }
   power3(now = Date.now()) {
+    // Runs (Korey: "The Stryd pod live data is still inconsistent and bouncing too much"): every reading counted once
+    // over 10 s, a real change followed at once, ±2 W of slack in the number; 0 when the pod has been silent for 6 s.
+    if (this.sport === 'run' && this.runPw.rs.length) return this.runPw.shown(RUN_AVG, now / 1000) ?? 0;
     const pw = this.pw, from = now - 3000;
     if (!pw.length) return Math.round(this.live.power || 0);
     let sum = 0, dur = 0;
@@ -157,6 +167,9 @@ export class Session extends Emitter {
     }
     return Math.round(dur > 0 ? sum / dur : pw[pw.length - 1][1]);
   }
+
+  // Runs: pace as m/s, from the Stryd's speed over 10 s in steady 5 s/mi steps (null without speed).
+  paceSpeed(now = Date.now()) { return this.runPace.shownSpeed(now / 1000); }
 
   _applyTarget(force) {
     const { watts } = this.targetNow();

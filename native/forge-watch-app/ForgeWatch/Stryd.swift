@@ -3,6 +3,127 @@
 import Foundation
 import CoreBluetooth
 
+/// One power reading from the pod: when it arrived (seconds on the watch's steady clock) and its watts.
+struct PowerReading {
+    let t: TimeInterval
+    let w: Int
+}
+
+/// The shown power, worked out from the pod's readings (Korey: "The Stryd pod live data is still inconsistent and
+/// bouncing too much"). Pure; `js/smooth.js` does the same and `tests/smooth.test.mjs` tests it — keep the two alike.
+///
+/// 1. Every reading counts once. Bluetooth from the foot to the wrist comes late and in bursts, so readings are
+///    averaged by count (the last `secs × the pod's rate`), not by how long each stood on the watch.
+/// 2. A real change is followed at once: three readings in a row well off the average start a new average there,
+///    so 10 s is as quick at an interval start as 3 s.
+/// 3. The shown number has ±2 W of slack (1% over 200 W): it only moves when the average pulls it along.
+enum PowerSmooth {
+    /// No power for this long → nothing shown.
+    static let hold: TimeInterval = 6
+
+    // Neighbours only count when they're close in time (not across a Bluetooth gap).
+    private static func near(_ a: PowerReading, _ b: PowerReading) -> Bool { abs(a.t - b.t) < 3 }
+
+    /// Readings with glitches out: a lone spike or dip (35%+ off two agreeing neighbours) is dropped, and a sudden
+    /// newest reading is held at the one before until the next confirms it (a real change shows ~1 s later).
+    static func cleaned(_ rs: [PowerReading]) -> [PowerReading] {
+        var out: [PowerReading] = []
+        out.reserveCapacity(rs.count)
+        for i in rs.indices {
+            var w = rs[i].w
+            let x = Double(w)
+            if i > 0, i + 1 < rs.count, near(rs[i], rs[i - 1]), near(rs[i], rs[i + 1]) {
+                let a = Double(rs[i - 1].w), c = Double(rs[i + 1].w)
+                if a > 0, c > 0, abs(a - c) <= 0.25 * max(a, c), abs(x - a) > 0.35 * a, abs(x - c) > 0.35 * c { continue }
+            } else if i >= 2, i + 1 == rs.count, near(rs[i], rs[i - 1]), near(rs[i - 1], rs[i - 2]) {
+                let a = Double(rs[i - 1].w), b = Double(rs[i - 2].w)
+                if a > 0, b > 0, abs(a - b) <= 0.25 * max(a, b), abs(x - a) > 0.35 * a { w = rs[i - 1].w }
+            }
+            out.append(PowerReading(t: rs[i].t, w: w))
+        }
+        return out
+    }
+
+    /// Readings per second the pod sends (about 1): from the usual wait between two readings, so neither a dropout
+    /// nor a burst of late ones changes it.
+    static func rate(_ rs: [PowerReading]) -> Double {
+        var ds: [Double] = []
+        if rs.count >= 2 {
+            for i in 1..<rs.count {
+                let d = rs[i].t - rs[i - 1].t
+                if d > 0.3, d < 2.5 { ds.append(d) }
+            }
+        }
+        guard ds.count >= 3 else { return 1 }
+        ds.sort()
+        return min(4.0, max(0.4, 1 / ds[ds.count / 2]))
+    }
+
+    /// Where a real change began, or nil: the last 3 cleaned readings (`c`, all since the last change) are all above
+    /// or all below the up-to-8 before them by more than 6% (at least 6 W, and 2.5× how much those wobble themselves).
+    static func changePoint(_ c: [PowerReading]) -> TimeInterval? {
+        guard c.count >= 5 else { return nil }
+        let last = Array(c[(c.count - 3)...])
+        var old: [Double] = []
+        for r in c[max(0, c.count - 11)..<(c.count - 3)] where last[0].t - r.t <= 15 { old.append(Double(r.w)) }
+        guard old.count >= 2 else { return nil }
+        let n = Double(old.count)
+        var sum = 0.0
+        for v in old { sum += v }
+        let m = sum / n
+        var sq = 0.0
+        for v in old { sq += (v - m) * (v - m) }
+        let sd = (sq / n).squareRoot()
+        let th = max(6.0, max(0.06 * m, 2.5 * sd))
+        let up = last.allSatisfy { Double($0.w) - m > th }
+        let down = last.allSatisfy { m - Double($0.w) > th }
+        return (up || down) ? last[0].t : nil
+    }
+
+    /// Average of the last `secs` of readings (those since `changeAt`); nil when the newest (`lastAt`) is 6 s old.
+    static func smooth(_ rs: [PowerReading], changeAt: TimeInterval, lastAt: TimeInterval, over secs: Double, at now: TimeInterval) -> Double? {
+        guard now - lastAt < hold else { return nil }
+        let all = cleaned(rs)
+        var c = all.filter { $0.t >= changeAt && now - $0.t <= secs + 3 }
+        if c.isEmpty, let l = all.last { c = [l] }
+        guard !c.isEmpty else { return nil }
+        let n = max(2, Int((secs * rate(rs)).rounded()))
+        var sum = 0.0, k = 0.0
+        for r in c.suffix(n) { sum += Double(r.w); k += 1 }
+        return sum / k
+    }
+
+    /// The number to show: `shown` stays while `value` is within ±max(2 W, 1%) of it, is pulled along at that
+    /// distance when `value` goes further, and jumps straight to it on a big move (4× that).
+    static func stick(_ shown: Int?, _ value: Double) -> Int {
+        let d = max(2.0, 0.01 * value)
+        guard let was = shown else { return Int(value.rounded()) }
+        let s = Double(was)
+        if abs(value - s) >= 4 * d { return Int(value.rounded()) }
+        if value - s > d { return Int((value - d).rounded()) }
+        if s - value > d { return Int((value + d).rounded()) }
+        return was
+    }
+}
+
+/// How the pod's power came in during a run (sent with the run, kept in the phone's run log): tells a noisy pod from
+/// a patchy Bluetooth link the next time the numbers look wrong.
+struct StrydStats {
+    var n = 0            // power readings
+    var gaps = 0         // waits over 2.5 s between two readings
+    var maxGap = 0.0     // the longest wait, s
+    var bursts = 0       // readings under 0.25 s after the one before (delivered late, together)
+    var zeros = 0        // 0 W readings
+    var jumps = 0        // readings 15%+ away from the one before
+    var drops = 0        // disconnects
+    var absDiff = 0.0    // sum of |change| between readings under 2.5 s apart, W
+    var diffN = 0
+    var dict: [String: Any] {
+        ["n": n, "gaps": gaps, "maxGap": (maxGap * 10).rounded() / 10, "bursts": bursts, "zeros": zeros, "jumps": jumps,
+         "drops": drops, "step": diffN > 0 ? (absDiff / Double(diffN) * 10).rounded() / 10 : 0.0]
+    }
+}
+
 final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = Stryd()
 
@@ -14,9 +135,21 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     @Published var cadence: Int?
     private(set) var lastData = Date.distantPast
     private(set) var lastPowerAt = Date.distantPast   // power only (speed notifications don't keep stale power alive)
-    /// Every power reading the pod sent in the last 35 s, with its arrival time — averaged by time, not by timer ticks.
-    private var readings: [(t: Date, w: Int)] = []
+    /// Every power reading the pod sent in the last 35 s, with its arrival time on the steady clock (`Stryd.clock`:
+    /// a watch clock correction can't stretch or squeeze the average).
+    private var readings: [PowerReading] = []
+    private var lastPowerUp = -TimeInterval.infinity    // arrival of the newest power notification (steady clock)
+    private var changeAt = -TimeInterval.infinity       // a real change of power began here: the average starts here
+    private var shownW: Int?                            // the number on screen (see PowerSmooth.stick)
     private var lastWasZero = false
+    /// The pod's speed readings of the last 12 s, for a pace that sits still.
+    private var speeds: [(t: TimeInterval, v: Double)] = []
+    private var shownPace: Double?                      // s per mile on screen
+    private(set) var stats = StrydStats()
+    private var statW: Int?                             // the reading before, for `stats`
+
+    /// Seconds since the watch started — never jumps, unlike Date().
+    static var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -38,8 +171,13 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         central?.stopScan()
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         state = .off
-        power = nil; speed = nil; cadence = nil; readings = []; lastWasZero = false
+        power = nil; speed = nil; cadence = nil
+        readings = []; lastWasZero = false; shownW = nil; speeds = []; shownPace = nil
+        changeAt = -TimeInterval.infinity; lastPowerUp = -TimeInterval.infinity
     }
+
+    /// At the start of a run (`stats` stay after `stop()`, so the finished run can send them).
+    func resetStats() { stats = StrydStats(); statW = nil }
 
     // Use when a different pod should be found next time.
     func forget() {
@@ -91,7 +229,9 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { retry(p) }
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        power = nil; speed = nil; cadence = nil; readings = []; lastWasZero = false
+        // The readings stay: after a short drop the average carries on (old ones age out by themselves).
+        power = nil; speed = nil; cadence = nil; lastWasZero = false; statW = nil
+        if want { stats.drops += 1 }   // not the disconnect `stop()` asked for
         retry(p)
     }
 
@@ -116,36 +256,45 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         state = .connected
     }
 
-    /// Time-weighted average power over the last `secs` (each reading counts until the next arrives, at most 2 s), with a
-    /// lone spike or dip — 35%+ off both neighbours while they agree — left out. Nil when no power came for 4 s.
-    func average(over secs: Double, at now: Date = Date()) -> Int? {
-        guard now.timeIntervalSince(lastPowerAt) < 4 else { return nil }
-        return Stryd.average(readings, over: secs, at: now)
+    /// The watts to show: the pod's readings over the last `secs`, steadied (`PowerSmooth`). Nil when no power came
+    /// for 6 s. Remembers what it showed last — call it once a second, from the run's tick.
+    func shown(over secs: Double) -> Int? {
+        guard let v = smooth(over: secs) else { shownW = nil; return nil }
+        let w = PowerSmooth.stick(shownW, v)
+        shownW = w
+        return w
     }
-    static func average(_ rs: [(t: Date, w: Int)], over secs: Double, at now: Date) -> Int? {
-        guard !rs.isEmpty else { return nil }
-        let from = now.addingTimeInterval(-secs)
-        var sum = 0.0, wt = 0.0
-        for i in rs.indices {
-            let r = rs[i]
-            var w = Double(r.w)
-            // Neighbours only count when they're close in time (not across a Bluetooth gap).
-            let near = { (j: Int, k: Int) in abs(rs[j].t.timeIntervalSince(rs[k].t)) < 3 }
-            if i > 0, i + 1 < rs.count, near(i, i - 1), near(i, i + 1) {
-                let a = Double(rs[i - 1].w), c = Double(rs[i + 1].w)
-                if a > 0, c > 0, abs(a - c) <= 0.25 * max(a, c), abs(w - a) > 0.35 * a, abs(w - c) > 0.35 * c { continue }
-            } else if i >= 2, i + 1 == rs.count, near(i, i - 1), near(i - 1, i - 2) {
-                // The newest reading jumps 35%+ from two steady ones: hold it until the next reading confirms it
-                // (a real change shows ~1 s later; a glitch never shows).
-                let a = Double(rs[i - 1].w), b = Double(rs[i - 2].w)
-                if a > 0, b > 0, abs(a - b) <= 0.25 * max(a, b), abs(w - a) > 0.35 * a { w = a }
-            }
-            let end = i + 1 < rs.count ? rs[i + 1].t : now
-            let s = max(r.t, from), e = min(end, r.t.addingTimeInterval(2), now)
-            let d = e.timeIntervalSince(s)
-            if d > 0 { sum += w * d; wt += d }
-        }
-        return wt > 0 ? Int((sum / wt).rounded()) : nil
+    /// After the averaging time was changed: show the new average at once.
+    func resetShown() { shownW = nil }
+    /// The average behind `shown`, without the slack.
+    func smooth(over secs: Double) -> Double? {
+        PowerSmooth.smooth(readings, changeAt: changeAt, lastAt: lastPowerUp, over: secs, at: Stryd.clock)
+    }
+    /// The pod's own readings over the last `secs`, unsmoothed — for the run's record and its average power.
+    /// The newest one when none came in that time (and it's under 3 s old).
+    func raw(over secs: Double) -> Int? {
+        let now = Stryd.clock
+        var sum = 0.0, k = 0.0
+        for r in readings where now - r.t <= secs { sum += Double(r.w); k += 1 }
+        if k > 0 { return Int((sum / k).rounded()) }
+        if let l = readings.last, now - l.t < 3 { return l.w }
+        return nil
+    }
+
+    /// Pace as speed (m/s): the pod's speed over 10 s, in 5 s/mi steps that only change once pace is 4 s/mi away —
+    /// the raw speed moved the pace by several seconds every second. Nil standing still or with no speed for 6 s.
+    func paceSpeed() -> Double? {
+        let now = Stryd.clock
+        guard let l = speeds.last, now - l.t < 6 else { shownPace = nil; return nil }
+        var sum = 0.0, k = 0.0
+        for r in speeds where now - r.t <= 10 { sum += r.v; k += 1 }
+        let v = k > 0 ? sum / k : l.v
+        guard v >= 0.5 else { shownPace = nil; return nil }
+        let pace = 1609.344 / v
+        if let was = shownPace, abs(pace - was) < 4 { return 1609.344 / was }
+        let p = (pace / 5).rounded() * 5
+        shownPace = p
+        return 1609.344 / p
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
@@ -155,18 +304,37 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         if ch.uuid == cpsMeasure {
             // flags (2 bytes), then instantaneous power, sint16 little-endian
             let w = max(0, Int(Int16(bitPattern: UInt16(b[2]) | (UInt16(b[3]) << 8))))
-            let now = Date()
+            let up = Stryd.clock
+            let since = up - lastPowerUp
             // A lone 0 W while still running (speed > 1 m/s) is a missed reading, not a stop: keep the last one.
             // Only the first 0 of a run: a real stop (a crossing) shows one reading later.
-            let lone = w == 0 && !lastWasZero && (speed ?? 0) > 1 && now.timeIntervalSince(lastPowerAt) < 3
+            let lone = w == 0 && !lastWasZero && (speed ?? 0) > 1 && since < 3
             lastWasZero = w == 0
-            if !lone { readings.append((now, w)); power = w }
-            lastPowerAt = now
-            readings.removeAll { now.timeIntervalSince($0.t) > 35 }
+            stats.n += 1
+            if w == 0 { stats.zeros += 1 }
+            if since.isFinite {
+                if since > 2.5 { stats.gaps += 1; stats.maxGap = max(stats.maxGap, since) }
+                if since < 0.25 { stats.bursts += 1 }
+                if let was = statW, since <= 2.5 {
+                    stats.absDiff += Double(abs(w - was)); stats.diffN += 1
+                    if was > 0, Double(abs(w - was)) >= 0.15 * Double(was) { stats.jumps += 1 }
+                }
+            }
+            statW = w
+            lastPowerAt = Date(); lastPowerUp = up
+            readings.removeAll { up - $0.t > 35 }
+            if !lone {
+                readings.append(PowerReading(t: up, w: w)); power = w
+                if let cp = PowerSmooth.changePoint(PowerSmooth.cleaned(readings).filter({ $0.t >= changeAt })) { changeAt = cp }
+            }
         } else if ch.uuid == rscMeasure {
             // flags, speed uint16 (1/256 m/s), cadence uint8
-            speed = Double(UInt16(b[1]) | (UInt16(b[2]) << 8)) / 256
+            let v = Double(UInt16(b[1]) | (UInt16(b[2]) << 8)) / 256
+            let up = Stryd.clock
+            speed = v
             cadence = Int(b[3])
+            speeds.append((t: up, v: v))
+            speeds.removeAll { up - $0.t > 12 }
         }
     }
 }
