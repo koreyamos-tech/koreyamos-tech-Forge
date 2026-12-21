@@ -357,6 +357,7 @@ function blockHTML(b, bi, stats) {
   return `<div class="gp-block ${b.kind}">${head}${b.items.map((it, ii) => {
     const ex = byId[it.ex], p0 = it.plan[0], st = stats[it.ex];
     const tag = it.fresh ? '<span class="gtag new">first time · first set calibrates</span>'
+      : it.push ? `<span class="gtag new">↑ pushing — ${esc(it.push)}</span>`
       : st?.lastSets?.length ? `<span class="gtag">last: ${esc(st.lastSets.filter((x) => !x.warmup).slice(0, 1).map((x) => `${ex.load === 'bw' ? '' : x.w + ' lb × '}${x.reps}`).join(''))}</span>` : '';
     return `<div class="gp-item">
       <div class="gp-name">${b.kind !== 'single' ? `<span class="gp-lab">${String.fromCharCode(65 + bi)}${ii + 1}</span>` : ''}${it.anchor ? '<span title="Main lift for this block">★ </span>' : ''}${esc(ex.name)}</div>

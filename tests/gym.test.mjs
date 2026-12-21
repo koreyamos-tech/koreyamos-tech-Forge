@@ -1,6 +1,6 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
-import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel } from '../js/gym/engine.js';
+import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak } from '../js/gym/engine.js';
 import { byId } from '../js/gym/exercises.js';
 
 let fails = 0;
@@ -95,6 +95,25 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const nx = next('xeasy', 10), ne = next('easy', 10), nr = next('right', 10), nrTop = next('right', 12), nm = next('max', 6);
   console.log('  next session →', { xeasy: nx.w, easy: ne.w, right: `${nr.w}×${nr.reps}`, rightTop: nrTop.w, max: nm.w });
   ok(nx.w >= 60 && ne.w >= 55 && nr.w === 50 && nr.reps === 11 && nrTop.w === 55 && nm.w < 50, 'next session: Super easy +2 steps, Easy +1, Just right +1 rep (or +5 lb at the top), No more below range drops');
+  // Learning when to push (Korey: "After so many just rights the app needs to learn when to push").
+  const S = (daysAgo, ex2, w, reps, rating = 'right') => ({ startedAt: Date.now() - daysAgo * DAY, blocks: [{ items: [{ ex: ex2, done: [1, 2, 3].map(() => ({ w, reps, rating })) }] }] });
+  const two = [S(10, 'db-bench', 50, 9), S(3, 'db-bench', 50, 10)];
+  const p2 = suggest(ex, 8, 12, 2, exerciseStats(two, B), profile, B);
+  ok(p2.w === 55 && p2.why === 'push' && p2.reps <= 10 && p2.reps >= 8 && /2 Just-right sessions at 50 lb/.test(p2.note), `two Just-right sessions at 50 → push to 55 (${p2.w}×${p2.reps}, ${p2.note})`);
+  const one = suggest(ex, 8, 12, 2, exerciseStats([S(3, 'db-bench', 50, 10)], B), profile, B);
+  ok(one.w === 50 && one.why === 'rep', 'one Just-right session: one more rep, no push yet');
+  ok(suggest(ex, 8, 12, 2, exerciseStats([S(10, 'db-bench', 50, 10, 'max'), S(3, 'db-bench', 50, 10)], B), profile, B).w === 50, 'a No more in between resets the streak');
+  ok(suggest(ex, 8, 12, 2, exerciseStats([S(40, 'db-bench', 50, 10), S(3, 'db-bench', 50, 10)], B), profile, B).why !== 'push', 'sessions weeks apart are not a streak');
+  // Pushes that held (other lifts, last 8 weeks) → push after one Just-right session; pushes that failed → wait for 3.
+  const held = ['db-row', 'db-shoulder-press', 'db-curl', 'db-rdl'].filter((id) => byId[id]).flatMap((id, i) => [S(30 + i, id, 40, 10), S(23 + i, id, 45, 10)]);
+  ok(held.length === 8, 'test lifts exist');
+  const r1 = pushRecord(exerciseStats([...held, S(3, 'db-bench', 50, 10)], B));
+  ok(r1.after === 1 && r1.held === 4, `4 of 4 pushes held → push after 1 (${JSON.stringify(r1)})`);
+  ok(suggest(ex, 8, 12, 2, exerciseStats([...held, S(3, 'db-bench', 50, 10)], B), profile, B).w === 55, 'so one Just-right session at 50 → 55');
+  const failedP = ['db-row', 'db-shoulder-press', 'db-curl', 'db-rdl'].filter((id) => byId[id]).flatMap((id, i) => [S(30 + i, id, 40, 10), S(23 + i, id, 45, 7, i < 2 ? 'max' : 'right')]);
+  const r3 = pushRecord(exerciseStats([...failedP, ...two], B));
+  ok(r3.after === 3, `half the pushes ended in No more → wait for 3 (${JSON.stringify(r3)})`);
+  ok(suggest(ex, 8, 12, 2, exerciseStats([...failedP, ...two], B), profile, B).w === 50, 'so two Just-right sessions are not enough then');
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);
