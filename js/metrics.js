@@ -127,7 +127,7 @@ export function toTCX(ride) {
 // A watch run's second-by-second record → TCX for Strava (map, splits, pace / heart-rate / cadence / power graphs).
 // track = {start (ms), outdoor, rows: [[t s, dist m, power, hr, cadence spm, step, lat, lon, alt]]} (missing = -1,
 // altitude -9999 when unknown; lat/lon/alt only with a GPS fix). One lap per workout step (step -1 = free running).
-export function trackTCX(track, { name = 'Run' } = {}) {
+export function trackTCX(track, { name = 'Run', kcal = null } = {}) {
   const rows = (track?.rows || []).filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(+r[0]));
   if (rows.length < 2) return null;
   const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -135,8 +135,13 @@ export function trackTCX(track, { name = 'Run' } = {}) {
   const val = (v) => (v != null && +v >= 0 ? +v : null);
   const laps = [];
   for (const r of rows) { const st = r[5]; if (!laps.length || laps[laps.length - 1].step !== st) laps.push({ step: st, rows: [] }); laps[laps.length - 1].rows.push(r); }
+  // The watch's calories, shared out by moving time per lap (else Strava works out its own from power with a cycling formula).
+  const lapSecs = laps.map((l) => Math.max(1, l.rows[l.rows.length - 1][0] - l.rows[0][0] + 1));
+  const moving = laps.map((l) => { let m = 1; for (let i = 1; i < l.rows.length; i++) { const d = l.rows[i][0] - l.rows[i - 1][0]; if (d <= 10) m += d; } return m; });
+  const allMoving = moving.reduce((x, y) => x + y, 0);
+  let kLeft = val(kcal) != null ? Math.round(kcal) : null;
   let out = '', prev = [];
-  for (const lap of laps) {
+  for (const [li, lap] of laps.entries()) {
     const rs = lap.rows, hrs = rs.map((r) => val(r[3])).filter(Boolean);
     const d0 = val(rs[0][1]) ?? 0, d1 = val(rs[rs.length - 1][1]) ?? d0;
     let pts = '';
@@ -155,7 +160,10 @@ export function trackTCX(track, { name = 'Run' } = {}) {
         (cad ? `<ns3:RunCadence>${Math.round(cad / 2)}</ns3:RunCadence>` : '') +
         (pw != null ? `<ns3:Watts>${Math.round(pw)}</ns3:Watts>` : '') + `</ns3:TPX></Extensions></Trackpoint>`;
     }
-    out += `<Lap StartTime="${iso(at(rs[0]))}"><TotalTimeSeconds>${Math.max(1, rs[rs.length - 1][0] - rs[0][0] + 1)}</TotalTimeSeconds><DistanceMeters>${Math.max(0, d1 - d0).toFixed(1)}</DistanceMeters>` +
+    let lk = null;
+    if (kLeft != null) { lk = li === laps.length - 1 ? kLeft : Math.min(kLeft, Math.round(kcal * moving[li] / allMoving)); kLeft -= lk; }
+    out += `<Lap StartTime="${iso(at(rs[0]))}"><TotalTimeSeconds>${lapSecs[li]}</TotalTimeSeconds><DistanceMeters>${Math.max(0, d1 - d0).toFixed(1)}</DistanceMeters>` +
+      (lk != null ? `<Calories>${lk}</Calories>` : '') +
       (hrs.length ? `<AverageHeartRateBpm><Value>${Math.round(avg(hrs))}</Value></AverageHeartRateBpm><MaximumHeartRateBpm><Value>${Math.max(...hrs)}</Value></MaximumHeartRateBpm>` : '') +
       `<Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod><Track>${pts}</Track></Lap>`;
   }
@@ -165,6 +173,111 @@ export function trackTCX(track, { name = 'Run' } = {}) {
 <Creator xsi:type="Device_t" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Name>Forge (Apple Watch + Stryd)</Name><UnitId>0</UnitId><ProductID>0</ProductID></Creator>
 </Activity></Activities></TrainingCenterDatabase>`;
 }
+
+// The same record as a FIT file (what Garmin / Zwift send). Strava files a run with no GPS in UTC unless the file says
+// the local time (the TCX run of Dec 21 showed 1:00 PM for a 7:00 AM treadmill run), and works out its own calories
+// from run power with a cycling formula (719 vs the watch's 460). FIT carries both: activity.local_timestamp and the
+// session / lap total_calories. kcal = the watch's active calories; tz = minutes east of UTC (−getTimezoneOffset).
+// Laps per workout step like the TCX; a gap over 10 s between rows is a pause (timer stop / start events).
+const FIT_EPOCH = 631065600;   // 1989-12-31T00:00:00Z in Unix seconds
+const FIT_CRC = [0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400];
+export function fitCrc(bytes, crc = 0) {
+  for (const b of bytes) {
+    let t = FIT_CRC[crc & 0xF]; crc = (crc >> 4) & 0x0FFF; crc = crc ^ t ^ FIT_CRC[b & 0xF];
+    t = FIT_CRC[crc & 0xF]; crc = (crc >> 4) & 0x0FFF; crc = crc ^ t ^ FIT_CRC[(b >> 4) & 0xF];
+  }
+  return crc;
+}
+// base types: [id, size, invalid]
+const FT = { enum: [0x00, 1, 0xFF], u8: [0x02, 1, 0xFF], u16: [0x84, 2, 0xFFFF], s32: [0x85, 4, 0x7FFFFFFF], u32: [0x86, 4, 0xFFFFFFFF], u32z: [0x8C, 4, 0], str: [0x07, 0, 0] };
+export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
+  const rows0 = (track?.rows || []).filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(+r[0]));
+  if (rows0.length < 2) return null;
+  const val = (v) => (v != null && Number.isFinite(+v) && +v >= 0 ? +v : null);
+  const ts = (r) => Math.round((track.start + r[0] * 1000) / 1000) - FIT_EPOCH;
+  // One row per second (the newest of a second wins).
+  const rows = [];
+  for (const r of rows0) { if (rows.length && ts(rows[rows.length - 1]) === ts(r)) rows[rows.length - 1] = r; else if (!rows.length || ts(r) > ts(rows[rows.length - 1])) rows.push(r); }
+  if (rows.length < 2) return null;
+  const out = []; let localDefs = {};
+  const put = (n, size) => { for (let i = 0; i < size; i++) out.push((n / 2 ** (8 * i)) & 0xFF); };   // little endian, works past 2^31
+  // msg: local type, global number, fields [[num, type, value]] (value null = invalid; str: value = string, size padded)
+  const msg = (local, global, fields) => {
+    const sig = global + ':' + fields.map((f) => f[0] + '/' + f[1] + '/' + (f[1] === 'str' ? f[3] : '')).join(',');
+    if (localDefs[local] !== sig) {
+      localDefs[local] = sig;
+      out.push(0x40 | local, 0, 0); put(global, 2); out.push(fields.length);
+      for (const f of fields) { const [id, size] = FT[f[1]]; out.push(f[0], f[1] === 'str' ? f[3] : size, id); }
+    }
+    out.push(local);
+    for (const [, type, v, len] of fields) {
+      if (type === 'str') { const b = new TextEncoder().encode(String(v || '')).slice(0, len - 1); for (let i = 0; i < len; i++) out.push(i < b.length ? b[i] : 0); continue; }
+      const [, size, inv] = FT[type];
+      let n = v == null || !Number.isFinite(+v) ? inv : Math.round(+v);
+      if (type === 's32') { if (n !== inv) n = n < 0 ? n + 2 ** 32 : n; }
+      else if (n !== inv) n = Math.max(0, Math.min(inv - 1, n));
+      put(n, size);
+    }
+  };
+  const t0 = ts(rows[0]), tEnd = ts(rows[rows.length - 1]);
+  const semi = (d) => Math.round(d * (2 ** 31 / 180));
+  const hasPos = (r) => r.length >= 8 && Math.abs(+r[6]) <= 90 && Math.abs(+r[7]) <= 180 && !(+r[6] === 0 && +r[7] === 0);
+  // Moving (timer) time: gaps over 10 s are pauses.
+  const PAUSE = 10;
+  let timer = 0; for (let i = 1; i < rows.length; i++) { const d = ts(rows[i]) - ts(rows[i - 1]); if (d <= PAUSE) timer += d; }
+  timer = Math.max(1, timer);
+  const sub = track.outdoor ? 0 : 1;   // sub_sport: generic / treadmill
+  msg(0, 0, [[0, 'enum', 4], [1, 'u16', 255], [2, 'u16', 1], [3, 'u32z', 1], [4, 'u32', t0], [8, 'str', 'Forge', 16]]);   // file_id: activity, development
+  msg(1, 21, [[253, 'u32', t0], [0, 'enum', 0], [1, 'enum', 0]]);   // event: timer start
+  // laps by workout step
+  const laps = [];
+  for (const r of rows) { if (!laps.length || laps[laps.length - 1].step !== r[5]) laps.push({ step: r[5], rows: [] }); laps[laps.length - 1].rows.push(r); }
+  const lapMsgs = []; let prev = [], kcalLeft = val(kcal) != null ? Math.round(kcal) : null, last = null;
+  laps.forEach((lap, li) => {
+    const rs = lap.rows;
+    for (const r of rs) {
+      if (last && ts(r) - ts(last) > PAUSE) { msg(1, 21, [[253, 'u32', ts(last)], [0, 'enum', 0], [1, 'enum', 4]]); msg(1, 21, [[253, 'u32', ts(r)], [0, 'enum', 0], [1, 'enum', 0]]); prev = []; }
+      prev.push(r); if (prev.length > 6) prev.shift();
+      const a = prev[0], dt = r[0] - a[0], dd = (val(r[1]) ?? 0) - (val(a[1]) ?? 0);
+      const speed = dt > 0 && dd >= 0 ? dd / dt : (prev.length === 1 ? 0 : null);
+      const cad = val(r[4]), pos = hasPos(r), alt = pos && r.length >= 9 && +r[8] > -1000 ? +r[8] : null;
+      msg(2, 20, [[253, 'u32', ts(r)], [0, 's32', pos ? semi(+r[6]) : null], [1, 's32', pos ? semi(+r[7]) : null],
+        [2, 'u16', alt != null ? (alt + 500) * 5 : null], [3, 'u8', val(r[3]) || null], [4, 'u8', cad ? Math.floor(cad / 2) : null],
+        [53, 'u8', cad ? ((cad / 2) % 1) * 128 : null], [5, 'u32', val(r[1]) != null ? +r[1] * 100 : null],
+        [6, 'u16', speed != null ? speed * 1000 : null], [7, 'u16', val(r[2])]]);
+      last = r;
+    }
+    const s0 = ts(rs[0]), s1 = ts(rs[rs.length - 1]);
+    let lt = 0; for (let i = 1; i < rs.length; i++) { const d = ts(rs[i]) - ts(rs[i - 1]); if (d <= PAUSE) lt += d; }
+    lt = Math.max(1, lt + (li < laps.length - 1 ? Math.min(PAUSE, ts(laps[li + 1].rows[0]) - s1) : 0));
+    const d0 = val(rs[0][1]) ?? 0, d1 = val(rs[rs.length - 1][1]) ?? d0, prevEnd = li ? val(laps[li - 1].rows[laps[li - 1].rows.length - 1][1]) : null;
+    const dist = Math.max(0, d1 - (prevEnd ?? d0));
+    const hrs = rs.map((r) => val(r[3])).filter(Boolean), pws = rs.map((r) => val(r[2])).filter((v) => v != null);
+    let lk = null;
+    if (kcalLeft != null) { lk = li === laps.length - 1 ? kcalLeft : Math.round(kcal * lt / timer); lk = Math.max(0, Math.min(kcalLeft, lk)); kcalLeft -= lk; }
+    lapMsgs.push({ s0, s1, lt, el: Math.max(1, s1 - s0 + (li < laps.length - 1 ? ts(laps[li + 1].rows[0]) - s1 : 1)), dist, lk, hrs, pws });
+  });
+  const lapF = (L, i) => [[254, 'u16', i], [253, 'u32', L.s1], [2, 'u32', L.s0], [7, 'u32', L.el * 1000], [8, 'u32', L.lt * 1000],
+    [9, 'u32', L.dist * 100], [11, 'u16', L.lk], [13, 'u16', L.dist / L.lt * 1000], [15, 'u8', L.hrs.length ? avg(L.hrs) : null],
+    [16, 'u8', L.hrs.length ? Math.max(...L.hrs) : null], [19, 'u16', L.pws.length ? avg(L.pws) : null], [20, 'u16', L.pws.length ? Math.max(...L.pws) : null],
+    [0, 'enum', 9], [1, 'enum', 1], [24, 'enum', 0], [25, 'enum', 1], [39, 'enum', sub]];
+  msg(1, 21, [[253, 'u32', tEnd], [0, 'enum', 0], [1, 'enum', 4]]);   // timer stop all
+  lapMsgs.forEach((L, i) => msg(3, 19, lapF(L, i)));
+  const dTot = val(rows[rows.length - 1][1]) ?? 0;
+  const hrs = rows.map((r) => val(r[3])).filter(Boolean), pws = rows.map((r) => val(r[2])).filter((v) => v != null);
+  msg(4, 18, [[254, 'u16', 0], [253, 'u32', tEnd], [2, 'u32', t0], [5, 'enum', 1], [6, 'enum', sub], [7, 'u32', (tEnd - t0 + 1) * 1000],
+    [8, 'u32', timer * 1000], [9, 'u32', dTot * 100], [11, 'u16', val(kcal) != null ? kcal : null], [14, 'u16', dTot / timer * 1000],
+    [16, 'u8', hrs.length ? avg(hrs) : null], [17, 'u8', hrs.length ? Math.max(...hrs) : null], [20, 'u16', pws.length ? avg(pws) : null],
+    [21, 'u16', pws.length ? Math.max(...pws) : null], [25, 'u16', 0], [26, 'u16', lapMsgs.length], [0, 'enum', 8], [1, 'enum', 1], [28, 'enum', 0]]);
+  const tzs = Number.isFinite(+tz) ? Math.round(+tz) * 60 : 0;
+  msg(5, 34, [[253, 'u32', tEnd], [0, 'u32', timer * 1000], [1, 'u16', 1], [2, 'enum', 0], [3, 'enum', 26], [4, 'enum', 1], [5, 'u32', tEnd + tzs]]);
+  const hdr = [14, 0x20]; const pv = 2132; hdr.push(pv & 0xFF, pv >> 8);
+  const n = out.length; hdr.push(n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >>> 24) & 0xFF, 0x2E, 0x46, 0x49, 0x54);
+  const hc = fitCrc(hdr); hdr.push(hc & 0xFF, hc >> 8);
+  const body = [...hdr, ...out]; const c = fitCrc(body); body.push(c & 0xFF, c >> 8);
+  return Uint8Array.from(body);
+}
+export const toBase64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 
 // Heart-rate drift (%): power per beat in the first half vs the second half of the moving time (needs 20 min with HR).
 export function hrDrift(samples) {

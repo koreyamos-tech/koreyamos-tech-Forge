@@ -184,6 +184,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var lastTick: Date?
     private var builderDistance: Double = 0
     private var strydDistance: Double = 0
+    // Treadmill run with the Stryd: Apple Health gets the pod's distance, not the wrist's own guess (Dec 21 run: Health
+    // 4.78 mi from the wrist, Forge and Strava 4.33 from the Stryd). Added in pieces every 30 s and at the end.
+    private var strydHealth = false
+    private var healthDist: Double = 0
+    private var healthAt = Date()
     private var powerSum = 0.0, powerN = 0, hrSum = 0.0, hrN = 0, inZoneSecs = 0.0, workSecs = 0.0, underSecs = 0.0, overSecs = 0.0
     private var efP: [Double] = [], efH: [Double] = []   // per second, when both power and heart rate are there
     private var runStart = Date()
@@ -337,7 +342,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         elapsed = 0; hr = nil; hrAt = nil; hrStats = HrStats(); power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
-        lastTick = nil; builderDistance = 0; strydDistance = 0
+        lastTick = nil; builderDistance = 0; strydDistance = 0; strydHealth = false; healthDist = 0
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         efP = []; efH = []; runStart = Date()
@@ -349,6 +354,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         runStart = start
         Stryd.shared.resetStats()
         s.startActivity(with: start)
+        let st = Stryd.shared
+        if mode == .run, !outdoor, st.state == .connected, start.timeIntervalSince(st.lastData) < 4, let ds = b.dataSource {
+            ds.disableCollection(for: HKQuantityType(.distanceWalkingRunning))
+            strydHealth = true; healthDist = 0; healthAt = start
+        }
         b.beginCollection(withStart: start) { _, _ in }
         WKInterfaceDevice.current().play(.start)
     }
@@ -375,6 +385,16 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     func pause() { if !holding { session?.pause() } }
     func resume() { session?.resume() }
+
+    // The Stryd distance since the last piece, as one Apple Health sample on the workout.
+    private func flushDistance(_ b: HKLiveWorkoutBuilder?, upTo now: Date) {
+        guard strydHealth, let b = b, now > healthAt else { return }
+        let d = strydDistance - healthDist
+        guard d >= 1 else { return }
+        let q = HKQuantity(unit: .meter(), doubleValue: d)
+        b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: healthAt, end: now)]) { _, _ in }
+        healthDist = strydDistance; healthAt = now
+    }
 
     // ✓ or 🗑 on the finish screen of a run.
     func keepRun(_ save: Bool) {
@@ -439,6 +459,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
                 saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout)
             summary = sum
+            flushDistance(b, upTo: Date())
             Stryd.shared.stop()
             RunTrack.shared.stop()
             // Nothing is saved or sent yet: the finish screen asks ✓ (save + send to the phone) or 🗑 (discard), and
@@ -518,6 +539,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 msg["power"] = p
             } else { power3 = nil }
             if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 { strydDistance += v * dt }
+            if strydHealth && now.timeIntervalSince(healthAt) >= 30 { flushDistance(builder, upTo: now) }
             distance = strydDistance > 0 ? strydDistance : builderDistance
             // Distance takes every speed reading as it comes; the pace shown (here and on the phone) is steadied.
             paceSpeed = st.paceSpeed()

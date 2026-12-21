@@ -1,6 +1,6 @@
 // node tests/track.test.mjs — a watch run's second-by-second record → TCX for Strava (metrics.trackTCX).
 import assert from 'node:assert/strict';
-import { trackTCX } from '../js/metrics.js';
+import { trackTCX, trackFIT, fitCrc, toBase64 } from '../js/metrics.js';
 const start = Date.UTC(2026, 11, 20, 13, 0, 0);
 // [t, dist, power, hr, cad, step, lat, lon, alt]
 const rows = [];
@@ -31,4 +31,20 @@ assert.ok(!/<Position>/.test(tm) && /<DistanceMeters>/.test(tm) && /<ns3:Speed>3
 // Nothing to send.
 assert.equal(trackTCX({ start, rows: [[0, 0, 1, 1, 1, -1]] }), null);
 assert.equal(trackTCX(null), null);
+// The watch's calories go into the TCX laps (Strava otherwise works them out from power with a cycling formula).
+const xk = trackTCX({ start, rows: rows.map((r) => r.slice(0, 6)) }, { kcal: 461 });
+assert.deepEqual([...xk.matchAll(/<Calories>(\d+)<\/Calories>/g)].map((m) => +m[1]), [231, 230]);
+// FIT (relay app-9): header, CRCs, local time and calories. Fully decoded with Garmin's SDK in the scratchpad (fitchk).
+const f = trackFIT({ start, outdoor: false, rows: rows.map((r) => r.slice(0, 6)) }, { kcal: 460, tz: -360 });
+assert.equal(String.fromCharCode(...f.subarray(8, 12)), '.FIT');
+assert.equal(f[0], 14);
+assert.equal(f[4] | (f[5] << 8) | (f[6] << 16), f.length - 16, 'data size in the header');
+assert.equal(fitCrc(f.subarray(0, 14)), 0, 'header CRC');
+assert.equal(fitCrc(f), 0, 'file CRC');
+const le32 = (i) => f[i] | (f[i + 1] << 8) | (f[i + 2] << 16) | (f[i + 3] * 2 ** 24);
+// activity message: last data record before the CRC — its local_timestamp is the end time 6 h earlier than UTC.
+const endUtc = Math.round((start + 700 * 1000) / 1000) - 631065600;
+assert.equal(le32(f.length - 2 - 4 - 0), endUtc - 6 * 3600, 'local_timestamp = UTC end + tz');
+assert.ok(toBase64(f).length > 1000 && /^[A-Za-z0-9+/=]+$/.test(toBase64(f)));
+assert.equal(trackFIT({ start, rows: [[0, 0, 1, 1, 1, -1]] }), null);
 console.log('track ok');

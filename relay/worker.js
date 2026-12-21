@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-8', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-9', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -100,7 +100,7 @@ export default {
         }
         if (url.pathname === '/strava/status') {
           const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
-          return json({ connected: !!t, athlete: t?.athlete || null, manual: 7, streams: 1 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files; streams = /strava/streams (app-8)
+          return json({ connected: !!t, athlete: t?.athlete || null, manual: 8, streams: 1 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files; 8 = … as FIT (app-9); streams = /strava/streams (app-8)
         }
         if (url.pathname === '/strava/disconnect' && req.method === 'POST') {
           const tk = await stravaToken(env).catch(() => null);
@@ -789,18 +789,26 @@ async function stravaActivities(env, days) {
   return { athlete: (JSON.parse((await env.HEALTH.get('strava:tokens')) || '{}')).athlete || null, activities: out.sort((a, b) => b.startedAt - a.startedAt) };
 }
 
+// app-9: `fit` (base64) instead of `tcx` — a watch run as a FIT file, which carries the local time (Strava files a
+// run with no GPS in UTC otherwise) and the watch's calories.
 // app-7: a watch run's file too — `trainer` false for an outdoor run (true / absent = indoor, as rides always were),
 // and with sport/start/secs the same duplicate check as a manual activity (Stryd / Apple Health copy already there).
-async function stravaUpload(env, { tcx, name, externalId, description, trainer, sport, start, secs, tz }) {
-  if (!tcx) throw new Error('No ride file');
+async function stravaUpload(env, { tcx, fit, name, externalId, description, trainer, sport, start, secs, tz }) {
+  let fitBytes = null;
+  if (fit) {
+    if (typeof fit !== 'string' || fit.length > 8e6 || !/^[A-Za-z0-9+/=]+$/.test(fit)) throw new Error('Bad FIT file');
+    fitBytes = Uint8Array.from(atob(fit), (c) => c.charCodeAt(0));
+    if (fitBytes.length < 16 || String.fromCharCode(...fitBytes.subarray(8, 12)) !== '.FIT') throw new Error('Bad FIT file');
+  }
+  if (!tcx && !fitBytes) throw new Error('No ride file');
   const tk = await stravaToken(env);
   if (sport && start && secs) {
     const hit = await findTwin(tk, SAME_SPORT[sport] || [sport], start, secs, tz);
     if (hit) return { ok: true, duplicate: true, activityId: hit.id };
   }
   const fd = new FormData();
-  fd.append('file', new Blob([tcx], { type: 'application/xml' }), `${externalId || 'forge'}.tcx`);
-  fd.append('data_type', 'tcx');
+  if (fitBytes) { fd.append('file', new Blob([fitBytes], { type: 'application/octet-stream' }), `${externalId || 'forge'}.fit`); fd.append('data_type', 'fit'); }
+  else { fd.append('file', new Blob([tcx], { type: 'application/xml' }), `${externalId || 'forge'}.tcx`); fd.append('data_type', 'tcx'); }
   if (name) fd.append('name', name);
   if (description) fd.append('description', description);
   if (externalId) fd.append('external_id', externalId);

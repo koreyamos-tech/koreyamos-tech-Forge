@@ -50,8 +50,8 @@ export async function upload(s, ride, tcx) {
 }
 
 // A watch run's file (TCX from its second-by-second record; relay app-7: trainer flag + duplicate check by time).
-export async function uploadRun(s, { tcx, name, externalId, description, trainer, start, secs, tz }) {
-  return call(s, '/strava/upload', { tcx, name, externalId, description, trainer, sport: 'Run', start, secs, tz });
+export async function uploadRun(s, { tcx, fit, name, externalId, description, trainer, start, secs, tz }) {
+  return call(s, '/strava/upload', { tcx, fit, name, externalId, description, trainer, sport: 'Run', start, secs, tz });
 }
 
 // One run's power, heart rate and speed streams (relay app-8), for the run-CP estimate.
