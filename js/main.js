@@ -848,7 +848,9 @@ function renderRide() {
   gt.classList.toggle('run', runBand);
   $('#hero').classList.toggle('run-band', runBand);
   $('#m-hr').textContent = s.live.hr || '–';
-  $('#m-hr-u').textContent = s.live.hr && ui.hrMax ? `bpm · ${Math.round(s.live.hr / ui.hrMax * 100)}% max` : 'bpm';
+  // Which source it is (a strap and the watch can both be on: the strap wins — see HR_FRESH_MS in engine.js).
+  const hrFrom = s.live.hr ? ({ watch: ' · watch', strap: ' · strap', trainer: ' · strap' })[s.live.hrSrc] || '' : '';
+  $('#m-hr-u').textContent = (s.live.hr && ui.hrMax ? `bpm · ${Math.round(s.live.hr / ui.hrMax * 100)}% max` : 'bpm') + hrFrom;
   const tot = s.compiled.total;
   $('#m-el').textContent = fmtDur(Math.floor(s.elapsed));
   $('#m-el-u').textContent = `of ${fmtDur(tot)}`;
@@ -1802,21 +1804,23 @@ async function pushToStrava(opts = {}) {
       : ui.stravaConnected === undefined ? 'Couldn’t reach Strava to check the connection — try again in a moment.' : 'Connect Strava in Settings first.');
     renderStravaSend(); return null;
   }
-  if (stravaBusy) { if (manual) { ui.stravaManualQ = opts; toast('Sending to Strava…'); } return null; }
+  if (stravaBusy) { if (manual) { ui.stravaManualQ = opts; if (!opts.follow) toast('Sending to Strava…'); } return null; }
   // Not sending now, but the Settings button and the rows still follow what's waiting (auto-upload off = the button is the way).
   if (!manual && settings.stravaAuto === false) { refreshStravaRows(); return null; }
   // An old relay (no /strava/manual) answered "Not found": wait 15 min (or until the app comes back) before asking again.
   if (!manual && ui.stravaOldAt && Date.now() - ui.stravaOldAt < 15 * 60e3) { refreshStravaRows(); return null; }
   stravaBusy = true;
-  const now = Date.now(), only = opts.only || null;
+  // only: one key, or (a manual push's follow-up) a list of them.
+  const now = Date.now(), only = opts.only || null, onlyList = only ? [].concat(only) : null;
   const res = { sent: 0, dup: 0, failed: 0, held: 0 };
   let changed = false, waits = [], again = false;
+  const retry = [];   // a manual push's follow-up: just these (file still being read / to go as a plain run)
   try {
     // Watch runs go only through a relay that takes them (app-6: distance, treadmill flag); an older one would make
     // bare copies with no distance, marked as sent for good — so they wait (a week) for the relay update.
     pruneTracks(now);
     const due = (t) => manual || now - t >= STRAVA_WAIT;
-    const want = (k, v) => !only || only[k] === v;
+    const want = (k, v) => !onlyList || onlyList.some((o) => o[k] === v);
     const runList = runStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS).filter((r) => want('run', r.at));
     const routes = runList.filter((r) => due(r.at)).map((r) => runRoute(r, now, manual));
     const runsDue = routes.filter((x) => !x.hold);
@@ -1849,7 +1853,10 @@ async function pushToStrava(opts = {}) {
         if (j.file && r?.pending) {
           // Strava is still reading the file: keep the record and look again in 2 min (a re-send finds the
           // finished activity — the relay's twin check or Strava's duplicate check — or a refusal → plain run).
-          waits.push(2 * 60e3); res.sent++; res.pending = true; if (manual && !opts.follow) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
+          // At most 10 looks (20 min) from here: past that, the next open / sync tries again.
+          j.run.pendN = (j.run.pendN || 0) + 1; store.saveSettings(settings);
+          if (j.run.pendN <= 10) { waits.push(2 * 60e3); retry.push({ run: j.run.at }); }
+          res.sent++; res.pending = true; if (manual && !opts.follow) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
         }
         if (r?.ok) {
           if (r.duplicate) res.dup++; else res.sent++;
@@ -1857,14 +1864,14 @@ async function pushToStrava(opts = {}) {
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
         } else if (j.file && r?.error) {
           // Strava couldn't read the file: the run goes as a plain run next time (no map / graphs, but it's there).
-          j.run.trackBad = true; store.saveSettings(settings); changed = true; again = true;
+          j.run.trackBad = true; store.saveSettings(settings); changed = true; again = true; retry.push({ run: j.run.at });
           if (manual) toast(`Strava couldn’t read ${j.name}’s map file — sending it as a plain run…`);
           noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the run’s file (${r.error}) — sending it as a plain run instead.` });
         }
       } catch (e) {
-        if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
+        if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; retry.push({ run: j.run.at }); if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
         // Strava refused the file outright three times: it goes as a plain run.
-        if (j.file && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { j.run.trackBad = true; again = true; } store.saveSettings(settings); }
+        if (j.file && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { j.run.trackBad = true; again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
         res.failed++;
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); if (manual) toast('Couldn’t send: the relay needs its update.'); break; }
         console.warn('Strava upload', e);
@@ -1887,7 +1894,8 @@ async function pushToStrava(opts = {}) {
   // Something still waiting out its 20 min: come back for it then (also on open / when the app comes back). A manual
   // push's own follow-up (file still being read, or to go as a plain run) stays manual, so auto-upload being off
   // doesn't strand it.
-  const follow = manual && (again || res.pending) ? { manual: true, only, follow: true } : {};
+  // Only the workouts that need it, so a "Send all" follow-up can't send one that finished since without its waits.
+  const follow = manual && retry.length ? { manual: true, only: retry, follow: true } : {};
   if (waits.length) { clearTimeout(stravaT); stravaT = setTimeout(() => pushToStrava(follow), Math.min(...waits) + 2000); }
   if (manual && !opts.follow) {
     if (res.none && res.held) toast('Not sent: watch runs and swims need the relay update first (Cloudflare → forge-relay).');
@@ -1966,7 +1974,7 @@ function stravaUnsentCount(now = Date.now()) {
 function renderStravaSend() {
   const b = $('#strava-send'); if (!b) return;
   const n = stravaUnsentCount();
-  b.hidden = !n; b.disabled = false;
+  b.hidden = !n; b.disabled = stravaBusy;
   b.textContent = `Send ${n} workout${n === 1 ? '' : 's'} to Strava now`;
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ui.stravaOldAt = 0; pushStravaSoon(); } });

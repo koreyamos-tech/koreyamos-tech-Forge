@@ -44,19 +44,18 @@ enum PowerSmooth {
         return out
     }
 
-    /// Readings per second the pod sends (about 1): from the usual wait between two readings, so neither a dropout
-    /// nor a burst of late ones changes it.
+    /// Readings per second the pod sends (about 1): readings ÷ time, each wait counted up to 2.5 s — so a dropout
+    /// doesn't slow it and readings delivered late, in pairs or bursts, don't halve it.
     static func rate(_ rs: [PowerReading]) -> Double {
-        var ds: [Double] = []
+        var n = 0.0, sum = 0.0
         if rs.count >= 2 {
             for i in 1..<rs.count {
-                let d = rs[i].t - rs[i - 1].t
-                if d > 0.3, d < 2.5 { ds.append(d) }
+                n += 1
+                sum += min(2.5, rs[i].t - rs[i - 1].t)
             }
         }
-        guard ds.count >= 3 else { return 1 }
-        ds.sort()
-        return min(4.0, max(0.4, 1 / ds[ds.count / 2]))
+        guard n >= 3, sum >= 3 else { return 1 }
+        return min(4.0, max(0.4, n / sum))
     }
 
     /// Where a real change began, or nil: the last 3 cleaned readings (`c`, all since the last change) are all above
@@ -80,6 +79,18 @@ enum PowerSmooth {
         return (up || down) ? last[0].t : nil
     }
 
+    /// After a change the first kept values are still on the way up (or down) and would hold the average back for
+    /// ~10 s. `vals` = the values since the change: while there are 4–8 and the newest 3 are all more than `margin`
+    /// beyond the first, the first is let go (true → start from the second). Used for power and for speed.
+    static func shedFirst(_ vals: [Double], margin: Double) -> Bool {
+        guard vals.count >= 4, vals.count <= 8 else { return false }
+        let f = vals[0]
+        let last = vals[(vals.count - 3)...]
+        let up = last.allSatisfy { $0 - f > margin }
+        let down = last.allSatisfy { f - $0 > margin }
+        return up || down
+    }
+
     /// Average of the last `secs` of readings (those since `changeAt`); nil when the newest (`lastAt`) is 6 s old.
     static func smooth(_ rs: [PowerReading], changeAt: TimeInterval, lastAt: TimeInterval, over secs: Double, at now: TimeInterval) -> Double? {
         guard now - lastAt < hold else { return nil }
@@ -87,6 +98,8 @@ enum PowerSmooth {
         var c = all.filter { $0.t >= changeAt && now - $0.t <= secs + 3 }
         if c.isEmpty, let l = all.last { c = [l] }
         guard !c.isEmpty else { return nil }
+        // One reading since a dropout: wait (up to 2.5 s) for a second before showing a number.
+        if c.count < 2, now - changeAt < 2.5 { return nil }
         let n = max(2, Int((secs * rate(rs)).rounded()))
         var sum = 0.0, k = 0.0
         for r in c.suffix(n) { sum += Double(r.w); k += 1 }
@@ -144,12 +157,14 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private var lastWasZero = false
     /// The pod's speed readings of the last 12 s, for a pace that sits still.
     private var speeds: [(t: TimeInterval, v: Double)] = []
+    private var speedStart = -TimeInterval.infinity     // a real change of speed began here: the pace average starts here
     private var shownPace: Double?                      // s per mile on screen
     private(set) var stats = StrydStats()
     private var statW: Int?                             // the reading before, for `stats`
 
-    /// Seconds since the watch started — never jumps, unlike Date().
-    static var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    /// Seconds on a clock that never jumps (unlike Date()) and keeps counting if the watch's processor naps
+    /// (unlike ProcessInfo.systemUptime, which would make a Bluetooth gap look shorter than it was).
+    static var clock: TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -173,7 +188,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         state = .off
         power = nil; speed = nil; cadence = nil
         readings = []; lastWasZero = false; shownW = nil; speeds = []; shownPace = nil
-        changeAt = -TimeInterval.infinity; lastPowerUp = -TimeInterval.infinity
+        changeAt = -TimeInterval.infinity; lastPowerUp = -TimeInterval.infinity; speedStart = -TimeInterval.infinity
     }
 
     /// At the start of a run (`stats` stay after `stop()`, so the finished run can send them).
@@ -281,20 +296,48 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         return nil
     }
 
-    /// Pace as speed (m/s): the pod's speed over 10 s, in 5 s/mi steps that only change once pace is 4 s/mi away —
-    /// the raw speed moved the pace by several seconds every second. Nil standing still or with no speed for 6 s.
+    /// Pace as speed (m/s): the pod's speed over 10 s (since the last real change of speed), in 5 s/mi steps that
+    /// only change once pace is 4 s/mi (0.6% at walking paces) away — the raw speed moved the pace by several seconds
+    /// every second. Nil with no speed for 6 s, and as soon as the newest speed is under 0.5 m/s (stopped — no
+    /// slower and slower paces on the way down).
     func paceSpeed() -> Double? {
         let now = Stryd.clock
-        guard let l = speeds.last, now - l.t < 6 else { shownPace = nil; return nil }
+        guard let l = speeds.last, now - l.t < 6, l.v >= 0.5 else { shownPace = nil; return nil }
         var sum = 0.0, k = 0.0
-        for r in speeds where now - r.t <= 10 { sum += r.v; k += 1 }
+        for r in speeds where r.t >= speedStart && now - r.t <= 10 { sum += r.v; k += 1 }
         let v = k > 0 ? sum / k : l.v
         guard v >= 0.5 else { shownPace = nil; return nil }
         let pace = 1609.344 / v
-        if let was = shownPace, abs(pace - was) < 4 { return 1609.344 / was }
+        if let was = shownPace, abs(pace - was) < max(4.0, 0.006 * pace) { return 1609.344 / was }
         let p = (pace / 5).rounded() * 5
         shownPace = p
         return 1609.344 / p
+    }
+
+    /// A speed reading: like power, a real change of speed restarts the pace average (the last 3 speeds all 10%+
+    /// above, or all below, the up-to-8 before them), and the first values after it are let go while still rising.
+    private func noteSpeed(_ v: Double, at up: TimeInterval) {
+        if let l = speeds.last { if up - l.t > 6 { speedStart = up } } else { speedStart = up }
+        speeds.append((t: up, v: v))
+        speeds.removeAll { up - $0.t > 12 }
+        var c: [Double] = []
+        for r in speeds where r.t >= speedStart { c.append(r.v) }
+        if c.count >= 5 {
+            let last = Array(c[(c.count - 3)...])
+            let old = Array(c[max(0, c.count - 11)..<(c.count - 3)])
+            if old.count >= 2 {
+                var sum = 0.0
+                for x in old { sum += x }
+                let m = sum / Double(old.count)
+                let up3 = last.allSatisfy { $0 > 1.1 * m }
+                let down3 = last.allSatisfy { $0 < 0.9 * m }
+                if up3 || down3 {
+                    speedStart = speeds[speeds.count - 3].t
+                    c = last
+                }
+            }
+        }
+        if let f = c.first, PowerSmooth.shedFirst(c, margin: 0.06 * f) { speedStart = speeds[speeds.count - c.count + 1].t }
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
@@ -310,6 +353,8 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             // Only the first 0 of a run: a real stop (a crossing) shows one reading later.
             let lone = w == 0 && !lastWasZero && (speed ?? 0) > 1 && since < 3
             lastWasZero = w == 0
+            // Back after a dropout (or the first reading): what came before says nothing about now — start again here.
+            if since > PowerSmooth.hold { changeAt = up; shownW = nil }
             stats.n += 1
             if w == 0 { stats.zeros += 1 }
             if since.isFinite {
@@ -325,7 +370,12 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             readings.removeAll { up - $0.t > 35 }
             if !lone {
                 readings.append(PowerReading(t: up, w: w)); power = w
-                if let cp = PowerSmooth.changePoint(PowerSmooth.cleaned(readings).filter({ $0.t >= changeAt })) { changeAt = cp }
+                var c = PowerSmooth.cleaned(readings).filter({ $0.t >= changeAt })
+                if let cp = PowerSmooth.changePoint(c) {
+                    changeAt = cp
+                    c = c.filter({ $0.t >= cp })
+                }
+                if let f = c.first, PowerSmooth.shedFirst(c.map({ Double($0.w) }), margin: max(6.0, 0.06 * Double(f.w))) { changeAt = c[1].t }
             }
         } else if ch.uuid == rscMeasure {
             // flags, speed uint16 (1/256 m/s), cadence uint8
@@ -333,8 +383,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             let up = Stryd.clock
             speed = v
             cadence = Int(b[3])
-            speeds.append((t: up, v: v))
-            speeds.removeAll { up - $0.t > 12 }
+            noteSpeed(v, at: up)
         }
     }
 }

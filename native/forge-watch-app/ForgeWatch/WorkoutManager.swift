@@ -128,7 +128,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var autoSaveAt: Date?
     let autoSaveAfter: TimeInterval = 180
     @Published var elapsed: Double = 0
+    // Heart rate as shown, counted and sent: the newest sample from the workout builder, only while that sample is at most
+    // `hrStale` s old (by the sample's own time). It used to be held for ever once samples stopped coming (loose band,
+    // optical dropout) — on the screen, in avg/max HR, HR drift and the phone's ride record.
     @Published var hr: Int?
+    private var hrAt: Date?                  // end time of the newest heart-rate sample
+    private var hrStale: TimeInterval { mode == .swim ? 60 : 15 }   // the wrist reads heart rate less often in water
+    private var hrStats = HrStats()
     @Published var power3: Int?          // shown power: Stryd's readings averaged over `powerWindow` s (3 / 5 / 10, tap to change), steadied
     // 10 s unless chosen otherwise (it was 5; Korey: "still inconsistent and bouncing too much" — a real change is
     // followed at once whatever the time, so 10 s costs almost nothing). A new key, so everyone starts from 10 once.
@@ -328,7 +334,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     private func reset() {
-        elapsed = 0; hr = nil; power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
+        elapsed = 0; hr = nil; hrAt = nil; hrStats = HrStats(); power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
         finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; builderDistance = 0; strydDistance = 0
@@ -484,6 +490,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
         var msg: [String: Any] = ["mode": m == .run ? "run" : strengthFeed ? "lift" : "ride", "t": Int(elapsed)]
+        let hrAge = hrAt.map { now.timeIntervalSince($0) }
+        if hr != nil, (hrAge ?? .infinity) > hrStale { hr = nil }   // no new sample for 15 s (swim 60 s): "--", count nothing
+        if m == .run {
+            let st = Stryd.shared
+            let cad = now.timeIntervalSince(st.lastData) < 4 ? st.cadence : nil
+            hrStats.note(hr: hr, age: hrAge, cadence: cad)
+        }
         if let h = hr { hrSum += Double(h); hrN += 1; hrMax = max(hrMax, h); msg["hr"] = h }
         if m == .run, let p = Stryd.shared.smooth(over: 5), let h = hr, h > 60, p > 0 { efP.append(p); efH.append(Double(h)) }
         if m == .swim { followSwim(); return }   // the phone stays in the locker
@@ -562,12 +575,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let ramp = abs(s.to - s.from) >= 0.03 * max(s.from, s.to)
         if ramp {
             if rampStep != i { rampStep = i; rampRef = t }
-            else if abs(t - rampRef) >= max(5, 0.04 * rampRef), !(endsInto && left <= 10) {
+            else if abs(t - rampRef) >= max(5, 0.04 * rampRef), !(endsInto && left <= 13) {
                 let up = t > rampRef
                 rampRef = t
                 let there = power3.map { up ? Double($0) >= t : Double($0) <= t } ?? false
                 if !there {
-                    WKInterfaceDevice.current().play(up ? .directionUp : .directionDown)
+                    // Not on top of another tap (an off-band nudge a moment ago): the words still show.
+                    if now.timeIntervalSince(lastNudge) >= 3 { WKInterfaceDevice.current().play(up ? .directionUp : .directionDown) }
                     cue = up ? "▲ SPEED UP" : "▼ SLOW DOWN"; cueUntil = now.addingTimeInterval(4)
                     lastNudge = now; offSince = nil   // the cue stands for the off-band tap
                 }
@@ -614,9 +628,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // MARK: HKLiveWorkoutBuilderDelegate
     func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
         let hrType = HKQuantityType(.heartRate)
-        if collectedTypes.contains(hrType), let q = workoutBuilder.statistics(for: hrType)?.mostRecentQuantity() {
+        // The newest sample and its own time (the builder delivers them in batches, about every few seconds), so a
+        // reading's age is known and an old one is never shown as current.
+        if collectedTypes.contains(hrType), let st = workoutBuilder.statistics(for: hrType), let q = st.mostRecentQuantity() {
             let v = Int(q.doubleValue(for: HKUnit.count().unitDivided(by: .minute())).rounded())
-            DispatchQueue.main.async { self.hr = v }
+            let at = st.mostRecentQuantityDateInterval()?.end ?? Date()
+            DispatchQueue.main.async { self.noteHr(v, at: at) }
         }
         let swimType = HKQuantityType(.distanceSwimming)
         if collectedTypes.contains(swimType), let q = workoutBuilder.statistics(for: swimType)?.sumQuantity() {
@@ -631,6 +648,38 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
+
+    // Main thread. A sample no newer than the last one (the statistics repeat it, or a late batch) changes nothing.
+    private func noteHr(_ v: Int, at: Date) {
+        guard v > 0 else { return }
+        if let prev = hrAt {
+            guard at > prev else { return }
+            hrStats.gap(at.timeIntervalSince(prev))
+        }
+        hrAt = at
+        hr = Date().timeIntervalSince(at) <= hrStale ? v : nil
+    }
+}
+
+// How the heart rate came in during a run — sent with runDone as `hrq` and kept in the phone's run log, so a lagging or
+// patchy wrist reading can be told apart from a real change: seconds with a reading (`n`) and without (`stale`), the
+// average and largest age of the reading in use (`age`, `maxAge`, s), the longest wait between new samples (`maxGap`),
+// and seconds with heart rate within 2 of the Stryd cadence (`lock`: an optical sensor can lock onto the footstrike).
+struct HrStats {
+    var fresh = 0, stale = 0, lock = 0
+    var ageSum = 0.0, maxAge = 0.0, maxGap = 0.0
+    mutating func note(hr: Int?, age: TimeInterval?, cadence: Int?) {
+        guard let h = hr else { stale += 1; return }
+        fresh += 1
+        let a = max(0, age ?? 0)
+        ageSum += a; maxAge = max(maxAge, a)
+        if let c = cadence, c >= 120, abs(h - c) <= 2 { lock += 1 }
+    }
+    mutating func gap(_ g: TimeInterval) { maxGap = max(maxGap, g) }
+    var dict: [String: Any] {
+        ["n": fresh, "stale": stale, "age": fresh > 0 ? (ageSum / Double(fresh) * 10).rounded() / 10 : 0.0,
+         "maxAge": (maxAge * 10).rounded() / 10, "maxGap": (maxGap * 10).rounded() / 10, "lock": lock]
+    }
 }
 
 extension WorkoutManager {
@@ -674,6 +723,8 @@ extension WorkoutManager {
         d["outdoor"] = outdoor      // treadmill vs outdoor, for the Strava upload
         // How the Stryd's power came in (readings, gaps, bursts, drops — kept in the phone's run log, `ble`).
         if Stryd.shared.stats.n > 0 { d["ble"] = Stryd.shared.stats.dict }
+        // How the heart rate came in (fresh / missing seconds, age, longest gap, cadence lock) — `hrq` in the run log.
+        if hrStats.fresh + hrStats.stale > 0 { d["hrq"] = hrStats.dict }
         // The second-by-second record goes as a file (WatchConnectivity file transfer, queued like the result); the phone
         // turns it into the Strava upload with map, splits and graphs. `track` tells the phone to wait for it.
         if let url = RunTrack.shared.write(at: at, start: runStart.timeIntervalSince1970 * 1000, outdoor: outdoor) {
@@ -806,6 +857,8 @@ extension WorkoutManager {
         let keepLast = lastRef
         applyLiftState(w)
         if lastRef == nil { lastRef = keepLast }
+        // A Just right given here before the phone's session took over stays answered (the phone only says "right").
+        for (r, d) in placed where d.rated { if let k = liftDone.lastIndex(where: { $0.ref == r }) { liftDone[k].rated = true } }
     }
     private func tellEdits(e: Int) {
         let list = liftSets.indices.filter { $0 >= liftIdx && liftSets[$0].e == e }.compactMap { i -> [String: Any]? in

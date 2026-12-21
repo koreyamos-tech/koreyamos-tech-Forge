@@ -187,10 +187,7 @@ export class BleDevice extends Emitter {
     this.kind = 'hr';
     const s = await this._svc(server, HRS);
     if (!s) throw new Error('No heart-rate service');
-    await this._notify(s, HR_MEAS, (dv) => {
-      const f = dv.getUint8(0);
-      this._data({ hr: f & 1 ? dv.getUint16(1, true) : dv.getUint8(1) });
-    });
+    await this._notify(s, HR_MEAS, (dv) => { const d = parseHRM(dv); if (d) this._data(d); });
   }
 
   // ---------- Cadence sensor (CSC crank data, or a power meter's crank data) ----------
@@ -295,6 +292,19 @@ export function parseIBD(dv) {
   if (f & 0x0100) i += 5;
   if (f & 0x0200) { const hr = dv.getUint8(i); if (hr) out.hr = hr; i += 1; }
   return out;
+}
+
+// Heart Rate Measurement (0x2A37): flags bit 0 = the value is uint16 (else uint8), bits 1–2 = sensor contact
+// (0b10 = the strap can tell and it is NOT touching the skin: the value is meaningless — many straps send 0 or keep
+// repeating the last number). A reading without contact, a 0 or a short packet gives null (nothing sent, so the ride
+// treats the strap as quiet). Energy expended and RR intervals that may follow aren't used.
+export function parseHRM(dv) {
+  if (dv.byteLength < 2) return null;
+  const f = dv.getUint8(0);
+  if ((f & 0x06) === 0x04) return null;
+  if (f & 1 && dv.byteLength < 3) return null;
+  const hr = f & 1 ? dv.getUint16(1, true) : dv.getUint8(1);
+  return hr > 0 && hr < 250 ? { hr } : null;
 }
 
 // CSC Measurement (0x2A5B): flags, [wheel revs u32 + time u16], [crank revs u16 + time u16 (1/1024 s)].

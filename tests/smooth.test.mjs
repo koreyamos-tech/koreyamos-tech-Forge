@@ -1,5 +1,5 @@
 // Live Stryd power and pace that sit still (js/smooth.js; the watch does the same in Stryd.swift). Run: node tests/smooth.test.mjs
-import { PowerSmoother, PaceSmoother, cleaned, rate, changePoint, stick } from '../js/smooth.js';
+import { PowerSmoother, PaceSmoother, cleaned, rate, changePoint, shedFirst, stick } from '../js/smooth.js';
 import { Emitter } from '../js/ble.js';
 import { Session } from '../js/engine.js';
 
@@ -51,8 +51,55 @@ for (const secs of [3, 5, 10]) {
   ok(Math.round(f.smooth(10, 9.5)) === 170, 'so 10 s shows 170 right away (not 191)');
   const g = new PowerSmoother();
   [200, 204, 197, 202, 196, 203, 199, 205, 196, 204, 198, 203].forEach((w, i) => g.add(i, w));
-  ok(g.changeAt === -Infinity, 'ordinary ±2% wobble never restarts the average');
+  ok(g.changeAt === 0, 'ordinary ±2% wobble never restarts the average');
   ok(changePoint([{ t: 0, w: 200 }, { t: 1, w: 200 }, { t: 2, w: 215 }, { t: 3, w: 185 }, { t: 4, w: 215 }]) === null, 'up-down-up is not a change');
+}
+
+// --- after a change, the readings still on the way up don't hold the average back (10 s was 4–10% low for ~10 s) ---
+{
+  // jog 180 → 300 with a 3 s rise and a real pod's ±1% wobble
+  const ws = [...Array(20).fill(0).map((_, i) => 180 + (i % 3) - 1), 215, 255, 285, ...Array(20).fill(0).map((_, i) => 299 + [0, 2, -2, 1, -1][i % 5])];
+  for (const secs of [5, 10]) {
+    const o = play(ws, secs);
+    const low = o.slice(25, 40).filter((v) => v < 0.96 * 300).length;
+    ok(low === 0 && o[24] >= 0.92 * 300, `${secs} s: 180 → 300 W is within 8% 2 s after the pod gets there (${o[24]}) and within 4% from 3 s (${o.slice(25, 30).join(', ')})`);
+  }
+  const dn = play([...ws.slice(23), 270, 225, 190, ...Array(15).fill(0).map((_, i) => 180 + (i % 3) - 1)], 10);
+  ok(dn.slice(25, 38).every((v) => v <= 1.04 * 180), `10 s: and 300 → 180 is not left high (${dn.slice(25, 30).join(', ')})`);
+  ok(shedFirst([215, 255, 285, 299], 13) && !shedFirst([299, 301, 297, 300], 18) && !shedFirst([215, 255, 285], 13), 'shedFirst: only while the newest 3 are all well past the first kept reading');
+  ok(!shedFirst([200, 230, 231, 229, 230, 231, 229, 230, 231], 12), 'shedFirst: and only in the first 8 readings after a change');
+}
+
+// --- back after a Bluetooth dropout: nothing from before the gap is mixed in ---
+{
+  const f = new PowerSmoother();
+  for (let i = 0; i < 20; i++) f.add(i, 300);
+  ok(f.shown(10, 24.5) === 300 && f.shown(10, 26.5) === null, 'dropout: the number holds 6 s, then nothing');
+  f.add(28, 180);
+  ok(f.changeAt === 28 && f.shown(10, 28.4) === null, 'dropout: the first reading back restarts the average, and one reading alone shows nothing yet');
+  f.add(29, 181);
+  ok(f.shown(10, 29.4) === 181 || f.shown(10, 29.4) === 180, `dropout 8 s, 300 → 180: shows ${f.shown(10, 29.4)} with the second reading (it showed 276, 252)`);
+  const g = new PowerSmoother();
+  for (let i = 0; i < 20; i++) g.add(i, 300);
+  g.add(40, 130);
+  ok(g.shown(10, 43) === 130, 'dropout: a single reading is shown after 2.5 s if no second one comes');
+  const h = new PowerSmoother();
+  for (let i = 0; i < 20; i++) h.add(i, 300);
+  h.add(23, 296); h.add(23.02, 297);
+  ok(h.changeAt !== 23 && Math.abs(h.shown(10, 23.4) - 300) <= 2, 'a 3 s gap is not a dropout: the average carries on');
+}
+
+// --- the pod's rate: readings ÷ time, however Bluetooth bunches them ---
+{
+  const at = (ts) => ts.map((t) => ({ t, w: 200 }));
+  const pairs = at(Array.from({ length: 30 }, (_, i) => Math.floor(i / 2) * 2 + (i % 2) * 0.02));
+  ok(Math.abs(rate(pairs) - 1) < 0.08, `two readings every 2 s is still one a second (${rate(pairs).toFixed(2)}; it was 0.51, halving the window)`);
+  const f = new PowerSmoother();
+  pairs.forEach((r, i) => f.add(r.t, 200 + i));          // rising 1 W a reading
+  ok(Math.abs(f.smooth(10, 28.5) - (229 - 4.5)) < 0.6, '10 s then averages 10 readings, not 5');
+  ok(rate(at(Array.from({ length: 30 }, (_, i) => i))) === 1, 'one a second = 1');
+  ok(Math.abs(rate(at([...Array.from({ length: 15 }, (_, i) => i), ...Array.from({ length: 15 }, (_, i) => i + 20)])) - 1) < 0.08, 'a 5 s dropout does not slow it');
+  ok(Math.abs(rate(at(Array.from({ length: 40 }, (_, i) => i * 0.7))) - 1 / 0.7) < 0.01, 'a pod sending every 0.7 s = 1.43');
 }
 
 // --- late and bunched readings (Bluetooth foot → wrist) count once each ---
@@ -95,6 +142,21 @@ ok(stick(200, 240) === 240 && stick(300, 304.5) === 301, 'a big move jumps strai
   ok(p.shownPace(126) === null && p.shownSpeed(126) === null, 'pace: nothing after 6 s without speed');
   const q = new PaceSmoother(); for (let i = 0; i < 12; i++) q.add(i, 0.2);
   ok(q.shownPace(11.5) === null, 'pace: standing still shows nothing');
+  // interval start: 2.0 → 3.0 m/s over 3 s (13:25 → 8:55 /mi)
+  const run = (vs) => { const x = new PaceSmoother(); return vs.map((v, i) => { x.add(i, v); return x.shownPace(i + 0.3); }); };
+  const up = run([...Array(15).fill(2.0), 2.3, 2.7, 3.0, ...Array(12).fill(3.0)]);
+  ok(up[19] === 535 && up[18] <= 560, `pace: a new interval's pace shows 2 s after the pod gets there (it took 9 s): ${up.slice(17, 21).join(', ')} s/mi`);
+  const down = run([...Array(15).fill(3.0), 2.6, 2.2, 2.0, ...Array(12).fill(2.0)]);
+  ok(down[19] === 805, 'pace: and back down to the jog as fast');
+  const stop = run([...Array(15).fill(2.5), 1.5, 0.6, 0.1, 0, 0, 0, 0]);
+  ok(stop[17] === null && stop.slice(17).every((v) => v === null) && stop.slice(0, 17).every((v) => v <= 735), `pace: stopping shows nothing at once, never a crawl (${stop.slice(14, 19).map((v) => v ?? '--').join(', ')})`);
+  const gap = new PaceSmoother(); for (let i = 0; i < 12; i++) gap.add(i, 3.0); gap.add(20, 2.0); gap.add(21, 2.0);
+  ok(gap.shownPace(21.3) === 805, 'pace: back after a dropout starts again from the new speed');
+  // walking 20:00 /mi with ±1% speed wobble: 5 s/mi is under 1% there, so the hold is 0.6% of pace
+  let sd = 7; const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const walk = run(Array.from({ length: 300 }, () => 1.34 * (1 + 0.012 * (rnd() + rnd() + rnd() - 1.5)))).slice(15);
+  const wc = walk.filter((v, i) => i > 0 && v !== walk[i - 1]).length;
+  ok(wc <= 6, `pace: walking pace changes ${wc} times in 5 min (14 with a flat 4 s/mi hold)`);
 }
 
 // --- the phone's own run screen uses it (bike power stays the plain 3 s average) ---

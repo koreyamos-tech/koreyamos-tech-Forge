@@ -30,14 +30,13 @@ export function cleaned(rs) {
   return out;
 }
 
-/** Readings per second the pod sends (about 1): from the usual wait between two readings, so neither a dropout nor
- *  a burst of late ones changes it. */
+/** Readings per second the pod sends (about 1): readings ÷ time, each wait counted up to 2.5 s — so a dropout
+ *  doesn't slow it and readings delivered late, in pairs or bursts, don't halve it. */
 export function rate(rs) {
-  const ds = [];
-  for (let i = 1; i < rs.length; i++) { const d = rs[i].t - rs[i - 1].t; if (d > 0.3 && d < 2.5) ds.push(d); }
-  if (ds.length < 3) return 1;
-  ds.sort((x, y) => x - y);
-  return Math.min(4, Math.max(0.4, 1 / ds[ds.length >> 1]));
+  let n = 0, sum = 0;
+  for (let i = 1; i < rs.length; i++) { n++; sum += Math.min(2.5, rs[i].t - rs[i - 1].t); }
+  if (n < 3 || sum < 3) return 1;
+  return Math.min(4, Math.max(0.4, n / sum));
 }
 
 /** Where a real change began, or null: the last 3 cleaned readings (`c`, all since the last change) are all above or
@@ -51,6 +50,15 @@ export function changePoint(c) {
   const sd = Math.sqrt(old.reduce((a, r) => a + (r.w - m) ** 2, 0) / old.length);
   const th = Math.max(6, 0.06 * m, 2.5 * sd);
   return last.every((r) => r.w - m > th) || last.every((r) => m - r.w > th) ? last[0].t : null;
+}
+
+/** After a change the first kept values are still on the way up (or down) and would hold the average back for
+ *  ~10 s. `vals` = the values since the change: while there are 4–8 and the newest 3 are all more than `margin`
+ *  beyond the first, the first is let go (true → start from the second). */
+export function shedFirst(vals, margin) {
+  if (vals.length < 4 || vals.length > 8) return false;
+  const f = vals[0], last = vals.slice(-3);
+  return last.every((v) => v - f > margin) || last.every((v) => f - v > margin);
 }
 
 /** The number to show: `shown` stays while `value` is within ±max(2 W, 1%) of it, is pulled along at that distance
@@ -72,12 +80,16 @@ export class PowerSmoother {
     // A lone 0 W while still running is a missed reading, not a stop (a real stop shows one reading later).
     const lone = w === 0 && !this.lastZero && moving && t - this.lastAt < 3;
     this.lastZero = w === 0;
+    // Back after a dropout (or the first reading): what came before says nothing about now — start again here.
+    if (t - this.lastAt > POWER_HOLD) { this.changeAt = t; this.disp = null; }
     this.lastAt = t;
     if (lone) return;
     this.rs.push({ t, w });
     while (this.rs.length && t - this.rs[0].t > KEEP) this.rs.shift();
-    const cp = changePoint(cleaned(this.rs).filter((r) => r.t >= this.changeAt));
-    if (cp != null) this.changeAt = cp;
+    let c = cleaned(this.rs).filter((r) => r.t >= this.changeAt);
+    const cp = changePoint(c);
+    if (cp != null) { this.changeAt = cp; c = c.filter((r) => r.t >= cp); }
+    if (c.length && shedFirst(c.map((r) => r.w), Math.max(6, 0.06 * c[0].w))) this.changeAt = c[1].t;
   }
   /** Average of the last `secs` of the pod's readings (since the last real change); null with no power for 6 s. */
   smooth(secs, now) {
@@ -86,6 +98,8 @@ export class PowerSmoother {
     let c = all.filter((r) => r.t >= this.changeAt && now - r.t <= secs + 3);
     if (!c.length) c = all.slice(-1);
     if (!c.length) return null;
+    // One reading since a dropout: wait (up to 2.5 s) for a second before showing a number.
+    if (c.length < 2 && now - this.changeAt < 2.5) return null;
     c = c.slice(-Math.max(2, Math.round(secs * rate(this.rs))));
     return c.reduce((a, r) => a + r.w, 0) / c.length;
   }
@@ -105,16 +119,33 @@ export class PowerSmoother {
 }
 
 const MILE = 1609.344;
-/** Pace: the pod's speed over 10 s, shown in 5 s/mi steps that only change once pace is 4 s/mi away. */
+/** Pace: the pod's speed over 10 s, shown in 5 s/mi steps that only change once pace is 4 s/mi (0.6% at walking
+ *  paces) away. Like power, a real change of speed restarts the average, and a stop shows at once. */
 export class PaceSmoother {
   constructor() { this.reset(); }
-  reset() { this.vs = []; this.pace = null; }
-  add(t, v) { this.vs.push({ t, v }); while (this.vs.length && t - this.vs[0].t > 12) this.vs.shift(); }
-  /** m/s over the last 10 s; null when the pod has sent no speed for 6 s. */
+  reset() { this.vs = []; this.pace = null; this.start = -Infinity; }
+  add(t, v) {
+    const l = this.vs[this.vs.length - 1];
+    if (!l || t - l.t > 6) this.start = t;        // back after a dropout: start again
+    this.vs.push({ t, v });
+    while (this.vs.length && t - this.vs[0].t > 12) this.vs.shift();
+    let c = this.vs.filter((r) => r.t >= this.start).map((r) => r.v);
+    // The last 3 speeds all 10%+ above, or all below, the up-to-8 before them: a new pace begins there.
+    if (c.length >= 5) {
+      const last = c.slice(-3), old = c.slice(Math.max(0, c.length - 11), c.length - 3);
+      const m = old.reduce((a, x) => a + x, 0) / old.length;
+      if (old.length >= 2 && (last.every((x) => x > 1.1 * m) || last.every((x) => x < 0.9 * m))) {
+        this.start = this.vs[this.vs.length - 3].t; c = last;
+      }
+    }
+    if (c.length && shedFirst(c, 0.06 * c[0])) this.start = this.vs[this.vs.length - c.length + 1].t;
+  }
+  /** m/s over the last 10 s (since the last change of pace); null when the pod has sent no speed for 6 s or the
+   *  newest speed is under 0.5 m/s (stopped — no slower and slower paces on the way down). */
   speed(now) {
     const l = this.vs[this.vs.length - 1];
-    if (!l || now - l.t >= 6) return null;
-    const c = this.vs.filter((r) => now - r.t <= 10);
+    if (!l || now - l.t >= 6 || l.v < 0.5) return null;
+    const c = this.vs.filter((r) => r.t >= this.start && now - r.t <= 10);
     return c.length ? c.reduce((a, r) => a + r.v, 0) / c.length : l.v;
   }
   /** Seconds per mile to show; null when standing or walking very slowly (< 0.5 m/s) or without data. */
@@ -122,7 +153,7 @@ export class PaceSmoother {
     const v = this.speed(now);
     if (v == null || v < 0.5) { this.pace = null; return null; }
     const p = MILE / v;
-    if (this.pace == null || Math.abs(p - this.pace) >= 4) this.pace = Math.round(p / 5) * 5;
+    if (this.pace == null || Math.abs(p - this.pace) >= Math.max(4, 0.006 * p)) this.pace = Math.round(p / 5) * 5;
     return this.pace;
   }
   /** The same as m/s (what the pace formatters take). */

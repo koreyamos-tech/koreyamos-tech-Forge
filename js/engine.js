@@ -11,6 +11,14 @@ const RUN_AVG = 10;
 // ?speed=N fast-forwards the clock (testing only).
 const SPEED = Math.max(1, +new URLSearchParams(globalThis.location?.search || '').get('speed') || 1);
 
+// Heart rate: each source's newest reading is used only while it is fresh. A source that stops sending (strap off the
+// skin, watch out of reach) used to keep its last number on the screen, in the HR line and in every second of the ride
+// record (avg/max HR, relative effort, TRIMP, W per beat) for as long as the silence lasted.
+// With two sources a chest strap wins over the Apple Watch (optical wrist heart rate lags a strap by several seconds at
+// an effort change, and the watch's own samples arrive a few seconds apart): a strap of its own, else the watch loses to
+// a strap paired to the trainer / PM5. `live.hrSrc` says which one is shown: 'strap' | 'trainer' | 'watch'.
+export const HR_FRESH_MS = 6000;
+
 export class Session extends Emitter {
   constructor({ workout, settings, trainer, stryd, hr, cad }) {
     super();
@@ -27,7 +35,8 @@ export class Session extends Emitter {
     this.bias = 100;               // intensity %
     this.mode = 'erg';             // 'erg' (trainer holds the target) | 'slope' (you ride a hill; grade %)
     this.grade = 0;
-    this.live = { power: 0, cadence: 0, hr: null, speed: 0 };
+    this.live = { power: 0, cadence: 0, hr: null, hrSrc: null, speed: 0 };
+    this._hrIn = {};               // 'dev' (the heart-rate device) / 'trainer' → { v, at } newest reading
     this.pw = [];                  // [time, watts] of every power reading in the last few seconds → 3 s average
     this.runPw = new PowerSmoother();   // runs: the Stryd's power and pace, steadied like on the watch
     this.runPace = new PaceSmoother();
@@ -67,11 +76,26 @@ export class Session extends Emitter {
       if (d.cadence != null && !this._ownCad()) this.live.cadence = d.cadence;
       if (d.speed != null) { this.live.speed = d.speed; if (this.sport === 'run') this.runPace.add(Date.now() / 1000, d.speed); }
       if (d.distance != null) this.live.deviceDist = d.distance;
-      if (d.hr != null && !(this.hr && this.hr.state === 'connected')) this.live.hr = d.hr;
+      if (d.hr != null) this._noteHr('trainer', d.hr);
     }));
-    if (this.hr) this._offs.push(this.hr.on('data', (d) => { if (d.hr != null) this.live.hr = d.hr; }));
+    if (this.hr) this._offs.push(this.hr.on('data', (d) => { if (d.hr != null) this._noteHr('dev', d.hr); }));
     // A separate cadence sensor (bike only) wins over the trainer's / PM5's cadence while it's connected.
     if (this.cad && this.sport === 'bike') this._offs.push(this.cad.on('data', (d) => { if (d.cadence != null) this.live.cadence = d.cadence; }));
+  }
+
+  _noteHr(src, v, now = Date.now()) {
+    if (!(v > 0 && v < 250)) return;
+    this._hrIn[src] = { v, at: now };
+    this._pickHr(now);
+  }
+
+  _pickHr(now = Date.now()) {
+    const fresh = (x) => x && now - x.at <= HR_FRESH_MS ? x : null;
+    const dev = fresh(this._hrIn.dev), tr = fresh(this._hrIn.trainer);
+    const watch = this.hr?.kind === 'watch';
+    const pick = watch ? (tr ? [tr, 'trainer'] : dev ? [dev, 'watch'] : null) : (dev ? [dev, 'strap'] : tr ? [tr, 'trainer'] : null);
+    this.live.hr = pick ? pick[0].v : null;
+    this.live.hrSrc = pick ? pick[1] : null;
   }
 
   _ownCad() { return this.sport === 'bike' && this.cad?.state === 'connected'; }
@@ -191,6 +215,7 @@ export class Session extends Emitter {
     const now = performance.now();
     const dt = (now - this._last) / 1000;
     this._last = now;
+    this._pickHr();   // a source gone quiet stops counting (shown "–", recorded as no heart rate)
     const moving = (this.live.power || 0) > 0 || (this.live.cadence || 0) > 0;
 
     if (this.state === 'ready' && (this.live.power || 0) > 20) this.start();

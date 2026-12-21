@@ -185,7 +185,8 @@ export class WatchHrDevice extends Emitter {
     if (!st.installed) throw new Error('Forge isn’t on your watch yet — open the Watch app on the iPhone → Forge → Install');
     this._set('connecting');
     this._subs.push(await W.addListener('live', (m) => {
-      if (m.hr == null) return;
+      // The watch leaves `hr` out once its newest sample is 15 s old: the tile then shows "—", not the last number.
+      if (m.hr == null) { if (m.t != null && !m.ended && !m.events) this.data.hr = null; return; }
       this._last = Date.now();
       if (this.state !== 'connected') this._set('connected');
       this.data.hr = m.hr;
