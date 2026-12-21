@@ -91,5 +91,19 @@ const thr = { sport: 'bike', cat: 'Threshold', secs: 3720, comp: 96, under: 2, o
 ok(H.voteOf({ feel: 'easy', sport: 'run', int: 'hard', comp: 30, under: 65, drift: 3, done: 1 }) === 0, 'Too easy + struggle: no vote');
 ok(H.voteOf({ feel: 'easy', sport: 'run', int: 'hard', comp: 90, drift: 2, done: 1 }) === 1, 'Too easy on target: up as before');
 
+// A zone ride counted as not completed by the level rules (finished, but 62% in the zone): worded from that, not
+// "You couldn't finish".
+{
+  const a = H.analyse({ sport: 'bike', cat: 'Sweet Spot', secs: 1800, comp: 62, under: 20, over: 18, power: 210, ref: 250, done: 1, feel: 'fail', feelLabel: 'Hard (just right)', notCompleted: true, levels: true, state: { net: -1, bias: -0.25 } });
+  ok(!/couldn’t finish/i.test(a.matchText) && /You said Hard \(just right\), but it counts as not completed — in the zone only 62% of the work/.test(a.matchText), `not completed by the numbers: ${a.matchText}`);
+  const g = H.analyse({ sport: 'bike', cat: 'Threshold', secs: 2700, comp: 80, drift: 3, power: 240, ref: 250, done: 0.95, feel: 'fail', feelLabel: 'Couldn’t finish', levels: true });
+  ok(/^You couldn’t finish\./.test(g.matchText) && !/stopped at/.test(g.matchText), `he said Couldn't finish: no invented "stopped at 60%" (${g.matchText})`);
+}
+// Nothing says what it was for: "Hard" is taken as said, not as "an easy session shouldn't feel hard".
+{
+  const a = H.analyse({ sport: 'bike', secs: 0, feel: 'hard' });
+  ok(a.intended === null && !/easy session/.test(a.matchText) && /goes by your answer alone/.test(a.matchText), `unknown session, Hard: ${a.matchText}`);
+}
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

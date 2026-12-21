@@ -51,6 +51,10 @@ const chk = (o) => G.check({ ...base, ...o });
   // Races.
   assert.equal(G.classify({ source: 'strava', sport: 'run', name: 'Turkey Trot 10K race', startedAt: at(1), summary: { secs: 2700 } }, ref).what, 'a race');
   assert.equal(G.classify({ source: 'strava', sport: 'bike', name: '70.3 race power 2×15', startedAt: at(1), summary: { secs: 3600 } }, ref).what === 'a race', false, '"race power" is not a race');
+  // Forge's own workout names and everyday titles with 5k / 10k in them are not races.
+  for (const name of ['10K run power 4×6', '5K run power 5×3', 'Marathon run power 3×10', 'Morning 5k', '10K recovery jog', 'Evening 10k easy'])
+    assert.notEqual(G.classify({ source: 'strava', sport: 'run', name, startedAt: at(1), summary: { secs: 2400, avgPower: 210 } }, ref).what, 'a race', `"${name}" is not a race`);
+  assert.equal(G.classify({ source: 'strava', sport: 'run', name: 'Turkey Trot 10K', startedAt: at(1), summary: { secs: 2700 } }, ref).what, 'a race');
   assert.equal(G.classify(run(1, 7, 40, 'Endurance'), { ...ref, raceDate: P.iso(new Date(at(1))) }).int, true, 'a run on race day is the race');
   // Legs.
   assert.equal(G.classify(gym(1, 18, 'lowerA'), ref).legs, true);
@@ -150,8 +154,9 @@ const chk = (o) => G.check({ ...base, ...o });
   assert.equal(chk({ kind: 'int', sport: 'bike', acts, status: 'amber' }).act, 'ease');
   // A week ago today (7 calendar days) is outside the window.
   assert.equal(chk({ kind: 'int', sport: 'run', acts: [ride(7, 18, 60, 'VO2 Max'), run(4, 7, 50, 'Threshold')], status: 'green' }).act, 'ok');
-  // Three already: no fourth, even on the bike on green.
-  assert.equal(chk({ kind: 'int', sport: 'bike', acts: [...acts, ride(3, 7, 60, 'Threshold')], status: 'green' }).act, 'ease');
+  // Three already: no fourth, even on the bike on green — the easy version, not one notch off.
+  const four = chk({ kind: 'int', sport: 'bike', acts: [...acts, ride(3, 7, 60, 'Threshold')], status: 'green' });
+  assert.equal(four.act, 'easy'); assert.equal(four.rule, 'S1'); assert.match(four.why, /a fourth this week/);
 }
 // S5: heavy legs the day before a key run.
 {
@@ -167,7 +172,7 @@ const chk = (o) => G.check({ ...base, ...o });
   // Conservative: never a third; hard runs 72 h always; nights 1–3.
   const two = [ride(6, 18, 60, 'VO2 Max'), run(4, 7, 50, 'Threshold')];
   const c = chk({ kind: 'int', sport: 'bike', acts: two, status: 'green', push: 'conservative' });
-  assert.equal(c.act, 'ease'); assert.match(c.why, /Conservative: never a third hard session/);
+  assert.equal(c.act, 'easy', 'Conservative: a third is the easy version'); assert.match(c.why, /Conservative: never a third hard session/);
   const c72 = chk({ kind: 'int', sport: 'run', acts: [run(2, 6, 50, 'Threshold')], status: 'green', push: 'conservative' });
   assert.equal(c72.act, 'ease'); assert.match(c72.why, /Conservative: hard runs always get 72 h/);
   // Aggressive: a third for rides on amber, for runs on green ≥ 72 h after the last hard run.
@@ -177,7 +182,7 @@ const chk = (o) => G.check({ ...base, ...o });
   assert.equal(chk({ kind: 'int', sport: 'run', acts: two, status: 'green', push: 'aggressive' }).act, 'ok', 'run: last hard run 4 days ago');
   assert.equal(chk({ kind: 'int', sport: 'run', acts: [ride(6, 18, 60, 'VO2 Max'), run(2, 18, 50, 'Threshold')], status: 'green', push: 'aggressive' }).act, 'ease', 'run: last hard run under 72 h');
   assert.equal(chk({ kind: 'int', sport: 'run', acts: two, status: 'amber', push: 'aggressive' }).act, 'ease', 'run on amber');
-  assert.equal(chk({ kind: 'int', sport: 'bike', acts: [...two, ride(3, 7, 60, 'Threshold')], status: 'green', push: 'aggressive' }).act, 'ease', 'never a fourth');
+  assert.equal(chk({ kind: 'int', sport: 'bike', acts: [...two, ride(3, 7, 60, 'Threshold')], status: 'green', push: 'aggressive' }).act, 'easy', 'never a fourth');
   // Floors hold under Aggressive.
   assert.equal(chk({ kind: 'int', sport: 'bike', acts: [ride(0, 1, 60, 'VO2 Max')], status: 'green', push: 'aggressive' }).act, 'ease', 'same day, same sport');
   assert.equal(chk({ kind: 'int', sport: 'run', acts: [run(1, 18, 50, 'Threshold')], status: 'green', push: 'aggressive' }).act, 'easy', '< 18 h run');

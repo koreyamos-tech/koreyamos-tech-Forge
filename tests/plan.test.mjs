@@ -50,6 +50,21 @@ for (const rt of ['703', 'duathlon']) {
   const hw = week({ ...P.defaultPlan(), raceType: rt }, '2027-02-01');
   ok(hw[1].items.some((i) => i.quality) && hw[3].items.some((i) => i.role === 'runQ'), `${rt}: home week keeps Tue ride, Thu run`);
 }
+// Run-race week offshore: Tuesday's intervals move to Wednesday, so the race-pace run moves off Thursday (two hard runs
+// back to back) to the week's next easy-run day, its strength going along.
+for (const rt of ['10k', '5k', 'half', 'marathon']) {
+  const plan = { ...P.defaultPlan(), raceType: rt, hitches: [hitch] };
+  for (const mon of ['2027-01-04', '2027-01-11']) {
+    const w = week(plan, mon);
+    const iI = w.findIndex((x) => x.items.some((i) => i.role === 'runI')), iQ = w.findIndex((x) => x.items.some((i) => i.role === 'runQ'));
+    ok(iI >= 0 && iQ >= 0 && Math.abs(iQ - iI) >= 2, `${rt} ${mon}: intervals ${w[iI]?.d}, race-pace run ${w[iQ]?.d} — not back to back`);
+    ok(w[iQ].items.some((i) => i.role === 'runQ' && i.noGoSpace), `${rt} ${mon}: the moved run says why`);
+    ok(w.every((x, i) => !(x.items.some(legs) && w[i + 1]?.items.some(KEY))), `${rt} ${mon}: no heavy legs the day before a key session`);
+    ok(w.filter((x) => x.items.some((i) => i.kind === 'gym' || i.kind === 'tonal')).length >= 4, `${rt} ${mon}: strength still 4×`);
+  }
+  const hw = week({ ...P.defaultPlan(), raceType: rt }, '2027-02-01');
+  ok(hw[1].items.some((i) => i.role === 'runI') && hw[3].items.some((i) => i.role === 'runQ'), `${rt}: home week keeps Tue intervals, Thu race pace`);
+}
 // Missed sessions.
 {
   // Offshore, the swap-back week: Wednesday's race-pace run missed (the gym done), today Thursday (quality ride today,
@@ -119,6 +134,18 @@ for (const rt of ['703', 'duathlon']) {
   const sat = wt.find((i) => i.role === 'L');
   ok(sat?.rp === 10 && sat.ref === 'tri:bike-long:auto:rp10' && sat.auto, `its race-power minutes go into Saturday's long ride (${sat?.ref})`);
   ok(rt.notes.some((n) => /so it goes into Sat's long ride instead: \+10 min at race power/.test(n)), 'and the note says so');
+  // Only what the long session has room for: none → let go with the reason; 5 → "+5 min" (main.js roomOf resolves it).
+  const r0 = P.compensate(hp, { today: '2027-02-04', fallback: 'home', acts: a, roomOf: () => 0 });
+  ok(!P.itemsIn(r0.plan, '2027-02-06', '2027-02-06', 'home').find((i) => i.role === 'L')?.rp && r0.notes.some((n) => /wasn't made up: .*has no room for more race-power time/.test(n)), 'no room in the long ride: not folded, and the note says why');
+  const r5 = P.compensate(hp, { today: '2027-02-04', fallback: 'home', acts: a, roomOf: (it, n) => Math.min(n, 7) });
+  const s5 = P.itemsIn(r5.plan, '2027-02-06', '2027-02-06', 'home').find((i) => i.role === 'L');
+  ok(s5?.rp === 5 && s5.ref === 'tri:bike-long:auto:rp5' && r5.notes.some((n) => /\+5 min at race power/.test(n)), `room for 7: folds 5 and says +5 (${s5?.ref})`);
+  // "Change to" another workout on the folded long ride: the extra minutes go (a library workout can't take ':rp').
+  const ch = P.changeItem(rt.plan, sat, { kind: 'bike', ref: 'b-end-90' });
+  const sc = P.itemsIn(ch, '2027-02-06', '2027-02-06', 'home').find((i) => i.id === sat.id);
+  ok(sc.ref === 'b-end-90' && !sc.rp && !ch.edits[sat.id].folded, `changed to a library ride: ref stays b-end-90 (${sc.ref})`);
+  const old = { ...rt.plan, edits: { ...rt.plan.edits, [sat.id]: { ...rt.plan.edits[sat.id], ref: 'b-end-90' } } };
+  ok(P.itemsIn(old, '2027-02-06', '2027-02-06', 'home').find((i) => i.id === sat.id).ref === 'b-end-90', 'an old edit with both a library ref and rp still resolves');
   // A short weekend (long ride 2 h, long run 75 min): Friday isn't a third hard day, so it's made up Friday, a notch easier.
   const minutesOf = (i) => ({ L: 120, runL: 75, brickR: 20 })[i.role] ?? null;
   const rs = P.compensate(hp, { today: '2027-02-04', fallback: 'home', acts: a, minutesOf });

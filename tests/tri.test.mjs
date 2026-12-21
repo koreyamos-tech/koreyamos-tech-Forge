@@ -235,6 +235,18 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   const e0 = T.resolve('tri:run-race:auto', build), ee = T.resolve('tri:run-race:auto:ease', build);
   ok(Math.max(...ee.steps.map((x) => x.p)) < Math.max(...e0.steps.map((x) => x.p)), 'race-pace run :ease is a notch easier');
 }
+// ':ease' on run intervals is one variant down at every feedback bias (the bias notch alone only moves at ±0.75).
+{
+  const st = (w) => JSON.stringify(w.steps);
+  for (const type of ['703', '10k']) for (const run of [-1, -0.5, 0, 0.5, 0.75, 1]) for (const notchUp of [0.75, 0.5]) {
+    const o = { raceType: type, ramp: T.rampOf(8, type), bias: { run, bike: run }, notchUp };
+    const a = T.resolve('tri:run-int:auto', o), e = T.resolve('tri:run-int:auto:ease', o);
+    ok(st(e) !== st(a), `${type} bias ${run} notchUp ${notchUp}: run intervals :ease one variant down (${a.name} → ${e.name})`);
+  }
+  // Base phase with "too hard" feedback: already the shortest version, nothing below it.
+  const o = { raceType: '10k', ramp: T.rampOf(20, '10k'), bias: { run: -1 } };
+  ok(st(T.resolve('tri:run-int:auto:ease', o)) === st(T.resolve('tri:run-int:auto', o)), 'already the shortest: :ease keeps it');
+}
 
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

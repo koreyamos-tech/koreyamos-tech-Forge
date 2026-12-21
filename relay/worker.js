@@ -138,13 +138,16 @@ export default {
         if (req.method === 'POST') {
           const body = await req.json().catch(() => null);
           if (!body || typeof body !== 'object') return json({ error: 'Bad settings' }, 400);
-          const keep = ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice'];
+          // app-9: also the cycling levels / plan (`cyc`), the Push setting, feedback answers, swim level, Tonal classes
+          // seen and today's swap — before, only the first seven were kept, so those never reached another device.
+          const keep = ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice', 'cyc', 'push', 'fb', 'tonalSeen', 'swim', 'todaySwap'];
           const clean = Object.fromEntries(keep.filter((k) => k in body).map((k) => [k, body[k]]));
-          clean.updatedAt = Date.now();
+          if (JSON.stringify(clean).length > 2e6) return json({ error: 'Settings too large' }, 413);
+          clean.updatedAt = Date.now(); clean.keeps = 9;
           await KV.put('forge:settings', JSON.stringify(clean));
           return json(clean);
         }
-        return json(JSON.parse((await KV.get('forge:settings')) || '{}'));
+        return json({ ...JSON.parse((await KV.get('forge:settings')) || '{}'), keeps: 9 });
       }
       // Gym + calendar: equipment profiles, preferences, the training calendar and every logged strength session (merged, so Safari and Bluefy can both write).
       if (url.pathname === '/forge/gym') {

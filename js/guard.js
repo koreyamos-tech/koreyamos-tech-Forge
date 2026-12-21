@@ -33,7 +33,9 @@ const ZONE = { recovery: 'Recovery', endurance: 'Endurance', tempo: 'Tempo', 'sw
   vo2: 'VO2', vo2max: 'VO2', 'vo2 max': 'VO2', anaerobic: 'VO2', hiit: 'VO2' };
 const catOf = (c) => (c ? ZONE[String(c).toLowerCase()] || null : null);
 const RACE_NAME = /\b(race|5k|10k|half marathon|marathon|triathlon|duathlon|ironman|parkrun)\b/i;
-const NOT_RACE = /race[ -]?(power|pace|week|effort|sim|opener)|opener|long run|long ride|tempo|interval|easy|workout/i;
+// Not a race even with "5k" / "10k" / "marathon" in it: Forge's own workout names ("10K run power 4×6") and everyday
+// titles ("Morning 5k", "10K recovery jog").
+const NOT_RACE = /race[ -]?(power|pace|week|effort|sim|opener)|run power|opener|long run|long ride|tempo|interval|threshold|vo2|sweet spot|easy|recovery|jog|steady|brick|strides|workout|treadmill|morning|lunch|afternoon|evening|night/i;
 // Race-pace minimums (C1): a block of race-pace work this long is as costly as a threshold session.
 const RACE_MIN = { bike: 40, run: 20 };
 
@@ -230,7 +232,8 @@ export function check({ kind = 'int', sport = 'bike', now = Date.now(), acts = [
       const n = week.length;
       const base = `You’ve done ${n} hard sessions in the last 7 days (${list}). ${ABSORB}; a ${n === 2 ? 'third' : 'fourth'} this week is more likely to dull your next key session than add fitness.`;
       const runOk72 = !ints.some((x) => x.c.sport === 'run' && hours(x) < 72);
-      if (n >= 3 || mode === 'conservative') fire('ease', 'S1', base + (mode === 'conservative' && n === 2 ? ' Conservative: never a third hard session in 7 days.' : ''));
+      // Never a fourth (any setting), and on Conservative never a third: the easy version, not one notch off.
+      if (n >= 3 || mode === 'conservative') fire('easy', 'S1', base + (mode === 'conservative' && n === 2 ? ' Conservative: never a third hard session in 7 days.' : ''));
       else if (mode === 'aggressive' && ((!isRun && (status === 'green' || status === 'amber')) || (isRun && status === 'green' && runOk72))) {
         fire('ok', 'S1', `Aggressive: a third hard session this week, since readiness is ${status}${isRun ? ' and your last hard run was over 72 h ago' : ''}. Tiredness that clears in 2–3 days is the kind that pays off — if this one falls apart, the next drops a notch.`);
       } else if (!isRun && status === 'green') {

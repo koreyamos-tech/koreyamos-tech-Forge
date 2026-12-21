@@ -401,7 +401,7 @@ export function resolve(id, opts = {}) {
   const fl = flagsOf(id);
   if (fl.includes('ease')) {
     const b = opts.bias || {};
-    opts = { ...opts, bias: { ...b, run: (b.run || 0) - 1, bike: (b.bike || 0) - 1 }, notchUp: undefined };
+    opts = { ...opts, ease: true, bias: { ...b, run: (b.run || 0) - 1, bike: (b.bike || 0) - 1 } };
   }
   const rpf = fl.find((f) => /^rp\d+$/.test(f));
   if (fl.includes('up') || rpf) opts = { ...opts, up: fl.includes('up'), plus: rpf ? Math.min(30, +rpf.slice(2)) : 0 };
@@ -515,7 +515,9 @@ function resolveRaw(id, opts = {}) {
     const stepOf = (f) => (f < 0.34 ? 0 : f < 0.67 ? 1 : 2);
     let [type, v] = ph === 'base' ? [fast ? 'threshold' : 'sweetspot', 0] : ph === 'build' ? [fast ? 'vo2' : 'threshold', stepOf(rp0.f)]
       : ph === 'specific' ? [fast ? 'vo2' : 'threshold', 2] : [fast ? 'vo2' : 'threshold', 0];
-    v = Math.max(0, Math.min(2, v + biasNotch(opts.bias?.run || 0, opts.notchUp)));
+    // ':ease' = one variant below what feedback picks (the bias notch only moves at ±0.75, so bias − 1 alone often
+    // changed nothing).
+    v = Math.max(0, Math.min(2, v + biasNotch((opts.bias?.run || 0) + (opts.ease ? 1 : 0), opts.notchUp)) - (opts.ease ? 1 : 0));
     const w = resolveRun(`rx:${type}:${v}:${m}`);
     if (!w) return null;
     const { variant, why, ...rest } = w;

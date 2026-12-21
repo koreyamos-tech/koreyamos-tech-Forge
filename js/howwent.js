@@ -141,7 +141,8 @@ function effectWords(v, st, sport, feel) {
 // x: { sport: 'bike'|'run', cat?/zone? (the workout's zone), role? (plan role), test?, secs, comp, under, over, drift,
 //      avgHr, hrMax, power (NP for rides, average for runs), ref (FTP / CP), IF?, range? [lo, hi] W, re?, reVs?,
 //      done? (share of the workout done), lowered? (intensity % if turned down), feel?, feelLabel?, state? { net, bias },
-//      levels? (a zone ride whose rating also moved its level — shown next to it, so "nothing else changes") }
+//      levels? (a zone ride whose rating also moved its level — shown next to it, so "nothing else changes"),
+//      notCompleted? (feel 'fail' set by the zone-ride level rules, not by his answer — feelLabel is the rating he gave) }
 export function analyse(x = {}) {
   const sport = x.sport === 'run' ? 'run' : 'bike';
   const m = measuredInt({ ...x, sport });
@@ -213,7 +214,14 @@ export function analyse(x = {}) {
   })();
   const hrUp = reVs != null && reVs >= 1.1 ? `heart rate ran ${pctOff(reVs)}% higher than usual for the watts` : '';
   let match, mt;
-  if (feel === 'fail') {
+  if (feel === 'fail' && x.notCompleted) {
+    // A zone ride the level rules counted as not completed (finished, but under 70% in the zone, stopped before 90% or
+    // turned down) — he didn't say he couldn't finish, so say what counted it.
+    const why = [done != null && done < 0.9 && `you stopped at ${Math.round(done * 100)}% of the workout`,
+      comp != null && comp < 70 && `in the zone only ${comp}% of the work`, lowered != null && lowered < 97 && `you turned the intensity down to ${lowered}%`].filter(Boolean);
+    match = 'struggle';
+    mt = `${x.feelLabel ? `You said ${L}, but it` : 'It'} counts as not completed${why.length ? ` — ${why.join(' and ')}` : ''}, so ${eff}.`;
+  } else if (feel === 'fail') {
     match = n.how === 'struggle' ? 'struggle' : (n.how === 'ok' || n.how === 'light') ? 'harder' : 'agree';
     mt = `You couldn’t finish${bad ? ` — ${bad}` : ''}. That happens now and then; ${eff}.`;
   } else if (n.how === 'struggle') {
@@ -232,6 +240,10 @@ export function analyse(x = {}) {
       mt = n.how === 'costly'
         ? `You said ${L} on ${kind}, and ${hrUp} — counted as a sign of fatigue; ${eff}.`
         : `You said ${L} on ${kind}${goodClause ? ` where ${goodClause}` : ''} — that should feel comfortably hard, not hard, so it leans a little toward easing; ${eff}.`;
+    } else if (!intended) {
+      // Nothing says what it was for (no zone, plan role, power or heart rate): no judgement on the answer.
+      match = 'agree';
+      mt = `You said ${L} — with no target, power or heart rate to check it against, Forge goes by your answer alone; ${eff}.`;
     } else {
       match = hrUp ? 'agree' : 'harder';
       mt = hrUp
