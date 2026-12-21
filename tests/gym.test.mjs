@@ -97,23 +97,48 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   ok(nx.w >= 60 && ne.w >= 55 && nr.w === 50 && nr.reps === 11 && nrTop.w === 55 && nm.w < 50, 'next session: Super easy +2 steps, Easy +1, Just right +1 rep (or +5 lb at the top), No more below range drops');
   // Learning when to push (Korey: "After so many just rights the app needs to learn when to push").
   const S = (daysAgo, ex2, w, reps, rating = 'right') => ({ startedAt: Date.now() - daysAgo * DAY, blocks: [{ items: [{ ex: ex2, done: [1, 2, 3].map(() => ({ w, reps, rating })) }] }] });
-  const two = [S(10, 'db-bench', 50, 9), S(3, 'db-bench', 50, 10)];
-  const p2 = suggest(ex, 8, 12, 2, exerciseStats(two, B), profile, B);
-  ok(p2.w === 55 && p2.why === 'push' && p2.reps <= 10 && p2.reps >= 8 && /2 Just-right sessions at 50 lb/.test(p2.note), `two Just-right sessions at 50 → push to 55 (${p2.w}×${p2.reps}, ${p2.note})`);
-  const one = suggest(ex, 8, 12, 2, exerciseStats([S(3, 'db-bench', 50, 10)], B), profile, B);
-  ok(one.w === 50 && one.why === 'rep', 'one Just-right session: one more rep, no push yet');
-  ok(suggest(ex, 8, 12, 2, exerciseStats([S(10, 'db-bench', 50, 10, 'max'), S(3, 'db-bench', 50, 10)], B), profile, B).w === 50, 'a No more in between resets the streak');
-  ok(suggest(ex, 8, 12, 2, exerciseStats([S(40, 'db-bench', 50, 10), S(3, 'db-bench', 50, 10)], B), profile, B).why !== 'push', 'sessions weeks apart are not a streak');
-  // Pushes that held (other lifts, last 8 weeks) → push after one Just-right session; pushes that failed → wait for 3.
-  const held = ['db-row', 'db-shoulder-press', 'db-curl', 'db-rdl'].filter((id) => byId[id]).flatMap((id, i) => [S(30 + i, id, 40, 10), S(23 + i, id, 45, 10)]);
-  ok(held.length === 8, 'test lifts exist');
-  const r1 = pushRecord(exerciseStats([...held, S(3, 'db-bench', 50, 10)], B));
-  ok(r1.after === 1 && r1.held === 4, `4 of 4 pushes held → push after 1 (${JSON.stringify(r1)})`);
-  ok(suggest(ex, 8, 12, 2, exerciseStats([...held, S(3, 'db-bench', 50, 10)], B), profile, B).w === 55, 'so one Just-right session at 50 → 55');
-  const failedP = ['db-row', 'db-shoulder-press', 'db-curl', 'db-rdl'].filter((id) => byId[id]).flatMap((id, i) => [S(30 + i, id, 40, 10), S(23 + i, id, 45, 7, i < 2 ? 'max' : 'right')]);
-  const r3 = pushRecord(exerciseStats([...failedP, ...two], B));
-  ok(r3.after === 3, `half the pushes ended in No more → wait for 3 (${JSON.stringify(r3)})`);
-  ok(suggest(ex, 8, 12, 2, exerciseStats([...failedP, ...two], B), profile, B).w === 50, 'so two Just-right sessions are not enough then');
+  const bbx = byId['bb-bench'], bbSug = (sessions, o) => suggest(bbx, 8, 12, 2, exerciseStats(sessions, B), profile, B, o);
+  const two = [S(10, 'bb-bench', 135, 9), S(3, 'bb-bench', 135, 10)];
+  const p2 = bbSug(two);
+  ok(p2.w === 140 && p2.why === 'push' && p2.reps >= 8 && p2.reps <= 10 && /2 Just-right sessions at 135 lb/.test(p2.note), `two Just-right sessions at 135 → push to 140 (${p2.w}×${p2.reps}, ${p2.note})`);
+  const one = bbSug([S(3, 'bb-bench', 135, 10)]);
+  ok(one.w === 135 && one.why === 'rep', 'one Just-right session: one more rep, no push yet');
+  ok(bbSug([S(10, 'bb-bench', 135, 10, 'max'), S(3, 'bb-bench', 135, 10)]).w === 135, 'a No more in between resets the streak');
+  ok(bbSug([S(40, 'bb-bench', 135, 10), S(3, 'bb-bench', 135, 10)]).why !== 'push', 'sessions weeks apart are not a streak');
+  ok(bbSug(two, { noPush: true }).w === 135, 'no push on an easy / deload day');
+  // A step the estimate says he can't do yet (50 → 55 lb dumbbells at 9–10 reps, 10 → 15 lb laterals) waits for more reps.
+  ok(suggest(ex, 8, 12, 2, exerciseStats([S(10, 'db-bench', 50, 9), S(3, 'db-bench', 50, 10)], B), profile, B).w === 50, 'a 10% dumbbell jump waits for more reps');
+  const lat = byId['db-lateral'];
+  ok(suggest(lat, 8, 12, 2, exerciseStats([S(10, 'db-lateral', 10, 10), S(3, 'db-lateral', 10, 10)], B), profile, B).w === 10, 'laterals 10 lb never jump +50% at 10 reps');
+  const pux = byId.pullup;
+  if (pux) ok(suggest(pux, 6, 10, 2, exerciseStats([S(10, 'pullup', 0, 8), S(3, 'pullup', 0, 8)], B), profile, B).why !== 'push', 'bodyweight pull-ups: no push to the first plate');
+  // How many sessions to wait is learned from how his weight increases held (other lifts, last 8 weeks).
+  const lifts = ['db-row', 'db-shoulder-press', 'db-curl', 'db-rdl'];
+  const held = lifts.flatMap((id, i) => [S(37 + i, id, 40, 10), S(30 + i, id, 45, 10), S(23 + i, id, 45, 10)]);
+  const r2 = pushRecord(exerciseStats(held, B));
+  ok(r2.after === 2 && r2.held === 4, `4 of 4 increases held → wait for 2 (${JSON.stringify(r2)})`);
+  const half = lifts.flatMap((id, i) => [S(37 + i, id, 40, 10), S(30 + i, id, 45, 7, i < 2 ? 'max' : 'right'), S(23 + i, id, 45, 8)]);
+  const r3 = pushRecord(exerciseStats([...half, ...two], B));
+  ok(r3.after === 3, `half the increases ended in No more → wait for 3 (${JSON.stringify(r3)})`);
+  ok(bbSug([...half, ...two]).w === 135, 'so two Just-right sessions are not enough then');
+  ok(bbSug([...half, S(17, 'bb-bench', 135, 9), ...two]).w === 140, '…three are');
+  const most = lifts.flatMap((id, i) => [S(37 + i, id, 40, 10), S(30 + i, id, 45, 7, i < 3 ? 'max' : 'right'), S(23 + i, id, 40, 10)]);
+  ok(pushRecord(exerciseStats(most, B)).after === 4, 'most increases failed → wait for 4');
+  const yoyo = lifts.flatMap((id, i) => [50, 45, 50, 45, 50].map((w, k) => S(45 - k * 4 - i, id, w, 10)));
+  ok(pushRecord(exerciseStats(yoyo, B)).held + pushRecord(exerciseStats(yoyo, B)).failed <= 4, 'weight going back and forth is not a string of pushes');
+  ok(pushRecord(undefined).after === 2, 'no stats: default');
+  // No runaway: 20 sessions of finishing the plan with every set Just right on bench climbs a step every few sessions, not every one.
+  {
+    const ss = [], realNow = Date.now, t0 = realNow() - 90 * DAY; const ws = [];
+    for (let i = 0; i < 20; i++) {
+      const t = t0 + i * 4 * DAY; Date.now = () => t;
+      const g = suggest(bbx, 8, 12, 2, exerciseStats(ss, B), profile, B);
+      ws.push(g.w); ss.push({ startedAt: t, blocks: [{ items: [{ ex: 'bb-bench', done: [1, 2, 3].map(() => ({ w: g.w, reps: g.reps, rating: 'right' })) }] }] });
+    }
+    Date.now = realNow;
+    const ups = ws.filter((w, i) => i && w > ws[i - 1]).length;
+    ok(ups <= 8 && ws.every((w, i) => !i || w - ws[i - 1] <= 5), `bench climbs at most a step at a time, ${ups} steps in 20 sessions (${ws.join(' ')})`);
+  }
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

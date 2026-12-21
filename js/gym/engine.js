@@ -202,29 +202,36 @@ export function bump(ex, w, profile, steps) {
 
 // ---- Learning when to push (Korey: "After so many just rights the app needs to learn when to push").
 // Just right on every set at the same weight, session after session, means the weight isn't moving: after `after`
-// such sessions Forge adds a step even before the top of the rep range. `after` is learned from how Korey's own
-// weight increases went (all exercises, last 8 weeks — a push = working weight up from one session to the next,
-// ≤ 21 days apart; it held if no set at the new weight was rated No more): pushes that nearly always hold → push
-// after 1 Just-right session; ones that often end in No more → wait for 3; otherwise 2.
+// such sessions Forge adds a step before the top of the rep range — but only when the estimate says he can still do
+// the bottom of the range at the new weight (within one rep of it — so a 10 → 15 lb jump on a small lift waits for more reps), never on an
+// easy/deload day, and not from bodyweight to the first added plate. `after` (2–4) is learned from how Korey's own
+// weight increases went (all exercises, last 8 weeks — a push = a working weight above the last 3 sessions, each
+// ≤ 21 days apart; it held unless a set at the new weight was No more or the next session dropped back below it):
+// pushes that hold → 2 (also with too little history to judge); about half failing → 3; most failing → 4.
 const topW = (sets) => Math.max(0, ...(sets || []).filter((x) => x.reps > 0).map((x) => x.w || 0));
 const pushMemo = new WeakMap();
 export function pushRecord(stats, now = Date.now()) {
-  if (pushMemo.has(stats)) return pushMemo.get(stats);
+  if (!stats) return { held: 0, failed: 0, after: 2 };
+  const memo = pushMemo.get(stats);
+  if (memo && Math.abs(memo.now - now) < 36e5) return memo.r;
   let held = 0, failed = 0;
-  for (const [id, x] of Object.entries(stats || {})) {
+  for (const [id, x] of Object.entries(stats)) {
     const ex = byId[id]; if (!ex || ex.timed || ex.load === 'bw') continue;
     const h = x.hist || [];
     for (let i = 1; i < h.length; i++) {
       if (now - h[i].t > 56 * DAY || h[i].t - h[i - 1].t > 21 * DAY) continue;
-      const w0 = topW(h[i - 1].sets), w1 = topW(h[i].sets);
-      if (!(w1 > w0)) continue;
-      if (h[i].sets.filter((x) => (x.w || 0) === w1).some(isMax)) failed++; else held++;
+      const w1 = topW(h[i].sets);
+      let before = 0;
+      for (let j = i - 1; j >= Math.max(0, i - 3) && h[j + 1].t - h[j].t <= 21 * DAY; j--) before = Math.max(before, topW(h[j].sets));
+      if (!(w1 > before) || before <= 0) continue;                // not a new working weight (or back from a lighter day)
+      const next = h[i + 1] && h[i + 1].t - h[i].t <= 21 * DAY ? topW(h[i + 1].sets) : null;
+      if (h[i].sets.filter((x) => (x.w || 0) === w1).some(isMax) || (next != null && next < w1)) failed++; else held++;
     }
   }
-  const n = held + failed;
-  const after = n >= 4 && held / n >= 0.85 ? 1 : n >= 3 && held / n <= 0.5 ? 3 : 2;
+  const n = held + failed, rate = n ? held / n : 1;
+  const after = n < 3 || rate >= 0.75 ? 2 : rate > 0.4 ? 3 : 4;
   const r = { held, failed, after };
-  pushMemo.set(stats, r);
+  pushMemo.set(stats, { now, r });
   return r;
 }
 // Sessions in a row (newest back, ≤ 21 days apart) at weight w with every working set at w rated Just right (or not
@@ -241,7 +248,7 @@ export function rightStreak(hist, w, lo) {
 }
 
 // Weight and reps for a set aiming at `rir` reps in reserve within [lo, hi].
-export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
+export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = false } = {}) {
   const s = stats[ex.id];
   if (ex.timed) {
     const last = s?.lastSets?.[0];
@@ -278,9 +285,9 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb) {
       }
       // Just right again and again at this weight: push (when, learned from how earlier pushes went).
       const streak = rightStreak(s.hist, lw, lo), { after } = pushRecord(stats);
-      if (ok && streak >= after && r0 >= lo) {
-        const w = bump(ex, lw, profile, 1);
-        if (w > lw) return { w, reps: Math.max(lo, Math.min(hi, r0, repsFor(s.est, effLoad(ex, w, bodyLb), rir))), why: 'push', note: `${streak} Just-right session${streak > 1 ? 's' : ''} at ${lw} lb` };
+      if (ok && !noPush && lw > 0 && streak >= after && r0 >= lo) {
+        const w = bump(ex, lw, profile, 1), can = repsFor(s.est, effLoad(ex, w, bodyLb), rir);
+        if (w > lw && can >= lo - 1) return { w, reps: Math.max(lo, Math.min(hi, r0, can)), why: 'push', note: `${streak} Just-right session${streak > 1 ? 's' : ''} at ${lw} lb` };
       }
       if (ok) return { w: lw, reps: Math.max(lo, Math.min(hi, r0 + 1)), why: 'rep' };
       if (r0 < lo) return { w: bump(ex, lw, profile, r0 < lo - 2 ? -2 : -1), reps: lo, why: 'down' };
@@ -485,7 +492,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     if (sets < 2) continue;
     const rir = Math.min(3, tier.rir + (easy || isDeload ? 1 : 0));
     const rest = ex.pattern === 'power' ? 120 : tier.rest;
-    const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb);
+    const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy || isDeload });
     const pairable = short && (ex.kind === 'iso' || (minutes <= 35 && ex.kind === 'compound'));
     const warm = items.length === 0 && ex.kind !== 'iso' && !ex.timed && ex.load !== 'bw' ? 150 : 0;
     let cost = warm + 60 + sets * setSeconds(ex, sug.reps, rest) * (pairable ? 0.65 : 1);
@@ -560,7 +567,7 @@ export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle') {
   const tier = ex.kind === 'big' ? cfg.big : ex.kind === 'compound' ? cfg.compound : cfg.iso;
   const [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
   const sets = like?.sets || tier.sets, rir = like?.rir ?? tier.rir;
-  const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb);
+  const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: rir > tier.rir });
   return { ex: id, sets, lo, hi, rir, rest: like?.rest || tier.rest, warmup: !!like?.warmup && ex.kind !== 'iso' && ex.load !== 'bw', fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] };
 }
 // Warm-ups ramp one way (Korey: "I don't like how the weights are going back and forth … 8 reps then 3 reps"):
