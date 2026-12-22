@@ -138,6 +138,16 @@ struct StrydStats {
     }
 }
 
+/// Korey: "Stryd distance needs to be used" (his treadmills differ, offshore and at home). After a dropout the pod's own
+/// counter says how far he really went: `real` replaces the estimate made meanwhile — unless the counter clearly started
+/// again or stood still while it was away (nil: keep the estimate).
+enum PodTotal {
+    static func settle(real: Double, estimate: Double) -> Double? {
+        guard estimate >= 5, real >= 0.6 * estimate, real <= 1.6 * estimate else { return nil }
+        return real
+    }
+}
+
 final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = Stryd()
 
@@ -150,6 +160,8 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private(set) var lastData = Date.distantPast
     private(set) var lastPowerAt = Date.distantPast   // power only (speed notifications don't keep stale power alive)
     private(set) var lastSpeedAt = Date.distantPast   // speed only (whether Apple Health can take the pod's distance)
+    private(set) var total: Double?                   // the pod's own distance counter, metres (nil: it doesn't send one)
+    private(set) var totalAt = Date.distantPast
     /// Every power reading the pod sent in the last 35 s, with its arrival time on the steady clock (`Stryd.clock`:
     /// a watch clock correction can't stretch or squeeze the average).
     private var readings: [PowerReading] = []
@@ -188,7 +200,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         central?.stopScan()
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         state = .off
-        power = nil; speed = nil; cadence = nil
+        power = nil; speed = nil; cadence = nil; total = nil
         readings = []; lastWasZero = false; shownW = nil; speeds = []; shownPace = nil
         changeAt = -TimeInterval.infinity; lastPowerUp = -TimeInterval.infinity; speedStart = -TimeInterval.infinity
     }
@@ -385,6 +397,12 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             let up = Stryd.clock
             speed = v; lastSpeedAt = Date()
             cadence = Int(b[3])
+            // Then, when the pod sends them: stride length (uint16) and its own running total (uint32, 0.1 m).
+            let i = b[0] & 1 != 0 ? 6 : 4
+            if b[0] & 2 != 0, b.count >= i + 4 {
+                let raw = UInt32(b[i]) | (UInt32(b[i + 1]) << 8) | (UInt32(b[i + 2]) << 16) | (UInt32(b[i + 3]) << 24)
+                total = Double(raw) / 10; totalAt = Date()
+            }
             noteSpeed(v, at: up)
         }
     }
