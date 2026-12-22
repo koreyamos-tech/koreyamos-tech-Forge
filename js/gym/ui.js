@@ -430,7 +430,7 @@ function howToSheet(id) {
 function swapSheet(plan, bi, ii, done) {
   const it = plan.blocks[bi].items[ii];
   const used = plan.blocks.flatMap((b) => b.items.map((x) => x.ex));
-  const alts = G.alternatives(it.ex, profile(), state.prefs, used).slice(0, 12);
+  const alts = G.alternatives(it.ex, profile(), state.prefs, used).slice(0, 20);
   H.sheet(`<h2>Swap ${esc(byId[it.ex].name)}</h2>
     <div class="desc">Same job, with your ${esc(profile().name)} equipment.</div>
     <div class="list">${alts.map((a) => `<button class="card wcard" data-alt="${a.id}"><div class="name">${esc(a.name)}</div><div class="meta">${PATTERNS[a.pattern]} · ${Object.entries(a.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(', ')}${a.stretch ? ' · long-length' : ''}</div></button>`).join('') || '<div class="empty">No other option with this equipment.</div>'}</div>
@@ -494,11 +494,19 @@ function neverSheet(done) {
 
 function addSheet(pick, usedIds = []) {
   const eq = profile().equipment;
-  const groups = {};
-  for (const ex of EXERCISES) if (canDo(ex, eq) && !usedIds.includes(ex.id) && !state.prefs.exclude.includes(ex.id)) (groups[ex.pattern] ||= []).push(ex);
-  H.sheet(`<h2>Add an exercise</h2><div class="desc">Everything your ${esc(profile().name)} equipment allows.</div>
-    ${Object.entries(groups).map(([pat, list]) => `<h3 class="gs-h">${PATTERNS[pat]}</h3><div class="chips wrap">${list.map((ex) => `<button class="chip" data-add="${ex.id}">${esc(ex.name)}</button>`).join('')}</div>`).join('')}
+  const avail = EXERCISES.filter((ex) => canDo(ex, eq) && !usedIds.includes(ex.id) && !state.prefs.exclude.includes(ex.id));
+  // Search by name, muscle or movement ("calves", "row", "curl").
+  const hit = (ex, q) => !q || `${ex.name} ${PATTERNS[ex.pattern]} ${Object.entries(ex.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(' ')}`.toLowerCase().includes(q);
+  const body = (q) => Object.keys(PATTERNS).map((pat) => {
+    const l = avail.filter((ex) => ex.pattern === pat && hit(ex, q));
+    return l.length ? `<h3 class="gs-h">${PATTERNS[pat]}</h3><div class="chips wrap">${l.map((ex) => `<button class="chip" data-add="${ex.id}">${esc(ex.name)}</button>`).join('')}</div>` : '';
+  }).join('') || '<div class="empty">No exercise matches with this equipment.</div>';
+  H.sheet(`<h2>Add an exercise</h2><div class="desc">All ${avail.length} your ${esc(profile().name)} equipment allows.</div>
+    <input class="never-q" id="add-q" type="search" placeholder="Search by name or muscle" autocomplete="off">
+    <div id="add-list">${body('')}</div>
     <div class="btnrow" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`, (root) => {
+    const list = root.querySelector('#add-list'), q = root.querySelector('#add-q');
+    q.oninput = () => { list.innerHTML = body(q.value.trim().toLowerCase()); };
     root.onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { H.closeSheet(); pick(a.dataset.add); } };
   });
 }
@@ -839,7 +847,7 @@ function onLiveClick(e) {
   if (a === 'dropset') { if (it.sets > it.done.length) { it.sets -= 1; it.plan.length = it.sets; } saveLive(); renderLive(); return; }
   if (a === 'swap') {
     const used = live.blocks.flatMap((x) => x.items.map((i) => i.ex));
-    const alts = G.alternatives(it.ex, profile(), state.prefs, used).slice(0, 12);
+    const alts = G.alternatives(it.ex, profile(), state.prefs, used).slice(0, 20);
     H.sheet(`<h2>Swap ${esc(ex.name)}</h2><div class="desc">Machine taken, something hurts, or just not feeling it? These do the same job${it.done.length ? ` — your ${it.done.length} finished set${it.done.length > 1 ? 's stay' : ' stays'} logged` : ''}:</div>
       <div class="list">${alts.map((x) => `<button class="card wcard" data-alt="${x.id}"><div class="name">${esc(x.name)}</div><div class="meta">${PATTERNS[x.pattern]} · ${Object.entries(x.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(', ')}</div></button>`).join('') || '<div class="empty">No other option with this equipment.</div>'}</div>
       <label class="row inline" style="margin-top:12px"><input type="checkbox" id="swap-never"> Don’t suggest ${esc(ex.name)} again</label>

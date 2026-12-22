@@ -302,6 +302,267 @@ export const HOWTO = {
     s: ['Dumbbells on your shoulders, feet shoulder-width.'],
     d: ['Front squat down.', 'Drive up and use that momentum to press the dumbbells overhead in one motion.', 'Lower them back to your shoulders as you sink into the next rep.'],
     b: EXHALE, x: ['Pausing between squat and press', 'Pressing forward instead of up'] },
+  // ---- Dec 2026 additions
+  'bb-pause-squat': {
+    s: ['Set up exactly like a back squat: bar on your upper traps, safety pins just below the bottom.', 'Use about three quarters of your normal squat weight.'],
+    d: ['Sit down in 2 seconds.', 'Stay still at the bottom for 2 full seconds — keep the breath and the tension.', 'Drive straight up without rocking.'],
+    b: BRACE, x: ['Counting too fast', 'Relaxing and rounding at the bottom', 'Bouncing out of the pause'] },
+  'bb-box-squat': {
+    s: ['Bench sideways behind you, inside the rack, safety pins set.', 'Stand just in front of it, feet a little wider than shoulders.'],
+    d: ['Push the hips back and lower until you touch the bench.', 'Touch, don’t sit — stay braced.', 'Drive up through the whole foot.'],
+    b: BRACE, x: ['Dropping onto the bench (hard on the spine)', 'Relaxing at the bottom', 'Rocking forward to get up'] },
+  'db-front-squat': {
+    s: ['Rest one end of each dumbbell on the front of your shoulders.', 'Elbows up, feet shoulder-width.'],
+    d: ['Sit straight down between your heels.', 'Keep the elbows up and chest tall.', 'Stand all the way up.'],
+    b: BRACE, x: ['Elbows dropping', 'Leaning forward', 'Heels lifting'] },
+  'db-heel-squat': {
+    s: ['Heels on a small plate or wedge (about 1–2 inches), feet hip-width.', 'Hold one dumbbell upright against your chest.'],
+    d: ['Let the knees travel forward past the toes and sit straight down.', 'Go as deep as you can with an upright torso.', 'Push up through the middle of the foot.'],
+    b: BRACE, x: ['Sitting back instead of down', 'Knees caving in', 'Stopping halfway'] },
+  'bb-sumo-deadlift': {
+    s: ['Feet well outside shoulder width, toes out 30–45°, shins close to the bar.', 'Grip the bar with straight arms inside your knees.'],
+    d: ['Push the knees out, lift the chest and pull the slack out of the bar.', 'Push the floor apart until you stand tall.', 'Lower with the hips back, bar close to your legs.'],
+    b: BRACE, x: ['Knees caving in', 'Hips shooting up first', 'Bar drifting away from your legs'] },
+  'bb-good-morning': {
+    s: ['Bar on your upper traps like a back squat. Start with the empty bar.', 'Feet hip-width, knees soft.', 'Safety pins at about waist height.'],
+    d: ['Push the hips straight back and let the chest come down.', 'Stop when your hamstrings are tight or your back wants to round.', 'Drive the hips forward to stand.'],
+    b: BRACE, x: ['Going too heavy', 'Rounding the lower back', 'Turning it into a squat'] },
+  'db-bstance-rdl': {
+    s: ['Dumbbells in front of your thighs.', 'One foot forward; slide the other back until its toes line up with your front heel. Back heel up.'],
+    d: ['Hinge back with most of the weight on the front leg.', 'Lower the dumbbells along the front shin until the hamstring is tight.', 'Drive through the front foot to stand.'],
+    b: BRACE, x: ['Sharing the weight evenly between the legs', 'Twisting the hips', 'Rounding the back'] },
+  'sl-hip-thrust': {
+    s: ['Upper back on the edge of the bench, one foot flat on the floor.', 'Lift the other knee and keep it bent.'],
+    d: ['Drive through the heel until your body is level from knee to shoulders.', 'Squeeze for 1 second with both hips level.', 'Lower with control.'],
+    b: EXHALE, x: ['One hip dropping', 'Arching the lower back', 'Pushing through the toes'] },
+  'ghd-sl-hip-ext': {
+    s: ['Set the pad just below the hip crease.', 'Lock one foot in; let the other rest free behind the pads.'],
+    d: ['Hinge down with a flat back.', 'Squeeze the glute and come up to a straight line.', 'Stop there — don’t arch past it.'],
+    b: EXHALE, x: ['Hips twisting open', 'Swinging up', 'Over-arching at the top'] },
+  'cable-kickback': {
+    s: ['Ankle strap on the low pulley, facing the stack.', 'Hold the frame, lean forward slightly, soft standing knee.'],
+    d: ['Push the heel back until the glute is fully squeezed.', 'Pause for 1 second.', 'Return slowly without letting the stack rest.'],
+    b: EXHALE, x: ['Arching the lower back to get higher', 'Swinging the leg', 'Rotating the hip open'] },
+  'db-forward-lunge': {
+    s: ['Dumbbells at your sides, feet hip-width.'],
+    d: ['Take a long step forward and sink straight down until the back knee is just off the floor.', 'Push hard off the front foot back to the start.', 'Finish the side or alternate legs.'],
+    b: EXHALE, x: ['Short steps that push the front heel up', 'Slamming the back knee down', 'Front knee caving in'] },
+  'db-split-squat': {
+    s: ['Dumbbells at your sides, one foot about two feet ahead of the other.', 'Back heel up; feet stay planted for the whole set.'],
+    d: ['Drop straight down until the back knee is just off the floor.', 'Drive up through the front foot.'],
+    b: EXHALE, x: ['Feet in one line, so you wobble', 'Pushing off the back foot', 'Leaning far forward'] },
+  'bb-reverse-lunge': {
+    s: ['Bar on your upper traps; walk clear of the rack with room behind you.', 'Safety pins or arms set if you stay inside the rack.'],
+    d: ['Take a long step back and lower until the knee is just off the floor.', 'Drive through the front heel to stand.', 'Set your balance before the next rep.'],
+    b: BRACE, x: ['Rushing the step', 'Pushing off the back foot', 'Torso tipping forward'] },
+  'db-lateral-lunge': {
+    s: ['Hold one dumbbell at your chest, feet together.'],
+    d: ['Take a big step to the side, toes forward.', 'Sit back into that hip; keep the other leg straight and its foot flat.', 'Push back to the middle.'],
+    b: EXHALE, x: ['Knee caving inward', 'Heel lifting', 'Bending the straight leg'] },
+  'sl-box-squat': {
+    s: ['Stand on one leg just in front of the bench; other foot off the floor.', 'Reach the arms forward for balance.'],
+    d: ['Take 2–3 seconds to sit down to the bench.', 'Touch lightly.', 'Stand up on the same leg. Too hard? Put a plate or cushion on the bench.'],
+    b: EXHALE, x: ['Falling the last few inches', 'Knee caving in', 'Rocking to get up'] },
+  'db-leg-curl': {
+    s: ['Lie face down with your knees just past the end of the bench.', 'Hold one light dumbbell upright between your feet — start light until the grip feels safe.'],
+    d: ['Curl until your shins are vertical.', 'Take 3 seconds to lower, stopping just short of straight.'],
+    b: EXHALE, x: ['Hips lifting off the bench', 'Going too heavy to hold safely', 'Dropping the weight down'] },
+  'slider-leg-curl': {
+    s: ['Lie on your back on a smooth floor, heels on a towel (or in socks).', 'Lift the hips so your body is straight.'],
+    d: ['Pull the heels toward you while the hips stay high.', 'Slide back out over 3 seconds.', 'Too hard? Only do the sliding-out part.'],
+    b: EXHALE, x: ['Hips sagging', 'Rushing the way out', 'Arching the lower back'] },
+  'cable-leg-ext': {
+    s: ['Ankle strap on the low pulley; face away from the stack.', 'Hold something for balance and lift the thigh in front of you.'],
+    d: ['Keep the thigh still and straighten the knee.', 'Squeeze for 1 second.', 'Bend slowly all the way back.'],
+    b: EXHALE, x: ['Swinging the whole leg', 'Leaning back', 'Stopping short of straight'] },
+  'sissy-squat': {
+    s: ['Hold a rack post with one hand, feet hip-width.', 'Rise onto the balls of your feet.'],
+    d: ['Bend the knees forward and lean back, straight from knees to shoulders.', 'Go only as deep as your knees like.', 'Pull yourself up with the quads.'],
+    b: EXHALE, x: ['Bending at the hips', 'Dropping fast', 'Pushing through knee pain — shorten the range or skip it'] },
+  'wall-sit': {
+    s: ['Back flat on a wall, feet about two feet out.', 'Slide down until your thighs are level.'],
+    d: ['Hold for the whole time.', 'Push the lower back into the wall and keep the weight in your heels.'],
+    b: HOLD, x: ['Hands pushing on your thighs', 'Sitting too high', 'Holding your breath'] },
+  'bb-calf-raise': {
+    s: ['Bar on your upper traps inside the rack.', 'Balls of your feet on a plate or step, heels hanging off.'],
+    d: ['Rise as high as you can onto the big toe.', 'Hold for 1 second.', 'Lower slowly into a full stretch.'],
+    b: EXHALE, x: ['Bouncing', 'Bending the knees', 'Cutting the stretch short'] },
+  'db-seated-calf': {
+    s: ['Sit on the bench, balls of your feet on a plate.', 'Stand a dumbbell on each thigh, just above the knee.'],
+    d: ['Lift the heels as high as they go.', 'Hold for 1 second.', 'Take 2 seconds down into the stretch.'],
+    b: EXHALE, x: ['Bouncing', 'Dumbbells resting on the kneecaps', 'Half reps'] },
+  'bb-pause-bench': {
+    s: ['Set up like a normal bench press: shoulder blades back and down, feet planted.', 'Safety pins at chest height if you’re alone.'],
+    d: ['Lower the bar to your lower chest.', 'Hold it still for 2 seconds — touching, not resting.', 'Press up hard.'],
+    b: BRACE, x: ['Bar sinking into the chest', 'Hips lifting', 'Losing the shoulder position in the pause'] },
+  'db-floor-press': {
+    s: ['Lie on the floor, knees bent, dumbbells over your chest.', 'Elbows about 45° from your body.'],
+    d: ['Lower until your upper arms touch the floor softly.', 'Pause a moment.', 'Press straight up.'],
+    b: EXHALE, x: ['Slamming the elbows down', 'Elbows flared straight out', 'Wrists bent back'] },
+  'db-squeeze-press': {
+    s: ['Lie on the bench with the dumbbells pressed together over your chest, palms facing.'],
+    d: ['Squeeze the dumbbells together as hard as you can.', 'Lower to your chest without letting them separate.', 'Press up, still squeezing.'],
+    b: EXHALE, x: ['Letting the squeeze go', 'Going too heavy', 'Bouncing off the chest'] },
+  'cable-chest-press': {
+    s: ['Pulleys at chest height, a handle in each hand, facing away.', 'Split stance, slight forward lean, ribs down.'],
+    d: ['Press forward and bring the hands together.', 'Return for 2 seconds until the chest stretches.'],
+    b: EXHALE, x: ['Leaning on the cables', 'Shoulders shrugging', 'Arching the lower back'] },
+  'pushup-feet-up': {
+    s: ['Feet on the bench, hands just outside shoulder width.', 'Body straight from heels to head.'],
+    d: ['Lower until your nose is just off the floor.', 'Push the floor away.'],
+    b: EXHALE, x: ['Hips sagging', 'Elbows flared straight out', 'Half reps'] },
+  'db-incline-fly': {
+    s: ['Bench at about 30°, dumbbells over your upper chest, palms facing.', 'Soft bend in the elbows — keep it.'],
+    d: ['Open the arms wide until you feel a deep chest stretch.', 'Bring them back in the same arc, like hugging a barrel.'],
+    b: EXHALE, x: ['Turning it into a press', 'Going too heavy', 'Dropping below a comfortable stretch'] },
+  'cable-high-fly': {
+    s: ['Pulleys set high, a handle in each hand.', 'Step forward into a split stance, slight lean.'],
+    d: ['Sweep the arms down and together in front of your hips.', 'Squeeze for a second.', 'Open slowly into the stretch.'],
+    b: EXHALE, x: ['Bending the elbows to press', 'Shoulders rolling forward', 'Swinging the body'] },
+  'bb-push-press': {
+    s: ['Bar on the front of your shoulders, hands just outside them.', 'Feet hip-width, whole foot on the floor.'],
+    d: ['Dip straight down a few inches.', 'Drive up hard with the legs and press the bar to lockout.', 'Lower to the shoulders with soft knees.'],
+    b: BRACE, x: ['Dipping forward onto the toes', 'Pressing before the legs finish', 'Leaning back'] },
+  'db-arnold': {
+    s: ['Bench upright; dumbbells in front of your shoulders, palms facing you.'],
+    d: ['Turn the palms out as you press.', 'Finish overhead, palms forward.', 'Reverse it slowly on the way down.'],
+    b: EXHALE, x: ['Arching off the pad', 'Rushing the turn', 'Going too heavy'] },
+  'db-sa-press': {
+    s: ['Stand with one dumbbell at your shoulder, other hand on your hip.', 'Squeeze the glutes and keep the ribs down.'],
+    d: ['Press straight up beside your ear.', 'Stay upright — your side muscles do that work.', 'Lower for 2 seconds.'],
+    b: EXHALE, x: ['Leaning away from the weight', 'Arching the back', 'Using the legs'] },
+  'pike-pushup': {
+    s: ['Start in a push-up, then walk the feet in and lift the hips high.', 'Head between your arms.'],
+    d: ['Bend the elbows and lower the top of your head toward the floor just ahead of your hands.', 'Press back up.', 'Harder: feet on a bench.'],
+    b: EXHALE, x: ['Hips dropping into a push-up', 'Elbows flaring wide', 'Landing on your head'] },
+  'db-lean-lateral': {
+    s: ['Hold a rack post, feet close to it, and lean away with a straight arm.', 'Light dumbbell in the free hand.'],
+    d: ['Raise the arm out to shoulder height, leading with the elbow.', 'Lower for 2 seconds.'],
+    b: EXHALE, x: ['Shrugging', 'Swinging', 'Going above the shoulder'] },
+  'db-bent-fly': {
+    s: ['Hinge until your chest nearly faces the floor, back flat.', 'Light dumbbells hanging, soft elbows.'],
+    d: ['Sweep the arms out wide to shoulder height.', 'Lower slowly.'],
+    b: EXHALE, x: ['Standing up as you get tired', 'Turning it into a row', 'Swinging'] },
+  'db-y-raise': {
+    s: ['Chest on an incline bench, very light dumbbells hanging, thumbs up.'],
+    d: ['Raise the arms up and out into a Y, about level with your ears.', 'Hold a moment.', 'Lower slowly.'],
+    b: EXHALE, x: ['Too much weight — 5 lb is plenty at first', 'Shrugging to the ears', 'Lifting the chest off the pad'] },
+  'wide-pullup': {
+    s: ['Overhand grip well outside your shoulders.', 'Start from a full hang.'],
+    d: ['Pull the elbows down toward your ribs until your chin clears the bar.', 'Lower to a full hang in 2 seconds.'],
+    b: EXHALE, x: ['Grip so wide the range gets tiny', 'Kicking', 'Half reps at the bottom'] },
+  'pullup-negative': {
+    s: ['Use a bench or box to get your chin over the bar.', 'Overhand grip, just outside the shoulders.'],
+    d: ['Take your feet off and lower for 4–5 seconds, slow the whole way.', 'Reach a full hang, then step back up.'],
+    b: 'Breathe out slowly all the way down.', x: ['Dropping the last half', 'Jumping off the bench', 'Doing them every day — they make you sore'] },
+  'cg-pulldown': {
+    s: ['Close handle on the high pulley, thighs under the pads.', 'Arms long, slight lean back.'],
+    d: ['Pull the handle to your upper chest, elbows down and in.', 'Let the arms go long again in 2 seconds.'],
+    b: EXHALE, x: ['Rocking back', 'Stopping short of the stretch', 'Pulling with the hands instead of the elbows'] },
+  'db-pullover': {
+    s: ['Lie on the bench holding one dumbbell with both hands under its top end, over your chest.', 'Check the dumbbell’s ends are tight.'],
+    d: ['With slightly bent arms, lower it behind your head until your lats stretch.', 'Pull it back over your chest.'],
+    b: 'Breathe in as you lower, out as you pull.', x: ['Ribs flaring up', 'Bending the elbows more and more', 'Going past a comfortable shoulder stretch'] },
+  'bb-pendlay-row': {
+    s: ['Bar on the floor over the middle of your feet.', 'Back flat and close to level, hands just outside shoulders.'],
+    d: ['Pull the bar fast to your lower chest.', 'Lower it to the floor and let it stop dead before the next rep.'],
+    b: BRACE, x: ['Standing up to move the weight', 'Rounding the back', 'Bouncing the plates'] },
+  'db-bent-row': {
+    s: ['Dumbbells in both hands; hinge to about 45° with a flat back.', 'Knees soft.'],
+    d: ['Pull the elbows toward your back pockets.', 'Squeeze the shoulder blades.', 'Lower until the shoulders reach forward.'],
+    b: BRACE, x: ['Jerking with the lower back', 'Shrugging', 'Standing up as you tire'] },
+  'cable-sa-row': {
+    s: ['Pulley at belly height, one handle, split stance.', 'Let the shoulder reach toward the stack.'],
+    d: ['Row the elbow back past your ribs.', 'Hold a second without twisting.', 'Reach forward slowly.'],
+    b: EXHALE, x: ['Turning the whole body', 'Leaning back', 'Skipping the reach'] },
+  'db-spider-curl': {
+    s: ['Chest on an incline bench, arms hanging straight down, palms forward.'],
+    d: ['Curl without moving the upper arms.', 'Squeeze at the top.', 'Lower for 2 seconds to straight.'],
+    b: EXHALE, x: ['Upper arms swinging forward', 'Stopping short at the bottom', 'Lifting the chest off the pad'] },
+  'db-concentration': {
+    s: ['Sit on the bench, feet wide.', 'Brace the back of your upper arm on the inside of your thigh.'],
+    d: ['Curl toward your shoulder.', 'Squeeze for a second.', 'Lower all the way.'],
+    b: EXHALE, x: ['Using the leg to push the arm', 'Leaning back', 'Half reps'] },
+  'cable-curl': {
+    s: ['Straight bar on the low pulley, palms up, elbows at your sides.'],
+    d: ['Curl to chest height.', 'Lower for 2 seconds, stopping just before the stack touches.'],
+    b: EXHALE, x: ['Elbows drifting forward', 'Leaning back', 'Letting the stack rest'] },
+  'cable-hammer': {
+    s: ['Rope on the low pulley, thumbs up, elbows at your sides.'],
+    d: ['Curl up and pull the rope ends apart slightly.', 'Lower for 2 seconds.'],
+    b: EXHALE, x: ['Turning the palms up', 'Elbows moving', 'Leaning back'] },
+  'bb-reverse-curl': {
+    s: ['Light bar, palms down, hands shoulder-width, thumbs wrapped.'],
+    d: ['Curl with straight wrists until the forearms are nearly upright.', 'Lower slowly.'],
+    b: EXHALE, x: ['Wrists bending back', 'Elbows flaring', 'Using your normal curl weight'] },
+  'bb-skull': {
+    s: ['Lie on the bench, bar over your shoulders, hands a little inside shoulder width.', 'Thumbs wrapped around the bar.'],
+    d: ['Bend only the elbows and lower the bar just behind the top of your head.', 'Straighten the arms.'],
+    b: EXHALE, x: ['Elbows flaring out', 'Lowering to the face', 'Turning it into a press'] },
+  'db-kickback': {
+    s: ['Hinge forward with a flat back, light dumbbells.', 'Lift the upper arms level with your body and keep them there.'],
+    d: ['Straighten the elbows.', 'Squeeze for a second.', 'Bend slowly.'],
+    b: EXHALE, x: ['Upper arms dropping', 'Swinging', 'Going too heavy'] },
+  'bench-dip': {
+    s: ['Hands on the bench edge beside your hips, legs out in front.', 'Slide the hips just off the bench.'],
+    d: ['Lower until the elbows reach about 90°, no deeper.', 'Press up.', 'Easier: bend your knees more.'],
+    b: EXHALE, x: ['Going too deep (hard on the front of the shoulder)', 'Hips drifting away from the bench', 'Shrugging'] },
+  'cg-pushup': {
+    s: ['Hands under your chest, just inside shoulder width.', 'Body straight.'],
+    d: ['Lower with the elbows brushing your ribs.', 'Push up to straight arms.'],
+    b: EXHALE, x: ['Elbows flaring', 'Hips sagging', 'Hands so close the wrists hurt'] },
+  'dead-bug': {
+    s: ['On your back, arms straight up, hips and knees bent 90°.', 'Press the lower back into the floor.'],
+    d: ['Slowly lower the opposite arm and leg.', 'Stop before your back lifts.', 'Come back and switch sides.'],
+    b: 'Breathe out as the arm and leg go out.', x: ['Lower back arching', 'Rushing', 'Moving the same-side arm and leg'] },
+  'bird-dog': {
+    s: ['Hands under shoulders, knees under hips, back flat.'],
+    d: ['Reach one arm forward and the opposite leg back.', 'Hold for 2 seconds with level hips.', 'Return and switch.'],
+    b: HOLD, x: ['Hips rolling open', 'Lifting the leg too high', 'Looking up'] },
+  'hollow-hold': {
+    s: ['On your back, arms overhead, legs straight.', 'Press the lower back into the floor.'],
+    d: ['Lift the shoulders and legs a few inches off the floor.', 'Hold. Easier: arms at your sides or knees bent.'],
+    b: HOLD, x: ['Lower back lifting off the floor — raise the legs higher', 'Holding your breath', 'Pulling the chin to the chest'] },
+  'reverse-crunch': {
+    s: ['On your back, hands on the floor by your hips, knees bent over your hips.'],
+    d: ['Curl the hips off the floor and bring the knees toward your chest.', 'Lower slowly, one bit of the spine at a time.'],
+    b: EXHALE, x: ['Swinging the legs', 'Pushing with the hands', 'Dropping the hips'] },
+  'russian-twist': {
+    s: ['Sit with the knees bent and lean back until your abs switch on.', 'Hold one dumbbell at your chest. Heels down is fine.'],
+    d: ['Turn your ribs to one side.', 'Go through the middle to the other side.', 'Left and right is one rep.'],
+    b: HOLD, x: ['Only the arms moving', 'Rounding the lower back', 'Going too fast'] },
+  'bb-rollout': {
+    s: ['Kneel on a pad with the bar loaded with round plates, hands shoulder-width.', 'Tuck the hips under and brace.'],
+    d: ['Roll the bar forward as far as you can without your back sagging.', 'Pull back with your abs.', 'Start with short rolls.'],
+    b: BRACE, x: ['Lower back sagging', 'Hips staying behind', 'Going too far too soon'] },
+  'hanging-leg-raise': {
+    s: ['Hang from the bar, legs straight, shoulders active.'],
+    d: ['Lift straight legs to hip height.', 'Lower for 2 seconds without swinging.', 'Bend the knees when you can’t keep them straight.'],
+    b: EXHALE, x: ['Swinging', 'Dropping the legs', 'Only the thighs moving, hips never curling'] },
+  'copenhagen': {
+    s: ['Side plank on your forearm beside the bench.', 'Top leg on the bench. Knee on the bench is the easier start; ankle is harder.'],
+    d: ['Lift the hips until your body is straight.', 'Hold, then change sides.'],
+    b: HOLD, x: ['Hips sagging', 'Starting with the ankle version', 'Pushing through sharp groin pain'] },
+  'suitcase-carry': {
+    s: ['One heavy dumbbell at your side, stand tall.'],
+    d: ['Walk with short, even steps without leaning.', 'No room? March in place.', 'Change hands after the time.'],
+    b: HOLD, x: ['Leaning toward or away from the weight', 'Shrugging', 'Weight resting on your leg'] },
+  'db-rack-carry': {
+    s: ['Dumbbells resting on your shoulders, elbows up.', 'Ribs down, stand tall.'],
+    d: ['Walk with short steps.', 'No room? March in place.'],
+    b: HOLD, x: ['Leaning back', 'Elbows dropping', 'Holding your breath'] },
+  'split-jump': {
+    s: ['Split stance, both knees bent, chest tall.', 'Clear floor, good shoes.'],
+    d: ['Jump straight up and switch legs in the air.', 'Land soft, reset, go again.', 'Stop when the jumps get lower.'],
+    b: 'Short breath out on each jump.', x: ['Landing stiff', 'Front knee caving in', 'Racing for tiredness — this is for speed'] },
+  'pogo-hop': {
+    s: ['Stand tall, feet hip-width, knees almost straight.'],
+    d: ['Hop quickly off the balls of your feet with stiff ankles.', 'Spend as little time on the floor as you can.', 'Stay low — a few inches is enough.'],
+    b: 'Keep a steady breathing rhythm.', x: ['Bending the knees like a squat jump', 'Heels slamming down', 'Doing too many when your calves are sore'] },
+  'skater-jump': {
+    s: ['Stand on one leg, slight hip hinge.', 'Clear about 3–4 feet to each side.'],
+    d: ['Push off sideways and land on the other leg.', 'Stick the landing for a second.', 'Bound back.'],
+    b: 'Short breath out on each jump.', x: ['Knee caving in on landing', 'Rushing before you’re balanced', 'Jumping further than you can control'] },
 };
 
 const GENERIC = { s: ['Set up with the weight under control and a stable stance.'], d: ['Move through the full range you can control.', 'Lower slower than you lift.'], b: EXHALE, x: ['Rushing the lowering', 'Swinging the weight'] };

@@ -388,6 +388,7 @@ export function setSeconds(ex, reps, rest) {
 // so it changes every 4 weeks, never repeats two blocks running (when there's a choice), and is never the same lift as
 // another day's anchor in the same block (`taken`).
 export function anchorFor(cands, key, n, taken = new Set()) {
+  if (cands.some((e) => !e.acc)) cands = cands.filter((e) => !e.acc);   // newer library additions rotate as accessories only
   const bigs = cands.filter((e) => e.kind === 'big'), mid = cands.filter((e) => e.kind !== 'iso' && (e.load !== 'bw' || e.pattern === 'hamcurl'));
   const pool = (bigs.length >= 2 ? bigs : mid.length >= 2 ? mid : cands).slice().sort((x, y) => hash(key + x.id) - hash(key + y.id));
   for (let k = 0; k < pool.length; k++) { const e = pool[(n + k) % pool.length]; if (!taken.has(e.id)) return e; }

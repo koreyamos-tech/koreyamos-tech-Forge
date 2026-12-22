@@ -7,6 +7,30 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export const SCALE = 1.047;   // atlas figure is ~1.72 m; scale to ~1.80 m, the size the movements were laid out for
 export const MODEL_PATH = 'models/lifter.bin.gz';
 
+// The atlas lays the obliques' flat tendon sheet over the abs, so working abs never lit up in any demo. Drop the
+// triangles that sit in front of them (the same cut models/build-body.py makes for the Body tab).
+function openAbs(groups) {
+  const A = groups.Abs?.getAttribute('position').array; if (!A) return;
+  const R = 0.007 * SCALE, key = (x, y) => Math.floor(x / R) * 10007 + Math.floor(y / R), cells = new Map();
+  for (let i = 0; i < A.length; i += 3) { const k = key(A[i], A[i + 1]); (cells.get(k) || cells.set(k, []).get(k)).push(i); }
+  const covers = (x, y, z) => {                    // in front of (or on) the nearest abs point?
+    let best = R * R, at = -1;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of cells.get(key(x + dx * R, y + dy * R)) || []) {
+      const d = (A[i] - x) ** 2 + (A[i + 1] - y) ** 2; if (d < best) { best = d; at = i; }
+    }
+    return at >= 0 && z > 0 && z > A[at + 2] - 0.004 * SCALE;
+  };
+  for (const name of ['Obliques', 'Tendon', 'other', 'Other']) {
+    const g = groups[name]; if (!g) continue;
+    const P = g.getAttribute('position').array, I = g.index.array, keep = [];
+    for (let i = 0; i < I.length; i += 3) {
+      const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3;
+      if (!covers((P[a] + P[b] + P[c]) / 3, (P[a + 1] + P[b + 1] + P[c + 1]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3)) keep.push(I[i], I[i + 1], I[i + 2]);
+    }
+    g.setIndex(new THREE.BufferAttribute(I.constructor.from(keep), 1));
+  }
+}
+
 // ---------------------------------------------------------------- model
 const MODEL_URL = new URL('../models/lifter.bin.gz', import.meta.url).href;
 let modelPromise = null, loaded = false;
@@ -35,6 +59,7 @@ export function loadLifter() {
       geo.computeBoundingSphere();
       groups[g.name] = geo;
     }
+    openAbs(groups);
     const lm = Object.fromEntries(Object.entries(header.landmarks).map(([k, v]) => [k, V(...v).multiplyScalar(SCALE)]));
     loaded = true;
     return { groups, lm, rig: header.rig };

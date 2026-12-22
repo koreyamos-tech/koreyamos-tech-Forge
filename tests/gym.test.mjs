@@ -1,7 +1,9 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
-import { buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem } from '../js/gym/engine.js';
-import { byId } from '../js/gym/exercises.js';
+import { MUSCLES, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem } from '../js/gym/engine.js';
+import { byId, EXERCISES, PATTERNS, canDo } from '../js/gym/exercises.js';
+import { HOWTO } from '../js/gym/howto.js';
+import { MOVES } from '../js/gym/moves.js';
 
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -144,6 +146,16 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
     const ups = ws.filter((w, i) => i && w > ws[i - 1]).length;
     ok(ups <= 8 && ws.every((w, i) => !i || w - ws[i - 1] <= 5), `bench climbs at most a step at a time, ${ups} steps in 20 sessions (${ws.join(' ')})`);
   }
+}
+{ // The library: every exercise complete, and the newer ones never change a block's main lifts.
+  const bad = EXERCISES.filter((e) => !HOWTO[e.id]?.s?.length || !HOWTO[e.id].d?.length || !HOWTO[e.id].x?.length || !MOVES[e.id]?.steps?.length || !PATTERNS[e.pattern] || !e.cue
+    || !Object.values(e.muscles).some((v) => v >= 0.5) || Object.keys(e.muscles).some((m) => !MUSCLES.includes(m)) || (!['bw', 'bwplus'].includes(e.load) && !(e.start > 0)) || !(e.rep?.[0] < e.rep?.[1] || !e.rep));
+  ok(!bad.length, `all ${EXERCISES.length} exercises have a how-to, a demo, a cue, muscles and a start weight${bad.length ? ': ' + bad.map((e) => e.id) : ''}`);
+  ok(new Set(EXERCISES.map((e) => e.id)).size === EXERCISES.length && new Set(EXERCISES.map((e) => e.name)).size === EXERCISES.length, 'no exercise is listed twice');
+  const stars = log.flatMap((s) => s.anchors);
+  ok(!stars.some((id) => byId[id]?.acc), `no new exercise became a main lift (${new Set(stars).size} main lifts seen)`);
+  const his = EXERCISES.filter((e) => canDo(e, DEFAULT_EQUIP));
+  ok(his.length >= 125, `${his.length} of them work with his equipment`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

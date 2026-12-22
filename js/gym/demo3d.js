@@ -456,6 +456,11 @@ export function createDemo(canvas, { onPhase, onStatus } = {}) {
         if (l.off) o.position.add(resolve({ c: l.off }, T).sub(T.chestJ));
         if (l.kind === 'db') o.quaternion.setFromUnitVectors(V(1, 0, 0), resolveDir(P.grip?.C ?? { c: [0, 1, 0] }, T));
         if (l.kind === 'kb') o.quaternion.setFromUnitVectors(V(0, -1, 0), grips.L.dir.clone().add(grips.R.dir).normalize());
+      } else if (l.at === 'feet') {
+        // a dumbbell held between the feet, handle in line with the shins
+        const shin = J.ankleL.clone().add(J.ankleR).sub(J.kneeL).sub(J.kneeR).normalize();
+        o.position.copy(J.ankleL).add(J.ankleR).multiplyScalar(0.5).addScaledVector(shin, 0.1);
+        o.quaternion.setFromUnitVectors(V(1, 0, 0), shin);
       } else if (l.at === 'chest') {
         o.position.copy(resolve({ c: l.off }, T)); o.quaternion.copy(T.qChest);
       } else if (l.at === 'pelvis') {
