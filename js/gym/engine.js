@@ -387,6 +387,9 @@ export function setSeconds(ex, reps, rest) {
 // The block's main lift for a slot: the lifts that fit (big lifts first), in a fixed order, stepped one along each block —
 // so it changes every 4 weeks, never repeats two blocks running (when there's a choice), and is never the same lift as
 // another day's anchor in the same block (`taken`).
+// Mostly dumbbells: the Offshore · days gym is tight on space, so dumbbells lead there unless switched off (per gym).
+export const dbLead = (p) => !!p && (p.equipment || []).includes('dumbbells') && (p.dbFirst ?? p.id === 'days');
+const isDb = (ex) => /^db/.test(ex.load);
 export function anchorFor(cands, key, n, taken = new Set()) {
   if (cands.some((e) => !e.acc)) cands = cands.filter((e) => !e.acc);   // newer library additions rotate as accessories only
   const bigs = cands.filter((e) => e.kind === 'big'), mid = cands.filter((e) => e.kind !== 'iso' && (e.load !== 'bw' || e.pattern === 'hamcurl'));
@@ -415,6 +418,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const stats = exerciseStats(sessions, bodyLb);
   const wk = weekSets(sessions);
   const used = new Set(), perSession = {};
+  const dbf = dbLead(profile);
   let budget = minutes * 60 - 120;              // ~2 min to get set up
   const short = minutes <= 45;
   let spent = 0;
@@ -445,7 +449,13 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     const out = [], taken = new Set();
     if (sk === 'lowerB') for (const a of anchorsOf('lowerA')) if (a) taken.add(a.id);
     const list = SPLITS[sk].slots.filter((x) => x !== 'power').slice(0, 2);
-    list.forEach((slot, i) => { const a = anchorFor(fits(slot.split('|')), `${profile.id}|${sk}|${i}`, blk.n, taken); out.push(a); if (a) taken.add(a.id); });
+    list.forEach((slot, i) => {
+      let c = fits(slot.split('|'));
+      // Dumbbell gym: a goblet squat is too light for the heavy slot, so split squats / step-ups lead leg day instead.
+      if (dbf && slot === 'squat' && fits(['lunge']).some((e) => isDb(e) && !e.travel)) c = fits(['lunge']);
+      if (dbf) { const d = c.filter((e) => isDb(e) && e.kind !== 'iso' && !e.travel && !e.low), nb = c.filter((e) => e.load !== 'bb'); c = d.length ? d : nb.length ? nb : c; }
+      const a = anchorFor(c, `${profile.id}|${sk}|${i}`, blk.n, taken); out.push(a); if (a) taken.add(a.id);
+    });
     return out;
   };
   const anchors = periodized || goal === 'strength' || goal === 'muscle' ? anchorsOf(split) : [];
@@ -459,15 +469,17 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   for (const slot of slots) {
     const pats = slot.split('|');
     const cands = fits(pats).filter((ex) => !used.has(ex.id) && !ex.travel);
-    if (!cands.length) continue;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
     const ai = slot === 'power' ? -1 : liftSlot++;
     const anchor = ai >= 0 && ai < 2 ? anchors[ai] : null;
+    if (anchor && !cands.includes(anchor) && !used.has(anchor.id)) cands.push(anchor);
+    if (!cands.length) continue;
     const scored = cands.map((ex) => {
       let s = 1 + hash(seed + ex.id) * 0.6;
       if (anchor) return { ex, s: ex.id === anchor.id ? 99 : s - 5 };
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
       if (ex.top) s += 0.5; if (ex.low) s -= 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
+      if (dbf) s += isDb(ex) ? 1.6 : ex.load === 'bb' ? -2 : 0;
       const main = items.length < 3;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
       if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load
@@ -562,7 +574,7 @@ export function alternatives(id, profile, prefs = {}, usedIds = []) {
   const main = Object.entries(ex.muscles).sort((a, b) => b[1] - a[1])[0][0];
   return EXERCISES.filter((o) => o.id !== id && canDo(o, profile.equipment || []) && !usedIds.includes(o.id) && !(prefs.exclude || []).includes(o.id)
     && (o.pattern === ex.pattern || (o.muscles[main] || 0) >= 0.9))
-    .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
+    .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || (dbLead(profile) ? isDb(b) - isDb(a) : 0) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
 }
 export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle', light = false) {   // light: the day is easy / race week (no push)
   const ex = byId[id], cfg = GOALS[goal];

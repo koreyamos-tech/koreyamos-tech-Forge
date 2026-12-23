@@ -262,7 +262,7 @@ function currentPlan(force) {
   const minutes = Math.max(30, ui.minutes || p.minutes || 45);
   const sug = suggestion();
   const split = ui.split === 'auto' ? sug.split : ui.split;
-  const key = [p.id, p.equipment.join(','), state.prefs.goal, split, minutes, ui.seed, state.prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
+  const key = [p.id, p.equipment.join(','), G.dbLead(p), state.prefs.goal, split, minutes, ui.seed, state.prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
   if (!force && ui.plan && ui.planKey === key) return { plan: ui.plan, sug };
   ui.plan = G.buildWorkout({ profile: p, goal: state.prefs.goal, split, minutes, fatigue: H.fatigue(), sessions: sessions(), prefs: state.prefs,
     bodyLb: bodyLb(), easy: ui.split === 'auto' && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
@@ -287,6 +287,8 @@ export function renderBuilder(el) {
       <div class="gym-l">Equipment · ${p.equipment.length} of ${EQUIPMENT.length}<span>${chip(false, 'data-g="eq-all"', 'All')} ${chip(false, 'data-g="eq-none"', 'None')}</span></div>
       <div class="chips wrap gym-eqs" id="gym-eqs">${EQUIPMENT.map(([k, lab]) => `<button class="chip ${p.equipment.includes(k) ? 'on' : ''}" data-eq="${k}" aria-pressed="${p.equipment.includes(k)}">${p.equipment.includes(k) ? '✓ ' : ''}${esc(lab)}</button>`).join('')}</div>
       <div class="gym-why" id="gym-saved">${ui.eqWas?.id === p.id ? `<b>✓ Saved to ${esc(p.name)}.</b>` : `Saved for ${esc(p.name)}.`} Changes save by themselves.</div>
+      ${p.equipment.includes('dumbbells') ? `<div class="chips wrap"><button class="chip ${G.dbLead(p) ? 'on' : ''}" data-g="db-lead" aria-pressed="${G.dbLead(p)}">${G.dbLead(p) ? '✓ ' : ''}Mostly dumbbells</button></div>
+      <div class="gym-why">${G.dbLead(p) ? 'For tight spaces: main lifts use dumbbells and barbell lifts rarely come up.' : 'Off: barbells, cables and dumbbells are mixed.'}</div>` : ''}
       ${ui.eqWas?.id === p.id ? `<div class="chips wrap" id="gym-save">${state.profiles.filter((x) => x.id !== p.id && !sameSet(x.equipment, p.equipment)).map((x) => `<button class="chip" data-copy-to="${esc(x.id)}">Use the same for ${esc(x.name)}</button>`).join('')}
         <button class="linkbtn" data-g="eq-undo">Undo changes</button></div>` : ''}
       <div class="gym-l">Never suggest${state.prefs.exclude.length ? ` · ${state.prefs.exclude.length}` : ''} <button class="linkbtn" data-g="never">Choose exercises</button></div>
@@ -340,6 +342,11 @@ export function renderBuilder(el) {
     else if (g === 'eq-all' || g === 'eq-none') {
       const p = stored(); if (ui.eqWas?.id !== p.id) ui.eqWas = { id: p.id, equipment: p.equipment };
       setEquipment([p.id], g === 'eq-all' ? EQUIPMENT.map(([x]) => x) : []); renderBuilder(el);
+    }
+    else if (g === 'db-lead') {   // saved to this gym at once, like the equipment
+      const now = Date.now(), on = !G.dbLead(stored());
+      state.profiles = state.profiles.map((x) => (x.id === stored().id ? { ...x, dbFirst: on, at: now } : x)); state.profilesAt = now;
+      save(); renderBuilder(el);
     }
     else if (g === 'eq-undo') { const w = ui.eqWas; ui.eqWas = null; if (w) setEquipment([w.id], w.equipment); renderBuilder(el); }
     else if (g === 'never') neverSheet(() => renderBuilder(el));

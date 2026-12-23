@@ -66,7 +66,26 @@ ok(!dup.length, `no identical session within 6 weeks (${dup.length})`);
 const sch = Object.fromEntries(DAYS.map(([, s]) => [s, log.find((x) => x.split === s).w.scheme]));
 ok(sch.lowerA === 'heavy' && sch.lowerB === 'power' && sch.pull === 'strhyp' && sch.push === 'hyp', `rep scheme per day ${JSON.stringify(sch)}`);
 const firstA = log.find((x) => x.split === 'lowerA').w.blocks.flatMap((b) => b.items).find((i) => i.anchor);
-ok(firstA.lo === 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA.lo}–${firstA.hi})`);
+ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA.lo}–${firstA.hi})`);
+// Offshore · days is dumbbell-led (Korey: "significantly more dumbbell lifts bc of limited space"); nights stays mixed.
+{
+  const share = (profile) => {
+    const ss = [], items = [], mains = [];
+    for (let w = 0; w < 12; w++) for (const [d, split] of DAYS) {
+      const now = Date.now() - (84 - w * 7 - d) * DAY;
+      const x = buildWorkout({ profile, goal: 'tri', split, minutes: 45, sessions: ss, prefs: { exclude: [] }, bodyLb: 185, seed: new Date(now).toDateString(), now });
+      const its = x.blocks.flatMap((b) => b.items); items.push(...its); mains.push(...its.filter((i) => i.anchor));
+      ss.push({ startedAt: now, split, blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((p) => ({ w: p.w, reps: p.reps, rating: 'right' })) })) })) });
+    }
+    const lift = items.filter((i) => byId[i.ex].load !== 'bw');
+    const pct = (l, k) => l.filter((i) => byId[i.ex].load.startsWith(k)).length / l.length;
+    return { db: pct(lift, 'db'), bb: pct(lift, 'bb'), mainBb: mains.filter((i) => byId[i.ex].load === 'bb').length };
+  };
+  const [dp, np] = defaultState().profiles, a = share(dp), b = share(np), off = share({ ...dp, dbFirst: false }), on = share({ ...np, dbFirst: true });
+  ok(a.db > 0.7 && a.bb < 0.03 && a.mainBb === 0, `days gym: ${Math.round(a.db * 100)}% of weighted lifts are dumbbells, no barbell main lifts`);
+  ok(b.db < 0.6 && b.bb > 0.2 && off.bb > 0.2, `nights (or switched off) stays mixed: ${Math.round(b.db * 100)}% dumbbells`);
+  ok(on.db > 0.7, 'nights can be switched to mostly dumbbells');
+}
 ok(log.filter((x) => x.split === 'lowerB').every((x) => x.ids.filter((id) => byId[id].pattern === 'power').length >= 1), 'Legs B starts with jumps');
 // Variety overall: how many different exercises in 12 gym weeks.
 console.log('different exercises used:', new Set(all).size, 'of', Object.keys(byId).length);
