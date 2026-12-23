@@ -1,6 +1,7 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
-import { MUSCLES, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem } from '../js/gym/engine.js';
+import worker from '../relay/worker.js';
+import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem } from '../js/gym/engine.js';
 import { byId, EXERCISES, PATTERNS, canDo } from '../js/gym/exercises.js';
 import { HOWTO } from '../js/gym/howto.js';
 import { MOVES } from '../js/gym/moves.js';
@@ -146,6 +147,20 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
     const ups = ws.filter((w, i) => i && w > ws[i - 1]).length;
     ok(ups <= 8 && ws.every((w, i) => !i || w - ws[i - 1] <= 5), `bench climbs at most a step at a time, ${ups} steps in 20 sessions (${ws.join(' ')})`);
   }
+}
+{ // Equipment: each gym's newest edit wins, on the phone and on the relay (Korey: "I'm having to update it every strength builder time").
+  const at = (id, eq, t, o) => ({ ...o, profilesAt: t, profiles: o.profiles.map((p) => (p.id === id ? { ...p, equipment: eq, at: t } : p)) });
+  const eqOf = (s, id) => s.profiles.find((p) => p.id === id).equipment.join();
+  const base = defaultState(), phone = at('nights', ['dumbbells'], 100, at('days', ['barbell', 'rack'], 90, base));
+  const oldWeb = { ...base, activeProfile: 'nights', profilesAt: 500 };            // an old copy that only switched gyms, later
+  let kv = null; const env = { APP_KEY: 'k', HEALTH: { get: async () => kv, put: async (_, v) => { kv = v; } } };
+  const post = async (b) => (await worker.fetch(new Request('https://r/forge/gym', { method: 'POST', headers: { 'X-Forge-Key': 'k' }, body: JSON.stringify(b) }), env, { waitUntil() {} })).json();
+  await post(phone); const viaRelay = await post(oldWeb);
+  for (const [n, m] of [['app', mergeState(phone, oldWeb)], ['app, other way round', mergeState(oldWeb, phone)], ['relay', viaRelay]])
+    ok(eqOf(m, 'days') === 'barbell,rack' && eqOf(m, 'nights') === 'dumbbells', `${n}: an old copy can't undo saved equipment (${eqOf(m, 'days')} / ${eqOf(m, 'nights')})`);
+  const two = mergeState(at('days', ['cable'], 200, phone), at('nights', ['pullup'], 210, phone));
+  ok(eqOf(two, 'days') === 'cable' && eqOf(two, 'nights') === 'pullup', 'days edited on one device and nights on another: both kept');
+  ok(mergeState({ ...phone, activeProfile: 'days', activeAt: 9 }, { ...phone, activeProfile: 'nights', activeAt: 5 }).activeProfile === 'days', 'last gym picked wins');
 }
 { // The library: every exercise complete, and the newer ones never change a block's main lifts.
   const bad = EXERCISES.filter((e) => !HOWTO[e.id]?.s?.length || !HOWTO[e.id].d?.length || !HOWTO[e.id].x?.length || !MOVES[e.id]?.steps?.length || !PATTERNS[e.pattern] || !e.cue

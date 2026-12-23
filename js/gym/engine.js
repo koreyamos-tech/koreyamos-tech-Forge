@@ -616,7 +616,11 @@ export function mergeState(a, b) {
   }
   const sessions = [...seen.values()].sort((x, y) => y.startedAt - x.startedAt).slice(0, 400);
   const pa = (a.profilesAt || 0) >= (b.profilesAt || 0) ? a : b;
+  // Each gym's newest edit wins on its own, so a device with an old copy can't undo equipment saved elsewhere.
+  const po = pa === a ? b : a, profiles = (pa.profiles || []).map((p) => { const q = (po.profiles || []).find((x) => x.id === p.id); return q && (q.at || 0) > (p.at || 0) ? q : p; });
+  const ac = (a.activeAt || 0) === (b.activeAt || 0) ? pa : (a.activeAt || 0) > (b.activeAt || 0) ? a : b;
+  const activeProfile = profiles.some((p) => p.id === ac.activeProfile) ? ac.activeProfile : pa.activeProfile;
   const pr = (a.prefsAt || 0) >= (b.prefsAt || 0) ? a : b;
   const pl = (a.planAt || 0) >= (b.planAt || 0) ? a : b;
-  return { v: 1, profiles: pa.profiles, profilesAt: pa.profilesAt || 0, activeProfile: pa.activeProfile, prefs: pr.prefs, prefsAt: pr.prefsAt || 0, plan: pl.plan, planAt: pl.planAt || 0, sessions };
+  return { v: 1, profiles, profilesAt: pa.profilesAt || 0, activeProfile, activeAt: Math.max(a.activeAt || 0, b.activeAt || 0), prefs: pr.prefs, prefsAt: pr.prefsAt || 0, plan: pl.plan, planAt: pl.planAt || 0, sessions };
 }

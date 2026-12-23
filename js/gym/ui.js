@@ -13,7 +13,7 @@ const DUR = [30, 45, 60, 75, 90];   // never under 30 min (Korey: strength can s
 
 let H;                 // helpers from main.js
 let state = load();
-const ui = { split: 'auto', minutes: null, seed: 0, plan: null, planKey: '', eq: null };   // eq: equipment picked but not yet saved to a gym
+const ui = { split: 'auto', minutes: null, seed: 0, plan: null, planKey: '', eqWas: null };   // eqWas: { id, equipment } before this visit's ticks, for Undo
 let live = safe(() => JSON.parse(localStorage.getItem(LIVE)), null);
 if (live) for (const b of live.blocks || []) for (const it of b.items) { live.seq ||= 0; if (it.u == null) it.u = 'x' + ++live.seq; it.done = (it.done || []).map((d, k) => d || { ...(it.plan[k] || { w: 0, reps: 0 }), rating: 'right', inferred: true }); }
 let tick = null;
@@ -27,8 +27,15 @@ function save({ sync = true } = {}) {
   if (sync) pushSoon();
 }
 const stored = () => state.profiles.find((p) => p.id === state.activeProfile) || state.profiles[0];
-// The gym as the builder sees it: unsaved equipment picks apply at once (so the plan previews them) until saved or dropped.
-const profile = () => { const p = stored(); return ui.eq ? { ...p, equipment: ui.eq } : p; };
+const profile = stored;
+// Equipment is saved the moment it is ticked. Each gym carries its own edit time (`at`), so the newest edit of each wins on every device.
+function setEquipment(ids, equipment) {
+  const now = Date.now(), eq = EQUIPMENT.map(([k]) => k).filter((k) => equipment.includes(k));
+  state.profiles = state.profiles.map((x) => (ids.includes(x.id) ? { ...x, equipment: eq, at: now } : x));
+  state.profilesAt = now; save();
+}
+// Picking a gym is not an edit: it must never make this device's copy of the equipment look newer than another's.
+function setActive(id) { state.activeProfile = id; state.activeAt = Date.now(); ui.eqWas = null; }
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const sessions = () => state.sessions.filter((s) => !s.deleted && s.endedAt);
 const bodyLb = () => Math.round((H.settings().weight || 82) * 2.20462);
@@ -58,6 +65,8 @@ export async function pull() {
     const before = JSON.stringify(state);
     state = G.mergeState(state, remote);
     save({ sync: false });
+    // An edit made while the relay couldn't be reached goes up now.
+    if (state.profiles.some((p) => (p.at || 0) > (remote.profiles?.find((q) => q.id === p.id)?.at || 0))) pushSoon();
     if (JSON.stringify(state) !== before) { H.onChange?.(); return true; }
   } catch (e) {}
   return false;
@@ -239,7 +248,7 @@ export function setPlan(p) { state.plan = P.prune(p); state.planAt = Date.now();
 export const profiles = () => state.profiles.map((p) => ({ id: p.id, name: p.name, minutes: p.minutes }));
 // Point the builder at a calendar day: its gym (days/nights), focus and length.
 export function prepare({ profile: pid, split, minutes } = {}) {
-  if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { state.activeProfile = pid; ui.eq = null; save({ sync: false }); }
+  if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { setActive(pid); save({ sync: false }); }
   ui.split = split && G.SPLITS[split] ? split : 'auto';
   ui.minutes = minutes || null;
 }
@@ -277,9 +286,9 @@ export function renderBuilder(el) {
       <div class="chips wrap">${state.profiles.map((x) => chip(x.id === p.id, `data-profile="${esc(x.id)}"`, esc(x.name))).join('')}${chip(false, 'data-g="new-profile"', '+ New')}</div>
       <div class="gym-l">Equipment · ${p.equipment.length} of ${EQUIPMENT.length}<span>${chip(false, 'data-g="eq-all"', 'All')} ${chip(false, 'data-g="eq-none"', 'None')}</span></div>
       <div class="chips wrap gym-eqs" id="gym-eqs">${EQUIPMENT.map(([k, lab]) => `<button class="chip ${p.equipment.includes(k) ? 'on' : ''}" data-eq="${k}" aria-pressed="${p.equipment.includes(k)}">${p.equipment.includes(k) ? '✓ ' : ''}${esc(lab)}</button>`).join('')}</div>
-      ${ui.eq ? `<div class="gym-save" id="gym-save"><div><b>Equipment changed.</b> Save it to:</div>
-        <div class="chips wrap">${state.profiles.map((x) => `<button class="chip ${x.id === p.id ? 'on' : ''}" data-save-to="${esc(x.id)}">${esc(x.name)}</button>`).join('')}${state.profiles.length > 1 ? `<button class="chip" data-save-to="*">${state.profiles.length === 2 ? 'Both' : 'All gyms'}</button>` : ''}
-        <button class="linkbtn" data-g="eq-undo">Undo changes</button></div></div>` : ''}
+      <div class="gym-why" id="gym-saved">${ui.eqWas?.id === p.id ? `<b>✓ Saved to ${esc(p.name)}.</b>` : `Saved for ${esc(p.name)}.`} Changes save by themselves.</div>
+      ${ui.eqWas?.id === p.id ? `<div class="chips wrap" id="gym-save">${state.profiles.filter((x) => x.id !== p.id && !sameSet(x.equipment, p.equipment)).map((x) => `<button class="chip" data-copy-to="${esc(x.id)}">Use the same for ${esc(x.name)}</button>`).join('')}
+        <button class="linkbtn" data-g="eq-undo">Undo changes</button></div>` : ''}
       <div class="gym-l">Never suggest${state.prefs.exclude.length ? ` · ${state.prefs.exclude.length}` : ''} <button class="linkbtn" data-g="never">Choose exercises</button></div>
       ${state.prefs.exclude.length ? `<div class="chips wrap gym-never">${state.prefs.exclude.map((id) => `<button class="chip x" data-unexclude="${esc(id)}" aria-label="Allow ${esc(byId[id]?.name || id)} again">${esc(byId[id]?.name || id)} ✕</button>`).join('')}</div>`
         : '<div class="gym-why">Exercises you never want in a workout. Tap “Choose exercises”, or ⊘ on any exercise below.</div>'}
@@ -305,24 +314,18 @@ export function renderBuilder(el) {
   el.onclick = (e) => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.profile) {
-      if (ui.eq && t.dataset.profile !== state.activeProfile) H.toast('Unsaved equipment changes dropped');
-      if (t.dataset.profile !== state.activeProfile) ui.eq = null;
-      state.activeProfile = t.dataset.profile; state.profilesAt = Date.now(); ui.minutes = null; save(); renderBuilder(el); return;
+      if (t.dataset.profile !== state.activeProfile) setActive(t.dataset.profile);
+      ui.minutes = null; save(); renderBuilder(el); return;
     }
     if (t.dataset.eq) {
-      const cur = profile().equipment, k = t.dataset.eq;
-      const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
-      ui.eq = sameSet(next, stored().equipment) ? null : EQUIPMENT.map(([x]) => x).filter((x) => next.includes(x));
+      const p = stored(), k = t.dataset.eq;
+      if (ui.eqWas?.id !== p.id) ui.eqWas = { id: p.id, equipment: p.equipment };
+      setEquipment([p.id], p.equipment.includes(k) ? p.equipment.filter((x) => x !== k) : [...p.equipment, k]);
       renderBuilder(el); return;
     }
-    if (t.dataset.saveTo) {
-      const ids = t.dataset.saveTo === '*' ? state.profiles.map((x) => x.id) : [t.dataset.saveTo];
-      const eq = ui.eq || stored().equipment;
-      state.profiles = state.profiles.map((x) => (ids.includes(x.id) ? { ...x, equipment: [...eq] } : x));
-      state.profilesAt = Date.now(); ui.eq = null;
-      if (!ids.includes(state.activeProfile)) state.activeProfile = ids[0];
-      save(); renderBuilder(el);
-      H.toast(`Saved to ${state.profiles.filter((x) => ids.includes(x.id)).map((x) => x.name).join(' and ')} · ${eq.length} pieces of equipment`); return;
+    if (t.dataset.copyTo) {
+      setEquipment([t.dataset.copyTo], stored().equipment); renderBuilder(el);
+      H.toast(`${state.profiles.find((x) => x.id === t.dataset.copyTo)?.name} now has the same equipment`); return;
     }
     if (t.dataset.unexclude) {
       const id = t.dataset.unexclude;
@@ -334,8 +337,11 @@ export function renderBuilder(el) {
     if (t.dataset.split) { ui.split = t.dataset.split; renderBuilder(el); return; }
     const g = t.dataset.g;
     if (g === 'reshuffle') { ui.seed++; renderBuilder(el); }
-    else if (g === 'eq-all' || g === 'eq-none') { const next = g === 'eq-all' ? EQUIPMENT.map(([x]) => x) : []; ui.eq = sameSet(next, stored().equipment) ? null : next; renderBuilder(el); }
-    else if (g === 'eq-undo') { ui.eq = null; renderBuilder(el); }
+    else if (g === 'eq-all' || g === 'eq-none') {
+      const p = stored(); if (ui.eqWas?.id !== p.id) ui.eqWas = { id: p.id, equipment: p.equipment };
+      setEquipment([p.id], g === 'eq-all' ? EQUIPMENT.map(([x]) => x) : []); renderBuilder(el);
+    }
+    else if (g === 'eq-undo') { const w = ui.eqWas; ui.eqWas = null; if (w) setEquipment([w.id], w.equipment); renderBuilder(el); }
     else if (g === 'never') neverSheet(() => renderBuilder(el));
     else if (g === 'never-one') {
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Never again?'; t.classList.add('x'); return; }
@@ -529,17 +535,16 @@ function editProfile(p, el, isNew) {
     root.onclick = (e) => {
       if (e.target.closest('[data-del]')) {
         if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to delete'; return; }
-        state.profiles = state.profiles.filter((x) => x.id !== p.id); state.activeProfile = state.profiles[0].id; state.profilesAt = Date.now(); save(); H.closeSheet(); renderBuilder(el); return;
+        state.profiles = state.profiles.filter((x) => x.id !== p.id); setActive(state.profiles[0].id); state.profilesAt = Date.now(); save(); H.closeSheet(); renderBuilder(el); return;
       }
       if (!e.target.closest('[data-save]')) return;
       const f = root.querySelector('form');
       const num = (n, a, b, d) => { const v = +f[n].value; return Number.isFinite(v) && v >= a && v <= b ? v : d; };
-      const np = { ...p, name: f.name.value.trim() || p.name, equipment: isNew ? [...f.querySelectorAll('[name=eq]:checked')].map((x) => x.value) : p.equipment,
+      const np = { ...p, at: Date.now(), name: f.name.value.trim() || p.name, equipment: isNew ? [...f.querySelectorAll('[name=eq]:checked')].map((x) => x.value) : p.equipment,
         minutes: num('minutes', 30, 120, p.minutes), dbMin: num('dbMin', 1, 50, p.dbMin), dbMax: num('dbMax', 10, 200, p.dbMax), dbStep: num('dbStep', 1, 10, p.dbStep),
         cableStep: num('cableStep', 1, 25, p.cableStep), barStep: num('barStep', 1, 20, p.barStep) };
       state.profiles = isNew ? [...state.profiles, np] : state.profiles.map((x) => (x.id === p.id ? np : x));
-      if (isNew) ui.eq = null;
-      state.activeProfile = np.id; state.profilesAt = Date.now(); ui.minutes = null; save();
+      setActive(np.id); state.profilesAt = Date.now(); ui.minutes = null; save();
       H.closeSheet(); renderBuilder(el); H.toast(`${np.name} saved · ${np.equipment.length} pieces of equipment`);
     };
   });
