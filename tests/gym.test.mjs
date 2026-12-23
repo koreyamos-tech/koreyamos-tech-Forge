@@ -169,8 +169,9 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   ok(new Set(EXERCISES.map((e) => e.id)).size === EXERCISES.length && new Set(EXERCISES.map((e) => e.name)).size === EXERCISES.length, 'no exercise is listed twice');
   const stars = log.flatMap((s) => s.anchors);
   ok(!stars.some((id) => byId[id]?.acc), `no new exercise became a main lift (${new Set(stars).size} main lifts seen)`);
+  ok(!log.some((s) => s.ids.some((id) => byId[id].travel)), 'nothing that needs walking room is ever planned');
   const his = EXERCISES.filter((e) => canDo(e, DEFAULT_EQUIP));
-  ok(his.length >= 125, `${his.length} of them work with his equipment`);
+  ok(his.length >= 150, `${his.length} of them work with his equipment`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

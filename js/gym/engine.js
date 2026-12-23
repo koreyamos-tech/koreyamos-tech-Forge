@@ -37,13 +37,13 @@ export const SPLITS = {
   upper: { label: 'Upper body', muscles: ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps'],
     slots: ['hpush', 'vpull', 'vpush|hpush', 'hpull', 'lateral', 'biceps', 'triceps', 'fly', 'reardelt', 'core'] },
   lower: { label: 'Lower body', muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
-    slots: ['squat', 'hinge', 'lunge', 'hamcurl', 'quadiso|squat', 'calf', 'hinge', 'core'] },
+    slots: ['squat', 'hinge', 'lunge', 'hamcurl', 'quadiso|squat', 'calf', 'hips', 'hinge', 'core'] },
   // The 70.3 week's two leg days are different sessions (never the same lifts on both): Tue heavy bilateral,
   // Thu jumps + single-leg strength. Picked by the calendar only (auto: false keeps them out of chooseSplit).
   lowerA: { label: 'Legs A · heavy', auto: false, muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
-    slots: ['squat', 'hinge', 'lunge|hamcurl', 'calf', 'core'] },
+    slots: ['squat', 'hinge', 'lunge|hamcurl', 'calf|hips', 'core', 'calf|hips'] },
   lowerB: { label: 'Legs B · power + single-leg', auto: false, muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
-    slots: ['lunge', 'hinge', 'hamcurl', 'quadiso|squat', 'calf', 'core|carry'] },
+    slots: ['lunge', 'hinge', 'hamcurl|hips', 'quadiso|hips', 'calf', 'core|carry'] },
   push: { label: 'Push', muscles: ['Chest', 'Shoulders', 'Triceps'],
     slots: ['hpush', 'vpush', 'hpush', 'lateral', 'triceps', 'fly', 'triceps', 'core'] },
   pull: { label: 'Pull', muscles: ['Back', 'Biceps'],
@@ -391,7 +391,7 @@ export function anchorFor(cands, key, n, taken = new Set()) {
   if (cands.some((e) => !e.acc)) cands = cands.filter((e) => !e.acc);   // newer library additions rotate as accessories only
   const bigs = cands.filter((e) => e.kind === 'big'), mid = cands.filter((e) => e.kind !== 'iso' && (e.load !== 'bw' || e.pattern === 'hamcurl'));
   const pool = (bigs.length >= 2 ? bigs : mid.length >= 2 ? mid : cands).slice().sort((x, y) => hash(key + x.id) - hash(key + y.id));
-  for (let k = 0; k < pool.length; k++) { const e = pool[(n + k) % pool.length]; if (!taken.has(e.id)) return e; }
+  for (let k = 0; k < pool.length; k++) { const e = pool[(n + k) % pool.length]; if (!taken.has(e.id) && !e.travel) return e; }
   return null;
 }
 
@@ -458,7 +458,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
 
   for (const slot of slots) {
     const pats = slot.split('|');
-    const cands = fits(pats).filter((ex) => !used.has(ex.id));
+    const cands = fits(pats).filter((ex) => !used.has(ex.id) && !ex.travel);
     if (!cands.length) continue;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
     const ai = slot === 'power' ? -1 : liftSlot++;
@@ -467,6 +467,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       let s = 1 + hash(seed + ex.id) * 0.6;
       if (anchor) return { ex, s: ex.id === anchor.id ? 99 : s - 5 };
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
+      if (ex.top) s += 0.5; if (ex.low) s -= 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
       const main = items.length < 3;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
       if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load

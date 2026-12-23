@@ -221,7 +221,7 @@ function blend(A, B, t) {
   if (t <= 0) return A; if (t >= 1) return B;
   const Ta = torso(A), Tb = torso(B);
   const out = { ...B };
-  for (const k of ['pitch', 'yaw', 'roll', 'neck']) out[k] = lerp(A[k] || 0, B[k] || 0, t);
+  for (const k of ['pitch', 'yaw', 'roll', 'neck', 'wrist', 'shrug']) out[k] = lerp(A[k] || 0, B[k] || 0, t);
   out.pelvis = lerpArr(A.pelvis, B.pelvis, t);
   out.spine = lerpArr(A.spine || [0, 0, 0], B.spine || [0, 0, 0], t);
   for (const k of ['hand', 'foot', 'elbow', 'knee', 'toe', 'grip', 'thumb']) {
@@ -407,7 +407,7 @@ export function createDemo(canvas, { onPhase, onStatus } = {}) {
       setBone('foot' + s, L.end, segQ(L.end, L.end.clone().addScaledVector(toe, BODY.footLen), shinDir));
       J['hip' + s] = hip; J['knee' + s] = L.mid; J['ankle' + s] = L.end;
       // arms (IK to the grip point in the palm)
-      const sh = T.chestJ.clone().add(vecS(BODY.shV, sgn[s]).applyQuaternion(T.qChest));
+      const sh = T.chestJ.clone().add(vecS(BODY.shV, sgn[s]).add(V(0, P.shrug || 0, 0)).applyQuaternion(T.qChest));
       const gripT = resolve(P.hand?.[s] ?? { c: [sgn[s] * 0.22, -0.4, 0.02] }, T);
       const ep = P.elbow?.[s] ? resolveDir(P.elbow[s], T) : fwdC.clone().negate().add(V(sgn[s] * 0.25, -0.2, 0).applyQuaternion(T.qChest));
       const A = ik(sh, gripT, BODY.upper, BODY.fore + BODY.grip, ep);
@@ -415,17 +415,20 @@ export function createDemo(canvas, { onPhase, onStatus } = {}) {
     }
     for (const s of sides) {
       const { sh, A, ep } = arms[s], o = sides.find((x) => x !== s);
-      const h = A.end.clone().sub(A.mid).normalize();
+      let h = A.end.clone().sub(A.mid).normalize();
       const wrist = A.mid.clone().addScaledVector(h, BODY.fore);
       const other = arms[o].A.end.clone().sub(A.end);
       if (other.lengthSq() < 1e-6) other.set(-sgn[s], 0, 0);
       let t = thumbDir(P, s, T, h, other, fwdC, holding[s]);
       t.addScaledVector(h, -t.dot(h)); if (t.lengthSq() < 1e-6) t = fwdC.clone(); t.normalize();
-      const palm = h.clone().cross(t).multiplyScalar(sgn[s]).normalize();          // palm normal
+      let palm = h.clone().cross(t).multiplyScalar(sgn[s]).normalize();          // palm normal
       const armFront = ep.clone().negate();
       setBone('upper' + s, sh, segQ(sh, A.mid, armFront));
       const foreFront = armFront.clone().addScaledVector(h, -armFront.dot(h)).normalize().add(palm).normalize();   // half the forearm twist
       setBone('fore' + s, A.mid, segQ(A.mid, wrist, foreFront));
+      if (P.wrist) {   // bend the hand toward the palm (+) or the knuckles (−)
+        const a = P.wrist * D, h0 = h; h = h0.clone().multiplyScalar(Math.cos(a)).addScaledVector(palm, Math.sin(a)); palm = palm.clone().multiplyScalar(Math.cos(a)).addScaledVector(h0, -Math.sin(a));
+      }
       const qHand = segQ(wrist, wrist.clone().addScaledVector(h, BODY.hand), palm);
       setBone('hand' + s, wrist, qHand);
       const mcp = wrist.clone().addScaledVector(h, BODY.hand);
