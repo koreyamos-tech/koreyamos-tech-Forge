@@ -121,15 +121,25 @@ function buildEquipment(list, mats) {
       cyl(0.016, 1.4, steel, [0, y, z], [0, 0, 90]);
       for (const x of [-0.7, 0.7]) box(0.06, y + 0.1, 0.06, steel, [x, (y + 0.1) / 2, z - 0.05]);
     } else if (e.t === 'ghd') {
-      // pads at hip height on the front, foot plate behind; user faces +z
-      const y = e.y ?? 0.95, z = e.z ?? 0.15;
-      box(0.38, 0.12, 0.26, pad, [0, y, z]);
-      cyl(0.07, 0.32, pad, [0, e.knee ? y - 0.02 : y - 0.12, z + (e.knee ? 0.0 : 0.02)], [0, 0, 90]);
-      const fz = e.footZ ?? -0.95;
-      box(0.4, 0.04, 0.26, dark, [0, e.footY ?? 0.32, z + fz]);
-      cyl(0.055, 0.3, pad, [0, (e.footY ?? 0.32) + 0.17, z + fz + 0.07], [0, 0, 90]);
-      box(0.06, 0.06, 1.3, steel, [0, 0.3, z - 0.45], [-12, 0, 0]);
-      box(0.06, y, 0.06, steel, [0, y / 2, z]); box(0.7, 0.05, 0.06, steel, [0, 0.03, z]); box(0.7, 0.05, 0.06, steel, [0, 0.03, z - 1.0]);
+      // Rogue-style GHD: two separate rounded pads on uprights, a long base with cross feet, and a sliding foot end with
+      // an upright foot plate and front + back ankle rollers. ay / az = where the ankles are.
+      const y = e.y ?? 0.95, z = e.z ?? 0.12, ay = e.ay ?? 0.9, az = e.az ?? -0.69;
+      for (const s of [-1, 1]) {
+        cyl(0.13, 0.2, pad, [s * 0.135, y - 0.07, z], [0, 0, 90]);
+        box(0.05, y - 0.16, 0.076, steel, [s * 0.3, (y - 0.16) / 2 + 0.04, z]);
+        cyl(0.018, 0.34, steel, [s * 0.36, y - 0.02, z + 0.12], [90, 0, 0]);                 // side handles
+        box(0.03, 0.2, 0.05, steel, [s * 0.33, y - 0.13, z + 0.02]);
+      }
+      box(0.66, 0.06, 0.076, steel, [0, y - 0.2, z]);
+      const back = -1.0, top = 0.5;
+      box(0.076, 0.05, z - back, steel, [0, 0.06, (z + back) / 2]);                          // base rail
+      box(1.0, 0.05, 0.076, steel, [0, 0.03, z + 0.02]); box(0.7, 0.05, 0.076, steel, [0, 0.03, back]);
+      box(0.076, top, 0.05, steel, [0, top / 2 + 0.05, z - 0.1]); box(0.076, 0.05, z - 0.1 - back, steel, [0, top + 0.05, (z - 0.1 + back) / 2]);   // slide rail
+      box(0.076, top, 0.05, steel, [0, top / 2 + 0.05, back]);
+      box(0.09, ay - top + 0.12, 0.06, steel, [0, (ay + top) / 2 + 0.02, az - 0.15]);         // foot mast
+      box(0.46, 0.34, 0.012, dark, [0, ay - 0.02, az - 0.11]);                                // foot plate
+      for (const dy of [-0.095, 0.095]) { cyl(0.012, 0.56, steel, [0, ay + dy, az + 0.09], [0, 0, 90]); for (const s of [-1, 1]) cyl(0.05, 0.2, pad, [s * 0.14, ay + dy, az + 0.09], [0, 0, 90]); }
+      for (const s of [-1, 1]) box(0.02, 0.24, 0.03, steel, [s * 0.27, ay, az + 0.09]), box(0.02, 0.03, 0.24, steel, [s * 0.27, ay, az - 0.02]);
     } else if (e.t === 'box') {
       box(e.w ?? 0.6, e.h ?? 0.5, e.d ?? 0.45, e.m === 'pad' ? pad : mats.wood, [e.x ?? 0, (e.h ?? 0.5) / 2, e.z ?? 0.45]);
     } else if (e.t === 'dip') {

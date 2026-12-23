@@ -78,7 +78,7 @@ export const WHY = [
   ['Sets per week', '10–20 hard sets per muscle per week. More keeps helping, with diminishing returns — Forge aims for the middle and stops adding once a muscle has had its week (Schoenfeld 2017; Pelland 2024/25).'],
   ['How hard', 'Finish most sets with 1–3 reps left. Going all the way to failure grows about the same muscle but costs more recovery (Refalo 2023; Robinson 2024). Your rating after each set is how Forge knows.'],
   ['Reps', 'Anything from about 5 to 30 reps builds muscle when it’s close to failure. Big lifts sit at 6–10, isolation at 10–20 so joints stay happy (Schoenfeld 2017, 2021).'],
-  ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). Short sessions pair small exercises back-to-back instead (Robbins 2010).'],
+  ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). No supersets: finish one exercise before moving to the next, so you hold one spot in a small gym.'],
   ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
   ['Endurance', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh and volume stays modest (Schumann 2022). No HIIT circuits in the gym — there’s no room offshore.'],
   ['Variety', 'Main lifts stay the same for a 4-week block so you can add weight, then switch to another lift of the same kind; everything else changes every session, the two leg days never share a lift, and the same session never repeats within 6 weeks. Blocks count gym weeks only (about two hitches) — Tonal weeks at home don’t use them up, so each hitch carries on where the last stopped. Each day has its own rep scheme (heavy legs Tue, jumps + single-leg Thu, 6–8-rep pulls Mon, 8–12-rep pushes Fri), and the only lighter week is the one before your race — fewer sets, same lifts; strength never stops (Fonseca 2014; Kassiano 2022; Baz-Valle 2019; Grgic 2017; Bell 2023).'],
@@ -514,18 +514,19 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     const [lo, hi] = ex.rep && ex.kind === 'iso' ? ex.rep : ex.rep && (ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
     let sets = tier.sets + (items.length === 0 && goal === 'muscle' && ex.kind !== 'iso' ? 1 : 0);
     if (easy || isDeload) sets = Math.max(2, sets - 1);
+    if (minutes <= 35) sets = Math.min(sets, items.length ? 2 : 3);   // half an hour without supersets: fewer sets each, so it's still three lifts or more
     sets = Math.min(sets, roomOf(ex));
     if (sets < 2) continue;
     const rir = Math.min(3, tier.rir + (easy || isDeload ? 1 : 0));
     const rest = ex.pattern === 'power' ? 120 : tier.rest;
     const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy || isDeload });
-    const pairable = short && (ex.kind === 'iso' || (minutes <= 35 && ex.kind === 'compound'));
     const warm = items.length === 0 && ex.kind !== 'iso' && !ex.timed && ex.load !== 'bw' ? 150 : 0;
-    let cost = warm + 60 + sets * setSeconds(ex, sug.reps, rest) * (pairable ? 0.65 : 1);
-    if (spent + cost > budget) {
+    let cost = warm + 60 + sets * setSeconds(ex, sug.reps, rest);
+    const cap = budget + (minutes <= 35 && items.length === 2 ? 240 : 0);   // a third lift may use the set-up slack
+    if (spent + cost > cap) {
       // Squeeze in a shorter version if there's room for two sets.
-      const two = warm + 60 + 2 * setSeconds(ex, sug.reps, rest) * (pairable ? 0.65 : 1);
-      if (items.length >= 2 && spent + two <= budget) { sets = 2; cost = two; } else if (items.length >= 2) continue; else { sets = Math.max(2, sets - 1); cost = two; }
+      const two = warm + 60 + 2 * setSeconds(ex, sug.reps, rest);
+      if (items.length >= 2 && spent + two <= cap) { sets = 2; cost = two; } else if (items.length >= 2) continue; else { sets = Math.max(2, sets - 1); cost = two; }
     }
     spent += cost;
     used.add(ex.id);
@@ -533,22 +534,11 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     items.push({ ex: ex.id, sets, lo, hi, rir, rest, warmup: !!warm, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: !!anchor && anchor.id === ex.id, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] });
   }
 
-  // Blocks: pair small exercises back-to-back in short sessions.
-  const blocks = [];
-  const pool = [...items];
-  while (pool.length) {
-    const it = pool.shift();
-    const ex = byId[it.ex];
-    const pairOK = (e) => e.kind === 'iso' || (minutes <= 35 && e.kind === 'compound');
-    if (short && pairOK(ex)) {
-      const j = pool.findIndex((o) => pairOK(byId[o.ex]) && !Object.keys(byId[o.ex].muscles).some((m) => (ex.muscles[m] || 0) >= 0.5 && byId[o.ex].muscles[m] >= 0.5));
-      if (j >= 0) { const o = pool.splice(j, 1)[0]; blocks.push({ kind: 'pair', items: [it, o], rest: Math.max(it.rest, o.rest), between: 20 }); continue; }
-    }
-    blocks.push({ kind: 'single', items: [it], rest: it.rest });
-  }
+  // One exercise at a time, never supersets (Korey: "No supersets, don't have space to be bouncing around offshore").
+  const blocks = items.map((it) => ({ kind: 'single', items: [it], rest: it.rest }));
 
   // Trim to the time you have: drop sets from the end first (never below 2), then whole exercises.
-  const over = () => estimate({ blocks }) > minutes * 60 + 90;
+  const over = () => estimate({ blocks }) > minutes * 60 + (minutes <= 35 ? 150 : 90);
   for (let guard = 0; guard < 30 && over(); guard++) {
     const its = blocks.flatMap((b) => b.items).reverse();
     const most = Math.max(...its.map((i) => i.sets));

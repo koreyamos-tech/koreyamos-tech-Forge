@@ -39,7 +39,7 @@ export const HOWTO = {
     d: ['Hinge forward while the free leg reaches straight back.', 'Keep hips square to the floor — toes of the back foot point down.', 'Return to standing with control.'],
     b: EXHALE, x: ['Hips opening to the side', 'Rushing the lower and losing balance', 'Rounding the back'] },
   'ghd-hip-ext': {
-    s: ['Set the pad so your hip crease is just over its edge, feet locked under the rollers.', 'Arms crossed or holding a dumbbell to your chest.'],
+    s: ['Slide the foot end so your hip bones sit just past the front of the two pads, then lock the pin.', 'Feet flat against the foot plate, ankles between the front and back rollers.', 'Face down, arms crossed or a dumbbell at your chest.'],
     d: ['Lower your torso toward the floor, letting the hips bend.', 'Squeeze the glutes and hamstrings to raise your body to a straight line.', 'Stop at straight — don’t arch past it.'],
     b: EXHALE, x: ['Pad too high (blocks the hip hinge)', 'Swinging up with momentum', 'Over-arching the lower back at the top'] },
   'bb-hip-thrust': {
@@ -75,11 +75,11 @@ export const HOWTO = {
     d: ['Lean slightly forward and drive through the heel on the bench.', 'Stand fully on top; the trailing leg just follows.', 'Step down slowly with the same leg.'],
     b: EXHALE, x: ['Pushing off the back leg', 'Only half the foot on the bench', 'Knee caving inward'] },
   'ghd-ham-raise': {
-    s: ['Set the foot plate so your knees sit just behind the pad.', 'Start upright, body straight from knees to head.'],
+    s: ['Slide the foot end closer than for hip extensions, so your knees sit just behind the pads. Lock the pin.', 'Feet flat against the foot plate, ankles between the front and back rollers.', 'Start upright, body straight from knees to head.'],
     d: ['Lower forward as a straight plank by letting the knees extend.', 'At horizontal, curl yourself back up with your hamstrings, keeping the hips straight.'],
     b: EXHALE, x: ['Bending at the hips', 'Knees on top of the pad (kills the hamstring curl)', 'Dropping fast'] },
   nordic: {
-    s: ['Kneel on a pad with your heels hooked under the GHD rollers.', 'Body straight from knees to head, hands ready at your chest.'],
+    s: ['Set a heavy loaded bar on the lowest safety pins, padded, so it can’t roll or lift.', 'Kneel on a pad with your heels hooked under it, body straight from knees to head, hands ready at your chest.'],
     d: ['Lower forward as slowly as you possibly can.', 'Catch yourself with your hands when you can’t hold it.', 'Push off lightly and curl back up with the hamstrings.'],
     b: HOLD, x: ['Bending at the hips', 'Falling fast at the start', 'Skipping it because it’s hard — start with just the slow lowering'] },
   'cable-leg-curl': {
@@ -251,7 +251,7 @@ export const HOWTO = {
     d: ['Lower to the lower chest, elbows tucked close.', 'Press up to lockout.'],
     b: BRACE, x: ['Hands too close (wrist pain)', 'Elbows flaring'] },
   'ghd-situp': {
-    s: ['Feet locked under the rollers, hips on the pad.', 'Start sitting upright.'],
+    s: ['Sit facing the foot end, backside just past the pads so your trunk can go back freely. Pin locked.', 'Feet flat against the foot plate, ankles between the front and back rollers.', 'Start sitting upright, knees slightly bent.'],
     d: ['Lean back to parallel — further only once your abs are used to it.', 'Sit back up by curling the trunk.'],
     b: EXHALE, x: ['Going to full range on day one (very sore abs)', 'Jerking with the arms'] },
   'hanging-knee-raise': {
@@ -336,7 +336,7 @@ export const HOWTO = {
     d: ['Drive through the heel until your body is level from knee to shoulders.', 'Squeeze for 1 second with both hips level.', 'Lower with control.'],
     b: EXHALE, x: ['One hip dropping', 'Arching the lower back', 'Pushing through the toes'] },
   'ghd-sl-hip-ext': {
-    s: ['Set the pad just below the hip crease.', 'Lock one foot in; let the other rest free behind the pads.'],
+    s: ['Same setting as the hip extension, hip bones just past the pads.', 'One foot against the plate and between the rollers; the other rests free above them.'],
     d: ['Hinge down with a flat back.', 'Squeeze the glute and come up to a straight line.', 'Stop there — don’t arch past it.'],
     b: EXHALE, x: ['Hips twisting open', 'Swinging up', 'Over-arching at the top'] },
   'cable-kickback': {
@@ -568,8 +568,12 @@ export const HOWTO = {
     s: ['Set the safety pins so the bar touches them when your knees are at about 90°.', 'Bar on your upper traps, feet shoulder-width.'],
     d: ['Lower for 2 seconds until the bar touches the pins.', 'Drive up as fast as you can with control.', 'You can lift more here than in a full squat, so add weight slowly.'],
     b: BRACE, x: ['Dropping onto the pins', 'Doing only half squats — keep full squats too, they build more glute', 'Lifting without pins'] },
+  'ghd-hold': {
+    s: ['Same setting as the hip extension: hip bones just past the front of the pads, pin locked.', 'Feet flat against the foot plate, ankles between the front and back rollers.', 'Face down, arms crossed on your chest.'],
+    d: ['Come up until your body is one straight line.', 'Hold it there, glutes tight, breathing normally.', 'Lower slowly, then climb off when the time is up.'],
+    b: HOLD, x: ['Arching past straight', 'Sagging as you tire — stop there', 'Holding your breath'] },
   'ghd-back-ext': {
-    s: ['Hip pad just below the hip crease, feet locked in.', 'Arms crossed on your chest, back flat.'],
+    s: ['Same setting as the hip extension: hip bones just past the front of the pads, pin locked.', 'Feet flat against the foot plate, ankles between the front and back rollers.', 'Arms crossed on your chest, back flat.'],
     d: ['Lower with a flat back until your hamstrings stop you.', 'Come up until your body is one straight line.', 'Add a light dumbbell only when 20 reps is easy.'],
     b: EXHALE, x: ['Arching past straight', 'Swinging up', 'Rounding the lower back'] },
   'bb-bulgarian': {

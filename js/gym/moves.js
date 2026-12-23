@@ -109,7 +109,7 @@ const BENCH = { t: 'bench', y: 0.44, z: 0.32, len: 1.2 };
   // GHD hip extension: face down over the hip pad, feet locked behind.
   const gTop = { pelvis: [0, 1.04, 0.2], pitch: 90, spine: [0, 0, 0], neck: -10, foot: Fw(0.1, 0.9, -0.69), knee: Dw(0, -1, 0), toe: Dw(0, -1, 0), hand: Hc(0.07, 0.13, 0.16), elbow: Dc(1, -0.3, 0) };
   const gBot = P(gTop, { pitch: 165, spine: [25, 0, 0], neck: 0, pelvis: [0, 1.02, 0.17] });
-  M['ghd-hip-ext'] = { scene: [{ t: 'ghd', y: 0.95, z: 0.12, footY: 0.86 }], cam: { y: 0.95, az: -78, d: 3.7 }, steps: downUp(gTop, gBot, { downL: 'Round down · 2 s', upL: 'Squeeze glutes up' }) };
+  M['ghd-hip-ext'] = { scene: [{ t: 'ghd', y: 0.95, z: 0.12, ay: 0.9, az: -0.69 }], cam: { y: 0.95, az: -78, d: 3.7 }, steps: downUp(gTop, gBot, { downL: 'Round down · 2 s', upL: 'Squeeze glutes up' }) };
   // Hip thrust: upper back on the bench edge.
   const htop = { pelvis: [0, 0.55, 0.12], pitch: -90, neck: 35, foot: Fw(0.18, 0.075, 0.52), knee: Dw(0.2, 1, 0.3), toe: Dw(0.2, 0, 1), hand: Hp(0.3, -0.04, 0.16), elbow: Dw(0.5, 1, 0) };
   const hbot = P(htop, { pelvis: [0, 0.25, 0.07], pitch: -55, neck: 10 });
@@ -147,10 +147,10 @@ const BENCH = { t: 'bench', y: 0.44, z: 0.32, len: 1.2 };
   const arms = { hand: Hc(0.07, 0.13, 0.16), elbow: Dc(1, -0.3, 0) };
   const gtop = { pelvis: [0, 1.42, 0.1], pitch: 0, neck: 0, foot: Fw(0.1, 0.96, -0.32), knee: Dw(0, 0, 1), toe: Dw(0, -1, 0), ...arms };
   const gbot = P(gtop, { pelvis: [0, 0.99, 0.56], pitch: 90, neck: -15, knee: Dw(0, -1, 0.2) });
-  M['ghd-ham-raise'] = { scene: [{ t: 'ghd', y: 0.88, z: 0.12, knee: true, footY: 0.78, footZ: -0.52 }], cam: { y: 1.0, az: -80, d: 3.8 }, steps: downUp(gtop, gbot, { downL: 'Lower straight · 3 s', down: 3, upL: 'Curl up with hamstrings' }) };
+  M['ghd-ham-raise'] = { scene: [{ t: 'ghd', y: 0.9, z: 0.2, ay: 0.96, az: -0.32 }], cam: { y: 1.0, az: -80, d: 3.8 }, steps: downUp(gtop, gbot, { downL: 'Lower straight · 3 s', down: 3, upL: 'Curl up with hamstrings' }) };
   const ntop = { pelvis: [0, 0.5, 0.0], pitch: 0, neck: 0, foot: Fw(0.11, 0.07, -0.43), knee: Dw(0, -0.2, 1), toe: Dw(0, -1, -0.2), hand: Hc(0.12, 0.12, 0.18), elbow: Dc(0.6, -1, 0) };
   const nbot = P(ntop, { pelvis: [0, 0.24, 0.42], pitch: 68, neck: -20, hand: Hc(0.2, 0.0, 0.4), elbow: Dc(0.6, -0.4, -1) });
-  M['nordic'] = { scene: [{ t: 'kneelpad', z: -0.15 }, { t: 'box', w: 0.5, h: 0.14, d: 0.16, z: -0.52, m: 'pad' }], cam: { y: 0.5, az: -84, d: 3.3 }, steps: downUp(ntop, nbot, { down: 3.5, downL: 'Lower as slowly as you can', holdL: 'Catch with your hands', upL: 'Push off, curl back up' }) };
+  M['nordic'] = { scene: [{ t: 'kneelpad', z: -0.15 }, { t: 'rack', z: -0.4, bar: 0.17 }], grip: { L: false, R: false }, cam: { y: 0.5, az: -70, d: 3.5 }, steps: downUp(ntop, nbot, { down: 3.5, downL: 'Lower as slowly as you can', holdL: 'Catch with your hands', upL: 'Push off, curl back up' }) };
   const ctop = P(STAND, { pitch: 18, pelvis: [0, 0.96, -0.08], hand: Hw(0.17, 1.05, 0.56), elbow: Dw(0.4, -1, -0.3), foot: { L: [0.12, 0.075, 0.0], R: [-0.12, 0.13, 0.12] }, knee: { R: [0, -0.3, 1] } });
   const cend = P(ctop, { foot: { R: [-0.12, 0.6, -0.3] }, toe: { R: [0, -1, 0.2] } });
   M['cable-leg-curl'] = { scene: [{ t: 'cable', z: 0.6, h: 0.15, who: 'footR' }], uni: true, grip: { L: true, R: true }, cam: { az: -88 }, steps: upDown(ctop, cend, { upL: 'Curl heel to glute', downL: 'Straighten slowly' }) };
@@ -377,7 +377,7 @@ const BENCH = { t: 'bench', y: 0.44, z: 0.32, len: 1.2 };
   // GHD sit-up: sitting on the pad facing the foot rollers
   const suB = { pelvis: [0, 1.05, 0.16], yaw: 180, pitch: -90, neck: 10, foot: Fw(-0.1, 0.84, -0.58), knee: Dw(0, 1, 0), toe: Dw(0, 0.6, -1), hand: Hc(0.07, 0.13, 0.16), elbow: Dc(1, -0.3, 0) };
   const suT = P(suB, { pitch: 15, neck: -5, hand: Hc(0.18, 0.25, 0.35) });
-  M['ghd-situp'] = { scene: [{ t: 'ghd', y: 0.95, z: 0.12, footY: 0.72 }], cam: { y: 1.0, az: -80, d: 3.8 }, steps: upDown(suB, suT, { ready: 'Lean back to parallel', upL: 'Sit up — reach for your feet', downL: 'Lower back with control' }) };
+  M['ghd-situp'] = { scene: [{ t: 'ghd', y: 0.95, z: 0.12, ay: 0.84, az: -0.58 }], cam: { y: 1.0, az: -80, d: 3.8 }, steps: upDown(suB, suT, { ready: 'Lean back to parallel', upL: 'Sit up — reach for your feet', downL: 'Lower back with control' }) };
 }
 
 // ---------------------------------------------------------------- the Dec 2026 additions (built on the poses above)
@@ -603,6 +603,7 @@ const BENCH = { t: 'bench', y: 0.44, z: 0.32, len: 1.2 };
   M['bb-bulgarian'] = { scene: M['db-bulgarian'].scene, loads: [{ kind: 'bb', at: 'bar' }], uni: true, cam: { d: 3.8 }, steps: downUp({ ...at('db-bulgarian', 0), ...yoke }, { ...at('db-bulgarian', 1), ...yoke }, { downL: 'Sink deep · 2 s', upL: 'Drive through the front foot' }) };
   const beT = P(at('ghd-hip-ext', 0), { pelvis: [0, 1.06, 0.12] });
   M['ghd-back-ext'] = { ...M['ghd-hip-ext'], steps: downUp(beT, P(beT, { pitch: 148, pelvis: [0, 1.05, 0.12], neck: -5 }), { ready: 'Straight line', downL: 'Lower with a flat back · 2 s', upL: 'Lift to a straight line' }) };
+  M['ghd-hold'] = { ...M['ghd-hip-ext'], steps: hold(beT, 'Hold — one straight line') };
   const abA = P(STAND, { pelvis: [0.03, 0.95, 0], foot: { L: [0.1, 0.075, 0], R: [-0.04, 0.1, 0.13] }, knee: Dw(0, 0, 1), toe: Dw(0, 0, 1), hand: { L: [0.55, 1.1, 0.14], R: hipHand('R').hand.R }, elbow: { L: [0.4, -1, -0.2], R: [-1, 0, -0.5] } });
   M['cable-hip-abd'] = { scene: [{ t: 'cable', x: 0.75, z: 0.1, h: 0.15, who: 'footR' }], grip: { L: true }, uni: true, cam: { az: -152, d: 3.7 }, steps: upDown(abA, side(abA, { foot: { R: [-0.56, 0.25, 0.02] } }), { ready: 'Stand tall, hold on', upL: 'Leg out to the side', holdL: 'Hips stay level', downL: 'Return slowly · 2 s' }) };
   const kdA = side(clA, { foot: { R: [-0.12, 0.13, -0.2] }, knee: { R: [0, 0, 1] }, toe: { R: [0, -0.6, 1] } });

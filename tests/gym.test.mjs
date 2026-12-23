@@ -26,6 +26,8 @@ for (let wk = 0; wk < 24; wk++) {
 }
 const all = log.flatMap((x) => x.ids);
 ok(!all.some((id) => byId[id].pattern === 'hyrox') && log.every((x) => x.w.blocks.every((b) => b.kind !== 'circuit')), 'no HIIT / Hyrox circuits offshore');
+for (const goal of ['tri', 'muscle', 'strength', 'endurance']) for (const minutes of [30, 45, 60]) for (const split of ['full', 'upper', 'lower', 'push', 'pull', 'lowerA', 'lowerB']) for (const profile of defaultState().profiles) { const w = buildWorkout({ profile, goal, split, minutes }); if (w.blocks.some((b) => b.kind !== 'single' || b.items.length !== 1) || w.estMin > minutes + 3 || w.blocks.length < 3) ok(false, `one exercise at a time: ${goal} ${split} ${minutes} ${profile.id} (${w.blocks.length} lifts, ${w.estMin} min)`); }
+ok(true, 'no supersets: one exercise at a time');
 // Tue and Thu of the same week never share a lift.
 const shared = [];
 for (const a of log.filter((x) => x.split === 'lowerA')) {
