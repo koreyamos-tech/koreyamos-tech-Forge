@@ -545,11 +545,11 @@ export const HOWTO = {
     b: HOLD, x: ['Hips sagging', 'Starting with the ankle version', 'Pushing through sharp groin pain'] },
   'suitcase-carry': {
     s: ['One heavy dumbbell at your side, stand tall.'],
-    d: ['Walk with short, even steps without leaning.', 'No room? March in place.', 'Change hands after the time.'],
+    d: ['March in place, lifting each knee, without leaning.', 'Walk instead if you have the room.', 'Change hands after the time.'],
     b: HOLD, x: ['Leaning toward or away from the weight', 'Shrugging', 'Weight resting on your leg'] },
   'db-rack-carry': {
     s: ['Dumbbells resting on your shoulders, elbows up.', 'Ribs down, stand tall.'],
-    d: ['Walk with short steps.', 'No room? March in place.'],
+    d: ['March in place, lifting each knee.', 'Walk with short steps instead if you have the room.'],
     b: HOLD, x: ['Leaning back', 'Elbows dropping', 'Holding your breath'] },
   'split-jump': {
     s: ['Split stance, both knees bent, chest tall.', 'Clear floor, good shoes.'],

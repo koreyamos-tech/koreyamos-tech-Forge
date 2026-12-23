@@ -35,6 +35,8 @@ function setEquipment(ids, equipment) {
   state.profilesAt = now; save();
 }
 // Picking a gym is not an edit: it must never make this device's copy of the equipment look newer than another's.
+// Undo is for the ticks just made, not ones from hours ago.
+const undoable = (p) => ui.eqWas?.id === p.id && Date.now() - ui.eqWas.t < 6e5;
 function setActive(id) { state.activeProfile = id; state.activeAt = Date.now(); ui.eqWas = null; }
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const sessions = () => state.sessions.filter((s) => !s.deleted && s.endedAt);
@@ -286,10 +288,10 @@ export function renderBuilder(el) {
       <div class="chips wrap">${state.profiles.map((x) => chip(x.id === p.id, `data-profile="${esc(x.id)}"`, esc(x.name))).join('')}${chip(false, 'data-g="new-profile"', '+ New')}</div>
       <div class="gym-l">Equipment · ${p.equipment.length} of ${EQUIPMENT.length}<span>${chip(false, 'data-g="eq-all"', 'All')} ${chip(false, 'data-g="eq-none"', 'None')}</span></div>
       <div class="chips wrap gym-eqs" id="gym-eqs">${EQUIPMENT.map(([k, lab]) => `<button class="chip ${p.equipment.includes(k) ? 'on' : ''}" data-eq="${k}" aria-pressed="${p.equipment.includes(k)}">${p.equipment.includes(k) ? '✓ ' : ''}${esc(lab)}</button>`).join('')}</div>
-      <div class="gym-why" id="gym-saved">${ui.eqWas?.id === p.id ? `<b>✓ Saved to ${esc(p.name)}.</b>` : `Saved for ${esc(p.name)}.`} Changes save by themselves.</div>
+      <div class="gym-why" id="gym-saved">${undoable(p) ? `<b>✓ Saved to ${esc(p.name)}.</b>` : `Saved for ${esc(p.name)}.`} Changes save by themselves.</div>
       ${p.equipment.includes('dumbbells') ? `<div class="chips wrap"><button class="chip ${G.dbLead(p) ? 'on' : ''}" data-g="db-lead" aria-pressed="${G.dbLead(p)}">${G.dbLead(p) ? '✓ ' : ''}Mostly dumbbells</button></div>
       <div class="gym-why">${G.dbLead(p) ? 'For tight spaces: main lifts use dumbbells and barbell lifts rarely come up.' : 'Off: barbells, cables and dumbbells are mixed.'}</div>` : ''}
-      ${ui.eqWas?.id === p.id ? `<div class="chips wrap" id="gym-save">${state.profiles.filter((x) => x.id !== p.id && !sameSet(x.equipment, p.equipment)).map((x) => `<button class="chip" data-copy-to="${esc(x.id)}">Use the same for ${esc(x.name)}</button>`).join('')}
+      ${undoable(p) ? `<div class="chips wrap" id="gym-save">${state.profiles.filter((x) => x.id !== p.id && !sameSet(x.equipment, p.equipment)).map((x) => `<button class="chip" data-copy-to="${esc(x.id)}">Use the same for ${esc(x.name)}</button>`).join('')}
         <button class="linkbtn" data-g="eq-undo">Undo changes</button></div>` : ''}
       <div class="gym-l">Never suggest${state.prefs.exclude.length ? ` · ${state.prefs.exclude.length}` : ''} <button class="linkbtn" data-g="never">Choose exercises</button></div>
       ${state.prefs.exclude.length ? `<div class="chips wrap gym-never">${state.prefs.exclude.map((id) => `<button class="chip x" data-unexclude="${esc(id)}" aria-label="Allow ${esc(byId[id]?.name || id)} again">${esc(byId[id]?.name || id)} ✕</button>`).join('')}</div>`
@@ -321,7 +323,7 @@ export function renderBuilder(el) {
     }
     if (t.dataset.eq) {
       const p = stored(), k = t.dataset.eq;
-      if (ui.eqWas?.id !== p.id) ui.eqWas = { id: p.id, equipment: p.equipment };
+      if (!undoable(p)) ui.eqWas = { id: p.id, equipment: p.equipment, t: Date.now() };
       setEquipment([p.id], p.equipment.includes(k) ? p.equipment.filter((x) => x !== k) : [...p.equipment, k]);
       renderBuilder(el); return;
     }
@@ -340,7 +342,7 @@ export function renderBuilder(el) {
     const g = t.dataset.g;
     if (g === 'reshuffle') { ui.seed++; renderBuilder(el); }
     else if (g === 'eq-all' || g === 'eq-none') {
-      const p = stored(); if (ui.eqWas?.id !== p.id) ui.eqWas = { id: p.id, equipment: p.equipment };
+      const p = stored(); if (!undoable(p)) ui.eqWas = { id: p.id, equipment: p.equipment, t: Date.now() };
       setEquipment([p.id], g === 'eq-all' ? EQUIPMENT.map(([x]) => x) : []); renderBuilder(el);
     }
     else if (g === 'db-lead') {   // saved to this gym at once, like the equipment
@@ -464,7 +466,7 @@ function excludeAndReplace(plan, bi, ii) {
   const it = plan.blocks[bi].items[ii];
   state.prefs.exclude = [...new Set([...state.prefs.exclude, it.ex])]; state.prefsAt = Date.now(); save();
   const used = plan.blocks.flatMap((b) => b.items.map((x) => x.ex));
-  const alt = G.alternatives(it.ex, profile(), state.prefs, used)[0];
+  const alt = G.alternatives(it.ex, profile(), state.prefs, used).find((x) => !x.travel);
   if (alt) plan.blocks[bi].items[ii] = G.makeItem(alt.id, it, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), plan.goal, !!(plan.easy || plan.deload));
   else {
     const b = plan.blocks[bi]; b.items.splice(ii, 1);
@@ -782,7 +784,7 @@ function liveBlock(b, bi) {
   const n = nextIn(b);
   const focus = bi === live.focus;
   const setsDone = b.items.reduce((a, i) => a + i.done.length, 0), setsAll = b.items.reduce((a, i) => a + i.sets, 0);
-  const title = b.items.map((i) => byId[i.ex].name).join(' + ');
+  const title = b.items.map((i) => byId[i.ex]?.name || 'Exercise').join(' + ');
   if (!focus) {
     return `<button class="card lb ${n ? '' : 'complete'}" data-l="focus" data-b="${bi}"><div class="lb-h"><span>${b.kind === 'pair' ? 'Superset · ' : b.kind === 'circuit' ? 'Circuit · ' : ''}${esc(title)}</span><span class="meta">${n ? `${setsDone}/${setsAll}` : '✓'}</span></div></button>`;
   }
@@ -996,7 +998,7 @@ export function showSummary(s, opts = {}) {
     <div class="t-row gs-sum"><div class="t-stat"><div class="k">Time</div><div class="v">${Math.round(sum.secs / 60)} min</div></div><div class="t-stat"><div class="k">Sets</div><div class="v">${sum.sets}</div></div><div class="t-stat"><div class="k">Lifted</div><div class="v">${sum.volume >= 1000 ? (sum.volume / 1000).toFixed(1) + 'k' : sum.volume} lb</div></div></div>
     ${sum.prs?.length ? `<div class="advice go">New bests (estimated max): ${sum.prs.map((p) => `${esc(byId[p.ex]?.name)} +${p.gain}%`).join(' · ')}</div>` : ''}
     <div class="gym-l">Muscles worked (hard sets)</div><div class="chips wrap">${musc.map(([m, v]) => `<span class="chip">${m} ${Number.isInteger(v) ? v : v.toFixed(1)}</span>`).join('')}</div>
-    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex]; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${G.rateKey(d.rating)}">${G.rateLabel(d.rating).toLowerCase()}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
+    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex] || { name: 'Exercise', load: '' }; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${G.rateKey(d.rating)}">${G.rateLabel(d.rating).toLowerCase()}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
     ${opts.ask && H.feelAsk ? H.feelAsk({ key: 'f' + s.id, sport: 'strength', name: s.name, at: s.startedAt }) : ''}
     ${H.stravaRow ? H.stravaRow({ gym: s.id }) : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-close>Done</button>${opts.canDelete ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete workout</button>' : ''}</div>`, (root) => {

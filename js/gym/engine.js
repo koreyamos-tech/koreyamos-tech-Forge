@@ -253,7 +253,10 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
   if (ex.timed) {
     const last = s?.lastSets?.[0];
     const dS = last ? (isXeasy(last) ? 20 : isEasy(last) ? 10 : isMax(last) ? -10 : 0) : 0;
-    const secs = last ? Math.min(hi + 20, last.reps + dS) : Math.round((lo + hi) / 2);
+    // Just right: 5 s longer each time; at the top, a loaded hold gets heavier and a bodyweight one keeps growing (to +20 s).
+    const right = !!last && !noPush && !s.lastSets.some(isMax) && dS === 0;
+    if (right && ex.load !== 'bw' && last.reps >= hi) return { w: bump(ex, last.w, profile, 1), reps: Math.round((lo + hi) / 2), why: 'up' };
+    const secs = last ? Math.min(hi + 20, last.reps + (right ? 5 : dS)) : Math.round((lo + hi) / 2);
     const w = ex.load === 'bw' ? 0 : last ? bump(ex, last.w, profile, isXeasy(last) ? 2 : isEasy(last) ? 1 : isMax(last) ? -1 : 0) : roundW(ex, (ex.start || 0.2) * bodyLb, profile, -1);
     return { w, reps: Math.max(10, secs), fresh: !s };
   }
@@ -270,7 +273,7 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
   if (last.length && recentEnough && ex.load !== 'bw') {
     const implied = loadFor(s.est, Math.round((lo + hi) / 2), rir) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0);
     const sameRange = last[0].reps >= lo - 2 && last[0].reps <= hi + 3;
-    if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / lw < 0.35)) {
+    if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / (ex.load === 'bwplus' ? effLoad(ex, lw, bodyLb) : lw) < 0.35)) {
       const ok = !last.some(isMax);
       const xeasy = last.some(isXeasy), easy = last.some(isEasy);
       const topped = last.every((x) => x.reps >= hi);
@@ -280,7 +283,12 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
       if (ok && (xeasy || easy || topped)) {
         const steps = xeasy ? (topped ? 3 : 2) : easy ? (topped ? 2 : 1) : 1;
         let w = bump(ex, lw, profile, steps);
-        if (xeasy && lw > 0) w = Math.min(Math.max(w, roundW(ex, implied, profile, -1)), roundW(ex, lw * 1.25, profile, -1));
+        // One step is a huge jump on very light weights (5 → 10 lb): build extra reps first, and never double on Just right.
+        const next = bump(ex, lw, profile, 1), big = lw > 0 && ex.load !== 'bwplus' ? next / lw : 1;
+        if (big > 1.34) {
+          w = next;
+          if (!easy && !xeasy && (r0 < hi + 3 || big > 1.5)) return { w: lw, reps: Math.min(hi + 3, r0 + 1), why: 'rep' };
+        } else if (xeasy && lw > 0) w = Math.min(Math.max(w, roundW(ex, implied, profile, -1)), roundW(ex, lw * 1.25, profile, -1));
         return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir), hi - 2)), why: 'up' };
       }
       // Just right again and again at this weight: push (when, learned from how earlier pushes went).
@@ -450,11 +458,13 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     if (sk === 'lowerB') for (const a of anchorsOf('lowerA')) if (a) taken.add(a.id);
     const list = SPLITS[sk].slots.filter((x) => x !== 'power').slice(0, 2);
     list.forEach((slot, i) => {
-      let c = fits(slot.split('|'));
+      let c = fits(slot.split('|')); const all = c;
       // Dumbbell gym: a goblet squat is too light for the heavy slot, so split squats / step-ups lead leg day instead.
       if (dbf && slot === 'squat' && fits(['lunge']).some((e) => isDb(e) && !e.travel)) c = fits(['lunge']);
       if (dbf) { const d = c.filter((e) => isDb(e) && e.kind !== 'iso' && !e.travel && !e.low), nb = c.filter((e) => e.load !== 'bb'); c = d.length ? d : nb.length ? nb : c; }
-      const a = anchorFor(c, `${profile.id}|${sk}|${i}`, blk.n, taken); out.push(a); if (a) taken.add(a.id);
+      const key = `${profile.id}|${sk}|${i}`;
+      const a = anchorFor(c, key, blk.n, taken) || anchorFor(all, key, blk.n, taken)
+        || anchorFor(all.filter((e) => e.acc && e.kind !== 'iso' && !e.low && (!dbf || e.load !== 'bb')), key, blk.n, taken); out.push(a);   // small gyms: any lift that fits beats no main lift if (a) taken.add(a.id);
     });
     return out;
   };
@@ -462,13 +472,15 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const otherAnchors = split === 'lowerA' ? anchorsOf('lowerB') : split === 'lowerB' ? anchorsOf('lowerA') : [];
 
   let slots = [...sp.slots];
+  // A split squat already leads leg day in a dumbbell gym: the later single-leg slot becomes a two-leg squat or a hamstring curl.
+  if (dbf && slots[0] === 'squat' && anchors[0]?.pattern === 'lunge') slots = slots.map((x) => (x === 'lunge' ? 'squat' : x === 'lunge|hamcurl' ? 'hamcurl|squat' : x));
   if (periodized && (LEGS.has(split) || split === 'full')) slots = ['power', ...slots];
   if (periodized && split === 'lowerB') slots = ['power', ...slots];   // Legs B: two jump exercises first
   let liftSlot = 0;
 
   for (const slot of slots) {
     const pats = slot.split('|');
-    const cands = fits(pats).filter((ex) => !used.has(ex.id) && !ex.travel);
+    const cands = fits(pats).filter((ex) => !used.has(ex.id) && !ex.travel && !(slot === 'core|carry' && ex.pattern === 'carry' && ex.kind === 'iso'));   // no wrist curls or shrugs in the trunk slot
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
     const ai = slot === 'power' ? -1 : liftSlot++;
     const anchor = ai >= 0 && ai < 2 ? anchors[ai] : null;
@@ -479,7 +491,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (anchor) return { ex, s: ex.id === anchor.id ? 99 : s - 5 };
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
       if (ex.top) s += 0.5; if (ex.low) s -= 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
-      if (dbf) s += isDb(ex) ? 1.6 : ex.load === 'bb' ? -2 : 0;
+      if (dbf && !pats.includes('core')) s += isDb(ex) ? (ex.low ? 0 : 1.6) : ex.load === 'bb' ? -2 : 0;
       const main = items.length < 3;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
       if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load
@@ -493,16 +505,16 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (ex.uni && short) s -= 0.2;
       return { ex, s };
     }).sort((a, b) => b.s - a.s);
-    const ex = scored[0].ex;
+    // Per-session ceiling per muscle (direct sets): take the best lift that still has room, so a full muscle doesn't cost the slot.
+    const roomOf = (e) => Math.min(...prim(e).map((m) => cfg.perSession - (perSession[m] || 0)), 99);
+    const pick = scored[0].ex === anchor ? scored[0] : scored.find((c) => roomOf(c.ex) >= 2) || scored[0], ex = pick.ex;
     // Rotation penalties only reorder; they don't drop a slot that has nothing fresher (small gyms).
-    if (scored[0].s < -6) continue;
+    if (pick.s < -6) continue;
     const tier = ex.kind === 'big' ? tiers.big : ex.kind === 'compound' ? tiers.compound : tiers.iso;
     const [lo, hi] = ex.rep && ex.kind === 'iso' ? ex.rep : ex.rep && (ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
     let sets = tier.sets + (items.length === 0 && goal === 'muscle' && ex.kind !== 'iso' ? 1 : 0);
     if (easy || isDeload) sets = Math.max(2, sets - 1);
-    // Per-session ceiling per muscle (direct sets).
-    const room = Math.min(...prim(ex).map((m) => cfg.perSession - (perSession[m] || 0)), 99);
-    sets = Math.min(sets, room);
+    sets = Math.min(sets, roomOf(ex));
     if (sets < 2) continue;
     const rir = Math.min(3, tier.rir + (easy || isDeload ? 1 : 0));
     const rest = ex.pattern === 'power' ? 120 : tier.rest;
@@ -574,7 +586,7 @@ export function alternatives(id, profile, prefs = {}, usedIds = []) {
   const main = Object.entries(ex.muscles).sort((a, b) => b[1] - a[1])[0][0];
   return EXERCISES.filter((o) => o.id !== id && canDo(o, profile.equipment || []) && !usedIds.includes(o.id) && !(prefs.exclude || []).includes(o.id)
     && (o.pattern === ex.pattern || (o.muscles[main] || 0) >= 0.9))
-    .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || (dbLead(profile) ? isDb(b) - isDb(a) : 0) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
+    .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || !!(a.low || a.travel) - !!(b.low || b.travel) || (dbLead(profile) ? isDb(b) - isDb(a) : 0) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
 }
 export function makeItem(id, like, stats, profile, bodyLb, goal = 'muscle', light = false) {   // light: the day is easy / race week (no push)
   const ex = byId[id], cfg = GOALS[goal];

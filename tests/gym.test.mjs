@@ -85,6 +85,20 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
   ok(a.db > 0.7 && a.bb < 0.03 && a.mainBb === 0, `days gym: ${Math.round(a.db * 100)}% of weighted lifts are dumbbells, no barbell main lifts`);
   ok(b.db < 0.6 && b.bb > 0.2 && off.bb > 0.2, `nights (or switched off) stays mixed: ${Math.round(b.db * 100)}% dumbbells`);
   ok(on.db > 0.7, 'nights can be switched to mostly dumbbells');
+  // Bug check before build 54: leg days that came out short, all-lunge leg days, small gyms, weak picks, light weights.
+  const run = (profile, minutes) => { const ss = []; for (let w = 0; w < 12; w++) for (const [d, split] of DAYS) { const now = Date.now() - (84 - w * 7 - d) * DAY, x = buildWorkout({ profile, goal: 'tri', split, minutes, sessions: ss, prefs: { exclude: [] }, bodyLb: 185, seed: new Date(now).toDateString(), now });
+    ss.push({ split, x, its: x.blocks.flatMap((b) => b.items), startedAt: now, blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((p) => ({ w: p.w, reps: p.reps, rating: 'right' })) })) })) }); } return ss; };
+  const h = run(dp, 60), legs = h.filter((s) => /^lower/.test(s.split));
+  ok(legs.every((s) => s.x.estMin >= 50), `days gym: 60-minute leg days fill the time (shortest ${Math.min(...legs.map((s) => s.x.estMin))})`);
+  ok(h.filter((s) => s.split === 'lowerA').every((s) => s.its.filter((i) => byId[i.ex].pattern === 'lunge').length < 2), 'Legs A has one single-leg lift, not two');
+  ok(h.flatMap((s) => s.its).filter((i) => ['russian-twist', 'db-leg-curl', 'bench-dip'].includes(i.ex)).length <= 2, 'weak lifts stay rare in the dumbbell gym');
+  ok(legs.every((s) => !s.its.some((i) => ['db-shrug', 'db-wrist-curl', 'db-wrist-ext'].includes(i.ex))), 'no wrist curls or shrugs on leg day');
+  const nb = run({ ...dp, equipment: dp.equipment.filter((k) => !['bench', 'incline'].includes(k)) }, 45).filter((s) => /^lower/.test(s.split));
+  ok(nb.every((s) => s.its.filter((i) => i.anchor).length === 2), 'no bench: both leg days still have two main lifts');
+  const prog = (id, lo, hi, n) => { const ex = byId[id], ss = [], out = []; for (let k = 0; k < n; k++) { const s = suggest(ex, lo, hi, 2, exerciseStats(ss, 180), dp, 180); out.push(s); ss.push({ startedAt: Date.now() - (n - k) * 1.5 * DAY, blocks: [{ items: [{ ex: id, done: [0, 1].map(() => ({ w: s.w, reps: s.reps, rating: 'right' })) }] }] }); } return out; };
+  ok(prog('side-er', 12, 20, 12).every((s) => s.w === 5), 'a 5 lb cuff lift never doubles on Just right');
+  const pu = prog('pullup', 5, 6, 8).map((s) => s.w); ok(pu.every((w, i) => !i || w >= pu[i - 1]) && pu[7] > 5, `weighted pull-ups keep climbing (${pu})`);
+  const fh = prog('db-farmer-hold', 20, 45, 6); ok(fh[1].reps > fh[0].reps && fh[5].w > fh[0].w, 'holds get longer, then heavier');
 }
 ok(log.filter((x) => x.split === 'lowerB').every((x) => x.ids.filter((id) => byId[id].pattern === 'power').length >= 1), 'Legs B starts with jumps');
 // Variety overall: how many different exercises in 12 gym weeks.
