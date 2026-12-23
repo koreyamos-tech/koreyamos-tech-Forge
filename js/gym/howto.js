@@ -41,7 +41,7 @@ export const HOWTO = {
   'ghd-hip-ext': {
     s: ['Slide the foot end so your hip bones sit just past the front of the two pads, then lock the pin.', 'Feet flat against the foot plate, ankles between the front and back rollers.', 'Face down, arms crossed or a dumbbell at your chest.'],
     d: ['Lower your torso toward the floor, letting the hips bend.', 'Squeeze the glutes and hamstrings to raise your body to a straight line.', 'Stop at straight — don’t arch past it.'],
-    b: EXHALE, x: ['Pad too high (blocks the hip hinge)', 'Swinging up with momentum', 'Over-arching the lower back at the top'] },
+    b: EXHALE, x: ['Hips too far back on the pads (blocks the hip hinge)', 'Swinging up with momentum', 'Over-arching the lower back at the top'] },
   'bb-hip-thrust': {
     s: ['Sit with your upper back against the bench edge, bar (padded) over your hip crease.', 'Feet flat, about shoulder-width, so shins are vertical at the top.'],
     d: ['Tuck your chin, ribs down, and drive through your heels.', 'Lift until hips are fully extended; squeeze the glutes for 1 s.', 'Lower under control until the plates almost touch.'],
@@ -79,7 +79,7 @@ export const HOWTO = {
     d: ['Lower forward as a straight plank by letting the knees extend.', 'At horizontal, curl yourself back up with your hamstrings, keeping the hips straight.'],
     b: EXHALE, x: ['Bending at the hips', 'Knees on top of the pad (kills the hamstring curl)', 'Dropping fast'] },
   nordic: {
-    s: ['Set a heavy loaded bar on the lowest safety pins, padded, so it can’t roll or lift.', 'Kneel on a pad with your heels hooked under it, body straight from knees to head, hands ready at your chest.'],
+    s: ['Bar on the floor against the rack uprights, loaded heavier than you weigh, padded in the middle, plates blocked so it can’t roll.', 'Test it: pull up hard with your heels before you lean. If it moves, don’t do it.', 'Kneel on a pad with your heels under the bar, body straight from knees to head, hands ready at your chest.'],
     d: ['Lower forward as slowly as you possibly can.', 'Catch yourself with your hands when you can’t hold it.', 'Push off lightly and curl back up with the hamstrings.'],
     b: HOLD, x: ['Bending at the hips', 'Falling fast at the start', 'Skipping it because it’s hard — start with just the slow lowering'] },
   'cable-leg-curl': {

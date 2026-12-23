@@ -106,6 +106,9 @@ function buildEquipment(list, mats) {
       box(w * 2 + 0.06, 0.06, 0.06, steel, [0, h, z]); box(w * 2 + 0.06, 0.06, 0.06, steel, [0, h, z - 0.6]);
       if (e.hooks) for (const x of [-w, w]) box(0.05, 0.05, 0.12, dark, [x, e.hooks, z + 0.06]);
       if (e.bar) { cyl(0.014, 2.0, steel, [0, e.bar, z], [0, 0, 90]); }
+    } else if (e.t === 'floorbar') {   // loaded bar on the floor (heels go under it)
+      const z = e.z ?? 0, r = 0.225; cyl(0.014, 2.0, steel, [0, r, z], [0, 0, 90]); cyl(0.045, 0.4, pad, [0, r - 0.02, z], [0, 0, 90]);
+      for (const s of [-1, 1]) for (const dx of [0.72, 0.77]) cyl(r, 0.04, dark, [s * dx, r, z], [0, 0, 90]);
     } else if (e.t === 'cable') {
       // column at x, z; pulley at height h; weight stack moves with cable length
       const x = e.x ?? 0, z = e.z ?? -0.9, h = e.h ?? 1.9;

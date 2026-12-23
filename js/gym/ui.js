@@ -323,7 +323,7 @@ export function renderBuilder(el) {
     }
     if (t.dataset.eq) {
       const p = stored(), k = t.dataset.eq;
-      if (!undoable(p)) ui.eqWas = { id: p.id, equipment: p.equipment, t: Date.now() };
+      ui.eqWas = { id: p.id, equipment: undoable(p) ? ui.eqWas.equipment : p.equipment, t: Date.now() };
       setEquipment([p.id], p.equipment.includes(k) ? p.equipment.filter((x) => x !== k) : [...p.equipment, k]);
       renderBuilder(el); return;
     }
@@ -342,7 +342,7 @@ export function renderBuilder(el) {
     const g = t.dataset.g;
     if (g === 'reshuffle') { ui.seed++; renderBuilder(el); }
     else if (g === 'eq-all' || g === 'eq-none') {
-      const p = stored(); if (!undoable(p)) ui.eqWas = { id: p.id, equipment: p.equipment, t: Date.now() };
+      const p = stored(); ui.eqWas = { id: p.id, equipment: undoable(p) ? ui.eqWas.equipment : p.equipment, t: Date.now() };
       setEquipment([p.id], g === 'eq-all' ? EQUIPMENT.map(([x]) => x) : []); renderBuilder(el);
     }
     else if (g === 'db-lead') {   // saved to this gym at once, like the equipment

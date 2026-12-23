@@ -99,6 +99,19 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
   ok(nb.every((s) => s.its.filter((i) => i.anchor).length === 2), 'no bench: both leg days still have two main lifts');
   const prog = (id, lo, hi, n) => { const ex = byId[id], ss = [], out = []; for (let k = 0; k < n; k++) { const s = suggest(ex, lo, hi, 2, exerciseStats(ss, 180), dp, 180); out.push(s); ss.push({ startedAt: Date.now() - (n - k) * 1.5 * DAY, blocks: [{ items: [{ ex: id, done: [0, 1].map(() => ({ w: s.w, reps: s.reps, rating: 'right' })) }] }] }); } return out; };
   ok(prog('side-er', 12, 20, 12).every((s) => s.w === 5), 'a 5 lb cuff lift never doubles on Just right');
+  // Bug check of build 55: short leg days, long sessions, jumps, holds, the GHD, barbell main lifts in the dumbbell gym.
+  const np5 = defaultState().profiles[1];
+  for (const p of [dp, np5]) for (const m of [30, 40, 60, 75, 90]) {
+    const r = run(p, m);
+    ok(r.every((x) => x.its.filter((i) => i.anchor).length === 2 && x.x.estMin >= m * 0.88 && x.x.estMin <= m + 2 && x.x.blocks.every((b) => b.kind === 'single' && b.items[0].plan.length === b.items[0].sets)), `${p.id} ${m} min: two main lifts and the time filled (${Math.min(...r.map((x) => x.x.estMin))}–${Math.max(...r.map((x) => x.x.estMin))})`);
+    if (m === 60) ok(r.flatMap((x) => x.its).filter((i) => byId[i.ex].equip.includes('ghd')).length >= 6, `${p.id}: the GHD gets used`);
+  }
+  ok(prog('jump-squat', 5, 8, 14).every((x) => x.reps <= 8), 'jumps never turn into long sets');
+  const few = run({ ...dp }, 45) && buildWorkout({ profile: dp, goal: 'tri', split: 'lowerB', minutes: 45, sessions: [], prefs: { exclude: ['db-rdl', 'db-sl-rdl', 'db-hip-thrust'] }, bodyLb: 185, seed: 'x' });
+  ok(!few.blocks.some((b) => b.items[0].anchor && byId[b.items[0].ex].load === 'bb'), 'dumbbell gym: excluding lifts never brings a barbell main lift');
+  const hold = (a, b) => suggest(byId['db-farmer-hold'], 20, 45, 2, exerciseStats([{ startedAt: Date.now() - DAY, blocks: [{ items: [{ ex: 'db-farmer-hold', done: [a, b] }] }] }], 180), dp, 180);
+  const h1 = hold({ w: 60, reps: 40, rating: 'easy' }, { w: 60, reps: 40, rating: 'max' }); ok(h1.w === 60 && h1.reps < 40, `a hold that ran out isn't made harder (${h1.w} × ${h1.reps}s)`);
+  const h2 = hold({ w: 100, reps: 45, rating: 'right' }, { w: 100, reps: 45, rating: 'right' }); ok(h2.w === 100 && h2.reps > 45, 'heaviest dumbbell: hold longer instead');
   const pu = prog('pullup', 5, 6, 8).map((s) => s.w); ok(pu.every((w, i) => !i || w >= pu[i - 1]) && pu[7] > 5, `weighted pull-ups keep climbing (${pu})`);
   const fh = prog('db-farmer-hold', 20, 45, 6); ok(fh[1].reps > fh[0].reps && fh[5].w > fh[0].w, 'holds get longer, then heavier');
 }

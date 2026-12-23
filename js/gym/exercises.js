@@ -7,7 +7,8 @@
 // acc: rotates in as an accessory, never picked as a block's main lift (★) while an older lift fits — so adding exercises
 //      to the library doesn't change the main lifts Korey is partway through a block with.
 // top: backed by a growth, strength or economy trial — rotates in more often. low: weaker or awkward pick — rarely planned, still in Add.
-// travel: needs room to walk — never planned (no space offshore), still in Add.
+// travel: needs room to walk, or a fiddly set-up (Nordic curl) — never planned, still in Add.
+// tiny: cuff-sized weights that never double on their own.
 // timed: reps are seconds. uni: done one side at a time (sets take twice as long).
 
 export const EQUIPMENT = [
@@ -70,8 +71,8 @@ export const EXERCISES = [
   X('cable-hip-flex', 'Standing cable knee drive', 'hips', ['cable'], { Abs: 0.6, Quads: 0.5 }, { acc: true, load: 'cable', start: 0.08, uni: true, rep: [8, 12], cue: 'Ankle strap, knee up to hip height, stay tall. Works the hip flexors for running and pedalling.' }),
   X('side-hip-raise', 'Side-lying hip raise', 'hips', ['dumbbells'], { Glutes: 1 }, { acc: true, load: 'db1', start: 0.03, uni: true, rep: [12, 20], cue: 'Light dumbbell on the thigh, toes forward, leg slightly behind you.' }),
   // ---- hamstring curl
-  X('ghd-ham-raise', 'GHD glute-ham raise', 'hamcurl', ['ghd'], { Hamstrings: 1, Calves: 0.2, Glutes: 0.3 }, { kind: 'iso', load: 'bw', bw: 0.6, rep: [4, 10], cue: 'Knees just behind the pads, press your toes into the foot plate, curl back up with hamstrings.' }),
-  X('nordic', 'Nordic curl (heels under a loaded bar)', 'hamcurl', ['barbell', 'rack'], { Hamstrings: 1 }, { kind: 'iso', load: 'bw', bw: 0.7, rep: [3, 8], stretch: true, low: true, cue: 'Lower as slowly as you can, catch with hands, push back up.' }),
+  X('ghd-ham-raise', 'GHD glute-ham raise', 'hamcurl', ['ghd'], { Hamstrings: 1, Calves: 0.2, Glutes: 0.3 }, { kind: 'iso', load: 'bw', bw: 0.6, rep: [4, 10], top: true, cue: 'Knees just behind the pads, press your toes into the foot plate, curl back up with hamstrings.' }),
+  X('nordic', 'Nordic curl (heels under a loaded bar)', 'hamcurl', ['barbell', 'rack'], { Hamstrings: 1 }, { kind: 'iso', load: 'bw', bw: 0.7, rep: [3, 8], stretch: true, low: true, travel: true, cue: 'Lower as slowly as you can, catch with hands, push back up.' }),
   X('cable-leg-curl', 'Standing cable leg curl', 'hamcurl', ['cable'], { Hamstrings: 1 }, { kind: 'iso', load: 'cable', start: 0.1, uni: true, cue: 'Ankle strap, lean forward slightly so hips stay flexed (longer hamstring).' }),
   X('seated-leg-curl', 'Seated leg curl', 'hamcurl', ['legcurl'], { Hamstrings: 1 }, { kind: 'iso', load: 'machine', start: 0.4, stretch: true, cue: 'Seated beats lying for hamstring growth (Maeo 2021). Lean forward.' }),
   X('db-leg-curl', 'Lying dumbbell leg curl', 'hamcurl', ['dumbbells', 'bench'], { Hamstrings: 1 }, { acc: true, load: 'db1', start: 0.1, rep: [8, 15], low: true, cue: 'Dumbbell held between your feet, hips pressed into the bench.' }),
@@ -127,10 +128,10 @@ export const EXERCISES = [
   X('cable-reverse-fly', 'Cable reverse fly', 'reardelt', ['cable'], { Shoulders: 0.8, Back: 0.4 }, { kind: 'iso', load: 'cable', start: 0.05, rep: [12, 20], cue: 'Cross the cables, sweep arms wide at shoulder height.' }),
   X('db-rear-fly', 'Chest-supported rear-delt fly', 'reardelt', ['dumbbells', 'incline'], { Shoulders: 0.8, Back: 0.4 }, { kind: 'iso', load: 'db', start: 0.06, rep: [12, 20], cue: 'Chest on the incline bench, pinkies lead, no swinging.' }),
   X('db-bent-fly', 'Bent-over rear-delt fly', 'reardelt', ['dumbbells'], { Shoulders: 0.9, Back: 0.4 }, { acc: true, load: 'db', start: 0.06, rep: [12, 20], cue: 'Hinge until your chest faces the floor, sweep wide.' }),
-  X('db-y-raise', 'Chest-supported Y raise', 'reardelt', ['dumbbells', 'incline'], { Shoulders: 0.9, Back: 0.5 }, { acc: true, load: 'db', start: 0.03, rep: [10, 15], cue: 'Very light. Thumbs up, arms make a Y. Good for swim shoulders.' }),
-  X('db-t-raise', 'Chest-supported T raise', 'reardelt', ['dumbbells', 'incline'], { Shoulders: 0.8, Back: 0.5 }, { acc: true, load: 'db', start: 0.03, rep: [10, 15], cue: 'Very light. Arms straight out, thumbs up, no shrugging.' }),
-  X('side-er', 'Side-lying external rotation', 'reardelt', ['dumbbells'], { Shoulders: 0.9 }, { acc: true, top: true, load: 'db1', start: 0.03, uni: true, rep: [12, 20], cue: 'Elbow pinned to your side on a towel. Rotator cuff strength for swimming.' }),
-  X('cable-er', 'Cable external rotation', 'reardelt', ['cable'], { Shoulders: 0.9 }, { acc: true, top: true, load: 'cable', start: 0.04, uni: true, rep: [12, 20], cue: 'Lightest pin. Forearm swings out, elbow stays at your side.' }),
+  X('db-y-raise', 'Chest-supported Y raise', 'reardelt', ['dumbbells', 'incline'], { Shoulders: 0.9, Back: 0.5 }, { acc: true, load: 'db', start: 0.03, rep: [10, 15], tiny: true, cue: 'Very light. Thumbs up, arms make a Y. Good for swim shoulders.' }),
+  X('db-t-raise', 'Chest-supported T raise', 'reardelt', ['dumbbells', 'incline'], { Shoulders: 0.8, Back: 0.5 }, { acc: true, load: 'db', start: 0.03, rep: [10, 15], tiny: true, cue: 'Very light. Arms straight out, thumbs up, no shrugging.' }),
+  X('side-er', 'Side-lying external rotation', 'reardelt', ['dumbbells'], { Shoulders: 0.9 }, { acc: true, top: true, load: 'db1', start: 0.03, uni: true, rep: [12, 20], tiny: true, cue: 'Elbow pinned to your side on a towel. Rotator cuff strength for swimming.' }),
+  X('cable-er', 'Cable external rotation', 'reardelt', ['cable'], { Shoulders: 0.9 }, { acc: true, top: true, load: 'cable', start: 0.04, uni: true, rep: [12, 20], tiny: true, cue: 'Lightest pin. Forearm swings out, elbow stays at your side.' }),
   // ---- vertical pull
   X('pullup', 'Pull-up', 'vpull', ['pullup'], { Back: 1, Biceps: 0.6 }, { kind: 'compound', load: 'bwplus', bw: 0.95, stretch: true, top: true, cue: 'Full hang at the bottom, chest toward the bar.' }),
   X('chinup', 'Chin-up', 'vpull', ['pullup'], { Back: 0.9, Biceps: 0.8 }, { kind: 'compound', load: 'bwplus', bw: 0.95, stretch: true, cue: 'Palms facing you, full hang, chin over.' }),
