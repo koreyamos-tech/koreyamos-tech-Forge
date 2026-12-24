@@ -486,15 +486,30 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   if (periodized && (LEGS.has(split) || split === 'full')) slots = ['power', ...slots];
   if (periodized && split === 'lowerB' && minutes > 35) slots = ['power', ...slots];   // Legs B: two jump exercises first (one in half an hour, so both main lifts fit)
   if (minutes >= 75) slots = [...slots, ...slots.filter((x) => x !== 'power').slice(2)];   // long sessions: a second round of accessories
+  // Arms are never squeezed out by the clock (Korey: "I haven't done any bicep work yet"): curls on pull and upper days,
+  // triceps on push days (and upper days from 45 min), and whichever is longest ago on full-body days. The slot is filled
+  // early so it gets its time, then goes back to its normal place in the order.
+  const lastArm = (pat) => Math.max(0, ...sessions.filter((s) => (s.blocks || []).some((b) => b.items.some((i) => byId[i.ex]?.pattern === pat && i.done?.length))).map((s) => s.startedAt || 0));
+  const arms = split === 'pull' ? ['biceps'] : split === 'push' ? ['triceps'] : split === 'upper' ? (minutes >= 45 ? ['biceps', 'triceps'] : ['biceps'])
+    : split === 'full' ? [lastArm('triceps') < lastArm('biceps') ? 'triceps' : 'biceps'] : [];
+  if (split === 'full' && minutes <= 40) slots = slots.filter((x) => x !== 'power');   // short whole-body day: a row or pulldown beats jumps
+  let queue = slots.map((slot, at) => ({ slot, at }));
+  const early = arms.map((a) => ({ ...queue.find((q) => q.slot === a), must: true })).filter((q) => q.slot);
+  if (early.length) {
+    queue = queue.filter((q) => !early.some((e) => e.at === q.at));
+    queue.splice((slots[0] === 'power' ? 1 : 0) + (split === 'full' ? 3 : 2), 0, ...early);
+  }
   let liftSlot = 0;
 
-  for (const slot of slots) {
+  for (const { slot, at, must } of queue) {
     const pats = slot.split('|');
     // The GHD earns a place next to the hip and hamstring work, not only as a main lift.
     const ghd = pats.includes('hips') ? fits(['hinge']).filter((e) => e.equip.includes('ghd')) : [];
-    const cands = [...fits(pats), ...ghd].filter((ex) => !used.has(ex.id) && !ex.travel && !(slot === 'core|carry' && ex.pattern === 'carry' && ex.kind === 'iso'));   // no wrist curls or shrugs in the trunk slot
+    const cands = [...fits(pats), ...ghd].filter((ex) => !used.has(ex.id) && !ex.travel && !(slot === 'core|carry' && ex.pattern === 'carry' && ex.kind === 'iso')   // no wrist curls or shrugs in the trunk slot
+      && !(must && slot === 'biceps' && (ex.muscles.Biceps || 0) < 0.7));   // a guaranteed curl is a real curl, not a forearm lift
+    const bigs = items.filter((i) => !i.must).length;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
-    const ai = slot === 'power' ? -1 : liftSlot++;
+    const ai = slot === 'power' || must ? -1 : liftSlot++;
     const anchor = ai >= 0 && ai < 2 ? anchors[ai] : null;
     if (anchor && !cands.includes(anchor) && !used.has(anchor.id)) cands.push(anchor);
     if (!cands.length) continue;
@@ -504,7 +519,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
       if (ex.top) s += 0.5; if (ex.low) s -= 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
       if (dbf && !pats.includes('core')) s += isDb(ex) ? (ex.low ? 0 : 1.6) : ex.load === 'bb' ? -2 : 0;
-      const main = items.length < 3;
+      const main = bigs < 3 && !must;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
       if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load
       // Rotate: not in the last 2 sessions of this kind, rarely in the last 4, a nudge for ones not done in 6 weeks.
@@ -521,21 +536,21 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     const roomOf = (e) => Math.min(...prim(e).map((m) => cfg.perSession - (perSession[m] || 0)), 99);
     const pick = scored[0].ex === anchor ? scored[0] : scored.find((c) => roomOf(c.ex) >= 2) || scored[0], ex = pick.ex;
     // Rotation penalties only reorder; they don't drop a slot that has nothing fresher (small gyms).
-    if (pick.s < -6) continue;
+    if (pick.s < -6 && !must) continue;
     const tier = ex.kind === 'big' ? tiers.big : ex.kind === 'compound' ? tiers.compound : tiers.iso;
     const [lo, hi] = ex.rep && ex.kind === 'iso' ? ex.rep : ex.rep && (ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
     let sets = tier.sets + (items.length === 0 && goal === 'muscle' && ex.kind !== 'iso' ? 1 : 0);
     if (easy || isDeload) sets = Math.max(2, sets - 1);
     if (minutes <= 35) sets = Math.min(sets, ai === 0 ? 3 : 2);   // half an hour without supersets: fewer sets each, so it's still three lifts or more
     sets = Math.min(sets, roomOf(ex));
-    if (sets < 2) continue;
+    if (must) sets = 2; else if (sets < 2) continue;   // extra arm sets come from left-over time
     const rir = Math.min(3, tier.rir + (easy || isDeload ? 1 : 0));
     const rest = ex.pattern === 'power' ? 120 : tier.rest;
     const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy || isDeload });
     const warm = items.length === 0 && ex.kind !== 'iso' && !ex.timed && ex.load !== 'bw' ? 150 : 0;
     let cost = warm + 60 + sets * setSeconds(ex, sug.reps, rest);
-    const cap = budget + (minutes <= 35 && items.length === 2 ? 240 : 0);   // a third lift may use the set-up slack
-    if (spent + cost > cap) {
+    const cap = budget + (minutes <= 35 && bigs === 2 ? 240 : 0);   // a third lift may use the set-up slack
+    if (!must && spent + cost > cap) {
       // Squeeze in a shorter version if there's room for two sets.
       const two = warm + 60 + 2 * setSeconds(ex, sug.reps, rest);
       if (items.length >= 2 && spent + two <= cap) { sets = 2; cost = two; } else if (items.length >= 2) continue; else { sets = Math.max(2, sets - 1); cost = two; }
@@ -543,27 +558,32 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     spent += cost;
     used.add(ex.id);
     for (const m of prim(ex)) perSession[m] = (perSession[m] || 0) + sets;
-    items.push({ ex: ex.id, sets, lo, hi, rir, rest, warmup: !!warm, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: !!anchor && anchor.id === ex.id, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] });
+    items.push({ at, must: !!must, ex: ex.id, sets, lo, hi, rir, rest, warmup: !!warm, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: !!anchor && anchor.id === ex.id, plan: Array.from({ length: sets }, () => ({ w: sug.w, reps: sug.reps })), done: [] });
   }
 
   // One exercise at a time, never supersets (Korey: "No supersets, don't have space to be bouncing around offshore").
+  items.sort((a, b) => a.at - b.at);
+  const keep = new Set(items.filter((i) => i.must || i.anchor).map((i) => i.ex));
+  for (const i of items) { delete i.at; delete i.must; }
   const blocks = items.map((it) => ({ kind: 'single', items: [it], rest: it.rest }));
 
   // Time left over: another set on the main lifts first (up to 4), then on the rest (up to 3). Never on easy days or race week.
-  if (!easy && !isDeload) {
-    const order = [...items.filter((i) => i.anchor), ...items.filter((i) => !i.anchor && byId[i.ex].pattern !== 'power')], roof = minutes >= 75 ? 1.5 : 1;
+  const fill = (stretch = 1) => {
+    if (easy || isDeload) return;
+    const inPlan = blocks.map((b) => b.items[0]), order = [...inPlan.filter((i) => i.anchor), ...inPlan.filter((i) => !i.anchor && byId[i.ex].pattern !== 'power')], roof = minutes >= 75 ? 1.5 : 1;
     for (let more = true; more;) {
       more = false;
       for (const it of order) {
         const ex = byId[it.ex], mus = Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
-        if (it.sets >= (it.anchor ? (minutes <= 35 ? 3 : 4) : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * roof)) continue;
+        if (it.sets >= (it.anchor ? (minutes <= 35 ? 3 : 4) : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
         it.sets++; it.plan.push({ ...it.plan[0] });
         if (estimate({ blocks }) > minutes * 60) { it.sets--; it.plan.pop(); continue; }
         for (const m of mus) perSession[m] = (perSession[m] || 0) + 1;
         more = true; break;
       }
     }
-  }
+  };
+  fill();
 
   // Trim to the time you have: drop sets from the end first (never below 2), then whole exercises.
   const over = () => estimate({ blocks }) > minutes * 60 + (minutes <= 35 ? 150 : 90);
@@ -572,9 +592,11 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     const most = Math.max(...its.map((i) => i.sets));
     const cut = most > 2 ? (its.find((i) => i.sets === most && byId[i.ex].kind === 'iso') || its.find((i) => i.sets === most)) : null;
     if (cut) { cut.sets -= 1; cut.plan.length = cut.sets; continue; }
-    if (blocks.length > 2) { const b = blocks[blocks.length - 1]; if (b.items.length > 1) b.items.pop(); else blocks.pop(); continue; }
+    if (blocks.length > 2) { const k = blocks.findLastIndex((b) => !keep.has(b.items[0].ex)); if (k < 0) break; for (const m of Object.keys(byId[blocks[k].items[0].ex].muscles)) if (byId[blocks[k].items[0].ex].muscles[m] >= 0.9) perSession[m] -= blocks[k].items[0].sets; blocks.splice(k, 1); continue; }
     break;
   }
+  fill();   // dropping a whole exercise can leave minutes over
+  if (estimate({ blocks }) < minutes * 54) fill(1.2);   // still more than 10% short: one set past the usual per-muscle ceiling
   for (const b of blocks) if (b.items.length === 1) b.kind = 'single';
 
   return { goal, split, minutes, easy, scheme, deload: !!isDeload, block: blk, blocks, estMin: Math.round(estimate({ blocks }) / 60) };

@@ -106,6 +106,19 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
     ok(r.every((x) => x.its.filter((i) => i.anchor).length === 2 && x.x.estMin >= m * 0.88 && x.x.estMin <= m + 2 && x.x.blocks.every((b) => b.kind === 'single' && b.items[0].plan.length === b.items[0].sets)), `${p.id} ${m} min: two main lifts and the time filled (${Math.min(...r.map((x) => x.x.estMin))}–${Math.max(...r.map((x) => x.x.estMin))})`);
     if (m === 60) ok(r.flatMap((x) => x.its).filter((i) => byId[i.ex].equip.includes('ghd')).length >= 6, `${p.id}: the GHD gets used`);
   }
+  // "I haven't done any bicep work yet": arms are never squeezed out by the clock, and the main lifts stay.
+  const patOf = (x) => x.blocks.flatMap((b) => b.items).map((i) => byId[i.ex].pattern);
+  for (const goal of ['tri', 'muscle']) for (const p of [dp, np5]) for (const split of ['pull', 'upper', 'push', 'full']) for (const m of [30, 40, 45, 60]) {
+    const ss = [], bad = [];
+    for (let k = 0; k < 10; k++) {
+      const now = Date.now() - (40 - k * 4) * DAY, x = buildWorkout({ profile: p, goal, split, minutes: m, sessions: ss, prefs: { exclude: [] }, bodyLb: 185, seed: 's' + k, now }), pt = patOf(x), its = x.blocks.map((b) => b.items[0]);
+      const need = split === 'push' ? ['triceps'] : split === 'full' ? [] : split === 'upper' && m >= 45 ? ['biceps', 'triceps'] : ['biceps'];
+      if (!need.every((n) => pt.includes(n)) || !pt.some((q) => /ceps/.test(q)) || its.filter((i) => i.anchor).length < 2 || its.some((i) => i.sets < 2 || 'must' in i || 'at' in i) || x.estMin > m + 3 || (split === 'full' && m >= 40 && !pt.some((q) => /pull/.test(q)))) bad.push(`${k}:${its.map((i) => i.ex)} ${x.estMin}`);
+      ss.push({ split, startedAt: now, blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((q) => ({ w: q.w, reps: q.reps, rating: 'right' })) })) })) });
+    }
+    if (split === 'full') for (const a of ['biceps', 'triceps']) ok(ss.filter((q) => patOf(q).includes(a)).length >= 4, `${goal} ${p.id} full ${m}: ${a} take turns`);
+    ok(!bad.length, `${goal} ${p.id} ${split} ${m} min: arm work every time, main lifts kept ${bad.slice(0, 2).join(' / ')}`);
+  }
   ok(prog('jump-squat', 5, 8, 14).every((x) => x.reps <= 8), 'jumps never turn into long sets');
   const few = run({ ...dp }, 45) && buildWorkout({ profile: dp, goal: 'tri', split: 'lowerB', minutes: 45, sessions: [], prefs: { exclude: ['db-rdl', 'db-sl-rdl', 'db-hip-thrust'] }, bodyLb: 185, seed: 'x' });
   ok(!few.blocks.some((b) => b.items[0].anchor && byId[b.items[0].ex].load === 'bb'), 'dumbbell gym: excluding lifts never brings a barbell main lift');
