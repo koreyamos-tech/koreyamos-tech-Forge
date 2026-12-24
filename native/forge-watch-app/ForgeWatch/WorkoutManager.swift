@@ -135,14 +135,20 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var hrAt: Date?                  // end time of the newest heart-rate sample
     private var hrStale: TimeInterval { mode == .swim ? 60 : 15 }   // the wrist reads heart rate less often in water
     private var hrStats = HrStats()
-    @Published var power3: Int?          // shown power: Stryd's readings averaged over `powerWindow` s (3 / 5 / 10, tap to change), steadied
-    // 10 s unless chosen otherwise (it was 5; Korey: "still inconsistent and bouncing too much" — a real change is
-    // followed at once whatever the time, so 10 s costs almost nothing). A new key, so everyone starts from 10 once.
-    @Published var powerWindow: Int = { let v = UserDefaults.standard.integer(forKey: "forge.powerAvg2"); return [3, 5, 10].contains(v) ? v : 10 }()
+    @Published var power3: Int?          // shown power: live (`powerWindow` 1), or averaged over 5 / 10 s (tap to change)
+    // Live unless chosen otherwise (it was 10 s; Korey: "It's not responsive enough" — on his Dec 21 intervals the 10 s
+    // number was up to 2 s late and over 8 W off the pod 6% of the time). A new key, so everyone starts from Live once.
+    @Published var powerWindow: Int = { let v = UserDefaults.standard.integer(forKey: "forge.powerAvg3"); return [1, 5, 10].contains(v) ? v : 1 }()
+    var powerLabel: String { powerWindow <= 1 ? "live" : "\(powerWindow)s" }
     @Published var paceSpeed: Double?    // shown pace as m/s: the Stryd's speed over 10 s, in steady 5 s/mi steps
+    /// Every pod reading, as it arrives (the tick below still runs once a second for the zones, taps and record).
+    private func livePower() {
+        guard mode == .run, powerWindow <= 1, !paused, !holding, session != nil, let p = Stryd.shared.shown(over: 1), p != power3 else { return }
+        power3 = p
+    }
     func cyclePowerWindow() {
-        powerWindow = powerWindow == 3 ? 5 : powerWindow == 5 ? 10 : 3
-        UserDefaults.standard.set(powerWindow, forKey: "forge.powerAvg2")
+        powerWindow = powerWindow <= 1 ? 5 : powerWindow == 5 ? 10 : 1
+        UserDefaults.standard.set(powerWindow, forKey: "forge.powerAvg3")
         Stryd.shared.resetShown()
         power3 = Stryd.shared.shown(over: Double(powerWindow))
         WKInterfaceDevice.current().play(.click)
@@ -340,6 +346,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 RunTrack.shared.prepare(outdoor: outdoor, store: store)
                 // Stryd check first (Korey: "a Stryd pop before starting run … to show it's connected"): the session is
                 // only prepared, so nothing is timed or recorded until Start.
+                Stryd.shared.onPower = { [weak self] in self?.livePower() }
                 Stryd.shared.start()
                 holding = true
                 s.prepare()

@@ -72,9 +72,20 @@ export function stick(shown, value) {
   return shown;
 }
 
+/** Live power (the default; Korey: "The Stryd power is still not how I want it. It's not responsive enough"): the
+ *  number follows the pod reading by reading. A reading within 2 W (1%) of it is ordinary wobble and moves it 40% of the
+ *  way; one 6 W (3%) or more away is a real change and is taken whole; in between, in between. */
+export function follow(live, w) {
+  if (live == null || w === 0) return w;
+  const off = Math.abs(w - live), lo = Math.max(2, 0.01 * live), hi = Math.max(6, 0.03 * live);
+  return live + (0.4 + 0.6 * Math.max(0, Math.min(1, (off - lo) / (hi - lo)))) * (w - live);
+}
+/** The live number in whole watts: stays while `live` is within 1.5 W (0.75%) of it. */
+export const settleLive = (shown, live) => (shown == null || live < 0.5 || Math.abs(live - shown) > Math.max(1.5, 0.0075 * live) ? Math.round(live) : shown);
+
 export class PowerSmoother {
   constructor() { this.reset(); }
-  reset() { this.rs = []; this.lastZero = false; this.lastAt = -Infinity; this.changeAt = -Infinity; this.disp = null; }
+  reset() { this.rs = []; this.lastZero = false; this.lastAt = -Infinity; this.changeAt = -Infinity; this.disp = null; this.live = null; this.liveW = null; }
   /** A power reading from the pod. `moving`: the pod's speed says running (> 1 m/s). */
   add(t, w, moving = true) {
     w = Math.max(0, w);
@@ -82,12 +93,15 @@ export class PowerSmoother {
     const lone = w === 0 && !this.lastZero && moving && t - this.lastAt < 3;
     this.lastZero = w === 0;
     // Back after a dropout (or the first reading): what came before says nothing about now — start again here.
-    if (t - this.lastAt > POWER_HOLD) { this.changeAt = t; this.disp = null; }
+    if (t - this.lastAt > POWER_HOLD) { this.changeAt = t; this.disp = null; this.live = null; this.liveW = null; }
     this.lastAt = t;
     if (lone) return;
     this.rs.push({ t, w });
     while (this.rs.length && t - this.rs[0].t > KEEP) this.rs.shift();
-    let c = cleaned(this.rs).filter((r) => r.t >= this.changeAt);
+    const all = cleaned(this.rs);
+    this.live = follow(this.live, w === 0 ? 0 : all[all.length - 1].w);   // `cleaned`: a sudden spike waits for the next reading
+    this.liveW = settleLive(this.liveW, this.live);
+    let c = all.filter((r) => r.t >= this.changeAt);
     const cp = changePoint(c);
     if (cp != null) { this.changeAt = cp; c = c.filter((r) => r.t >= cp); }
     if (c.length && shedFirst(c.map((r) => r.w), Math.max(6, 0.06 * c[0].w))) this.changeAt = c[1].t;
@@ -104,8 +118,9 @@ export class PowerSmoother {
     c = c.slice(-Math.max(2, Math.round(secs * rate(this.rs))));
     return c.reduce((a, r) => a + r.w, 0) / c.length;
   }
-  /** The watts to show (whole, steady — see `stick`). */
+  /** The watts to show: live (`secs` ≤ 1), or an average of `secs` with some slack (see `stick`). */
   shown(secs, now) {
+    if (secs <= 1) return now - this.lastAt >= POWER_HOLD ? null : this.liveW;
     const v = this.smooth(secs, now);
     this.disp = v == null ? null : stick(this.disp, v);
     return this.disp;

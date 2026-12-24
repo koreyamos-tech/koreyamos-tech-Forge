@@ -106,6 +106,21 @@ enum PowerSmooth {
         return sum / k
     }
 
+    /// Live power (the default; Korey: "The Stryd power is still not how I want it. It's not responsive enough"): the
+    /// number follows the pod reading by reading. A reading within 2 W (1%) of it is ordinary wobble and moves it 40% of
+    /// the way; one 6 W (3%) or more away is a real change and is taken whole; in between, in between.
+    static func follow(_ live: Double?, _ w: Double) -> Double {
+        guard let l = live, w != 0 else { return w }
+        let off = abs(w - l), lo = max(2.0, 0.01 * l), hi = max(6.0, 0.03 * l)
+        let part = max(0.0, min(1.0, (off - lo) / (hi - lo)))
+        return l + (0.4 + 0.6 * part) * (w - l)
+    }
+    /// The live number in whole watts: stays while `live` is within 1.5 W (0.75%) of it.
+    static func settleLive(_ shown: Int?, _ live: Double) -> Int {
+        guard let s = shown, live >= 0.5, abs(live - Double(s)) <= max(1.5, 0.0075 * live) else { return Int(live.rounded()) }
+        return s
+    }
+
     /// The number to show: `shown` stays while `value` is within ±max(2 W, 1%) of it, is pulled along at that
     /// distance when `value` goes further, and jumps straight to it on a big move (4× that).
     static func stick(_ shown: Int?, _ value: Double) -> Int {
@@ -168,6 +183,9 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private var lastPowerUp = -TimeInterval.infinity    // arrival of the newest power notification (steady clock)
     private var changeAt = -TimeInterval.infinity       // a real change of power began here: the average starts here
     private var shownW: Int?                            // the number on screen (see PowerSmooth.stick)
+    private var live: Double?, liveW: Int?              // live power and the whole number shown for it (PowerSmooth.follow)
+    /// Called on the main thread with every power reading, so the screen moves when the pod does, not on the next tick.
+    var onPower: (() -> Void)?
     private var lastWasZero = false
     /// The pod's speed readings of the last 12 s, for a pace that sits still.
     private var speeds: [(t: TimeInterval, v: Double)] = []
@@ -201,7 +219,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         state = .off
         power = nil; speed = nil; cadence = nil; total = nil
-        readings = []; lastWasZero = false; shownW = nil; speeds = []; shownPace = nil
+        readings = []; lastWasZero = false; shownW = nil; live = nil; liveW = nil; speeds = []; shownPace = nil
         changeAt = -TimeInterval.infinity; lastPowerUp = -TimeInterval.infinity; speedStart = -TimeInterval.infinity
     }
 
@@ -287,7 +305,9 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     /// The watts to show: the pod's readings over the last `secs`, steadied (`PowerSmooth`). Nil when no power came
     /// for 6 s. Remembers what it showed last — call it once a second, from the run's tick.
+    /// `secs` ≤ 1: live — already worked out as each reading came.
     func shown(over secs: Double) -> Int? {
+        if secs <= 1 { return Stryd.clock - lastPowerUp < PowerSmooth.hold ? liveW : nil }
         guard let v = smooth(over: secs) else { shownW = nil; return nil }
         let w = PowerSmooth.stick(shownW, v)
         shownW = w
@@ -368,7 +388,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             let lone = w == 0 && !lastWasZero && (speed ?? 0) > 1 && since < 3
             lastWasZero = w == 0
             // Back after a dropout (or the first reading): what came before says nothing about now — start again here.
-            if since > PowerSmooth.hold { changeAt = up; shownW = nil }
+            if since > PowerSmooth.hold { changeAt = up; shownW = nil; live = nil; liveW = nil }
             stats.n += 1
             if w == 0 { stats.zeros += 1 }
             if since.isFinite {
@@ -384,12 +404,16 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             readings.removeAll { up - $0.t > 35 }
             if !lone {
                 readings.append(PowerReading(t: up, w: w)); power = w
-                var c = PowerSmooth.cleaned(readings).filter({ $0.t >= changeAt })
+                let all = PowerSmooth.cleaned(readings)
+                let v = PowerSmooth.follow(live, w == 0 ? 0 : Double(all.last?.w ?? w))   // a sudden spike waits for the next reading
+                live = v; liveW = PowerSmooth.settleLive(liveW, v)
+                var c = all.filter({ $0.t >= changeAt })
                 if let cp = PowerSmooth.changePoint(c) {
                     changeAt = cp
                     c = c.filter({ $0.t >= cp })
                 }
                 if let f = c.first, PowerSmooth.shedFirst(c.map({ Double($0.w) }), margin: max(6.0, 0.06 * Double(f.w))) { changeAt = c[1].t }
+                onPower?()
             }
         } else if ch.uuid == rscMeasure {
             // flags, speed uint16 (1/256 m/s), cadence uint8

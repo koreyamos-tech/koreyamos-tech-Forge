@@ -343,18 +343,18 @@ struct RunMetrics: View {
                     } else if wm.target != nil {
                         Text(stateText).font(.system(size: 13, weight: .heavy)).foregroundStyle(band)
                     }
-                    // Tap the number: average over 3 / 5 / 10 s (shown after the range).
+                    // Tap the number: live / 5 s / 10 s average (shown after the range).
                     Text(p.map(String.init) ?? "--").font(.system(size: 50, weight: .bold, design: .rounded).monospacedDigit())
                         .minimumScaleFactor(0.6)
                         .contentShape(Rectangle()).onTapGesture { wm.cyclePowerWindow() }
-                        .accessibilityLabel("\(p.map(String.init) ?? "no") watts, \(wm.powerWindow) second average")
+                        .accessibilityLabel("\(p.map(String.init) ?? "no") watts, \(wm.powerWindow <= 1 ? "live" : "\(wm.powerWindow) second average")")
                         .accessibilityAddTraits(.isButton).accessibilityHint("Changes the averaging")
                     if let t = wm.target {
                         (Text("\(Int((t * (1 - runBand)).rounded()))–\(Int((t * (1 + runBand)).rounded())) W").font(.system(size: 15, weight: .semibold).monospacedDigit())
-                         + Text("  \(wm.powerWindow)s").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary))
+                         + Text("  \(wm.powerLabel)").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary))
                         BandBar(power: p.map(Double.init), target: t).frame(height: 10).padding(.horizontal, 10).padding(.top, 3)
                     } else {
-                        Text(p == nil ? (stryd.state == .connected ? "W" : "No Stryd") : "Z\(zone.n) \(zone.name) · \(wm.powerWindow)s")
+                        Text(p == nil ? (stryd.state == .connected ? "W" : "No Stryd") : "Z\(zone.n) \(zone.name) · \(wm.powerLabel)")
                             .font(.caption2.bold()).foregroundStyle(p == nil ? .secondary : zone.color)
                     }
                 }

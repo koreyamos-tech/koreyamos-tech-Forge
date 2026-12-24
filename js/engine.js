@@ -5,8 +5,8 @@ import { virtualSpeed } from './metrics.js';
 import { saveLive } from './store.js';
 import { PowerSmoother, PaceSmoother } from './smooth.js';
 
-// A phone run shows the Stryd's power the way the watch does by default: 10 s, steadied (js/smooth.js).
-const RUN_AVG = 10;
+// A phone run shows the Stryd's power the way the watch does by default: live (js/smooth.js).
+const RUN_AVG = 1;
 
 // ?speed=N fast-forwards the clock (testing only).
 const SPEED = Math.max(1, +new URLSearchParams(globalThis.location?.search || '').get('speed') || 1);
@@ -179,8 +179,8 @@ export class Session extends Emitter {
     while (this.pw.length > 2 && this.pw[1][0] <= now - 3000) this.pw.shift();
   }
   power3(now = Date.now()) {
-    // Runs (Korey: "The Stryd pod live data is still inconsistent and bouncing too much"): every reading counted once
-    // over 10 s, a real change followed at once, ±2 W of slack in the number; 0 when the pod has been silent for 6 s.
+    // Runs (Korey: "bouncing too much", then "not responsive enough"): small wobbles eased, real changes followed
+    // reading by reading (`follow` in smooth.js); 0 when the pod has been silent for 6 s.
     if (this.sport === 'run' && this.runPw.rs.length) return this.runPw.shown(RUN_AVG, now / 1000) ?? 0;
     const pw = this.pw, from = now - 3000;
     if (!pw.length) return Math.round(this.live.power || 0);

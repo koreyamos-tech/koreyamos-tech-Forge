@@ -129,6 +129,22 @@ for (const secs of [3, 5, 10]) {
 }
 
 // --- the slack ---
+// Live power (the default). His Dec 21 run, 90 s around an interval start, one reading a second.
+{
+  const RUN = [139, 142, 140, 146, 147, 138, 136, 136, 137, 140, 142, 141, 144, 140, 137, 140, 139, 133, 139, 139, 140, 143, 145, 143, 142, 142, 140, 142, 143, 144, 146, 147, 143, 140, 141, 143, 145, 152, 147, 146, 142, 139, 143, 145, 153, 170, 190, 208, 216, 216, 216, 215, 213, 213, 216, 218, 218, 213, 213, 215, 217, 219, 220, 220, 219, 220, 225, 231, 232, 233, 227, 222, 217, 212, 212, 211, 210, 208, 206, 209, 210, 212, 211, 212, 212, 214, 216, 217, 217, 220];
+  const f = new PowerSmoother(), out = RUN.map((w, i) => { f.add(i, w); return f.shown(1, i + 0.05); });
+  const off = out.map((v, i) => Math.abs(v - RUN[i]));
+  ok(Math.max(...off) <= 5, `live: never more than ${Math.max(...off)} W off the pod, interval start included`);
+  const at = (a, w) => a.findIndex((v, i) => i > 30 && v >= w);
+  ok(at(out, 200) === at(RUN, 200), 'live: the interval start shows with the very reading that brings it');
+  const g = new PowerSmoother(), st = STEADY.map((w, i) => { g.add(i, w); return g.shown(1, i + 0.05); });
+  const ch = (a) => a.slice(1).filter((v, i) => v !== a[i]).length;
+  ok(ch(st) <= 0.45 * ch(STEADY), `live: steady running changes the number ${ch(st)} times in 2 min (the pod itself ${ch(STEADY)})`);
+  const h = new PowerSmoother(); [200, 201, 199, 200].forEach((w, i) => h.add(i, w)); h.add(4, 380);
+  ok(Math.abs(h.shown(1, 4.1) - 200) <= 2, 'live: a lone spike is not shown'); h.add(5, 200); ok(Math.abs(h.shown(1, 5.1) - 200) <= 2, 'live: nor after it');
+  h.add(6, 0); ok(h.shown(1, 6.1) > 190, 'live: one missed reading is not a stop'); h.add(7, 0); ok(h.shown(1, 7.1) === 0, 'live: a real stop shows 0 with the second');
+  ok(h.shown(1, 13.1) === null, 'live: nothing after 6 s of silence'); h.add(20, 180); ok(h.shown(1, 20.1) === 180, 'live: back at once after a dropout');
+}
 ok(stick(null, 200.4) === 200 && stick(200, 201.9) === 200 && stick(200, 198.1) === 200, 'within ±2 W the number stays');
 ok(stick(200, 203) === 201 && stick(200, 196) === 198, 'further off it is pulled along 2 W behind');
 ok(stick(200, 240) === 240 && stick(300, 304.5) === 301, 'a big move jumps straight there; the slack is 1% over 200 W');
