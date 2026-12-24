@@ -105,10 +105,11 @@ export function scoreDay(rows, i, withReasons) {
     parts.push([0.25, avg == null ? off(h, -4) : 0.65 * off(h, -4) + 0.35 * off(avg, -3)]);
     reasons.push(`Sleep ${t.sleep.toFixed(1)} h${nap >= 0.3 ? ` + ${nap.toFixed(1)} h nap` : ''}${avg != null ? ` (7-day average ${avg.toFixed(1)} h)` : ''}`);
     // A very short night caps the score: a good HRV can't make up for it (endurance and intervals drop about 6% on
-    // average after 6 h or less). Amber still trains as planned, red gets a version he can finish.
-    if (h < 4) cap = [54, `Only ${h.toFixed(1)} h of sleep — hard sessions drop to a version you can finish`];
-    else if (h < 5.5) cap = [74, `Only ${h.toFixed(1)} h of sleep — train as planned, but no extra push today`];
-    else if (avg != null && avg < 5.5) cap = [74, `Averaging ${avg.toFixed(1)} h of sleep this week — train as planned, but no extra push until you catch up`];
+    // average after 6 h or less). The cap slides — 54 up to 4 h, 74 at 5.5 h, gone by 7 h — so a few minutes or a short
+    // nap never swings the day. Amber still trains as planned, red gets a version he can finish.
+    const night = h < 5.5 ? 54 + (20 * Math.max(0, h - 4)) / 1.5 : 74 + (26 * (h - 5.5)) / 1.5, week = avg == null ? 100 : avg < 5.5 ? 74 : 74 + 26 * (avg - 5.5);
+    const what = avg == null || night <= week ? `Only ${h.toFixed(1)} h of sleep` : `Averaging ${avg.toFixed(1)} h of sleep this week`, at = Math.round(Math.min(night, week));
+    cap = [at, `${what} — ${at < 55 ? 'hard sessions drop to a version you can finish' : at < 75 ? `train as planned, but no extra push ${night <= week ? 'today' : 'until you catch up'}` : 'that holds the score down a little'}`];
   }
   if (!parts.length) return { date: t.date, score: null, status: 'building', label: `Building your baseline (${hrvB.length}/5 days of HRV)`, reasons };
   const w = parts.reduce((a, [wt]) => a + wt, 0);

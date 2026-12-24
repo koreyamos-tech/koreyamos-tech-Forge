@@ -12,7 +12,13 @@ ok(supportRide({ ...free, phase: 'build' }).zone === 'VO2 Max' && supportZone('h
 r = supportRide({ ...free, ranHard: 'yesterday', hardNext: 'race-pace run' });
 ok(r.kind === 'easy' && r.mins === 60 && /You ran hard yesterday and tomorrow is your race-pace run/.test(r.why), `between two hard runs: easy, and says why (${r.why.slice(0, 70)}…)`);
 ok(supportRide({ ...free, ranHard: 'yesterday' }).kind === 'easy' && supportRide({ ...free, hardNext: 'run intervals' }).kind === 'easy', 'the day after or before a hard run: easy even on green');
-ok(supportRide({ ...free, status: 'amber', hardNext: 'run intervals' }).mins === 45, 'amber next to a hard run: 45 min');
+ok(supportRide({ ...free, status: 'amber', hardNext: 'run intervals' }).mins === 60, 'amber next to a hard run: 60 min easy too');
+r = supportRide({ ...free, hardToday: 'race-pace run' });
+ok(r.kind === 'easy' && /Your race-pace run is today too — run first/.test(r.why), 'a key run still to do today: easy, run first');
+r = supportRide({ ...free, rodeHard: true });
+ok(r.kind === 'steady' && /already did this week’s hard ride/.test(r.why), 'one hard ride a week');
+ok(/^You picked a hard day/.test(supportRide({ ...free, picked: true }).why) && /^You picked an easy day/.test(supportRide({ ...free, status: 'red', picked: true }).why), 'your own pick is called that, not recovery');
+ok(/^Race day/.test(supportRide({ ...free, daysToRace: 0 }).why), 'race day: only a warm-up or cool-down spin');
 ok(supportRide({ ...free, status: 'amber' }).kind === 'steady', 'amber: steady, not hard');
 ok(supportRide({ ...free, status: null }).kind === 'steady', 'no recovery reading: steady');
 r = supportRide({ ...free, status: 'red' });

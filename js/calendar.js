@@ -60,7 +60,7 @@ function save(p) { C.setPlan(p); C.onChange(); }
 function compCard(plan, today) {
   const log = (plan.comp?.log || []).filter((x) => x.at >= P.addDays(today, -6));
   if (!log.length) return '';
-  const moved = log.filter((x) => /moved to|turned up/.test(x.text)), gone = log.filter((x) => !moved.includes(x));
+  const moved = log.filter((x) => P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
   const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
   return `<div class="card cal-comp"><b>Plan adjusted for missed sessions</b>${moved.map(line).join('')}
     ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
@@ -153,7 +153,7 @@ function itemSheet(item) {
       const s = e.target.closest('[data-s]')?.dataset.s;
       if (s === 'start') { C.closeSheet(); C.onStart(item); }
       if (s === 'today') { save(P.moveItem(C.plan(), item, today)); C.closeSheet(); C.toast('Moved to today'); }
-      if (s === 'remove') { save(P.removeItem(C.plan(), item)); C.closeSheet(); C.toast('Removed from the plan'); }
+      if (s === 'remove') { save(P.removeItem(C.plan(), item, { today, doneToday: !!C.doneToday?.() })); C.closeSheet(); C.toast('Removed from the plan'); }
     };
   });
 }

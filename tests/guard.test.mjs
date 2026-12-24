@@ -229,6 +229,15 @@ const chk = (o) => G.check({ ...base, ...o });
   assert.equal(chk({ kind: 'vol', sport: 'run', acts: [], status: 'green', hitch: { kind: 'nights', day: 1 } }).act, 'ok', 'long sessions stay as planned');
 }
 
+// ---------------------------------------------------------------- run-race weeks: the one harder ride never eases a key run
+{
+  const acts = [ride(4, 7, 60, 'Sweet Spot'), run(5, 7, 50, 'VO2 Max')], o = { kind: 'int', sport: 'run', acts, status: 'green', phase: 'specific', push: 'standard' };
+  assert.equal(chk(o).act, 'ease', 'other weeks: the ride is the second hard session'); assert.equal(chk({ ...o, runWeek: true }).act, 'ok', 'run week: it is not counted');
+  assert.equal(chk({ ...o, runWeek: true, acts: [...acts, ride(3, 7, 60, 'VO2 Max')] }).act, 'ease', 'a second hard ride is');
+  assert.notEqual(chk({ ...o, runWeek: true, acts: [run(1, 7, 50, 'VO2 Max')] }).act, 'ok', '48 h between hard runs still holds');
+  assert.equal(chk({ ...o, runWeek: true, push: 'conservative' }).act, chk({ ...o, push: 'conservative' }).act, 'Conservative counts it');
+}
+
 // ---------------------------------------------------------------- long-run cap (S6)
 {
   const cap = G.longRunCap([run(5, 7, 75, 'Endurance'), run(10, 7, 40, 'Endurance'), ride(2, 7, 200, 'Endurance')], NOW);

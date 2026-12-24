@@ -40,7 +40,7 @@ function el(tag, attrs = {}, kids = []) {
 // Each panel: how to read a value for a day, the chart form, units and which direction is "better".
 const PANELS = [
   { id: 'score', title: 'Readiness', kind: 'status', get: (d) => d.score, unit: '', dec: 0, domain: [0, 100],
-    about: 'Your daily score: HRV 45%, resting heart rate 30% (both against your own last 30 days) and sleep 25% (last night two thirds, your 7-day average one third, against 7.5 h; naps count). Under 5.5 h of sleep (last night or on average) can’t score green, under 4 h scores red. Breathing rate and wrist temperature can pull it down.' },
+    about: 'Your daily score: HRV 45%, resting heart rate 30% (both against your own last 30 days) and sleep 25% (last night two thirds, your 7-day average one third, against 7.5 h; naps count). A short night limits the score however good your HRV is: under 4 h scores red, under 5.5 h (last night or on average) can’t score green, and the limit is gone by 7 h. Breathing rate and wrist temperature can pull it down.' },
   { id: 'hrv', title: 'Heart rate variability', short: 'HRV', kind: 'trend', get: (d) => d.hrv, unit: 'ms', dec: 0, better: 1,
     about: 'Overnight average (Apple’s SDNN). Above your normal range means recovered; several days below it means fatigue or stress is building.' },
   { id: 'rhr', title: 'Resting heart rate', short: 'Resting HR', kind: 'trend', get: (d) => d.rhr, unit: 'bpm', dec: 0, better: -1,

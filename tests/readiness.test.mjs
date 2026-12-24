@@ -80,7 +80,10 @@ ok(R.pickReadiness({ readiness: { score: 61 } }, { mode: 'home' }).score === 61,
   ok(sc(7.5).status === 'green', `good body, 7.5 h: green (${sc(7.5).score})`);
   ok(sc(7.5).score > sc(6.5).score && sc(6.5).score > sc(5.6).score && sc(5, { body: avg }).score > sc(4.1, { body: avg }).score, `each short night costs, also under 5 h (${[7.5, 6.5, 5.6].map((h) => sc(h).score)} / ${[5, 4.1].map((h) => sc(h, { body: avg }).score)})`);
   ok(sc(7.5).score > sc(7.5, { week: 5.8 }).score, `a short week costs after one good night (${sc(7.5).score} → ${sc(7.5, { week: 5.8 }).score})`);
-  ok(sc(4.6).score === 74 && sc(4.6).status === 'amber' && sc(4.6).reasons.some((x) => /Only 4\.6 h of sleep/.test(x)), 'under 5.5 h: never green, and says so');
+  ok(sc(4.6).score === 62 && sc(4.6).status === 'amber' && sc(4.6).reasons.some((x) => /Only 4\.6 h of sleep/.test(x)), `under 5.5 h: never green, and says so (${sc(4.6).score})`);
+  const steps = Array.from({ length: 61 }, (_, i) => sc(2 + i / 10).score);
+  ok(steps.every((x, i) => !i || (x >= steps[i - 1] && x - steps[i - 1] <= 4)), `more sleep never scores lower, and 6 min never swings it by more than 4 (${steps.filter((_, i) => i % 10 === 0)})`);
+  ok(sc(3.5, { nap: 0.5 }).status === 'red', 'a half-hour nap doesn’t turn a 3.5 h night amber');
   ok(sc(3.5).score <= 54 && sc(3.5).status === 'red', `under 4 h: red (${sc(3.5).score})`);
   ok(sc(6.2, { week: 5 }).status !== 'green' && sc(6.2, { week: 5 }).reasons.some((x) => /Averaging 5\.2 h/.test(x)), 'a week averaging under 5.5 h: never green');
   ok(sc(4.6, { nap: 1.5 }).score > 74 && sc(4.6, { nap: 1.5 }).reasons.some((x) => /4\.6 h \+ 1\.5 h nap/.test(x)), `a nap counts (${sc(4.6, { nap: 1.5 }).score})`);
@@ -96,6 +99,10 @@ ok(R.pickReadiness({ readiness: { score: 61 } }, { mode: 'home' }).score === 61,
   const s = nights([{ s: t(23, 8), e: t(23, 12), stage: 'core' }, { s: t(23, 14, 30), e: t(23, 16, 30), stage: 'core' }]);
   ok(s['2026-12-23']?.sleep === 4 && s['2026-12-23'].nap === 2, 'night shift: a split day sleep adds up');
   ok(nights([{ s: t(22, 23), e: t(23, 6), stage: 'core' }])['2026-12-23'].nap === 0, 'no nap: 0, so an old one is cleared');
+  // A day sleep (12 – 7 pm) and the next night (1 – 8 am) are two nights, not a night with a 4 h nap; one sleep across
+  // 6 pm stays whole.
+  const two = nights([{ s: t(22, 12), e: t(22, 15), stage: 'core' }, { s: t(22, 15), e: t(22, 19), stage: 'core' }, { s: t(23, 1), e: t(23, 8), stage: 'core' }]);
+  ok(two['2026-12-22']?.sleep === 7 && two['2026-12-23']?.sleep === 7 && !two['2026-12-23'].nap, `a day sleep past 6 pm, then the next night: each its own day (${JSON.stringify(Object.fromEntries(Object.entries(two).map(([k, v]) => [k, [v.sleep, v.nap]])))})`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 if (fails) process.exit(1);

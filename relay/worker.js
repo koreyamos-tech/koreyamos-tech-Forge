@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-10', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-11', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -486,8 +486,14 @@ function unionMs(iv) {
 // Sleep segments → one main sleep per night (the biggest cluster; gaps over 2 h split clusters). The day's other sleep of
 // 20 min or more — a nap, or the second half of a split day sleep on nights — is kept as `nap` hours.
 function sleepNights(segs) {
-  const byNight = {};
-  for (const g of segs) (byNight[nightKey(g.e)] ||= []).push(g);
+  // One sleep stays in one piece: everything with gaps of 2 h or less goes to the day of its middle (6 pm to 6 pm). By
+  // each segment's own end, a day sleep that ran past 6 pm was cut in two, or counted on top of the next night's.
+  const byNight = {}, runs = [];
+  for (const g of [...segs].sort((a, b) => a.s - b.s)) {
+    const r = runs[runs.length - 1];
+    if (r && g.s - r.end <= 2 * HOUR) { r.items.push(g); r.end = Math.max(r.end, g.e); } else runs.push({ items: [g], start: g.s, end: g.e });
+  }
+  for (const r of runs) for (const g of r.items) (byNight[nightKey(r.end - r.start <= 16 * HOUR ? (r.start + r.end) / 2 : g.e)] ||= []).push(g);
   const out = {};
   for (const [night, all0] of Object.entries(byNight)) {
     // Watch + phone + sleep apps all write sleep: use the single source with the most staged sleep.
@@ -663,10 +669,11 @@ function scoreDay(rows, i, withReasons) {
     parts.push([0.25, avg == null ? off(h, -4) : 0.65 * off(h, -4) + 0.35 * off(avg, -3)]);
     reasons.push(`Sleep ${t.sleep.toFixed(1)} h${nap >= 0.3 ? ` + ${nap.toFixed(1)} h nap` : ''}${avg != null ? ` (7-day average ${avg.toFixed(1)} h)` : ''}`);
     // A very short night caps the score: a good HRV can't make up for it (endurance and intervals drop about 6% on
-    // average after 6 h or less). Amber still trains as planned, red gets a version he can finish.
-    if (h < 4) cap = [54, `Only ${h.toFixed(1)} h of sleep — hard sessions drop to a version you can finish`];
-    else if (h < 5.5) cap = [74, `Only ${h.toFixed(1)} h of sleep — train as planned, but no extra push today`];
-    else if (avg != null && avg < 5.5) cap = [74, `Averaging ${avg.toFixed(1)} h of sleep this week — train as planned, but no extra push until you catch up`];
+    // average after 6 h or less). The cap slides — 54 up to 4 h, 74 at 5.5 h, gone by 7 h — so a few minutes or a short
+    // nap never swings the day. Amber still trains as planned, red gets a version he can finish.
+    const night = h < 5.5 ? 54 + (20 * Math.max(0, h - 4)) / 1.5 : 74 + (26 * (h - 5.5)) / 1.5, week = avg == null ? 100 : avg < 5.5 ? 74 : 74 + 26 * (avg - 5.5);
+    const what = avg == null || night <= week ? `Only ${h.toFixed(1)} h of sleep` : `Averaging ${avg.toFixed(1)} h of sleep this week`, at = Math.round(Math.min(night, week));
+    cap = [at, `${what} — ${at < 55 ? 'hard sessions drop to a version you can finish' : at < 75 ? `train as planned, but no extra push ${night <= week ? 'today' : 'until you catch up'}` : 'that holds the score down a little'}`];
   }
   if (!parts.length) return { date: t.date, score: null, status: 'building', label: `Building your baseline (${hrvB.length}/5 days of HRV)`, reasons };
   const w = parts.reduce((a, [wt]) => a + wt, 0);

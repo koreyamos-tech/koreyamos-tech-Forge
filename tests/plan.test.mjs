@@ -269,7 +269,7 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   ok(/^runQ/.test(names(thu.plan, '2027-02-04')) && thu.notes.some((n) => /race-pace run is back on today/.test(n)), `missed again: the race-pace run is back on today (${names(thu.plan, '2027-02-04')})`);
   // Changing or removing by hand.
   const mk = P.itemsOn(tue.plan, '2027-02-03', 'home').find((i) => i.madeUp);
-  ok(W(P.removeItem(tue.plan, mk))[2].startsWith('runE') || P.iso() > '2027-02-03', 'removing the make-up gives the week back');
+  ok(W(P.removeItem(tue.plan, mk, { today: '2027-02-03' }))[2].startsWith('runE'), 'removing the make-up gives the week back');
   const sh = P.itemsOn(tue.plan, '2027-02-05', 'home').find((i) => i.role === 'runQ');
   ok(P.itemsOn(P.changeItem(tue.plan, sh, { kind: 'run', ref: 'r-easy-30' }), '2027-02-05', 'home').find((i) => i.id === sh.id).auto === false, 'a shifted run you change is yours');
   // Thursday missed: race pace the next day. Missed again: one more try, then let go.
@@ -292,6 +292,34 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   ok(!L.some((i) => i.madeUp) && ext?.extend === 75 && ext.ref === 'gen:Endurance:auto:75' && ext.auto, `no good day: its endurance goes into the easy ride (${ext?.date} ${ext?.ref})`);
   const back = P.compensate(wk2.plan, { today: '2027-02-09', fallback: 'home', phase: 'specific', acts: doneAll(off, '2027-01-25', '2027-02-08') });
   ok(!P.itemsIn(back.plan, '2027-02-09', '2027-02-14', 'home').some((i) => i.extend) && back.notes.some((n) => /normal length/.test(n)), '… and back to normal when the long run turns up');
+  // The make-up is missed too, but the app is opened after Thursday's training: nothing moves onto a day already trained.
+  const sync = (plan, miss, today, now, o = {}) => P.compensate(plan, { today, fallback: 'home', phase: 'specific', minutesOf: (i) => (i.role === 'runL' ? 75 : null), acts: { ...doneAll(plan, '2027-01-25', P.addDays(today, -1), miss), ...now }, ...o });
+  const thuDone = { '2027-02-04': P.itemsOn(tue.plan, '2027-02-04', 'home').map((i) => ({ kind: i.kind, name: 'x', int: INT(i) })) };
+  const eve = sync(tue.plan, ['2027-02-02', '2027-02-03'], '2027-02-04', thuDone);
+  ok(W(eve.plan).join('|') === W(tue.plan).join('|') && !eve.notes.some((n) => /back on/.test(n)), `opened after training: the race-pace run stays on Friday (${W(eve.plan).join(' | ')})`);
+  const eve2 = P.compensate(tue.plan, { today: '2027-02-04', fallback: 'home', phase: 'specific', acts: { ...doneAll(hp, '2027-01-25', '2027-02-02'), ...thuDone } });
+  ok(names(eve2.plan, '2027-02-05').startsWith('runQ') && names(eve2.plan, '2027-02-04') === names(tue.plan, '2027-02-04'), 'Tuesday turns up after Thursday\'s training: Friday keeps the race-pace run');
+  // The make-up was done, its activity arrives later on Thursday: the race-pace run goes back to Friday (48 h).
+  const wedDone = doneAll(tue.plan, '2027-01-25', '2027-02-03', ['2027-02-02']);
+  ok(!P.turnedUp(thu.plan, { today: '2027-02-04', fallback: 'home', acts: doneAll(tue.plan, '2027-01-25', '2027-02-03', ['2027-02-02', '2027-02-03']) }) && P.turnedUp(thu.plan, { today: '2027-02-04', fallback: 'home', acts: wedDone }), 'a session that turns up makes today\'s check run again');
+  const re = P.compensate(thu.plan, { today: '2027-02-04', fallback: 'home', phase: 'specific', acts: wedDone });
+  ok(W(re.plan).join('|') === W(tue.plan).join('|') && re.notes.some((n) => /turned up after all — the race-pace run is on tomorrow again/.test(n)) && !P.turnedUp(re.plan, { today: '2027-02-04', fallback: 'home', acts: wedDone }), `the make-up arrives late: back to 48 h (${re.notes})`);
+  // What he does to a shifted session himself stays when the week goes back.
+  const gone = P.removeItem(tue.plan, sh, { today: '2027-02-03' }), backT = { acts: doneAll(hp, '2027-01-25', '2027-02-02') };
+  ok(!P.itemsIn(go(gone, [], '2027-02-03', backT).plan, '2027-02-03', '2027-02-07', 'home').some((i) => i.role === 'runQ'), 'a shifted run you removed stays removed');
+  const pick = P.changeItem(tue.plan, sh, { kind: 'run', ref: 'r-easy-30' });
+  ok(P.itemsOn(go(pick, [], '2027-02-03', backT).plan, '2027-02-04', 'home').find((i) => i.id === sh.id)?.ref === 'r-easy-30', 'a workout you picked stays picked');
+  // Reset from today takes the make-up along with what it shifted.
+  ok(W(P.resetFrom(tue.plan, '2027-02-03')).join('|') === W(hp).join('|'), 'reset from today: the week as planned');
+  // Sunday's long run and Monday's intervals missed: Tuesday is for the intervals, not the long run's make-up.
+  const m1 = go(hp, ['2027-01-31'], '2027-02-01'), t1 = go(m1.plan, ['2027-01-31', '2027-02-01'], '2027-02-02');
+  ok(names(m1.plan, '2027-02-01').startsWith('runI') && names(t1.plan, '2027-02-02').startsWith('runI') && t1.notes.some((n) => /long run \(a make-up\) gives way/.test(n)), `the more important run goes first (${t1.notes})`);
+  // Race week: nothing made up on the race or the 3 days before it.
+  for (const [m, t] of [['2027-03-02', '2027-03-03'], ['2027-02-28', '2027-03-02']]) {
+    const rw = P.compensate(hp, { today: t, fallback: 'home', phase: 'taper', raceDate: '2027-03-07', acts: doneAll(hp, '2027-02-20', P.addDays(t, -1), [m]), minutesOf: (i) => (i.role === 'runL' ? 75 : null) });
+    ok(!P.itemsIn(rw.plan, '2027-03-04', '2027-03-08', 'home').some((i) => i.madeUp || i.rp), `race week, ${m} missed: nothing made up near the race`);
+  }
+  ok(names(P.moveItem(hp, P.itemsOn(hp, '2027-02-04', 'home').find((i) => i.role === 'runQ'), '2027-02-03'), '2027-02-03') === 'runQ+E', 'a key run moved onto a ride day comes first');
   // Close to the race nothing is reshuffled.
   ok(!go(hp, ['2027-02-02'], '2027-02-03', { raceDate: '2027-02-10' }).notes.some((n) => /moves to/.test(n)), 'nothing shifts in the last 10 days');
 }

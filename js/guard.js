@@ -174,11 +174,11 @@ export function hitchDay(date, { hitchOn, shiftOn }) {
 // Should today's planned hard session go ahead? kind = 'int' (quality: VO2 / threshold / race pace) or 'vol' (long),
 // sport = 'bike' | 'run', acts = finished activities (today's own planned item and anything not yet done left out),
 // status = readiness 'green' | 'amber' | 'red', phase = race phase ('base' … 'taper' | 'race'), push = Push setting,
-// hitch = hitchDay(today) or null.
+// hitch = hitchDay(today) or null, runWeek = a run-race week (its one harder ride supports the runs, js/support.js).
 // → { act: 'ok' | 'cap' | 'ease' | 'easy', rule, why }: cap = no harder than productive (the reason may overlap with
 // readiness, so it never takes a second tier off), ease = one tier down from what readiness chose (a load reason of its
 // own), easy = the easy version. `why` names what happened and the reason from the research; '' when nothing fired.
-export function check({ kind = 'int', sport = 'bike', now = Date.now(), acts = [], status = null, weeksToGo = null, phase = null, push = 'standard', hitch = null, ref = {} } = {}) {
+export function check({ kind = 'int', sport = 'bike', now = Date.now(), acts = [], status = null, weeksToGo = null, phase = null, push = 'standard', hitch = null, runWeek = false, ref = {} } = {}) {
   const mode0 = pushMode(push);
   let mode = mode0;
   if (inTaper(phase) && mode === 'aggressive') mode = 'standard';   // the taper is a floor: no extra load
@@ -226,7 +226,10 @@ export function check({ kind = 'int', sport = 'bike', now = Date.now(), acts = [
       }
     }
     // S1: two hard-intensity sessions a rolling week by default; a third only when it can pay.
-    const week = ints.filter((x) => dd(x) <= 6);
+    let week = ints.filter((x) => dd(x) <= 6);
+    // A run-race week plans two key runs and one harder ride: that ride never takes a notch off a key run (S2 – S4 still
+    // keep the days around it apart). A second hard ride counts as usual.
+    if (runWeek && isRun && mode !== 'conservative') { const r = week.find((x) => x.c.sport === 'bike'); week = week.filter((x) => x !== r); }
     if (week.length >= 2) {
       const list = week.slice(0, 3).reverse().map((x) => `${WD[new Date(x.a.startedAt).getDay()].slice(0, 3)} ${x.c.sport === 'run' ? 'run' : x.c.sport === 'bike' ? 'ride' : x.c.sport}`).join(', ');
       const n = week.length;
