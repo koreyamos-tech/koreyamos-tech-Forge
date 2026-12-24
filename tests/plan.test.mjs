@@ -323,6 +323,53 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   // Close to the race nothing is reshuffled.
   ok(!go(hp, ['2027-02-02'], '2027-02-03', { raceDate: '2027-02-10' }).notes.some((n) => /moves to/.test(n)), 'nothing shifts in the last 10 days');
 }
+// ---------------------------------------------------------------- the schedule changes after the plan was adjusted (settle)
+{
+  const hp = { ...P.defaultPlan(), raceType: '10k', since: '2027-01-25' }, fallback = 'home';
+  const day = (plan, d) => P.itemsOn(plan, d, fallback).map((i) => ({ kind: i.kind, name: 'x', int: INT(i) }));
+  const o = (today, acts) => ({ today, fallback, phase: 'specific', acts, minutesOf: (i) => (i.role === 'runL' ? 75 : null) });
+  // Live through the days up to `today` (missed ones left out), the check run every morning.
+  const live = (plan, today, missed = []) => { let p = plan; const acts = {}; for (let d = '2027-01-25'; d < today; d = P.addDays(d, 1)) { p = P.compensate(p, o(d, acts)).plan; acts[d] = missed.includes(d) ? [] : day(p, d); } return { p: P.compensate(p, o(today, acts)).plan, acts }; };
+  const wk = (p, from, n = 7) => Array.from({ length: n }, (_, k) => names(p, P.addDays(from, k)) || '-').join(' | ');
+  const change = (p, today, acts) => { ok(P.placeChanged(p, { today, fallback }), '  the change is noticed'); const r = P.compensate(p, o(today, acts)); ok(!P.placeChanged(r.plan, { today, fallback }) && JSON.stringify(P.compensate(r.plan, o(today, acts)).plan.edits) === JSON.stringify(r.plan.edits), '  … and settled in one go'); return r; };
+
+  // Sunday's long run was moved to Tuesday; then a hitch from Tuesday is entered: Tuesday is off, the long run goes today.
+  let a = live(hp, '2027-02-01', ['2027-01-31']);
+  ok(names(a.p, '2027-02-02').startsWith('runL'), 'before: the long run is made up on Tuesday');
+  let r = change(P.addHitch(a.p, { start: '2027-02-02', end: '2027-02-15', shift: 'days' }), '2027-02-01', a.acts);
+  ok(names(r.plan, '2027-02-02') === '' && names(r.plan, '2027-02-01').startsWith('runL') && names(r.plan, '2027-02-03').startsWith('runI') && /^New schedule: Sun's long run is now planned for today/.test(r.notes[0]) && P.isChange(r.notes[0]), `hitch entered: nothing on the Tuesday off (${wk(r.plan, '2027-02-01')}) ${r.notes}`);
+  ok(!r.plan.comp.log.some((x) => /moved to tomorrow/.test(x.text)), 'the earlier note about Tuesday is gone');
+  // … and deleted again: back to a home week, nothing doubled.
+  r = change(P.removeHitch(r.plan, r.plan.hitches[0].id), '2027-02-01', a.acts);
+  ok(wk(r.plan, '2027-02-01') === wk(a.p, '2027-02-01'), `deleted again: the week is as before (${wk(r.plan, '2027-02-01')})`);
+
+  // Tuesday's intervals and legs done at home, the hitch from Wednesday entered on Wednesday: they aren't asked for again.
+  a = live(hp, '2027-02-03');
+  r = change(P.addHitch(a.p, { start: '2027-02-03', end: '2027-02-16', shift: 'days' }), '2027-02-03', a.acts);
+  ok(names(r.plan, '2027-02-02') === 'runI+Legs' && !P.itemsIn(r.plan, '2027-02-03', '2027-02-08', fallback).some((i) => i.role === 'runI') && P.itemsOn(r.plan, '2027-02-04', fallback).some((i) => i.kind === 'gym') && !r.notes.length, `days that are over stay as they were (${wk(r.plan, '2027-02-01')})`);
+
+  // On Tuesday morning, before training: Tuesday turns into a travel day, its leg day goes to Wednesday; Monday stays.
+  a = live(hp, '2027-02-02');
+  r = change(P.addHitch(a.p, { start: '2027-02-03', end: '2027-02-16', shift: 'days' }), '2027-02-02', a.acts);
+  ok(wk(r.plan, '2027-02-01') === 'runE+Pull | - | runI+lowerA | runE+push | runQ+lowerB | E | runL', `today turned into a day off (${wk(r.plan, '2027-02-01')})`);
+
+  // A make-up already done keeps its 48 h: Tuesday missed, intervals done Wednesday, then a hitch from Friday.
+  a = live(hp, '2027-02-04', ['2027-02-02']);
+  r = change(P.addHitch(a.p, { start: '2027-02-05', end: '2027-02-18', shift: 'nights' }), '2027-02-04', a.acts);
+  ok(!names(r.plan, '2027-02-04').includes('runQ') && P.itemsOn(r.plan, '2027-02-05', fallback).some((i) => i.role === 'runQ') && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.kind === 'gym' && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.profile === 'nights' && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.focus === 'lowerB', `moved sessions follow the place: gym, nights (${wk(r.plan, '2027-02-01')})`);
+
+  // Your own move onto a day that is now off goes back to the week, with a word about it; what you added stays.
+  a = live(hp, '2027-02-01');
+  let m = P.moveItem(a.p, P.itemsOn(a.p, '2027-02-04', fallback).find((i) => i.role === 'runQ'), '2027-02-09');
+  m = P.addItem(m, { date: '2027-02-09', kind: 'gym', focus: 'push' });
+  r = change(P.addHitch(m, { start: '2027-02-05', end: '2027-02-18', shift: 'days' }), '2027-02-01', a.acts);
+  ok(P.itemsOn(r.plan, '2027-02-09', fallback).every((i) => i.added) && names(r.plan, '2027-02-04').startsWith('runQ') && r.notes.some((n) => /is now a day off, so the race-pace run you moved there is on Thu/.test(n)) && r.notes.some((n) => /The gym push you added is still there/.test(n)), `your own moves (${r.notes})`);
+
+  // A hitch weeks away changes nothing now.
+  a = live(hp, '2027-02-03', ['2027-02-02']);
+  const far = P.addHitch(a.p, { start: '2027-03-03', end: '2027-03-16', shift: 'days' });
+  ok(!P.placeChanged(far, { today: '2027-02-03', fallback }) && wk(far, '2027-02-01') === wk(a.p, '2027-02-01'), 'a hitch weeks away: nothing moves now');
+}
 // Brute force: random misses over months of run-race weeks (home + hitches, late activities), the app opened daily.
 {
   let seed = 7;

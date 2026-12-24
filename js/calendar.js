@@ -55,6 +55,11 @@ export function renderCalendar(root, ctx) {
 }
 
 function save(p) { C.setPlan(p); C.onChange(); }
+// What a schedule change just moved (P.compensate's new notes), for the toast.
+function moved(seen) {
+  const n = (C.plan().comp?.log || []).filter((x) => /^New schedule: /.test(x.text) && !seen.has(x.text)).map((x) => x.text.replace(/^New schedule: /, ''));
+  return n.length ? `. ${n[0]}${n.length > 1 ? ` (+${n.length - 1} more on the Calendar)` : ''}` : '';
+}
 
 // What the plan changed by itself for missed sessions (P.compensate), the last week of it.
 function compCard(plan, today) {
@@ -62,7 +67,7 @@ function compCard(plan, today) {
   if (!log.length) return '';
   const moved = log.filter((x) => P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
   const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
-  return `<div class="card cal-comp"><b>Plan adjusted for missed sessions</b>${moved.map(line).join('')}
+  return `<div class="card cal-comp"><b>Plan adjusted${log.some((x) => /^New schedule/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
     ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
 }
 const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');
@@ -237,8 +242,9 @@ export function setupSheet(ctx) {
         const start = root.querySelector('[name=start]').value;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) { C.toast('Pick the first day offshore'); return; }
         const end = P.addDays(start, len - 1), [first, then] = shift.split('>');
+        const seen = new Set((C.plan().comp?.log || []).map((x) => x.text));
         save(P.addHitch(C.plan(), { start, end, shift: first, swapAt: then ? P.swapDayFor(C.plan(), start, end) : undefined }));
-        C.toast(`Hitch added: ${fmtDay(start, { month: 'short', day: 'numeric' })} – ${fmtDay(P.addDays(start, len - 1), { month: 'short', day: 'numeric' })}`);
+        C.toast(`Hitch added: ${fmtDay(start, { month: 'short', day: 'numeric' })} – ${fmtDay(P.addDays(start, len - 1), { month: 'short', day: 'numeric' })}${moved(seen)}`);
         root.innerHTML = draw(); len = 14; shift = 'days';
       }
     };

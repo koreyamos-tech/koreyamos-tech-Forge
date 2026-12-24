@@ -2927,7 +2927,7 @@ function setWhere(v) {
   markWhere();
   if (devices.trainer && devices.trainer.state !== 'connected') devices.trainer = null;
   if (settings.simulate && devices.trainer) { devices.trainer.disconnect(); devices.trainer = null; }
-  renderList(); renderToday();
+  checkPlan(); renderList(); renderToday();
   if ($('#view-race').classList.contains('active')) renderRaceTab();
 }
 
@@ -4276,18 +4276,19 @@ function cardioSuggest(rd) {
 // key ones move to the best free day, easy ones are let go (P.compensate). Runs only when Strava/Tonal loaded
 // cleanly — offshore Wi-Fi drops would otherwise make done workouts look missed.
 const loaded = { strava: false, tonal: false, sync: false, gym: false };
+const checkPlan = () => { if (Object.values(loaded).every(Boolean)) runCompensate(); };
 function noteLoaded(k, ok = true) {
   if (!ok) return;
   loaded[k] = true;
-  if (Object.values(loaded).every(Boolean)) runCompensate();
+  checkPlan();
 }
 // Tonal only matters for home days: when it can't be reached and the last few days were offshore, don't wait for it.
 function homeLately() { const pl = gym.planState(), t = P.iso(); for (let i = 0; i <= 4; i++) if (P.locationOn(pl, P.addDays(t, -i), settings.location) === 'home') return true; return false; }
 let compT;
 function runCompensate() {
   const today = P.iso(), pl = gym.planState();
-  // Once a day — again when a session it called missed turns up later (watch or Strava late).
-  if (pl.comp?.ran === today && !P.turnedUp(pl, { today, fallback: settings.location, acts: actsByDate(P.addDays(today, -10), today) })) return;
+  // Once a day — again when a session it called missed turns up later (watch or Strava late) or the schedule changed.
+  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: actsByDate(P.addDays(today, -10), today) })) return;
   if (session) { clearTimeout(compT); compT = setTimeout(runCompensate, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   // Done workouts marked hard (the guard's classify), so a make-up keeps 48 h from them too.
@@ -4311,7 +4312,7 @@ function runCompensate() {
   gym.setPlan(r.plan);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);
-    toast(moved.length ? `Plan adjusted: ${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more on the Calendar)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
+    toast(moved.length ? `${/^New schedule/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more on the Calendar)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
     renderToday(); renderCalendarTab();
   }
 }
@@ -4328,7 +4329,7 @@ const calCtx = {
   onStart: startPlanned,
   onOpenAct: (a) => openActivity(a.h, a.tonal),
   sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
-  onChange: () => { syncLocationToPlan(); renderToday(); renderCalendarTab(); renderPlanSettings(); },
+  onChange: () => { syncLocationToPlan(); checkPlan(); renderToday(); renderCalendarTab(); renderPlanSettings(); },
 };
 function renderCalendarTab() {
   if (!$('#view-calendar').classList.contains('active')) return;
