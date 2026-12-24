@@ -483,7 +483,8 @@ function unionMs(iv) {
   return total;
 }
 
-// Sleep segments → one main sleep per night (the biggest cluster; gaps over 2 h split clusters).
+// Sleep segments → one main sleep per night (the biggest cluster; gaps over 2 h split clusters). The day's other sleep of
+// 20 min or more — a nap, or the second half of a split day sleep on nights — is kept as `nap` hours.
 function sleepNights(segs) {
   const byNight = {};
   for (const g of segs) (byNight[nightKey(g.e)] ||= []).push(g);
@@ -520,7 +521,7 @@ function sleepNights(segs) {
     const staged = ['core', 'deep', 'rem'].some((st) => inWin(st).length);
     const mid = Date.UTC(+night.slice(0, 4), +night.slice(5, 7) - 1, +night.slice(8, 10));
     out[night] = {
-      sleep: r2(total),
+      sleep: r2(total), nap: fromBed ? 0 : r2(Math.min(4, clusters.filter((c) => c !== best && size(c) >= HOUR / 3).reduce((t, c) => t + size(c), 0) / HOUR)),
       deep: staged ? r2(unionMs(inWin('deep')) / HOUR) : null,
       core: staged ? r2(unionMs(inWin('core')) / HOUR) : null,
       rem: staged ? r2(unionMs(inWin('rem')) / HOUR) : null,
@@ -641,6 +642,7 @@ function scoreDay(rows, i, withReasons) {
   const base = rows.slice(Math.max(0, i - 30), i);
   const hrvB = vals(base, 'hrv'), rhrB = vals(base, 'rhr'), respB = vals(base, 'resp'), tempB = vals(base, 'temp');
   const parts = [], reasons = [], flags = [];
+  let cap = null;
   if (t.hrv != null && hrvB.length >= 5) {
     const l = hrvB.map(Math.log); const z = clampN((Math.log(t.hrv) - mean(l)) / Math.max(sd(l), 0.08), -2.5, 2.5);
     const usual = Math.round(Math.exp(mean(l)));
@@ -653,9 +655,18 @@ function scoreDay(rows, i, withReasons) {
     if (t.rhr - m >= 5) flags.push('resting HR up');
   }
   if (t.sleep != null) {
-    const z = clampN((t.sleep - 7.5) / 1.0, -2.5, 1.5);
-    const wk = vals(rows.slice(Math.max(0, i - 6), i + 1), 'sleep');
-    parts.push([0.25, z]); reasons.push(`Sleep ${t.sleep.toFixed(1)} h${wk.length >= 4 ? ` (7-day average ${mean(wk).toFixed(1)} h)` : ''}`);
+    // Sleep: last night (naps and split sleep included) two thirds, the 7-day average one third — short nights add up,
+    // and one good night doesn't clear them. Measured against 7.5 h, with no floor until about 3.5 h.
+    const nap = t.nap || 0, h = t.sleep + nap;
+    const wk = rows.slice(Math.max(0, i - 6), i + 1).filter((r) => r.sleep != null).map((r) => r.sleep + (r.nap || 0));
+    const avg = wk.length >= 4 ? mean(wk) : null, off = (x, lo) => clampN(x - 7.5, lo, 1.5);
+    parts.push([0.25, avg == null ? off(h, -4) : 0.65 * off(h, -4) + 0.35 * off(avg, -3)]);
+    reasons.push(`Sleep ${t.sleep.toFixed(1)} h${nap >= 0.3 ? ` + ${nap.toFixed(1)} h nap` : ''}${avg != null ? ` (7-day average ${avg.toFixed(1)} h)` : ''}`);
+    // A very short night caps the score: a good HRV can't make up for it (endurance and intervals drop about 6% on
+    // average after 6 h or less). Amber still trains as planned, red gets a version he can finish.
+    if (h < 4) cap = [54, `Only ${h.toFixed(1)} h of sleep — hard sessions drop to a version you can finish`];
+    else if (h < 5.5) cap = [74, `Only ${h.toFixed(1)} h of sleep — train as planned, but no extra push today`];
+    else if (avg != null && avg < 5.5) cap = [74, `Averaging ${avg.toFixed(1)} h of sleep this week — train as planned, but no extra push until you catch up`];
   }
   if (!parts.length) return { date: t.date, score: null, status: 'building', label: `Building your baseline (${hrvB.length}/5 days of HRV)`, reasons };
   const w = parts.reduce((a, [wt]) => a + wt, 0);
@@ -680,6 +691,7 @@ function scoreDay(rows, i, withReasons) {
     if (Math.abs(pct) >= 5) reasons.push(pct < 0 ? `HRV trend down ${-pct}% this week — fatigue may be building` : `HRV trend up ${pct}% this week — you’re absorbing training well`);
   }
   score = Math.round(clampN(score, 0, 100));
+  if (cap && score > cap[0]) { score = cap[0]; reasons.unshift(cap[1]); }
   let status = score >= 75 ? 'green' : score >= 55 ? 'amber' : 'red';
   let label = { green: 'Primed — a good day for hard intervals', amber: 'Normal — train as planned', red: 'Run down — keep it easy or rest' }[status];
   const ill = flags.length >= 2;

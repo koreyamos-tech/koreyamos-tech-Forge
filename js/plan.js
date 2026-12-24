@@ -78,7 +78,8 @@ const TRI = {
 };
 // Other race types (plan.raceType, chosen on the Race tab) use the same slots with a week built for that race:
 // duathlon = the tri week without swims (two runs in their place); run races = 5 runs (easy, intervals, race pace,
-// easy, long) + one easy ride; a long bike event = two quality rides, steady rides, a long ride, one easy run.
+// easy, long) + the bike on the two days without a run (js/support.js decides how hard: Korey wants cardio almost every
+// day, with cycling carrying the run plan when recovery is good); a long bike event = two quality rides, steady rides, a long ride, one easy run.
 // Strength stays 4× in every one of them (Korey: "strength shall never be eliminated").
 const DU = {
   home: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runQ', 'S:lower2'], ['S:upper2', 'runE'], ['L', 'brickR'], ['runL']],
@@ -100,6 +101,17 @@ export const weekKind = (plan) => WEEK_OF[plan?.raceType] || 'tri';
 const RUN_INT = 'tri:run-int:auto';
 // Key cardio sessions: strength on the same day is trimmed toward 30 min late in a build (tri.strengthMinutes).
 export const KEY_ROLES = ['Q', 'L', 'runQ', 'runI', 'runL', 'brickB'];
+// Which key session matters most for the race, most important first — what a missed day gets back first (Korey: "if I miss
+// a day make sure the most important cardio is selected for the following day"). 10K: intervals and the long run build
+// the engine far out; close to the race it's the race-pace run. Longer races live off the long session.
+export function keyOrder(raceType, phase) {
+  const wk = WEEK_OF[raceType] || 'tri', late = phase === 'specific' || phase === 'taper' || phase === 'race';
+  if (wk === 'bike') return ['L', 'Q', 'runL', 'runQ', 'runI'];
+  if (wk !== 'run') return ['L', 'brickB', 'runL', 'runQ', 'Q', 'runI'];
+  if (raceType === 'half' || raceType === 'marathon') return phase === 'build' || late ? ['runL', 'runQ', 'runI'] : ['runL', 'runI', 'runQ'];
+  if (raceType === '5k') return late ? ['runI', 'runQ', 'runL'] : ['runI', 'runL', 'runQ'];
+  return late ? ['runQ', 'runI', 'runL'] : phase === 'build' ? ['runI', 'runQ', 'runL'] : ['runI', 'runL', 'runQ'];
+}
 const TRI_REF = { swim: 'tri:swim-tech:auto', swimQ: 'tri:swim-aer:auto', swimL: 'tri:swim-long:auto', runE: 'tri:run-easy:40', runQ: 'tri:run-race:auto', runL: 'tri:run-long:auto',
   L: 'tri:bike-long:auto', brickB: 'tri:brick-bike:60', brickR: 'tri:brick-run:20' };
 // Strength focus per slot: gym split / Tonal focus.
@@ -195,7 +207,7 @@ const prio = (it) => (isKey(it) ? 0 : isLegs(it) ? 1 : isStr(it) ? 2 : it.kind =
 // legs the day before a key session or right after another leg day, one strength session a day, a key session
 // takes an easy session's place (returned as `replace`). Easy sessions only go where there's no other cardio — or
 // nowhere (null: let go). Closer to the original day wins ties.
-function bestDay(plan, it, days, out, fallback, near, { swapStrength = false } = {}) {
+function bestDay(plan, it, days, out, fallback, near, { swapStrength = false, dayW = 0.5 } = {}) {
   let best = null;
   for (const d of days) {
     const loc = locationOn(plan, d, fallback);
@@ -203,7 +215,7 @@ function bestDay(plan, it, days, out, fallback, near, { swapStrength = false } =
     if (isStr(it) && !strengthOptions(plan, loc).length) continue;
     const its = out[d] || [], prev = out[addDays(d, -1)] || [], next = out[addDays(d, 1)] || [];
     const cardio = its.filter((y) => !isStr(y));
-    let pen = Math.abs(dayNum(d) - dayNum(near)) * 0.5 + its.length * 5, replace = null;
+    let pen = Math.abs(dayNum(d) - dayNum(near)) * dayW + its.length * 5, replace = null;
     if (isStr(it)) {
       const other = its.find(isStr);
       // A leg day may take an upper-body session's place on a key day (that one moves on to a free day).
@@ -317,11 +329,19 @@ export function itemsIn(plan, from, to, fallback) {
       // e.rp: race-power minutes folded in from a missed quality session (tri.resolve ':rpN') — only a tri: workout
       // takes the flag (a library or generated workout picked in its place would no longer resolve).
       const rpRef = e?.rp && String(e.ref || it.ref || '').startsWith('tri:');
-      const x = e ? { ...it, ...e, ...(rpRef ? { ref: `${e.ref || it.ref}:rp${e.rp}` } : {}), auto: e.madeUp ? it.auto : !(e.kind || e.ref || e.focus), moved: !!e.date && e.date !== it.date, origin: it.date } : it;
+      // e.extend: minutes of an easy ride made longer to carry a long run that was let go (extendRide).
+      const ext = e?.extend && !e.ref && it.role === 'E';
+      // A make-up, or a session shifted to make room for one, is still the plan's own (its ref / focus only follow the
+      // place it moved to) until Korey changes the workout himself (e.picked).
+      const own = e && !e.picked && (e.madeUp || e.shiftedBy) ? it.auto : e && !(e.kind || e.ref || e.focus);
+      const x = e ? { ...it, ...e, ...(rpRef ? { ref: `${e.ref || it.ref}:rp${e.rp}` } : {}), ...(ext ? { ref: `gen:Endurance:auto:${e.extend}` } : {}), auto: own, moved: !!e.date && e.date !== it.date, origin: it.date } : it;
       if (x.date >= from && x.date <= to) out.push(x);
     }
   }
   for (const a of plan.added) if (!a.removed && a.date >= from && a.date <= to) out.push({ ...a, added: true });
+  // Strength that shares its day with a key ride or run after a move is trimmed like any key day.
+  const keyDays = new Set(out.filter(isKey).map((y) => y.date));
+  for (const y of out) if (isStr(y) && y.fixedFocus) y.keyDay = keyDays.has(y.date);
   // Endurance first, lifting after (or later in the day) so the key ride/run is done fresh.
   const order = { bike: 0, run: 1, swim: 2, gym: 3, tonal: 3 };
   return out.sort((a, b) => a.date.localeCompare(b.date) || (order[a.kind] ?? 3) - (order[b.kind] ?? 3));
@@ -330,32 +350,49 @@ export const itemsOn = (plan, date, fallback) => itemsIn(plan, date, date, fallb
 
 // ---------------------------------------------------------------- editing (each returns a new plan)
 const clone = (p) => structuredClone(p);
-// A make-up you move or remove yourself stops being a make-up: the session it took the place of comes back.
-function release(p, id) {
+// Sessions shifted to make room for make-up `id` go back where they were — all of them or none: once one of them was
+// done on its new day, or its old day has passed, putting only the rest back could stack two hard runs. (An easy
+// or upper-body session whose old day has passed goes back to it as missed.) done(id) → was that session done. False when
+// they stay.
+function unshift(p, id, today, done = () => true) {
+  const ids = Object.keys(p.edits).filter((k) => p.edits[k].shiftedBy === id);
+  const easy = (k) => /:(E|runE|S:upper2?)$/.test(k);
+  if (ids.some((k) => { const e = p.edits[k]; return ((e.date || '') < today && done(k)) || ((e.from || '') < today && !easy(k)); })) return false;
+  for (const k of ids) { const b = p.edits[k].before; if (b) p.edits[k] = b; else delete p.edits[k]; }
+  return true;
+}
+// The easy sessions a make-up took the place of come back.
+function giveBack(p, id) {
   for (const [k, e] of Object.entries(p.edits)) if (e.replacedBy === id) { const { removed, replacedBy, ...rest } = e; if (Object.values(rest).some((v) => v !== undefined)) p.edits[k] = rest; else delete p.edits[k]; }
   p.added = p.added.map((a) => { if (a.replacedBy !== id) return a; const { removed, replacedBy, ...rest } = a; return rest; });
+}
+// A make-up you move or remove yourself stops being a make-up: the session it took the place of comes back — unless other
+// sessions are still shifted around it (then their days are taken; Today offers a ride for a day left without cardio).
+function release(p, id) {
+  if (!Object.values(p.edits).some((e) => e.shiftedBy === id)) giveBack(p, id);
 }
 export function moveItem(plan, item, date) {
   const p = clone(plan);
   if (item.madeUp) release(p, item.id);
   if (item.added) p.added = p.added.map((a) => { if (a.id !== item.id) return a; const { madeUp, before, ...rest } = a; return { ...rest, date }; });
-  else p.edits[item.id] = { ...p.edits[item.id], date: date === (item.origin || item.autoDate || item.id.split(':')[0]) ? undefined : date, madeUp: undefined, before: undefined, easier: undefined };
+  else p.edits[item.id] = { ...p.edits[item.id], date: date === (item.origin || item.autoDate || item.id.split(':')[0]) ? undefined : date, madeUp: undefined, before: undefined, easier: undefined, tries: undefined, shiftedBy: undefined, from: undefined };
   if (p.edits[item.id] && !Object.values(p.edits[item.id]).some((v) => v !== undefined)) delete p.edits[item.id];
   return p;
 }
 export function changeItem(plan, item, patch) {
   const p = clone(plan);
-  if (item.added) p.added = p.added.map((a) => (a.id === item.id ? { ...a, ...patch } : a));
+  if (item.added) p.added = p.added.map((a) => { if (a.id !== item.id) return a; const { support, ...rest } = a; return { ...(patch.ref || patch.kind ? rest : a), ...patch }; });
   else {
     // A different workout drops the race-power minutes folded into this one (they were for the planned session).
-    const { rp, folded, ...rest } = p.edits[item.id] || {};
-    p.edits[item.id] = { ...(patch.ref || patch.kind ? rest : p.edits[item.id]), ...patch };
+    const { rp, folded, extend, extendFor, ...rest } = p.edits[item.id] || {};
+    const own = rest.madeUp || rest.shiftedBy ? { picked: true } : {};
+    p.edits[item.id] = { ...(patch.ref || patch.kind ? rest : p.edits[item.id]), ...patch, ...own };
   }
   return p;
 }
 export function removeItem(plan, item) {
   const p = clone(plan);
-  if (item.madeUp) release(p, item.id);
+  if (item.madeUp) { unshift(p, item.id, iso()); release(p, item.id); }
   if (item.added) p.added = p.added.filter((a) => a.id !== item.id);
   else p.edits[item.id] = { ...p.edits[item.id], removed: true };
   return p;
@@ -399,32 +436,40 @@ export function matchDay(items, acts) {
 // ---------------------------------------------------------------- making up missed sessions
 // Korey: "If I miss a day training adjust schedule to compensate and correct itself for the best efficiency."
 // Once a day (after the activities have loaded), every planned session of the last few days with nothing done is
-// looked at once: key sessions (quality / long / race-pace / intervals / brick ride), strength and home swims move
-// to the best day in the next 5 (taking an easy session's place if needed, never stacking two key sessions, no heavy
-// legs before a key day, never onto a no-go day). Not made up: easy sessions (no value catching up junk miles), a
-// session whose next one is within 3 days anyway, one that was already a make-up, anything 3 days before the race.
+// looked at once, the most important cardio first (keyOrder): key sessions (quality / long / race-pace / intervals /
+// brick ride), strength and home swims move to the best day in the next 5 — today when the rules allow — taking an easy
+// session's place if needed, never stacking two key sessions, no heavy legs before a key day, never onto a no-go day.
+// On a run-race week a missed key run may also shift the coming ones a day or two so the hard runs keep their 48 h
+// (replanRun). Not made up: easy sessions (no value catching up junk miles), a session whose next one is within 3 days
+// anyway, one that was already a make-up (the most important run gets one more try), anything 3 days before the race.
 // acts: { date: [act] } as matchDay takes them. Returns { plan, notes } — notes in plain words for a toast/card.
 export const ROLE_NAME = { Q: 'quality ride', E: 'easy ride', L: 'long ride', R: 'recovery spin', runE: 'easy run', runQ: 'race-pace run', runI: 'run intervals',
   runL: 'long run', brickB: 'brick ride', brickR: 'brick run', swim: 'swim', swimQ: 'swim', swimL: 'long swim' };
 const FOCUS_NAME = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', pull: 'pull', Pull: 'pull', push: 'push', Push: 'push', full: 'full body', Core: 'core' };
 export const sessionName = (it) => (isStr(it) ? `${it.kind === 'tonal' ? 'Tonal' : 'gym'} ${FOCUS_NAME[it.focus] || 'strength'}` : ROLE_NAME[it.role] || KIND_LABEL[it.kind]?.toLowerCase() || 'workout');
 const wdName = (d) => parse(d).toLocaleDateString('en-US', { weekday: 'short' });
+// "intervals" is plural.
+const plural = (t) => t.replace(/(intervals(?: \(already a make-up\))?) was missed/g, '$1 were missed').replace(/intervals moves to/g, 'intervals move to').replace(/intervals is back/g, 'intervals are back');
+const dayName = (d, today) => (d === today ? 'today' : d === addDays(today, 1) ? 'tomorrow' : wdName(d));
 const wdDate = (d) => parse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 // minutesOf(item) → a planned session's minutes (main.js compiles the workout), for "is this weekend day really long".
 // roomOf(item, n) → how many of n more race-power minutes the long session can really take (main.js resolves it with
 // and without the extra; tri.resolve keeps 30 min steady), for the fold-in. Without it the full amount is assumed.
-export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate = null, lookback = 4, minutesOf = null, roomOf = null } = {}) {
+// phase: the race phase now ('base' … 'taper'), for which session matters most.
+export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate = null, phase = 'base', lookback = 4, minutesOf = null, roomOf = null } = {}) {
   let p = clone(plan);
   p.comp = { done: { ...(p.comp?.done || {}) }, log: [...(p.comp?.log || [])] };
   const notes = [];
   const from = [addDays(today, -lookback), p.since || '0000-00-00'].sort()[1];
+  // Was a planned session done on the day it now sits on?
+  const doneId = (id) => { const x = p.edits[id]?.date || id.split(':')[0]; return matchDay(itemsOn(p, x, fallback), acts[x] || []).planned.some((y) => y.item.id === id && y.act); };
   // A made-up session whose original day now shows it done (the activity arrived late) goes back where it was.
   for (const it of itemsIn(p, addDays(today, -lookback - 6), addDays(today, 7), fallback)) {
     if (!it.madeUp || it.madeUp >= today) continue;
     if (it.date < today && matchDay(itemsOn(p, it.date, fallback), acts[it.date] || []).planned.some((x) => x.item.id === it.id && x.act)) continue;
     const { extra } = matchDay(itemsOn(p, it.madeUp, fallback), acts[it.madeUp] || []);
     if (!matchDay([it], extra).planned[0].act) continue;
-    p = undoMakeUp(p, it);
+    p = undoMakeUp(p, it, today, doneId, fallback);
     notes.push(`${cap(wdName(it.madeUp))}'s ${sessionName(it)} turned up after all — taken off ${wdName(it.date)}.`);
   }
   // The same for one folded into a long session: the extra race-power minutes come off again.
@@ -439,19 +484,55 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
       notes.push(`${cap(wdName(f.from))}'s ${f.name} turned up after all — the extra race-power minutes come off the ${f.into}.`);
       break;
     }
+    // And a ride made longer to carry a long run (extendRide).
+    const x = e.extendFor;
+    if (x && x.from < today && matchDay(itemsOn(p, x.from, fallback), acts[x.from] || []).planned.some((y) => y.item.id === x.id && y.act)) {
+      const { extend, extendFor, ...rest } = p.edits[id];
+      if (Object.values(rest).some((v) => v !== undefined)) p.edits[id] = rest; else delete p.edits[id];
+      notes.push(`${cap(wdName(x.from))}'s long run turned up after all — the easy ride goes back to its normal length.`);
+    }
   }
+  const missed = [];
   for (let d = from; d < today; d = addDays(d, 1)) {
     const { planned } = matchDay(itemsOn(p, d, fallback), acts[d] || []);
     for (const { item, act } of planned) {
       const key = `${item.id}@${d}`;
       if (act || p.comp.done[key]) continue;
       p.comp.done[key] = today;
-      const r = makeUp(p, item, d, { today, fallback, raceDate, doneToday: (acts[today] || []).length > 0, acts, minutesOf, roomOf });
-      p = r.plan; notes.push(r.note);
+      missed.push({ item, d });
     }
+  }
+  // Most important first, so it gets the first pick of the days (today above all); then in the order they were missed.
+  const order = keyOrder(p.raceType, phase);
+  const rank = ({ item }) => { if (!isKey(item)) return 50; const i = order.indexOf(item.quality ? 'Q' : item.role); return i < 0 ? 20 : i; };
+  missed.sort((a, b) => rank(a) - rank(b) || a.d.localeCompare(b.d));
+  const o = { today, fallback, raceDate, doneToday: (acts[today] || []).length > 0, acts, minutesOf, roomOf, order };
+  const left = [...missed];
+  if (p.tri !== false && weekKind(p) === 'run') {
+    const r = replanRun(p, missed.filter(({ item }) => ['runI', 'runQ', 'runL'].includes(item.role)), o);
+    p = r.plan; notes.push(...r.notes);
+    for (const m of r.handled) left.splice(left.indexOf(m), 1);
+  }
+  for (const { item, d } of left) {
+    // Put back on its own day meanwhile (a make-up let go gives the sessions it shifted their days back).
+    if (!itemsOn(p, d, fallback).some((y) => y.id === item.id)) continue;
+    if (item.madeUp && isKey(item)) {
+      const q = clone(p), moved = Object.entries(p.edits).filter(([k, e]) => e.shiftedBy === item.id && KEY_ROLES.includes(k.split(':')[1]));
+      if (moved.length && unshift(q, item.id, today, doneId)) {
+        giveBack(q, item.id);
+        // An upper-body session whose own day has passed counts as missed there.
+        for (const [k, e] of Object.entries(p.edits)) if (e.shiftedBy === item.id && e.from < today && !q.edits[k] && !doneId(k)) { const y = itemsOn(q, e.from, fallback).find((z) => z.id === k); if (y && isStr(y)) { q.comp.done[`${k}@${e.from}`] = today; left.push({ item: y, d: e.from }); } }
+        p = q;
+        const y = itemsIn(p, today, addDays(today, 7), fallback).find((z) => z.id === moved[0][0]);
+        notes.push(`${cap(wdName(d))}'s ${sessionName(item)} (already a make-up) was missed too — let go${y ? `; the ${sessionName(y)} is back on ${dayName(y.date, today)}` : ''}.`);
+        continue;
+      }
+    }
+    const r = makeUp(p, item, d, o); p = r.plan; notes.push(r.note);
   }
   // Keep the "already looked at" marks for 3 weeks.
   for (const [k, v] of Object.entries(p.comp.done)) if (v < addDays(today, -21)) delete p.comp.done[k];
+  notes.forEach((t, i) => { notes[i] = plural(t); });
   p.comp.log = [...notes.map((text) => ({ at: today, text })), ...p.comp.log].slice(0, 12);
   return { plan: p, notes };
 }
@@ -504,6 +585,178 @@ function foldIn(p, item, d, was, { today, fallback, doneToday, roomOf = null }) 
   const q = { ...p, edits: { ...p.edits, [t.id]: { ...e, folded, rp: Math.min(30, folded.reduce((s, f) => s + f.min, 0)) } } };
   return { plan: q, note: `${cap(was)} was missed — no day this week keeps 48 h from your other hard sessions, so it goes into ${t.date === today ? 'today' : `${wdName(t.date)}`}'s ${into} instead: +${add} min at race power.` };
 }
+// A long run that finds no day: its endurance goes into the next easy ride instead (the bike is the cheapest place for
+// aerobic time — runners who swapped easy running for riding kept their race times): 90 min at home, 75 offshore or
+// the day before the next long run.
+function extendRide(p, item, d, { today, fallback, doneToday }) {
+  const int = (x) => itemsOn(p, x, fallback).some((y) => HARD_INT(y));
+  const t = itemsIn(p, today, addDays(today, 6), fallback).find((y) => y.kind === 'bike' && y.role === 'E' && y.auto && !y.added && !p.edits[y.id]?.extend && !(y.date === today && doneToday) && !int(addDays(y.date, 1)));
+  if (!t) return null;
+  const min = locationOn(p, t.date, fallback) === 'hitch' || itemsOn(p, addDays(t.date, 1), fallback).some((y) => y.role === 'runL') ? 75 : 90;
+  return { plan: { ...p, edits: { ...p.edits, [t.id]: { ...p.edits[t.id], extend: min, extendFor: { id: item.id, from: d } } } }, date: t.date, min };
+}
+// Run-race weeks (5K … marathon): fit the missed key run(s) back in, the way a no-go Tuesday is handled — the most
+// important goes on the next day it can, and a coming hard run may shift a day or two (its leg day too) so every hard
+// run keeps 48 h, a long run is never squeezed between two hard runs, and each day keeps its cardio: easy sessions that
+// lose their day move to the one that came free, a ride first where both neighbours are hard runs. Every combination
+// of days is scored; dropping a session costs more the more it matters, so it's let go only when nothing fits.
+function replanRun(p, list, o) {
+  const { today, fallback, raceDate, doneToday, acts, minutesOf, roomOf, order } = o;
+  const none = { plan: p, notes: [], handled: [] };
+  const rk = (role) => { const i = order.indexOf(role); return i < 0 ? 2 : i; };
+  // Taper and race week: makeUp's rules (nothing within 3 days of the race), no reshuffling.
+  if (!list.length || (raceDate && dayNum(raceDate) - dayNum(today) <= 10)) return none;
+  const miss = [], notes = [], handled = [];
+  const T = dayNum(today);
+  const soon = itemsIn(p, today, addDays(today, 6), fallback);
+  for (const m of list) {
+    const { item, d } = m;
+    if (item.added || miss.length >= 2) continue;
+    // A make-up missed again: one more try for the race's most important run, then it's let go (makeUp says so).
+    if (item.madeUp && (rk(item.role) > 0 || p.edits[item.id]?.tries || T - dayNum(item.madeUp) > 6)) continue;
+    const nx = soon.find((y) => y.id !== item.id && y.role === item.role);
+    if (nx && dayNum(nx.date) - T <= (item.role === 'runL' ? 5 : 3)) continue;   // the next one covers it (makeUp says so)
+    miss.push({ ...m, first: item.madeUp || d });
+    handled.push(m);
+  }
+  if (!miss.length) return none;
+  const N = 6, win = Array.from({ length: N + 1 }, (_, i) => addDays(today, i));
+  const far = itemsIn(p, addDays(today, -3), addDays(today, 13), fallback);
+  const mine = new Set(miss.map((m) => m.item.id));
+  const ed = (y) => p.edits[y.id] || {};
+  const own = (y) => y.auto && !y.added && !y.madeUp && (!y.moved || ed(y).shiftedBy);   // not placed by Korey
+  const at = (y) => dayNum(y.date) - T;
+  const RUNS = ['runI', 'runQ', 'runL'];
+  const minsOf = (y) => (minutesOf ? minutesOf(y) : null) ?? refMin(y);
+  const isInt = (role) => role !== 'runL';
+  // Coming key runs of the next 4 days may shift; the rest of the week, and anything Korey placed, stays.
+  const mov = far.filter((y) => at(y) >= (doneToday ? 1 : 0) && at(y) <= 4 && RUNS.includes(y.role) && own(y) && !mine.has(y.id)).slice(0, 3);
+  const movIds = new Set(mov.map((y) => y.id));
+  const open = win.filter((x) => !isNoGo(p, x, fallback) && !(x === today && doneToday)
+    && !far.some((y) => y.date === x && !isStr(y) && !movIds.has(y.id) && !mine.has(y.id) && (isKey(y) || !own(y) || y.kind === 'swim'))
+    && !(raceDate && dayNum(raceDate) - dayNum(x) <= 6)).map((x) => dayNum(x) - T);
+  // What's fixed around them: done days before today (and today, if something is done), planned days after.
+  const h = hardDays(p, addDays(today, -7), addDays(today, 13), { today, fallback, acts, skip: null, minutesOf });
+  const fixInt = new Map(), fixDay = new Set(), fixLong = [];
+  for (const [x, sp] of h.int) { const k = dayNum(x) - T; if (k < 0 || !far.some((y) => y.date === x && movIds.has(y.id) && HARD_INT(y)) || (acts[x] || []).some((a) => a.int)) fixInt.set(k, sp); }
+  for (const x of h.day) { const k = dayNum(x) - T; if (k < 0 || fixInt.has(k) || !far.some((y) => y.date === x && movIds.has(y.id))) fixDay.add(k); }
+  for (const y of far) if (y.role === 'runL' && !movIds.has(y.id) && !mine.has(y.id) && (at(y) >= 0 || matchDay(far.filter((z) => z.date === y.date), acts[y.date] || []).planned.some((x) => x.item.id === y.id && x.act))) fixLong.push(at(y));
+  const roleAt = new Map(far.filter((y) => at(y) >= 0 && RUNS.includes(y.role) && !movIds.has(y.id) && !mine.has(y.id)).map((y) => [at(y), y.role]));
+  // Strength in the window: leg days follow the hard days (same days, reshuffled), never the day before a key session or
+  // next to another leg day.
+  const str = far.filter((y) => isStr(y) && at(y) >= (doneToday ? 1 : 0) && at(y) <= N && own(y));
+  const legsFix = new Set(far.filter((y) => isLegs(y) && !str.includes(y) && (at(y) >= 0 || matchDay(far.filter((z) => z.date === y.date), acts[y.date] || []).planned.some((x) => x.item.id === y.id && x.act))).map(at));
+  const lastDay = str.length ? at(str.at(-1)) : 0;
+  // Leg days for a set of key days: which of the strength days carry the leg sessions (null: no legal way).
+  const legsFor = (keys) => {
+    const days = str.map(at), legs = str.map((y, i) => i).filter((i) => isLegs(str[i]));
+    const bad = (k) => keys.has(k + 1) || legsFix.has(k - 1) || legsFix.has(k + 1);
+    let best = null;
+    const go = (i, used) => {
+      if (i === legs.length) { const c = used.reduce((t, k, n) => t + (k === days[legs[n]] ? 0 : keys.has(k) ? 1 : 2), 0); if (!best || c < best.c) best = { c, days: [...used] }; return; }
+      for (const k of days) if (!used.includes(k) && !bad(k) && used.every((u) => Math.abs(u - k) >= 2)) go(i + 1, [...used, k]);
+    };
+    go(0, []);
+    return best && { ...best, legs };
+  };
+  let best = null;
+  const score = (pos) => {
+    const all = [...pos.entries()].filter(([, k]) => k != null).map(([y, k]) => ({ y, k, role: y.role }));
+    const days = new Set(all.map((x) => x.k));
+    if (days.size !== all.length) return;
+    let c = 0;
+    const ints = [...all.filter((x) => isInt(x.role)).map((x) => x.k)], runInts = [...fixInt].filter(([, sp]) => sp.has('run')).map(([k]) => k);
+    const hard = new Set([...fixDay, ...ints, ...all.filter((x) => x.role === 'runL' && (minsOf(x.y) ?? 0) >= 90).map((x) => x.k)]);
+    for (const k of ints) if (runInts.some((r) => Math.abs(r - k) < 2) || ints.some((r) => r !== k && Math.abs(r - k) < 2)) return;
+    for (const { k } of all) if ([[-2, -1], [-1, 1], [1, 2]].some(([a, b]) => hard.has(k) && hard.has(k + a) && hard.has(k + b))) return;
+    const every = new Set([...ints, ...runInts]), longs = [...fixLong, ...all.filter((x) => x.role === 'runL').map((x) => x.k)];
+    for (const k of longs) {
+      if (longs.some((l) => l !== k && Math.abs(l - k) < 5)) return;
+      if (k < 0 && !every.has(k + 1)) continue;
+      if (every.has(k - 1) && every.has(k + 1)) return;            // never squeezed between two hard runs
+      if (every.has(k + 1)) c += 28;                               // tired legs for the hard run after it
+      if (every.has(k - 1)) c += 8;
+    }
+    // The same kind of hard run at least 3 days apart; a third hard run within 7 days costs.
+    for (const x of all.filter((y) => isInt(y.role))) if ([...roleAt, ...all.filter((y) => y !== x).map((y) => [y.k, y.role])].some(([k, r]) => r === x.role && Math.abs(k - x.k) < 3)) return;
+    const e = [...every].sort((a, b) => a - b);
+    for (let i = 2; i < e.length; i++) if (e[i] - e[i - 2] < 7 && ints.some((k) => k >= e[i - 2] && k <= e[i])) c += 5;
+    const legs = legsFor(new Set([...days, ...roleAt.keys()]));
+    if (!legs) return;
+    c += legs.c;
+    for (const x of all) if (legsFix.has(x.k - 1)) c += x.k > 0 ? 24 : 12;   // heavy legs the day before (that can't move)
+    for (const m of miss) { const k = pos.get(m.item), r = rk(m.item.role); c += k == null ? [60, 36, 24][r] : k * [6, 4, 3][r] + (fixInt.has(k - 1) || fixInt.has(k + 1) ? 3 : 0); }
+    for (const y of mov) { const s = Math.abs(pos.get(y) - at(y)); if (s) c += 6 + 3 * s; }
+    if (open.includes(0) && !days.has(0)) c += 10;                 // the day after a missed day gets a key session
+    if (!best || c < best.c) best = { c, pos: new Map(pos), legs };
+  };
+  const cand = [...miss.map((m) => ({ y: m.item, ks: [...open.filter((k) => k < N), null] })), ...mov.map((y) => ({ y, ks: open.filter((k) => Math.abs(k - at(y)) <= 2) }))];
+  if (cand.some((x) => !x.ks.length)) return none;
+  const walk = (i, pos) => { if (i === cand.length) { score(pos); return; } for (const k of cand[i].ks) { if (k != null && [...pos.values()].includes(k)) continue; pos.set(cand[i].y, k); walk(i + 1, pos); pos.delete(cand[i].y); } };
+  walk(0, new Map());
+  if (!best) return none;
+  // ---- apply
+  const q = clone(p), day = (k) => addDays(today, k);
+  const placed = miss.filter((m) => best.pos.get(m.item) != null), lead = placed[0]?.item.id;
+  const strip = (e) => (e ? (({ before, ...r }) => r)(e) : null);
+  const fitPatch = (y, x) => { const f = fitTo({ ...y, date: x }, p, x, fallback); return f && { ...(f.kind !== y.kind ? { kind: f.kind } : {}), ...(f.focus !== y.focus ? { focus: f.focus } : {}), ...(f.profile !== y.profile ? { profile: f.profile } : {}), ...(f.ref !== y.ref && !/:rp\d/.test(y.ref || '') ? { ref: f.ref } : {}) }; };
+  const shift = (y, k) => {
+    if (at(y) === k) return true;
+    const x = day(k), f = fitPatch(y, x); if (!f) return false;
+    const e = p.edits[y.id], was = e?.shiftedBy ? e.before || null : e ? strip(e) : null;
+    q.edits[y.id] = { ...(e || {}), ...f, date: x, shiftedBy: lead, from: y.origin || y.date, before: was };
+    return true;
+  };
+  const shifted = [];
+  if (placed.length) {
+    for (const m of placed) {
+      const { item, d, first } = m, k = best.pos.get(item), x = day(k), f = fitPatch(item, x);
+      if (!f) return none;
+      const near = [-1, 1].map((n) => day(k + n)).find((y) => h.int.has(y) && !h.int.get(y).has('run'));
+      const nb = near ? `${wdName(near)}'s ${sessionName(itemsOn(p, near, fallback).find(HARD_INT) || { role: 'Q' })}` : null;
+      const e = p.edits[item.id];
+      q.edits[item.id] = { ...(e || {}), ...f, date: x, madeUp: first, ...(isInt(item.role) && nb ? { easier: nb } : { easier: undefined }), ...(item.madeUp ? { tries: 1 } : {}), before: item.madeUp ? e?.before || null : e ? strip(e) : null };
+      m.to = x;
+    }
+    for (const y of mov) { const k = best.pos.get(y); if (k !== at(y)) { if (!shift(y, k)) return none; shifted.push({ y, x: day(k) }); } }
+    // Leg days follow; the other strength takes the days they left.
+    const lg = best.legs, legDay = new Map(lg.legs.map((i, n) => [i, lg.days[n]]));
+    const freeDays = str.map(at).filter((k) => !lg.days.includes(k));
+    const others = str.map((y, i) => i).filter((i) => !legDay.has(i));
+    // Those already on a day that stays theirs keep it.
+    const stay = others.filter((i) => freeDays.includes(at(str[i])));
+    const rest = freeDays.filter((k) => !stay.some((i) => at(str[i]) === k));
+    const go = [...legDay, ...others.filter((i) => !stay.includes(i)).map((i, n) => [i, rest[n]])];
+    for (const [i, k] of go) if (k != null && at(str[i]) !== k) { if (!shift(str[i], k)) return none; if (isLegs(str[i])) shifted.legs = day(k); }
+    // Easy cardio: the days that now hold a key run give theirs up; days a key run left get one of those.
+    const keyDays = new Set([...best.pos.values()].filter((k) => k != null));
+    const easy = far.filter((y) => at(y) >= 0 && at(y) <= N && !isStr(y) && !isKey(y) && y.kind !== 'swim' && own(y) && keyDays.has(at(y)));
+    const vac = mov.map((y) => at(y)).filter((k) => !keyDays.has(k) && !far.some((y) => at(y) === k && !isStr(y) && !movIds.has(y.id)));
+    const int = new Set([...fixInt.keys(), ...[...best.pos].filter(([y, k]) => k != null && isInt(y.role)).map(([, k]) => k)]);
+    for (const k of vac.sort((a, b) => (int.has(b - 1) && int.has(b + 1)) - (int.has(a - 1) && int.has(a + 1)))) {
+      if (!easy.length) break;
+      const tight = int.has(k - 1) && int.has(k + 1), i = Math.max(0, easy.findIndex((y) => (tight ? y.kind === 'bike' : at(y) !== k)));
+      const [y] = easy.splice(i, 1); shift(y, k);
+    }
+    for (const y of easy) q.edits[y.id] = { ...(p.edits[y.id] || {}), removed: true, replacedBy: lead };
+  }
+  let out = q;
+  for (const m of miss) {
+    const name = sessionName(m.item), was = `${cap(wdName(m.d))}'s ${name}`, again = m.item.madeUp ? ' again' : '';
+    if (m.to) {
+      const mv = m === placed[0] ? shifted : [];
+      const tail = mv.length ? ` ${cap(mv.map(({ y, x }) => `${dayName(y.date, today)}'s ${sessionName(y)} moves to ${dayName(x, today)}`).join(' and '))}${mv.some(({ y, x }) => x < y.date) ? ', so the hard run gets the fresher legs and both still fit' : ' so the hard runs keep 48 h between them'}${shifted.legs ? `; leg day is ${dayName(shifted.legs, today)}` : ''}.` : '';
+      notes.push(`${was} was missed${again} — moved to ${dayName(m.to, today)}.${tail}`);
+      continue;
+    }
+    if (m.item.role === 'runL') {
+      const r = extendRide(out, m.item, m.d, o);
+      if (r) out = r.plan;
+      notes.push(`${was} was missed${again} — no day for it that isn't squeezed between hard runs${r ? `, so ${r.date === today ? "today's" : `${wdName(r.date)}'s`} easy ride grows to ${r.min} min to keep the endurance` : ", so it's let go; the next one carries on"}.`);
+    } else { const r = foldIn(out, m.item, m.d, `${wdName(m.d)}'s ${name}`, o); out = r.plan; notes.push(r.note); }
+  }
+  return { plan: out, notes, handled };
+}
 function makeUp(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, minutesOf = null, roomOf = null }) {
   const name = sessionName(item), was = `${wdName(d)}'s ${name}`;
   const keep = (note) => ({ plan: p, note });
@@ -534,11 +787,14 @@ function makeUp(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, m
     days.splice(0, days.length, ...spaced);
   }
   const out = {};
-  for (const y of itemsIn(p, addDays(today, -1), addDays(horizon, 1), fallback)) (out[y.date] ||= []).push(y);
+  for (const y of itemsIn(p, today, addDays(horizon, 1), fallback)) (out[y.date] ||= []).push(y);
+  // Yesterday only counts for what was done: a missed session leaves today free for its own make-up.
+  out[addDays(today, -1)] = matchDay(itemsOn(p, addDays(today, -1), fallback), acts[addDays(today, -1)] || []).planned.filter((x) => x.act).map((x) => x.item);
   // Never a leg day next to another leg day.
   const legsOn = (x) => (out[x] || []).some((y) => isLegs(y));
   const ok = isLegs(item) ? days.filter((x) => !legsOn(addDays(x, -1)) && !legsOn(addDays(x, 1))) : days;
-  const r = ok.length ? bestDay(p, item, ok, out, fallback, today) : null;
+  // Key cardio goes on the next day it can; strength just needs a sensible day.
+  const r = ok.length ? bestDay(p, item, ok, out, fallback, today, isKey(item) ? { dayW: 6 } : {}) : null;
   if ((!r || r.pen >= 100) && near) return foldIn(p, item, d, was, { today, fallback, doneToday, roomOf });
   if (!r || r.pen >= 100) return keep(`${cap(was)} was missed — no free day for it before the next one, so it's let go.`);
   const fit = fitTo({ ...item, date: r.date }, p, r.date, fallback);
@@ -558,12 +814,18 @@ function makeUp(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, m
   return { plan: q, note: `${cap(was)} was missed — moved to ${r.date === today ? 'today' : r.date === addDays(today, 1) ? 'tomorrow' : wdName(r.date)}${tail}${nb ? `, a notch easier since it sits next to ${nb} — Today takes it down a notch on the day` : ''}.` };
 }
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-function undoMakeUp(plan, it) {
+function undoMakeUp(plan, it, today = iso(), done = undefined, fallback = undefined) {
   const p = clone(plan);
+  const back = unshift(p, it.id, today, done);
   if (it.added) p.added = p.added.map((a) => { if (a.id !== it.id) return a; const { before, madeUp, easier, ...rest } = a; return { ...rest, ...(before || {}) }; });
   else if (p.edits[it.id]?.before) p.edits[it.id] = p.edits[it.id].before; else delete p.edits[it.id];
-  for (const [id, e] of Object.entries(p.edits)) if (e.replacedBy === it.id) { const { removed, replacedBy, ...rest } = e; if (Object.keys(rest).length) p.edits[id] = rest; else delete p.edits[id]; }
-  for (const a of p.added) if (a.replacedBy === it.id) { delete a.replacedBy; delete a.removed; }
+  // Shifted sessions that have had their day stay, so the easy one they pushed out does too.
+  if (back) giveBack(p, it.id);
+  else if (!itemsOn(p, it.date, fallback).some((y) => !isStr(y))) {
+    // The day the make-up leaves keeps some cardio: one of the easy sessions it pushed out.
+    const k = Object.keys(p.edits).find((id) => p.edits[id].replacedBy === it.id);
+    if (k) { const { removed, replacedBy, ...rest } = p.edits[k]; p.edits[k] = { ...rest, date: it.date }; }
+  }
   return p;
 }
 

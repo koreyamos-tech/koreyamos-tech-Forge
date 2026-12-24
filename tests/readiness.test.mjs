@@ -69,5 +69,33 @@ ok(R.pickReadiness({ readiness: { score: 61 } }, { mode: 'home' }).score === 61,
   for (let i = 0; i < all.length; i++) if (JSON.stringify(relayScore(all, i, true)) !== JSON.stringify(R.scoreDay(all, i, true))) same = false;
   ok(same, 'scoreDay matches the relay\'s');
 }
+// Sleep in the score: last night (naps included) and the 7-day average, short nights keep costing, very short ones cap it.
+{
+  const good = { hrv: 62, rhr: 50, resp: 14.5, wake: 390 };   // HRV and resting HR both better than usual
+  const sc = (sleep, { nap = 0, week = 7.3, body = good } = {}) => {
+    const l = rows.map((r, i) => (i >= rows.length - 6 ? { ...r, sleep: week } : r));
+    return R.scoreDay([...l, { date: '2027-01-10', ...body, sleep, nap }], l.length, true);
+  };
+  const avg = { hrv: 54, rhr: 53, resp: 14.5, wake: 390 };
+  ok(sc(7.5).status === 'green', `good body, 7.5 h: green (${sc(7.5).score})`);
+  ok(sc(7.5).score > sc(6.5).score && sc(6.5).score > sc(5.6).score && sc(5, { body: avg }).score > sc(4.1, { body: avg }).score, `each short night costs, also under 5 h (${[7.5, 6.5, 5.6].map((h) => sc(h).score)} / ${[5, 4.1].map((h) => sc(h, { body: avg }).score)})`);
+  ok(sc(7.5).score > sc(7.5, { week: 5.8 }).score, `a short week costs after one good night (${sc(7.5).score} → ${sc(7.5, { week: 5.8 }).score})`);
+  ok(sc(4.6).score === 74 && sc(4.6).status === 'amber' && sc(4.6).reasons.some((x) => /Only 4\.6 h of sleep/.test(x)), 'under 5.5 h: never green, and says so');
+  ok(sc(3.5).score <= 54 && sc(3.5).status === 'red', `under 4 h: red (${sc(3.5).score})`);
+  ok(sc(6.2, { week: 5 }).status !== 'green' && sc(6.2, { week: 5 }).reasons.some((x) => /Averaging 5\.2 h/.test(x)), 'a week averaging under 5.5 h: never green');
+  ok(sc(4.6, { nap: 1.5 }).score > 74 && sc(4.6, { nap: 1.5 }).reasons.some((x) => /4\.6 h \+ 1\.5 h nap/.test(x)), `a nap counts (${sc(4.6, { nap: 1.5 }).score})`);
+}
+// The relay keeps the day's other sleep (naps, split day sleep) as nap hours.
+{
+  const src = readFileSync(new URL('../relay/worker.js', import.meta.url), 'utf8');
+  const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const nights = new Function(`const HOUR = 3600e3; const r2 = (x) => Math.round(x * 100) / 100; ${cut('const dayKey', '\n')}\n${cut('const nightKey', '\n')}\n${cut('const ASLEEP', '\n')}\n${cut('function unionMs', '// Sleep segments')}\n${cut('function sleepNights', '// Health Auto Export')}\nreturn sleepNights;`)();
+  const t = (d, h, m = 0) => Date.UTC(2026, 11, d, h, m);
+  const n = nights([{ s: t(22, 23), e: t(23, 5), stage: 'core' }, { s: t(23, 13), e: t(23, 14, 15), stage: 'core' }, { s: t(23, 16, 30), e: t(23, 16, 40), stage: 'core' }]);
+  ok(n['2026-12-23']?.sleep === 6 && n['2026-12-23'].nap === 1.25 && n['2026-12-23'].wake === 300, `nap kept beside the main sleep, a 10-min doze ignored (${JSON.stringify(n['2026-12-23'] && { s: n['2026-12-23'].sleep, nap: n['2026-12-23'].nap })})`);
+  const s = nights([{ s: t(23, 8), e: t(23, 12), stage: 'core' }, { s: t(23, 14, 30), e: t(23, 16, 30), stage: 'core' }]);
+  ok(s['2026-12-23']?.sleep === 4 && s['2026-12-23'].nap === 2, 'night shift: a split day sleep adds up');
+  ok(nights([{ s: t(22, 23), e: t(23, 6), stage: 'core' }])['2026-12-23'].nap === 0, 'no nap: 0, so an old one is cleared');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 if (fails) process.exit(1);

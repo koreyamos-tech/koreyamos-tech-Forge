@@ -40,13 +40,13 @@ function el(tag, attrs = {}, kids = []) {
 // Each panel: how to read a value for a day, the chart form, units and which direction is "better".
 const PANELS = [
   { id: 'score', title: 'Readiness', kind: 'status', get: (d) => d.score, unit: '', dec: 0, domain: [0, 100],
-    about: 'Your daily score from HRV, resting heart rate and sleep against your own last 30 days. Breathing rate and wrist temperature can pull it down.' },
+    about: 'Your daily score: HRV 45%, resting heart rate 30% (both against your own last 30 days) and sleep 25% (last night two thirds, your 7-day average one third, against 7.5 h; naps count). Under 5.5 h of sleep (last night or on average) can’t score green, under 4 h scores red. Breathing rate and wrist temperature can pull it down.' },
   { id: 'hrv', title: 'Heart rate variability', short: 'HRV', kind: 'trend', get: (d) => d.hrv, unit: 'ms', dec: 0, better: 1,
     about: 'Overnight average (Apple’s SDNN). Above your normal range means recovered; several days below it means fatigue or stress is building.' },
   { id: 'rhr', title: 'Resting heart rate', short: 'Resting HR', kind: 'trend', get: (d) => d.rhr, unit: 'bpm', dec: 0, better: -1,
     about: '5+ bpm above normal after hard training, travel, alcohol or a bug is a reason to go easy.' },
   { id: 'sleep', title: 'Sleep', kind: 'sleep', get: (d) => d.sleep, unit: 'h', dec: 1, better: 1, goal: 7.5,
-    about: 'Time asleep from your Apple Watch, split into sleep stages. The dashed line is a 7.5 h goal.' },
+    about: 'Time asleep from your Apple Watch, split into sleep stages. The dashed line is a 7.5 h goal. Your readiness score counts the hours, last night and the week’s average, plus naps. It doesn’t count stages: watches can’t measure those well enough.' },
   { id: 'timing', title: 'Sleep timing', kind: 'timing', get: (d) => (d.bed != null && d.wake != null ? d.bed : null),
     about: 'When you fell asleep and woke up. A steady schedule helps recovery as much as total hours.' },
   { id: 'resp', title: 'Breathing rate', short: 'Breathing', kind: 'trend', get: (d) => d.resp, unit: 'br/min', dec: 1, better: -1,
@@ -260,6 +260,7 @@ function tipRows(p, d, i, info) {
   if (p.kind === 'sleep') {
     if (d.sleep == null) return [];
     const rows = [[hm(d.sleep), 'Asleep', null]];
+    if (d.nap >= 0.3) rows.push([hm(d.nap), 'Nap / second sleep', null]);
     if (d.deep != null) STAGES.forEach(([k, lab, col]) => d[k] != null && rows.push([hm(d[k]), lab, col]));
     return rows;
   }
