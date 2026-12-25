@@ -6,8 +6,15 @@ require 'xcodeproj'
 ROOT = File.expand_path('..', __dir__)
 proj_path = ENV['FORGE_XCODEPROJ'] || File.join(ROOT, 'ios/App/App.xcodeproj')
 project = Xcodeproj::Project.open(proj_path)
-if project.targets.any? { |t| t.name == 'ForgeWatch' }
-  puts 'Watch app target already there.'
+SOURCES = %w[ForgeWatchApp.swift Context.swift PhoneLink.swift Stryd.swift WorkoutManager.swift RacePacer.swift Views.swift]
+if (there = project.targets.find { |t| t.name == 'ForgeWatch' })
+  # Already added: only files that are new since then join it.
+  have = there.source_build_phase.files_references.map { |f| File.basename(f.path.to_s) }
+  group = project.main_group['ForgeWatch']
+  missing = SOURCES - have
+  there.add_file_references(missing.map { |f| group.new_reference(f) })
+  project.save unless missing.empty?
+  puts missing.empty? ? 'Watch app target already there.' : "Watch app: added #{missing.join(', ')}."
   exit 0
 end
 
@@ -17,8 +24,7 @@ rel = '../../native/forge-watch-app/ForgeWatch' # from ios/App (the project fold
 
 watch = project.new_target(:application, 'ForgeWatch', :watchos, '10.0', nil, :swift)
 group = project.main_group.new_group('ForgeWatch', rel)
-sources = %w[ForgeWatchApp.swift Context.swift PhoneLink.swift Stryd.swift WorkoutManager.swift RacePacer.swift Views.swift]
-watch.add_file_references(sources.map { |f| group.new_reference(f) })
+watch.add_file_references(SOURCES.map { |f| group.new_reference(f) })
 watch.add_resources([group.new_reference('Assets.xcassets')])
 group.new_reference('Info.plist')
 group.new_reference('ForgeWatch.entitlements')
