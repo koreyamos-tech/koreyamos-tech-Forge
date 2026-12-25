@@ -408,6 +408,40 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const tri = { ...P.defaultPlan(), raceType: '703', since: '2027-02-01' };
   ok(P.itemsOn(h(tri), '2027-02-06', 'home').filter((i) => !isStr(i)).length === 2, '70.3 weeks keep two-session days');
 }
+// ---------------------------------------------------------------- review of build 59
+{
+  const fb = 'hitch', korey = () => ({ ...P.defaultPlan(), raceType: '10k', since: '2026-12-10', hitches: [{ id: 'h', start: '2026-12-16', end: '2026-12-29', shift: 'days' }] });
+  const mk = (plan, d) => P.itemsOn(plan, d, fb).map((i) => ({ kind: i.kind, int: INT(i) })), o = (today, acts, x = {}) => ({ today, fallback: fb, phase: 'specific', acts, minutesOf: (i) => (i.role === 'runL' ? 70 : null), ...x });
+  const live = (from, to, missed = [], plan = korey()) => { let p = plan; const acts = {}; for (let d = from; d < to; d = P.addDays(d, 1)) { p = P.compensate(p, o(d, acts)).plan; if (!missed.includes(d)) acts[d] = mk(p, d); } return { p: P.compensate(p, o(to, acts)).plan, acts }; };
+  const wk = (p, from, n = 7) => Array.from({ length: n }, (_, k) => names(p, P.addDays(from, k)) || '-').join(' | ');
+  // "Undo my changes from today on" the day after a made-up hard run: what's done and what was shifted for it stay.
+  let a = live('2026-12-17', '2026-12-25', ['2026-12-23']);
+  const at = (p) => Array.from({ length: 6 }, (_, k) => P.itemsOn(p, P.addDays('2026-12-23', k), fb).map((i) => i.id).join('+')).join(' | '), was = at(a.p);
+  const reset = P.compensate(P.resetFrom(a.p, '2026-12-25', { acts: a.acts, fallback: fb }), o('2026-12-25', a.acts)).plan;
+  ok(at(reset) === was && !P.itemsOn(reset, '2026-12-25', fb).some(INT), `reset keeps the 48 h after a hard run done (${at(reset)})`);
+  // … and still undoes his own moves.
+  const mv = P.moveItem(a.p, P.itemsOn(a.p, '2026-12-28', fb).find((i) => i.role === 'runE'), '2026-12-30');
+  ok(P.itemsOn(P.resetFrom(mv, '2026-12-25', { acts: a.acts, fallback: fb }), '2026-12-28', fb).some((i) => i.role === 'runE'), 'reset undoes your own moves');
+  // The long run done late in the week (the old screen asked for it): Sunday's is an easy one.
+  let p = { ...korey(), edits: { '2026-12-20:runL': { date: '2026-12-25', madeUp: '2026-12-20', before: null } } };
+  let r = P.compensate(p, o('2026-12-26', { '2026-12-23': [{ kind: 'run', int: true }], '2026-12-25': [{ kind: 'run', int: false }, { kind: 'run', int: true }, { kind: 'gym' }] }));
+  ok(P.itemsOn(r.plan, '2026-12-27', fb).some((i) => i.role === 'runE') && r.notes.some((n) => /easy run instead: Fri's long run covers this week/.test(n)), `no two long runs in three days (${r.notes})`);
+  // A hitch start corrected late: finished days keep their sessions, and it settles.
+  a = live('2026-12-14', '2026-12-26');
+  const days = (q) => Array.from({ length: 11 }, (_, k) => P.addDays('2026-12-15', k)).map((d) => P.matchDay(P.itemsOn(q, d, fb), a.acts[d] || []).planned.filter((x) => x.act).map((x) => x.item.id).sort().join()).join('|'), d0 = days(a.p);
+  let q = a.p; for (const f of [(x) => P.removeHitch(x, x.hitches[0].id), (x) => P.addHitch(x, { start: '2026-12-17', end: '2026-12-30', shift: 'days' })]) q = P.compensate(P.prune(f(q), '2026-12-26'), o('2026-12-26', a.acts)).plan;
+  ok(days(q) === d0 && !P.placeChanged(P.prune(q, '2026-12-28'), { today: '2026-12-28', fallback: fb }), 'hitch dates corrected late: the days that are over stay');
+  // Another race type: the days before it keep their week.
+  const t = P.compensate({ ...a.p, raceType: '703' }, o('2026-12-26', a.acts)).plan;
+  ok(names(t, '2026-12-18') === names(a.p, '2026-12-18') && names(t, '2026-12-23') === names(a.p, '2026-12-23') && P.itemsOn(t, '2027-01-02', fb).some((i) => i.role === 'L'), 'a new race type changes the coming weeks, not the past');
+  // A race that has passed limits nothing.
+  const hp = { ...P.defaultPlan(), raceType: '10k', since: '2027-01-25' };
+  ok(go59(hp).some((n) => /run intervals were missed — moved to today/.test(n)), 'after the race, missed key runs are made up again');
+  function go59(plan) { return P.compensate(plan, { today: '2027-02-03', fallback: 'home', phase: 'base', raceDate: '2027-01-23', acts: doneAll(plan, '2027-01-25', '2027-02-02', ['2027-02-02']) }).notes; }
+  // An easy spin on a race-pace day isn't the race-pace run; a hard ride may stand in.
+  const day = P.itemsOn(korey(), '2026-12-25', fb);
+  ok(!P.matchDay(day, [{ kind: 'bike', int: false }]).planned.find((x) => x.item.role === 'runQ').act && P.matchDay(day, [{ kind: 'bike', int: true }]).planned.find((x) => x.item.role === 'runQ').act, 'an easy ride doesn’t tick off a hard run');
+}
 // Brute force: random misses over months of run-race weeks (home + hitches, late activities), the app opened daily.
 {
   let seed = 7;

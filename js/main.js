@@ -4194,7 +4194,10 @@ function markHard(list = []) {
 }
 // With two runs (or rides) planned on a day, the hard one done is the hard one planned (P.matchDay reads `int`).
 const twoOfAKind = (items) => ['run', 'bike'].some((k) => items.filter((i) => i.kind === k).length > 1);
-const matchDone = (items, acts) => P.matchDay(items, twoOfAKind(items) ? markHard(acts) : acts);
+// … and a hard run planned isn't ticked off by an easy ride.
+const rodeInstead = (items, acts) => items.some((i) => i.role === 'runI' || i.role === 'runQ') && acts.some((a) => a.kind === 'bike');
+const needHard = (items, acts) => twoOfAKind(items) || rodeInstead(items, acts);
+const matchDone = (items, acts) => P.matchDay(items, needHard(items, acts) ? markHard(acts) : acts);
 function actsByDate(from, to) {
   const out = {};
   const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
@@ -4318,7 +4321,7 @@ function cardioSuggest(rd) {
 // cleanly — offshore Wi-Fi drops would otherwise make done workouts look missed.
 // Each holds the day it last loaded: a page left open past midnight looks again before it calls yesterday's work missed.
 const loaded = { strava: false, tonal: false, sync: false, gym: false };
-const doneByDate = (from, to, pl = gym.planState()) => { const acts = actsByDate(from, to); for (const [d, l] of Object.entries(acts)) if (twoOfAKind(P.itemsOn(pl, d, settings.location))) markHard(l); return acts; };
+const doneByDate = (from, to, pl = gym.planState()) => { const acts = actsByDate(from, to); for (const [d, l] of Object.entries(acts)) if (needHard(P.itemsOn(pl, d, settings.location), l)) markHard(l); return acts; };
 function checkPlan() {
   const v = Object.values(loaded), t = P.iso();
   if (v.every((x) => x === t)) runCompensate();
@@ -4335,7 +4338,7 @@ let compT;
 function runCompensate() {
   const today = P.iso(), pl = gym.planState();
   // Once a day — again when a session it called missed turns up later (watch or Strava late) or the schedule changed.
-  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
+  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location, raceDate: cyc().plan.event || null }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
   if (session) { clearTimeout(compT); compT = setTimeout(checkPlan, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   const acts = actsByDate(P.addDays(today, -8), today);

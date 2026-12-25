@@ -47,7 +47,7 @@ export function renderCalendar(root, ctx) {
     else if (c === 'more') { ui.weeks = ui.weeks < 13 ? ui.weeks + 4 : 5; renderCalendar(root, C); }
     else if (c === 'reset') {
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again — puts the plan back as generated'; return; }
-      save(P.resetFrom(C.plan(), today)); C.toast('Plan reset from today on');
+      save(P.resetFrom(C.plan(), today, { acts: C.acts(P.addDays(today, -14), today), fallback: C.fallback() })); C.toast('Plan reset from today on');
     } else if (c === 'item') itemSheet(items.find((x) => x.id === t.dataset.id));
     else if (c === 'add') addSheet(t.dataset.date);
     else if (c === 'act') { const a = (acts[t.dataset.date] || [])[+t.dataset.i]; if (a) C.onOpenAct(a); }
