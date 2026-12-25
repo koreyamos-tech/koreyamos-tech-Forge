@@ -165,6 +165,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // Race pacer (RacePacer.swift): the race being run, what the pacer says this second, and a line shown for a few
     // seconds (mile split, last mile, new finish time) in place of HOLD / PUSH / EASE OFF.
     @Published var race: RacePlan?
+    @Published var demoStart: RacePlan?      // simulator screenshots only (demoLift "racestart")
     @Published var pace: PacerOut?
     @Published var raceNote: String?
     private var raceNoteUntil = Date.distantPast
@@ -1077,6 +1078,7 @@ extension WorkoutManager {
         for _ in 0..<3 { sets.append(LiftSet(e: 1, w: 0, reps: 8, rest: 90, warm: false)) }
         if screen.hasPrefix("race") {   // race | racepush | racemark | racelast | racedone | racesum
             let r = RacePlan(name: "River 10K", dist: 10000, goal: 4140, eff: 0.01165, cp: 212, tau: 60, hrMax: 185, date: nil, unit: 1609.344)
+            if screen == "racestart" { demoStart = r; return }
             race = r; hr = 163; power3 = screen == "racepush" ? 193 : 209; paceSpeed = 2.43; mode = .run; elapsed = 2010
             var o = PacerOut(); o.d = 4830; o.left = 5170; o.target = 208; o.lo = 202; o.hi = 214; o.proj = 4122; o.gap = 9; o.tank = 0.7
             if screen == "racepush" { o.state = "push"; o.gap = -74; o.proj = 4208 }

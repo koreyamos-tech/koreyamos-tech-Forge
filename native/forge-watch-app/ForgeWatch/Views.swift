@@ -19,6 +19,7 @@ struct RootView: View {
             else if wm.mode == .ride { RideView() }
             else if wm.mode == .swim { SwimView() }
             else if wm.mode == .lift { LiftView() }
+            else if let r = wm.demoStart { RaceStart(race: r) }
             else if let s = wm.liftSummary { LiftSummaryView(s: s) }
             else if let s = wm.swimSummary { SwimSummaryView(s: s) }
             else if let s = wm.summary { SummaryView(s: s) }
