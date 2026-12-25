@@ -2142,7 +2142,7 @@ function guardShape(a, now) {
     : a.source === 'strava' && a.sport === 'run' ? (settings.runLog || []).find((x) => x.start && Math.abs(x.start - a.startedAt) < 30 * 60e3) : null;
   if (r) {
     const w = recent && r.workoutId ? sameW({ name: runNameOf(r) }, byIdSafe(r.workoutId)) : null;
-    return { ...a, wk: r.wk || null, cat: r.wk?.cat || r.cat || w?.cat || null, w, brick: a.brick || /brick-run/.test(r.workoutId || '') };
+    return { ...a, wk: r.wk || null, cat: r.wk?.cat || r.cat || w?.cat || null, w, ...(r.race && !r.race.rehearsal ? { race: true } : {}), brick: a.brick || /brick-run/.test(r.workoutId || '') };
   }
   if (a.source === 'watch-run') return { ...a, wk: null, cat: null, w: null };
   if (a.source === 'strava' && a.sport === 'run' && recent) {
@@ -2427,7 +2427,7 @@ const strydOf = (a) => (/stryd/i.test(a.summary?.device || '') ? true : a.summar
 // Is this Strava run still to be read? New ones; one that failed (up to 3 tries); a "no power" answer once more after a day.
 function runPwWanted(h, now) {
   if (!h) return true;
-  if (h.mmp) return (!h.reps || (h.reps.length > 0 && h.reps[0].v === undefined)) && now - h.at < 42 * 864e5;   // read before Forge looked at its work intervals (or their speed)
+  if (h.mmp) return settings.cp > 0 && (!h.reps || (h.reps.length > 0 && h.reps[0].v === undefined)) && now - h.at < 42 * 864e5;   // read before Forge looked at its work intervals (or their speed)
   if (h.none) return (h.tries || 1) < 2 && now - (h.noneAt || 0) > 864e5;
   return (h.fails || 0) < 3;
 }
@@ -2851,9 +2851,9 @@ function showRunLive(m) {
   if (!el.querySelector('.rl-main')) el.innerHTML = '<div class="rl-main"></div><div class="wsteps rl-steps" hidden></div>';
   runLiveSteps(el.querySelector('.rl-steps'), m);
   el.querySelector('.rl-main').innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
-    : `<div class="rl-top"><span>⌚ ${m.name || 'Run'}${m.si != null && m.sn ? ` · step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
+    : `<div class="rl-top"><span>⌚ ${esc(m.name || 'Run')}${m.si != null && m.sn ? ` · step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
       <div class="rl-p" style="color:${zc}">${p ?? '–'}<small style="font-size:18px"> W</small></div>
-      <div class="rl-z">${m.proj ? `Finish ${fmtRace(m.proj)} · ${Math.abs(m.gap)} s ${m.gap >= 0 ? 'ahead' : 'behind'}${m.target ? ` · hold ${m.target} W` : ''}` : `${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}`}</div>
+      <div class="rl-z">${m.proj ? `Finish ${fmtRace(m.proj)} · ${Math.abs(m.gap) >= 60 ? fmtRace(Math.abs(m.gap)) : `${Math.abs(m.gap)} s`} ${m.gap >= 0 ? 'ahead' : 'behind'}${m.target ? ` · hold ${m.target} W` : ''}` : `${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}`}</div>
       <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>
       <div class="btnrow" style="margin-top:8px"><button class="btn" data-rl="pause">⏸ Pause</button></div>`;
   // No word from the watch for 20 s (phone locked, out of range): hide until it talks again.
@@ -3858,7 +3858,10 @@ function raceSpec() {
   const st = runCpState(), e = RPC.effFromRuns(runCpRuns(), { cp: settings.cp, re: ui.runCpRes?.re || st.re || null, kg: settings.weight || 80 });
   if (!e) return { need: true, short: RT.short };
   const dist = RT.short === '10K' ? 10000 : RT.short === '5K' ? 5000 : RT.dist.run === 21097 ? 21097.5 : RT.dist.run;
-  return { name: p.eventName || RT.label, short: RT.short, dist, goal: p.goal || null, date: p.event || null, unit: p.unit === 'km' ? 1000 : RPC.MI, cp: settings.cp, tau: st.tau || 60, hrMax: settings.maxHr || 0, ...e };
+  const s = { dist, cp: settings.cp, tau: st.tau || 60, eff: e.eff }, best = RPC.bestTime(dist, s);
+  // A goal that can't belong to this distance (the race type changed on another device) isn't one.
+  const goal = p.goal >= best * 0.6 && p.goal <= best * 2.5 ? p.goal : null;
+  return { name: p.eventName || RT.label, short: RT.short, dist, goal, date: p.event || null, unit: p.unit === 'km' ? 1000 : RPC.MI, cp: settings.cp, tau: st.tau || 60, hrMax: hrBounds().max, ...e };
 }
 const raceForWatch = (r) => ({ name: r.name, dist: r.dist, goal: r.goal, eff: +r.eff.toFixed(6), cp: r.cp, tau: r.tau, hrMax: r.hrMax || null, date: r.date, unit: r.unit });
 const GOAL_SAY = {
@@ -3868,10 +3871,14 @@ const GOAL_SAY = {
   stretch: ['var(--warn)', 'A stretch', 'A little more than your training shows. Everything has to go right.'],
   out: ['var(--bad)', 'Too fast for now', 'More than your training shows. The pacer would drop to the best time you can still run.'],
 };
-function parseGoal(v) {
+// "1:08:30", "68:30", "68", "5:15" (hours for a marathon) or just the digits (the iPhone's number keys have no ":"):
+// of the ways to read it, the one nearest to what he can run (best, seconds).
+const goalDigits = (v) => { const d = String(v || '').replace(/\D/g, '').slice(0, 6); return d.length < 3 ? d : (d.length > 4 ? `${d.slice(0, -4)}:` : '') + `${d.slice(-4, -2)}:${d.slice(-2)}`; };
+function parseGoal(v, best) {
   const a = String(v || '').trim().split(/[:.\s]+/).map(Number);
-  if (!a.length || a.some((x) => !Number.isFinite(x) || x < 0)) return null;
-  return a.length === 3 ? a[0] * 3600 + a[1] * 60 + a[2] : a.length === 2 ? (a[0] < 5 && a[1] < 60 ? a[0] * 3600 + a[1] * 60 : a[0] * 60 + a[1]) : a[0] * 60;
+  if (!a.length || a.length > 3 || a.some((x) => !Number.isFinite(x) || x < 0) || a.slice(1).some((x) => x > 59)) return null;
+  const ways = a.length === 3 ? [a[0] * 3600 + a[1] * 60 + a[2]] : a.length === 2 ? [a[0] * 3600 + a[1] * 60, a[0] * 60 + a[1]] : [a[0] * 60, a[0] * 3600];
+  return ways.sort((x, y) => Math.abs(Math.log(x / best)) - Math.abs(Math.log(y / best)))[0] || null;
 }
 function racePacerCard() {
   const r = raceSpec();
@@ -3903,7 +3910,11 @@ function bindRacePacer(root) {
     if (!s || s < best * 0.6 || s > best * 2.5) { toast('Type it like 1:08:00'); return; }
     set('goal', s, `Goal ${fmtRace(s)} saved`);
   };
-  const f = root.querySelector('#race-goal'); if (f) f.onchange = () => (f.value.trim() ? goal(parseGoal(f.value)) : set('goal', null, 'Goal removed'));
+  const f = root.querySelector('#race-goal');
+  if (f) {
+    f.oninput = () => { const v = goalDigits(f.value); if (/^[\d:]*$/.test(f.value) && v !== f.value) f.value = v; };
+    f.onchange = () => { const r = raceSpec(); if (f.value.trim()) goal(parseGoal(f.value, RPC.bestTime(r.dist, r))); else set('goal', null, 'Goal removed'); };
+  }
   root.querySelector('#race-goals')?.addEventListener('click', (e) => { const b = e.target.closest('[data-goal]'); if (b) goal(+b.dataset.goal); });
   root.querySelector('#race-unit')?.addEventListener('click', (e) => { const b = e.target.closest('[data-u]'); if (b) set('unit', b.dataset.u, `Markers every ${b.dataset.u === 'km' ? 'kilometer' : 'mile'}`); });
 }

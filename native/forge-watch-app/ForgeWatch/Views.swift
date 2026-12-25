@@ -245,14 +245,18 @@ struct RaceStart: View {
     let race: RacePlan
     @ObservedObject var wm = WorkoutManager.shared
     var body: some View {
-        let watts = Int((race.dist / race.goal / race.eff).rounded())
+        let watts = race.goal > 0 && race.eff > 0 ? RacePacer.round(race.dist / race.goal / race.eff) : 0
         ScrollView {
             VStack(spacing: 8) {
                 Text(race.name).font(.headline)
                 Text("Goal \(fmtTime(race.goal)) · \(fmtPace(race.dist / race.goal)) /mi · about \(watts) W").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 StrydRow().padding(.vertical, 2)
                 Button { wm.startRun(nil, outdoor: true, race: race) } label: { Label("Race", systemImage: "flag.checkered") }.tint(forgeOrange)
-                Button { wm.startRun(nil, outdoor: false, race: practice) } label: { Label("Practice 2 miles", systemImage: "figure.run.treadmill") }
+                Text("Practice 2 miles at race pace").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Button { wm.startRun(nil, outdoor: false, race: practice) } label: { Image(systemName: "figure.run.treadmill") }.accessibilityLabel("Practice on the treadmill")
+                    Button { wm.startRun(nil, outdoor: true, race: practice) } label: { Image(systemName: "figure.run") }.accessibilityLabel("Practice outside")
+                }
                 Text("At each \(race.unit ?? 1609 > 1500 ? "mile" : "km") marker tap the flag: it corrects the distance.").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
             }
         }
@@ -303,7 +307,7 @@ struct RaceMetrics: View {
             HStack(spacing: 2) {
                 Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
                 Metric(value: fmtPace(wm.paceSpeed), unit: "/mi", color: .primary)
-                Metric(value: fmtMiles(o?.left ?? wm.race?.dist ?? 0), unit: "to go", color: .primary)
+                Metric(value: String(format: "%.2f", (o?.left ?? wm.race?.dist ?? 0) / wm.raceUnit), unit: wm.raceUnit > 1500 ? "mi to go" : "km to go", color: .primary)
                 Button { wm.atMarker() } label: {
                     VStack(spacing: 0) {
                         Image(systemName: "flag.fill").font(.system(size: 13, weight: .bold))

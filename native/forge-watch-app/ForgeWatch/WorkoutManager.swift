@@ -174,6 +174,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var raceWas = "hold"
     private var raceNudge = Date.distantPast
     private var outOfReach = 0.0
+    private var raceOff = 0.0            // seconds off HOLD
+    private var raceMoveD = 0.0, raceMoveT = 0.0   // still running? (by distance, when there's no power)
     private var saidReach = false, saidLast = false, saidEnd = false, saidDone = false
     // The last second he was running, by the race clock. The finish time is this, not the second the pod says 10.00 km:
     // a watch reads a course a little long, so that comes before the real line.
@@ -268,16 +270,19 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     var raceUnitName: String { raceUnit > 1500 ? "Mile" : "Km" }
     /// The course marker he's nearest to (1, 2, 3 …), for the marker button; nil when none is close.
     var nearMark: Int? {
-        guard let p = pace, !p.done else { return nil }
+        guard let p = pace, !p.done, let P = pacer else { return nil }
         let n = Int((p.d / raceUnit).rounded())
-        return n >= 1 && abs(Double(n) * raceUnit - p.d) <= 0.06 * Double(n) * raceUnit + 60 && Double(n) * raceUnit < (race?.dist ?? 0) ? n : nil
+        return n >= 1 && P.near(Double(n) * raceUnit) && Double(n) * raceUnit < (race?.dist ?? 0) ? n : nil
     }
     /// Tapped at a mile (km) marker: the course is measured, the watch isn't — the distance goes to the marker's.
     func atMarker() {
         guard let n = nearMark, let P = pacer, P.mark(Double(n) * raceUnit) else { WKInterfaceDevice.current().play(.failure); return }
         WKInterfaceDevice.current().play(.success)
-        note("\(raceUnitName.uppercased()) \(n) SET", 4)
-        if n > raceMark { raceMark = n; raceMarkT = raceClock }
+        if n > raceMark {      // tapped before the watch got there: this is the split
+            let clock = raceClock
+            note("\(raceUnitName.uppercased()) \(n)  \(fmtTime(clock - raceMarkT))", 8)
+            raceMark = n; raceMarkT = clock
+        } else { note("\(raceUnitName.uppercased()) \(n) SET", 4) }
     }
     private func note(_ s: String, _ secs: Double) { raceNote = s; raceNoteUntil = Date().addingTimeInterval(secs) }
 
@@ -290,7 +295,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         target = o.done ? nil : Double(o.target)
         if raceNote != nil, now >= raceNoteUntil { raceNote = nil }
         let dev = WKInterfaceDevice.current()
-        if power == nil || Double(power ?? 0) >= 0.6 * r.cp { raceFinish = clock }
+        // Still running: by power, or without it by the distance (faster than a walk since the last look).
+        if let w = power { if Double(w) >= 0.6 * r.cp { raceFinish = clock }; raceMoveD = distance; raceMoveT = clock }
+        else if distance - raceMoveD >= max(3, 1.5 * (clock - raceMoveT)) { raceFinish = clock; raceMoveD = distance; raceMoveT = clock }
+        else if clock - raceMoveT > 15 { raceMoveD = distance; raceMoveT = clock }
         if o.done {
             if !saidDone { saidDone = true; dev.play(.success) }
             targetState = .inZone
@@ -304,15 +312,18 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             note("\(raceUnitName.uppercased()) \(n)  \(fmtTime(lap))", 8)
         }
         if !saidLast, r.dist > 3 * raceUnit, o.left <= raceUnit { saidLast = true; dev.play(.start); note("LAST \(raceUnitName.uppercased())", 6) }
-        if !saidEnd, o.d / r.dist >= 0.95 { saidEnd = true; dev.play(.start); note("EMPTY THE TANK", 8) }
+        if !saidEnd, r.rehearsal != true, o.d / r.dist >= 0.95 { saidEnd = true; dev.play(.start); note("EMPTY THE TANK", 8) }
         // The goal can't be made any more (for 45 s running): say the new finish once, and pace that.
-        outOfReach = o.reach || o.d / r.dist < 0.15 ? 0 : outOfReach + dt
-        if outOfReach > 45, !saidReach { saidReach = true; dev.play(.notification); note("BEST NOW \(fmtTime(Double(o.proj)))", 10) }
-        // HOLD / PUSH / EASE OFF: a tap when it changes away from HOLD, again every 15 s while it lasts.
+        outOfReach = o.reach || r.rehearsal == true || o.d / r.dist < 0.15 ? 0 : outOfReach + dt
+        if outOfReach > 45, !saidReach { saidReach = true; dev.play(.notification); note("BEST NOW \(fmtTime(Double(o.best)))", 10) }
+        // HOLD / PUSH / EASE OFF: a tap when it stays off HOLD, at most every 30 s, then every 45 s (hills and crowds would
+        // tap all race otherwise). No PUSH taps in the first 10%: the pacer itself doesn't chase there.
         targetState = o.state == "push" ? .under : o.state == "ease" ? .over : .inZone
         workSecs += dt
         switch targetState { case .inZone: inZoneSecs += dt; case .under: underSecs += dt; case .over: overSecs += dt }
-        if o.state != "hold", o.state != raceWas || now.timeIntervalSince(raceNudge) > 15 {
+        raceOff = o.state != "hold" && o.state == raceWas ? raceOff + dt : 0
+        let quiet = o.state == "push" && o.d / r.dist < 0.1, since = now.timeIntervalSince(raceNudge)
+        if o.state != "hold", !quiet, since > (raceOff > 30 ? 45 : 30) {
             raceNudge = now; dev.play(o.state == "push" ? .directionUp : .directionDown)
         }
         raceWas = o.state
@@ -440,7 +451,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = nil; builderDistance = 0; strydDistance = 0; podSpeed = 0; podBase = nil; gapSinceBase = false; gapAt = nil; gapWristAt = nil; gapWrist = nil; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
-        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
+        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceOff = 0; raceMoveD = 0; raceMoveT = 0; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
