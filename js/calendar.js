@@ -160,7 +160,7 @@ function itemSheet(item) {
       const s = e.target.closest('[data-s]')?.dataset.s;
       if (s === 'start') { C.closeSheet(); C.onStart(item); }
       if (s === 'today') { save(P.moveItem(C.plan(), item, today)); C.closeSheet(); C.toast('Moved to today'); }
-      if (s === 'remove') { save(P.removeItem(C.plan(), item, { today, doneToday: !!C.doneToday?.() })); C.closeSheet(); C.toast('Removed from the plan'); }
+      if (s === 'remove') { save(P.removeItem(C.plan(), item, { today, doneToday: !!C.doneToday?.(), fallback: C.fallback() })); C.closeSheet(); C.toast('Removed from the plan'); }
     };
   });
 }

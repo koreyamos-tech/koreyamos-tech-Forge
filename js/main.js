@@ -2376,6 +2376,7 @@ function syncWatch(planned) {
     const pl = gym.planState();
     for (let i = 1; i < 7; i++) {
       const d = P.addDays(today, i);
+      if (d === cyc().plan.event) continue;      // race day: the race is all there is
       for (const item of P.itemsOn(pl, d, settings.location)) {
         if (item.kind === 'run' && !days[d]) {
           const w = workoutById(item.tri ? runFor(item, null).id : item.ref);
@@ -3596,7 +3597,26 @@ function ridePhase(date) {
 // The calendar plan syncs newest-wins as a whole, so the race switch is set only after a pull has brought this
 // device the other devices' plan (Fable: a stale plan stamped at start-up could win over newer edits made elsewhere).
 // Offline (pull failed) it still runs: the race week matters more than a possible edit from another device.
-function afterPlanPull() { try { syncRaceToPlan(); } catch (e) { console.warn(e); } }
+function afterPlanPull() { try { startLegs(); syncRaceToPlan(); } catch (e) { console.warn(e); } }
+// The race was saved, changed or cleared here: into the plan — after a plan pull that's on its way (it runs afterPlanPull
+// itself; written now, this older copy would replace the other device's newer one) — and the plan is checked again.
+function raceToPlan() { if (planPull) planPull.finally(checkPlan); else { syncRaceToPlan(); checkPlan(); } }
+// Was a race (plan.race: { date, type }) run? Its sport on that day, and most of it: an easy ride on a race day that didn't
+// happen isn't the race.
+function raceRan(r) {
+  const RT = T.raceOf(r.type), acts = allActivities().filter((a) => RT.sports.includes(a.sport) && P.iso(new Date(a.startedAt)) === r.date);
+  if (RT.sports.join() !== 'run') return acts.reduce((t, a) => t + (a.summary?.secs || 0), 0) >= 45 * 60;
+  return acts.some((a) => { const m = a.summary?.distance || 0; return m > 0 ? m >= 0.9 * RT.dist.run : (a.summary?.secs || 0) >= RT.dist.run / 4; });
+}
+// Leg days keep clear of the weeks around them from the Monday after this version first opens on (plan.legsFrom). A device
+// that still showed the old weeks until now moves it on if it was set a moment ago; a new device takes it as it is.
+const LEGS_SEEN = 'forge.legsFrom.v1', legsOld = !localStorage.getItem(LEGS_SEEN) && !!localStorage.getItem('forge.gym.v1');
+function startLegs() {
+  if (settings.relayUrl && !gym.pullOk()) return;      // offline: not before this device has the other one's plan
+  const pl = gym.planState(), mon = P.addDays(P.mondayOf(P.iso()), 7), first = legsOld && !localStorage.getItem(LEGS_SEEN);
+  localStorage.setItem(LEGS_SEEN, P.iso());
+  if (!pl.legsFrom || (first && pl.legsFrom < mon && P.dayNum(mon) - P.dayNum(pl.legsFrom) <= 21)) gym.setPlan({ ...pl, legsFrom: mon });
+}
 function syncRaceToPlan() {
   const pl = gym.planState(), t = raceType(), ev = cyc().plan.event;
   // A race date ahead: the calendar is always the race's week (Korey: "today's workouts should be working towards
@@ -3604,7 +3624,7 @@ function syncRaceToPlan() {
   const tri = ev && ev >= P.iso() ? true : pl.tri;
   // The plan knows the race: the days after it are easy (plan.restAfter). The one just run is kept when the next is set.
   const was = pl.race || null, same = (was?.date || null) === (ev || null) && (!ev || was.type === t || ev < P.iso()), race = same ? was : ev ? { date: ev, type: t } : null;
-  const raced = !same && was && was.date <= P.iso() && !was.missed ? was : pl.raced || null;
+  const raced = !same && was && (was.date < P.iso() || (was.date === P.iso() && raceRan(was))) && !was.missed ? was : pl.raced || null;
   if ((pl.raceType || '703') !== t || tri !== pl.tri || !same) gym.setPlan({ ...pl, raceType: t, tri, race, raced });
 }
 function triAnalysis() {
@@ -3997,12 +4017,12 @@ function renderRaceTab() {
   const saveRace = (msg) => {
     p.eventName = $('#race-name').value.trim(); p.event = $('#race-date').value || null; if (p.raceType !== $('#race-type').value) p.goal = null;      // a goal belongs to its distance
     p.raceType = $('#race-type').value;
-    triCache.at = 0; saveCyc(); syncRaceToPlan(); raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); toast(msg);
+    triCache.at = 0; saveCyc(); raceToPlan(); raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); toast(msg);
   };
   bindRacePacer(root);
   $('#race-save').onclick = () => saveRace(p.event || $('#race-date').value ? 'Race saved' : 'Saved');
   $('#race-type').onchange = () => saveRace(`Training for: ${T.raceOf($('#race-type').value).label}`);
-  $('#race-clear')?.addEventListener('click', () => { p.event = null; triCache.at = 0; saveCyc(); syncRaceToPlan(); renderRaceTab(); renderToday(); renderCycCard(); });
+  $('#race-clear')?.addEventListener('click', () => { p.event = null; triCache.at = 0; saveCyc(); raceToPlan(); renderRaceTab(); renderToday(); renderCycCard(); });
   const lv = (d) => { const st = swimState(); st.level = Math.max(1, Math.min(10, st.level + d)); st.credit = 0; triCache.at = 0; saveCyc(); renderRaceTab(); renderFocus(); toast(`Swim level ${st.level}`); };
   if ($('#swim-up')) { $('#swim-up').onclick = () => lv(1); $('#swim-down').onclick = () => lv(-1); }
   $('[data-push]')?.addEventListener('click', (e) => {
@@ -4448,7 +4468,7 @@ let compT;
 function runCompensate() {
   const today = P.iso(), pl = gym.planState();
   // Once a day — again when a session it called missed turns up later (watch or Strava late) or the schedule changed.
-  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location, raceDate: cyc().plan.event || null }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
+  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location, raceDate: cyc().plan.event || null }) && !P.raceWrong(pl, { today, ran: raceRan }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
   if (session) { clearTimeout(compT); compT = setTimeout(checkPlan, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   const acts = actsByDate(P.addDays(today, -8), today);
@@ -4462,7 +4482,7 @@ function runCompensate() {
       return rpMin(workoutById(`${base}:rp${cur + n}`)) - rpMin(workoutById(cur ? `${base}:rp${cur}` : base));
     } catch { return 0; }
   };
-  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf });
+  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan });
   r.plan.comp.ran = today;
   gym.setPlan(r.plan);
   if (r.notes.length) {
@@ -4837,7 +4857,7 @@ async function pullSync() {
   if (fresh.length) store.saveHistory(history);
   noteLoaded('sync', r.ok !== false);   // once the other device's rides are in
   renderHistory(); renderToday();
-  if (r.settingsChanged) { fillSettings(); renderList(); updateRunCp(); }
+  if (r.settingsChanged) { triCache.at = 0; if (loaded.gym) raceToPlan(); fillSettings(); renderList(); updateRunCp(); }
   if (bodyMod) renderBody();
 }
 pullSync();
@@ -4853,7 +4873,7 @@ function refreshAll() {
   pullSync(); pullPlan(); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); refreshDay(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
 }
 function pullPlan() {
-  const p = gym.pull().then(() => { if (planPull === p) planPull = null; noteLoaded('gym', gym.pullOk()); afterPlanPull(); });
+  const p = gym.pull().then(() => { if (planPull === p) planPull = null; afterPlanPull(); noteLoaded('gym', gym.pullOk()); });
   return (planPull = p);
 }
 refreshDay();
