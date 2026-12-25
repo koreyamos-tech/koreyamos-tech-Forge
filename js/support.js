@@ -19,9 +19,11 @@ export function supportZone(raceType, phase) {
 // today, in words, hardNext = tomorrow's hard run in words or null, longNext = minutes of tomorrow's long run, rodeHard =
 // a hard ride in the last 6 days, guard = the hard-session guard's answer for a hard ride today ({ act, why }), push =
 // Push setting, daysToRace, extend = minutes from a long run that was let go (plan.extendRide).
+// afterRace = { k, n, legs, back, name } on the easy days after a race (plan.restAfter), back = the day normal training is back.
 // → { kind: 'spin' | 'easy' | 'steady' | 'hard', mins, zone?, why }
-export function supportRide({ status = null, picked = false, raceType = '10k', phase = 'base', hitch = false, ranHard = null, hardToday = null, hardNext = null, longNext = 0, rodeHard = false, guard = null, push = 'aggressive', daysToRace = null, extend = null } = {}) {
+export function supportRide({ status = null, picked = false, raceType = '10k', phase = 'base', hitch = false, ranHard = null, hardToday = null, hardNext = null, longNext = 0, rodeHard = false, guard = null, push = 'aggressive', afterRace = null, daysToRace = null, extend = null } = {}) {
   if (daysToRace != null && daysToRace >= 0 && daysToRace <= 6) return { kind: 'spin', mins: 40, why: daysToRace === 0 ? 'Race day. The race is today’s work: this spin is only there to warm up or cool down. Skip it if you like.' : daysToRace === 1 ? 'The race is tomorrow: an easy spin just keeps the legs loose. Skip it if you’d rather rest.' : 'Race week: an easy spin keeps the legs turning without costing anything on race day.' };
+  if (afterRace) return { kind: afterRace.k * 2 > afterRace.n && afterRace.n >= 7 ? 'easy' : 'spin', mins: afterRace.k * 2 > afterRace.n && afterRace.n >= 7 ? 60 : 40, why: `Day ${afterRace.k} after your ${afterRace.name}: easy on purpose. Spinning keeps the blood moving without any pounding. Normal training is back ${afterRace.back}.` };
   if (status === 'red') return { kind: 'spin', mins: 40, why: `${picked ? 'You picked an easy day' : 'Recovery is low today'}, so the ride is a 40-min easy spin: you keep the daily cardio and it costs nothing${hardNext ? ` before tomorrow’s ${hardNext}` : ''}.${extend ? ' The longer ride waits for a better day.' : ''}` };
   const next = ranHard || hardToday || hardNext;
   const around = hardToday && ranHard !== 'today' ? `Your ${hardToday} is today too — run first` : ranHard && hardNext ? `You ran hard ${ranHard} and tomorrow is your ${hardNext}` : ranHard ? `You ran hard ${ranHard}` : `Tomorrow is your ${hardNext}`;

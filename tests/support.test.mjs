@@ -33,5 +33,7 @@ ok(supportRide({ ...free, push: 'conservative' }).kind === 'steady', 'Conservati
 r = supportRide({ ...free, extend: 90 });
 ok(r.kind === 'steady' && r.mins === 90 && /long run you missed/.test(r.why), 'carries a missed long run: 90 min easy');
 ok(supportRide({ ...free, extend: 90, status: 'red' }).kind === 'spin', '… but not on a red day');
+r = supportRide({ ...free, afterRace: { k: 2, n: 3, legs: true, name: '10K', back: 'Wednesday' } });
+ok(r.kind === 'spin' && /Day 2 after your 10K/.test(r.why) && /back Wednesday/.test(r.why), 'the days after a race: an easy spin, even on a green day');
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 if (fails) process.exit(1);

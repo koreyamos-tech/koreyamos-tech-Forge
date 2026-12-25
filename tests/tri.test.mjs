@@ -248,5 +248,11 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(st(T.resolve('tri:run-int:auto:ease', o)) === st(T.resolve('tri:run-int:auto', o)), 'already the shortest: :ease keeps it');
 }
 
+{ // ':base' = after the race, whatever today's phase is
+  const race = { raceType: '10k', ramp: T.rampOf(0.3, '10k'), next: { 'run-long': 40 } }, base = { raceType: '10k', ramp: T.rampOf(null, '10k') };
+  const a = T.resolve('tri:run-int:auto', race), b = T.resolve('tri:run-int:auto:base', race), c = T.resolve('tri:run-int:auto', base);
+  ok(/strides/i.test(a.name) && b.name === c.name && JSON.stringify(b.steps) === JSON.stringify(c.steps), `in race week, a run after the race is a base run (${a.name} → ${b.name})`);
+  ok(T.resolve('tri:run-long:auto:base', race).name !== T.resolve('tri:run-long:auto', race).name, 'and its long run is a normal one');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

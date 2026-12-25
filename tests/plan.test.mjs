@@ -478,4 +478,53 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   if (bad.length) console.log(bad.slice(0, 6).join('\n'));
   ok(!bad.length, `run weeks: random misses keep every rule and a day's cardio (${checked} days, ${bad.length} problems)`);
 }
+// ---------------------------------------------------------------- leg days across weeks, and the days after a race
+{
+  const LEGS = (i) => (i.kind === 'gym' || i.kind === 'tonal') && /lower|Legs/.test(i.focus || ''), STR = (i) => i.kind === 'gym' || i.kind === 'tonal', KEY = (i) => !STR(i) && (P.KEY_ROLES.includes(i.role) || i.quality);
+  const span = (n) => (L) => L.some((d, i) => i >= 2 && P.dayNum(d) - P.dayNum(L[i - 2]) <= n), three = span(4);
+  const mk = (o) => P.normalize({ ...P.defaultPlan(), since: '2026-12-01', raceType: '10k', ...o });
+  const korey = mk({ hitches: [{ id: 'h', start: '2026-12-16', end: '2026-12-29', shift: 'nights', swapAt: '2026-12-23' }] });
+  const legsOf = (p, a, b) => P.itemsIn(p, a, b, 'home').filter(LEGS).map((i) => i.date);
+  ok(legsOf(korey, '2026-12-28', '2027-01-08').join() === '2026-12-28,2027-01-01,2027-01-05,2027-01-07', 'first week home: legs Mon, Fri, Tue, Thu (was Fri, Sun on the long run, Tue)');
+  ok(legsOf(korey, '2026-12-21', '2026-12-27').join() === '2026-12-21,2026-12-25', 'weeks before the change stay as they were shown');
+  let bad = 0, n = 0, str = 0;
+  for (const raceType of ['5k', '10k', 'half', '703', 'duathlon']) for (let s = 0; s < 28; s++) for (const len of [6, 13, 14, 20]) {
+    const st = P.addDays('2027-01-04', s), p = mk({ raceType, hitches: [{ id: 'h', start: st, end: P.addDays(st, len), shift: 'days' }] }); n++;
+    if (three(legsOf(p, P.addDays(st, -7), P.addDays(st, len + 14)))) bad++;
+    for (let w = P.mondayOf(st), k = 0; k < 4; k++, w = P.addDays(w, 7)) if (P.itemsIn(p, w, P.addDays(w, 6), 'home').filter(STR).length !== 4) str++;
+  }
+  ok(!bad && !str, `never three leg days in five, strength still 4× a week (${n} schedules, ${bad} + ${str} off)`);
+
+  // After the race: easy days, then the normal week. Saturday race.
+  const sat = '2027-02-06', D = (k) => P.addDays(sat, k), p = mk({ race: { date: sat, type: '10k' } });
+  const day = (q, k) => P.itemsOn(q, D(k), 'home');
+  ok([1, 2, 3].every((k) => !day(p, k).some(KEY) && day(p, k).some((i) => !STR(i))), '10K: 3 easy days after it, cardio every day');
+  ok(!day(p, 1).some(LEGS) && !day(p, 2).some(LEGS) && day(p, 3).some(LEGS), 'no heavy legs the first 2 days');
+  ok(day(p, 1)[0].ref === 'tri:run-easy:30' && day(p, 1)[0].id === `${D(1)}:runL`, 'the long run the day after becomes 30 min easy');
+  ok(day(p, 5).some((i) => i.role === 'runQ' && /:base$/.test(i.ref)), 'then the race-pace run is back, as base training');
+  ok(P.itemsIn(p, D(-7), D(0), 'home').every((i) => !i.rest && !/:base/.test(i.ref || '')), 'nothing changes before the race');
+  for (const [type, k] of [['5k', 2], ['half', 7], ['marathon', 14], ['703', 7], ['bike', 4]]) {
+    const q = mk({ raceType: type, race: { date: sat, type } }), its = (d) => P.itemsOn(q, D(d), 'home');
+    ok(Array.from({ length: k }, (_, i) => i + 1).every((d) => !its(d).some(KEY)) && P.itemsIn(q, D(k + 1), D(k + 4), 'home').some(KEY) && [0, 7].every((w) => P.itemsIn(q, D(2 + w), D(8 + w), 'home').filter(STR).length === 4), `${type}: ${k} easy days, strength still 4× a week`);
+  }
+  ok(!P.itemsIn(mk({ raceType: 'marathon', race: { date: sat, type: 'marathon' } }), D(1), D(3), 'home').some((i) => i.kind === 'run'), 'marathon: the bike instead of running for 3 days');
+  // A week with a day off after the race (hitch, travel Tuesday).
+  const h = mk({ race: { date: sat, type: '10k' }, hitches: [{ id: 'h', start: '2027-02-10', end: '2027-02-23', shift: 'days' }] });
+  ok(!P.itemsIn(h, D(1), D(3), 'home').some(KEY) && !P.itemsOn(h, D(3), 'home').length && !P.itemsIn(h, D(1), D(2), 'home').some(LEGS), 'race, then a hitch: easy days and the travel day stay clear');
+  // Next race set: the days after the last one still hold.
+  const nx = mk({ raceType: 'half', race: { date: '2027-05-01', type: 'half' }, raced: { date: sat, type: '10k' } });
+  ok(!P.itemsIn(nx, D(1), D(3), 'home').some(KEY) && P.itemsOn(nx, D(5), 'home').some((i) => i.role === 'runQ' && !/:base/.test(i.ref)), 'the next race set at once: the easy days stay, then it trains for the new one');
+
+  // The daily check after it.
+  const run = (d, o = {}) => ({ kind: 'run', name: 'Run', ...o }), acts = {};
+  for (let k = -12; k <= 0; k++) acts[D(k)] = P.itemsOn(p, D(k), 'home').filter((i) => !(k === -2 && i.role === 'runQ')).map((i) => ({ kind: i.kind, name: 'x', int: ['runI', 'runQ'].includes(i.role) }));
+  acts[sat] = [run(sat, { name: 'River 10K', int: true })];
+  const c = P.compensate(p, { today: D(1), fallback: 'home', acts, raceDate: sat, phase: 'base' });
+  ok([1, 2, 3].every((k) => !P.itemsOn(c.plan, D(k), 'home').some(KEY)) && c.notes.some((t) => /the race was this week's hard session/.test(t)), `a race-pace run missed before it isn't made up after it (${c.notes[0]})`);
+  ok(!c.plan.race.missed, 'the race was run');
+  const c2 = P.compensate(p, { today: D(1), fallback: 'home', acts: { ...acts, [sat]: [] }, raceDate: sat, phase: 'base' });
+  ok(c2.plan.race.missed && P.itemsIn(c2.plan, D(1), D(5), 'home').some(KEY), 'no race that day: nothing to recover from, the normal week stays');
+  const legs = P.compensate(p, { today: D(1), fallback: 'home', acts: { ...acts, [D(-2)]: [run(D(-2))] }, raceDate: sat, phase: 'base' });
+  ok(!P.itemsIn(legs.plan, D(1), D(2), 'home').some(LEGS), 'a missed leg day isn’t made up on tired legs');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');

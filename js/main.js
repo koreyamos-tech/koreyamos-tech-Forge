@@ -458,7 +458,7 @@ function renderCycCard() {
   const f = ftpCheck();
   const ev = cyc().plan.event;
   const phaseTxt = ph.phase === 'Race week' ? `Race week — ${cyc().plan.eventName || 'event'}` :
-    `${ph.race ? T.PHASE_LABEL[ph.race] : ph.phase}${ph.week ? ` · week ${ph.week}` : ''}${ph.recovery ? ' · recovery week' : ''}${ev ? ` · ${ph.weeksToGo} wk to ${cyc().plan.eventName || 'your event'}` : ''}`;
+    `${ph.race ? T.PHASE_LABEL[ph.race] : ph.phase}${ph.week ? ` · week ${ph.week}` : ''}${ph.recovery ? ' · recovery week' : ''}${ev && ph.weeksToGo != null ? ` · ${ph.weeksToGo} wk to ${cyc().plan.eventName || 'your event'}` : ''}`;
   el.hidden = false;
   el.innerHTML = `
     <div class="cyc-h"><h3>Your cycling</h3><button class="chip" id="cyc-plan">${ev ? 'Event' : 'Set event'}</button></div>
@@ -2222,6 +2222,11 @@ function longS4(item, g, sport) {
 // Run-race weeks: the ride on a day without a run (js/support.js) — easy next to a hard run, a harder one on a green day
 // with room for it, a spin when recovery is low. Also what Today offers on a day that has no cardio left.
 const HARD_RUN = (i) => i.role === 'runI' || i.role === 'runQ';
+// The easy days after a race, in words: { k, n, legs, name: '10K', back: 'Wednesday' } or null.
+function raceRest(date) {
+  const r = P.restAfter(gym.planState(), date);
+  return r && { ...r, name: T.raceOf(r.race.type).short, back: P.parse(r.back).toLocaleDateString([], P.dayNum(r.back) - P.dayNum(P.iso()) > 6 ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'long' }) };
+}
 // assume = 'green': what that day would hold on a good day (the calendar's "if recovery is good").
 function supportFor(date, rd, g, extend = null, assume = null) {
   const pl = gym.planState(), fb = settings.location, tm = P.itemsOn(pl, P.addDays(date, 1), fb), today = P.iso();
@@ -2235,7 +2240,7 @@ function supportFor(date, rd, g, extend = null, assume = null) {
   const ev = cyc().plan.event;
   const st = assume || (date === today && ['green', 'amber', 'red'].includes(rd?.status) ? rd.status : null);
   const s = supportRide({ status: st, picked: !!rd?.manual, raceType: raceType(), phase: ridePhase(date).race || 'base', hardToday: own ? P.sessionName(own) : null, rodeHard, hitch: P.locationOn(pl, date, fb) === 'hitch', ranHard, hardNext: next ? P.sessionName(next) : null,
-    longNext: lw ? Math.round(compile(lw, 1).total / 60) : 0, guard: assume ? { act: 'ok' } : g ? GD.check({ ...g, kind: 'int', sport: 'bike' }) : null, push: pushSetting(), daysToRace: ev ? P.dayNum(ev) - P.dayNum(date) : null, extend });
+    longNext: lw ? Math.round(compile(lw, 1).total / 60) : 0, guard: assume ? { act: 'ok' } : g ? GD.check({ ...g, kind: 'int', sport: 'bike' }) : null, push: pushSetting(), daysToRace: ev ? P.dayNum(ev) - P.dayNum(date) : null, afterRace: raceRest(date), extend });
   const lv = (z, k) => C.recommendLevel(cyc().levels, z, k);
   const id = s.kind === 'spin' ? 'b-recovery-40' : s.kind === 'hard' ? `gen:${s.zone}:${lv(s.zone, 'productive')}:${s.mins}` : s.mins === 60 ? 'b-end-60' : `gen:Endurance:${lv('Endurance', 'achievable')}:${s.mins}`;
   return { ...s, id, reason: s.why };
@@ -2246,6 +2251,7 @@ function rideFor(item, plan, status, rd, g = null) {
   if (item.added && item.support && runWeek() && !rundown(rd)) return supportFor(item.date, rd, g);
   if (!item.auto) return { id: item.ref, reason: `You picked this in the calendar.${rundown(rd) ? ' Readiness is very low — an easy spin may serve you better today.' : guardNote(workoutById(item.ref), g)}` };
   if (item.quality) return adaptiveRide(item, status, rd, g);
+  if (item.rest && !rundown(rd)) { const s = supportFor(item.date, rd, g); return { id: s.id, reason: s.why }; }
   if (rundown(rd) && item.ref !== 'b-recovery-40') return { id: 'b-recovery-40', reason: `${rd.ill ? 'Possible illness' : rdTag(rd)} — the planned ride becomes an easy spin.` };
   if (item.tri) {
     // Two hard days behind you (S4, a floor): a long ride that is itself a hard day becomes an easy ride, and none
@@ -3486,6 +3492,8 @@ function runForPlan(item, rd) {
   if (rundown(rd) && item.role !== 'runE') return { id: 'tri:run-easy:30', reason: `${rd.ill ? 'Possible illness (several warning signs at once)' : `${rdTag(rd)}${rd.manual ? '' : ' — very low'}`}: today’s run becomes 30 min easy.` };
   const b = T.feedbackBias(fbState()).run;
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
+  const rr = item.rest && raceRest(item.date);
+  if (rr) return { id: item.ref, reason: `Day ${rr.k} after your ${rr.name}: easy on purpose. The race was the hard session, and the fitness from it comes while you recover. Normal training is back ${rr.back}.` };
   const why = {
     runQ: `Race-power blocks at ${runQPct(item)}% CP${['base', 'build'].includes(triOpts().ramp?.phase) ? ' — a little under race power this early; it climbs to race power as the race gets closer' : ''}${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.${runStepTxt((n) => `+${n}% power`)}`,
     runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.${runStepTxt(() => 'a little more power')}`,
@@ -3571,7 +3579,8 @@ const raceType = () => (T.RACES[cyc().plan.raceType] ? String(cyc().plan.raceTyp
 function raceCtx() {
   const p = cyc().plan, type = raceType();
   const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.now()) / (7 * 864e5) : null;
-  return { type, R: T.raceOf(type), phase: T.phaseFor(wk, type), weeksToGo: wk };
+  // A race that's over: back to base (it stayed "race week" for good, with strength cut to 30 min), as in tri.analyze.
+  return { type, R: T.raceOf(type), phase: T.phaseFor(wk != null && wk < -1 / 7 ? null : wk, type), weeksToGo: wk };
 }
 // Ride phase on a date. With the race week on, it follows the race type's phases (same as the Race tab) and has no
 // scheduled recovery weeks (Korey: no deloads except the week before the race; readiness pushes, it doesn't coddle).
@@ -3580,7 +3589,7 @@ function ridePhase(date) {
   if (gym.planState().tri === false) return C.phaseOn(date, cyc().plan);
   const p = cyc().plan;
   const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.parse(date + 'T12:00:00')) / (7 * 864e5) : null;
-  if (wk != null && wk < 0) return C.phaseOn(date, cyc().plan);
+  if (wk != null && wk < 0) return { phase: 'Base', race: 'base', week: null, recovery: false, taper: false, weeksToGo: null };
   const ph = T.phaseFor(wk, raceType());
   return { phase: RIDE_PHASE[ph], race: ph, week: null, recovery: false, taper: ph === 'taper' || ph === 'race', weeksToGo: wk == null ? null : Math.max(0, Math.round(wk)) };
 }
@@ -3593,7 +3602,10 @@ function syncRaceToPlan() {
   // A race date ahead: the calendar is always the race's week (Korey: "today's workouts should be working towards
   // target race") — an old "plain cycling + strength week" switch can't leave Today off-plan.
   const tri = ev && ev >= P.iso() ? true : pl.tri;
-  if ((pl.raceType || '703') !== t || tri !== pl.tri) gym.setPlan({ ...pl, raceType: t, tri });
+  // The plan knows the race: the days after it are easy (plan.restAfter). The one just run is kept when the next is set.
+  const was = pl.race || null, same = (was?.date || null) === (ev || null) && (!ev || was.type === t || ev < P.iso()), race = same ? was : ev ? { date: ev, type: t } : null;
+  const raced = !same && was && was.date <= P.iso() && !was.missed ? was : pl.raced || null;
+  if ((pl.raceType || '703') !== t || tri !== pl.tri || !same) gym.setPlan({ ...pl, raceType: t, tri, race, raced });
 }
 function triAnalysis() {
   const acts = allActivities().filter((a) => a.sport === 'bike' || a.sport === 'run' || a.sport === 'swim');
@@ -3979,7 +3991,7 @@ function renderRaceTab() {
   bindRacePacer(root);
   $('#race-save').onclick = () => saveRace(p.event || $('#race-date').value ? 'Race saved' : 'Saved');
   $('#race-type').onchange = () => saveRace(`Training for: ${T.raceOf($('#race-type').value).label}`);
-  $('#race-clear')?.addEventListener('click', () => { p.event = null; saveCyc(); renderRaceTab(); renderToday(); renderCycCard(); });
+  $('#race-clear')?.addEventListener('click', () => { p.event = null; triCache.at = 0; saveCyc(); syncRaceToPlan(); renderRaceTab(); renderToday(); renderCycCard(); });
   const lv = (d) => { const st = swimState(); st.level = Math.max(1, Math.min(10, st.level + d)); st.credit = 0; triCache.at = 0; saveCyc(); renderRaceTab(); renderFocus(); toast(`Swim level ${st.level}`); };
   if ($('#swim-up')) { $('#swim-up').onclick = () => lv(1); $('#swim-down').onclick = () => lv(-1); }
   $('[data-push]')?.addEventListener('click', (e) => {
@@ -4005,6 +4017,8 @@ function raceCard() {
 function todayPlanLine(rd, { eased = null, toRace = null } = {}) {
   const bits = [];
   if (toRace === 0) return '';
+  const rr = !rundown(rd) && raceRest(P.iso());
+  if (rr) return `<div class="td-plan">Day ${rr.k} after your ${esc(rr.name)} → <b>easy</b>, back to normal ${esc(rr.back)}</div>`;
   if (rd?.score != null && !rundown(rd) && (toRace != null && toRace > 0 && toRace <= 2 || eased)) {
     const how = rd.manual ? `you picked ${rd.manual}` : rd.status === 'green' ? 'readiness good' : rd.status === 'amber' ? 'readiness OK' : 'readiness low';
     bits.push(toRace > 0 && toRace <= 2 ? `${how} → race in ${toRace} day${toRace > 1 ? 's' : ''}: fresh legs come first` : eased === 'easy' ? `${how} → <b>easy run</b>: your last hard sessions need a day` : `${how} → today’s run a notch easier`);
@@ -4135,7 +4149,7 @@ function renderToday() {
   else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the race.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
-  if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
+  if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon && !raceRest(P.iso())?.legs) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
@@ -4351,7 +4365,7 @@ function noGoSuggest(date) {
   const pl = gym.planState(), fb = settings.location, out = [];
   const loc = P.locationOn(pl, date, fb), mon = P.mondayOf(date), today = P.iso();
   const madeUp = new Set(P.itemsIn(pl, mon, P.addDays(mon, 13), fb).filter((i) => i.madeUp).map((i) => `${i.id}@${i.madeUp}`));
-  if (today > mon) {
+  if (today > mon && !raceRest(date)) {
     const acts = actsByDate(mon, today);
     for (let d = mon; d < today && out.length < 1; d = P.addDays(d, 1)) {
       for (const { item, act } of matchDone(P.itemsOn(pl, d, fb), acts[d] || []).planned) {
@@ -4384,7 +4398,7 @@ function cardioSuggest(rd) {
   const s = supportFor(today, rd, ref), w = workoutById(s.id);
   const ranHard = ref.acts.some((a) => a.sport === 'run' && Date.now() - (a.startedAt + (a.summary?.secs || 0) * 1000) < 40 * 3600e3 && GD.classify(a, ref.ref).int);
   const ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, late = toRace != null && toRace >= 0 && toRace <= 3;   // as compensate: nothing is made up in the last 3 days
-  if (!rundown(rd) && rd?.status !== 'red' && !hardNext && !ranHard && !late) {
+  if (!rundown(rd) && rd?.status !== 'red' && !hardNext && !ranHard && !late && !raceRest(today)) {
     const order = P.keyOrder(raceType(), raceCtx().phase), miss = [];
     for (let k = 4; k >= 1; k--) {
       const d = P.addDays(today, -k);

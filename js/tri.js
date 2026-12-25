@@ -404,6 +404,8 @@ export function resolve(id, opts = {}) {
     const b = opts.bias || {};
     opts = { ...opts, ease: true, runStep: 0, bias: { ...b, run: (b.run || 0) - 1, bike: (b.bike || 0) - 1 } };
   }
+  // ':base' = a day after the race (plan.js): base training, whatever today's phase is.
+  if (fl.includes('base')) opts = { ...opts, ramp: rampOf(null, opts.raceType), next: ['taper', 'race'].includes(opts.ramp?.phase) ? {} : opts.next };
   const rpf = fl.find((f) => /^rp\d+$/.test(f));
   if (fl.includes('up') || rpf) opts = { ...opts, up: fl.includes('up'), plus: rpf ? Math.min(30, +rpf.slice(2)) : 0 };
   const w = resolveRaw(id, opts);

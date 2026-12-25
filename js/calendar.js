@@ -112,7 +112,7 @@ function dayHTML(date, today, byDate, acts, plan, ghosts) {
     const state = act ? 'done' : past ? 'missed' : '';
     return `<button class="cal-it k-${item.kind} ${state}" data-c="item" data-id="${esc(item.id)}">
       <span class="ci-k">${esc(d.kind)}</span><span class="ci-n">${esc(d.name)}</span>
-      <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.madeUp ? ` · made up from ${wd(item.madeUp)}` : item.added ? ' · added' : item.moved ? ' · moved' : item.noGoFrom ? ` · moved off ${wd(item.noGoFrom)}` : item.noGoSwap ? ' · run first' : item.noGoSpace ? ' · moved for spacing' : ''}</span></button>`;
+      <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.rest && !past && !act ? (item.kind === 'gym' || item.kind === 'tonal' ? ' · legs rest after the race' : ' · easy after the race') : ''}${item.madeUp ? ` · made up from ${wd(item.madeUp)}` : item.added ? ' · added' : item.moved ? ' · moved' : item.noGoFrom ? ` · moved off ${wd(item.noGoFrom)}` : item.noGoSwap ? ' · run first' : item.noGoSpace ? ' · moved for spacing' : ''}</span></button>`;
   });
   if (race) rows.unshift(`<div class="cal-it k-run"><span class="ci-k">Race day</span><span class="ci-n">★ ${esc(race.name)}</span></div>`);
   const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
