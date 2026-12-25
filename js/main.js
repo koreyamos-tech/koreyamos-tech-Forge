@@ -1347,7 +1347,7 @@ function historyData(weeks) {
   for (let d = today; d >= from; d = P.addDays(d, -1)) {
     const acts = byDay[d] || [];
     const items = d >= (pl.since || '0000') ? P.itemsOn(pl, d, settings.location) : [];
-    const { planned } = P.matchDay(items, acts);
+    const { planned } = matchDone(items, acts);
     const planOf = new Map(planned.filter((x) => x.act).map((x) => [x.act, x.item]));
     const rows = acts.map((a) => {
       const key = a.h ? actKey(a.h) : 't' + (a.tonal.id || a.tonal.start);
@@ -2269,7 +2269,7 @@ function todayContext() {
   const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
   const items = P.itemsOn(pl, today, settings.location);
-  const { planned, extra } = P.matchDay(items, actsByDate(today, today)[today] || []);
+  const { planned, extra } = matchDone(items, actsByDate(today, today)[today] || []);
   // What each of today's items resolves to (shared with the calendar).
   ui.todayRes = {};
   ui.todaySlot = {};
@@ -4154,17 +4154,22 @@ function startPlanned(item) {
 
 // ---------------------------------------------------------------- Calendar tab
 // Finished workouts by local date: Forge rides, gym sessions, Strava activities and Tonal workouts.
-function actsByDate(from, to) {
-  const out = {}, now = Date.now();
-  // Rides and runs carry `int` (hard) and `vol` (long) from the guard's classify: a make-up keeps 48 h from hard ones, and
-  // the hard run done is matched to the hard run planned.
-  let ref = null;
-  const mark = (a) => {
-    if (!a.h || (a.kind !== 'bike' && a.kind !== 'run')) return a;
+// Rides and runs get `int` (hard) and `vol` (long) from the guard's classify: a make-up keeps 48 h from hard ones. Not in
+// actsByDate itself: guardShape looks up the plan (planInfoFor), which calls actsByDate again.
+function markHard(list = []) {
+  const now = Date.now(); let ref = null;
+  for (const a of list) {
+    if (!a.h || a.int != null || (a.kind !== 'bike' && a.kind !== 'run')) continue;
     try { const c = GD.classify(guardShape(a.h, now), (ref ||= { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null })); a.int = !!c.int; a.vol = !!c.vol; } catch (err) { console.warn(err); }
-    return a;
-  };
-  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(mark(a)); };
+  }
+  return list;
+}
+// With two runs (or rides) planned on a day, the hard one done is the hard one planned (P.matchDay reads `int`).
+const twoOfAKind = (items) => ['run', 'bike'].some((k) => items.filter((i) => i.kind === k).length > 1);
+const matchDone = (items, acts) => P.matchDay(items, twoOfAKind(items) ? markHard(acts) : acts);
+function actsByDate(from, to) {
+  const out = {};
+  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
   for (const h of allActivities()) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike';
     const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
@@ -4233,7 +4238,7 @@ function noGoSuggest(date) {
   if (today > mon) {
     const acts = actsByDate(mon, today);
     for (let d = mon; d < today && out.length < 1; d = P.addDays(d, 1)) {
-      for (const { item, act } of P.matchDay(P.itemsOn(pl, d, fb), acts[d] || []).planned) {
+      for (const { item, act } of matchDone(P.itemsOn(pl, d, fb), acts[d] || []).planned) {
         if (act || madeUp.has(`${item.id}@${d}`) || !(P.KEY_ROLES.includes(item.role) || item.quality)) continue;
         if (item.kind === 'swim' && loc === 'hitch') continue;
         const day = P.parse(d).toLocaleDateString([], { weekday: 'long' });
@@ -4268,7 +4273,7 @@ function cardioSuggest(rd) {
     for (let k = 4; k >= 1; k--) {
       const d = P.addDays(today, -k);
       if (d < (pl.since || '')) continue;
-      for (const { item, act } of P.matchDay(P.itemsOn(pl, d, fb), acts[d] || []).planned) if (!act && order.includes(item.role) && item.kind === 'run' && !(item.role === 'runL' && longNext)) miss.push({ item, d });
+      for (const { item, act } of matchDone(P.itemsOn(pl, d, fb), acts[d] || []).planned) if (!act && order.includes(item.role) && item.kind === 'run' && !(item.role === 'runL' && longNext)) miss.push({ item, d });
     }
     // Not when the same kind of run is coming in the next 3 days anyway (5 for the long run).
     const soon = P.itemsIn(pl, today, P.addDays(today, 5), fb);
@@ -4284,6 +4289,7 @@ function cardioSuggest(rd) {
 // key ones move to the best free day, easy ones are let go (P.compensate). Runs only when Strava/Tonal loaded
 // cleanly — offshore Wi-Fi drops would otherwise make done workouts look missed.
 const loaded = { strava: false, tonal: false, sync: false, gym: false };
+const doneByDate = (from, to, pl = gym.planState()) => { const acts = actsByDate(from, to); for (const [d, l] of Object.entries(acts)) if (twoOfAKind(P.itemsOn(pl, d, settings.location))) markHard(l); return acts; };
 const checkPlan = () => { if (Object.values(loaded).every(Boolean)) runCompensate(); };
 function noteLoaded(k, ok = true) {
   if (!ok) return;
@@ -4296,10 +4302,11 @@ let compT;
 function runCompensate() {
   const today = P.iso(), pl = gym.planState();
   // Once a day — again when a session it called missed turns up later (watch or Strava late) or the schedule changed.
-  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: actsByDate(P.addDays(today, -10), today) })) return;
+  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
   if (session) { clearTimeout(compT); compT = setTimeout(runCompensate, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   const acts = actsByDate(P.addDays(today, -8), today);
+  Object.values(acts).forEach(markHard);
   // A planned session's minutes, so a weekend long session counts as a hard day only when it really is long.
   const minutesOf = (it) => { try { const w = it.kind === 'bike' || it.kind === 'run' ? workoutById(it.ref) : null; return w ? Math.round(compile(w, 1).total / 60) : null; } catch { return null; } };
   // How many more race-power minutes a long session really takes (a 90-min ride or 50-min run may have no room).
@@ -4324,7 +4331,7 @@ const calCtx = {
   setPlan: (p) => gym.setPlan(p),
   fallback: () => settings.location,
   doneToday: () => (actsByDate(P.iso(), P.iso())[P.iso()] || []).length > 0,
-  acts: actsByDate,
+  acts: doneByDate,
   describe,
   options: (kind, loc, date) => planOptions(kind, loc, date),
   noGoSuggest,
