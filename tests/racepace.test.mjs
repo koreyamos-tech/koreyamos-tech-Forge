@@ -1,0 +1,57 @@
+// The race pacer (js/racepace.js): simulated races. Run: node tests/racepace.test.mjs
+import { RacePacer, bestTime, checkGoal, planOf, planTime, effOf, restNorm, MI } from '../js/racepace.js';
+import { fractionFor } from '../js/runcp.js';
+
+let fails = 0;
+const ok = (c, m) => { if (!c) fails++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
+const f = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }, gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.283 * rnd());
+const K = 10000, CP = 212, EFF = 0.01167;   // Korey's Dec 2026 numbers: 209 W at 2.44 m/s, CP about 212
+
+// A runner with his own real limits: he follows the target with some lag and wobble, and slows by 12% when the tank is empty.
+function race({ goal, cp = CP, tau = 60, eff = EFF, tcp = cp, teff = eff, hill = 0, long = 0, marks = 0, fast = 0, gap = 0, hr = null, hrMax = 0 }) {
+  const P = new RacePacer({ dist: K, goal, eff, cp, tau, hrMax }), full = tau * tcp, held = tcp * fractionFor(bestTime(K, { cp: tcp, tau, eff: teff }));
+  let w = full, empty = false, d = 0, raw = 0, t = 0, o = { target: P.target }, pw = o.target, mk = 1, lo = 1e9, hi = 0, jump = 0, blown = 0, was = null, out = false; const states = {}, projs = [];
+  while (d < K && t < 3 * 3600) {
+    t++; let aim = o.target; if (d / K < fast) aim *= 1.07; pw += (aim - pw) / 8;
+    let p = pw * (1 + 0.03 * gauss());
+    if (w <= 0) empty = true; if (w > full * 0.25) empty = false; if (empty) { p = Math.min(p, held * 0.88); blown++; }
+    w = p > held ? Math.max(0, w - (p - held)) : Math.min(full, w + (held - p) * ((full - w) / full));
+    const v = teff * p * (1 + hill * Math.sin(d / 400)); d += v; raw += v * (1 + long);
+    if (marks && d >= mk * marks) { P.mark(mk * marks); mk++; }
+    o = P.tick({ t, raw, p: gap && t > 1200 && t < 1200 + gap ? null : Math.round(p), hr });
+    if (was != null) jump = Math.max(jump, Math.abs(o.target - was)); was = o.target;
+    if (d / K < 0.95) { lo = Math.min(lo, o.target); hi = Math.max(hi, o.target); } states[o.state] = (states[o.state] || 0) + 1; if (!o.reach) out = true; if (t % 60 === 0) projs.push(o.proj);
+  }
+  return { t, o, lo, hi, jump, blown, states, projs, out, P };
+}
+const G = 69 * 60;
+
+ok(Math.abs(effOf([{ p: 209, v: 2.44 }, { p: 133, v: 1.38 }, { p: 226, v: 2.6 }, { p: 0, v: 3 }]) - 0.0115) < 0.0005, 'speed per watt from his steady running');
+const best = bestTime(K, { cp: CP, eff: EFF });
+ok(Math.abs(best - 4084) < 5, `best 10K at CP ${CP}: ${f(best)}`);
+ok(['easy', 'good', 'limit', 'stretch', 'out'].join() === [75, 70, 68, 66.5, 62].map((m) => checkGoal({ dist: K, goal: m * 60, cp: CP, eff: EFF }).verdict).join(), 'a goal is judged against what he can hold');
+const plan = planOf({ dist: K, goal: G, eff: EFF });
+ok(plan.splits.length === 7 && plan.splits.at(-1).t === G && plan.segs[0].w < plan.segs[1].w && plan.segs.at(-1).w > plan.segs[1].w, `the plan ends on the goal, starts a touch easier and finishes stronger (${plan.segs.map((s) => s.w)} W)`);
+ok(Math.abs(planTime(K, K, G) - G) < 0.5 && planTime(0, K, G) === 0 && planTime(5000, K, G) > G / 2, 'the clock along the course');
+ok(Math.abs(restNorm(0.95) * (1 / 1.02) - 1 / 1.02 / 1.02) < 1e-9 || restNorm(0.95) < 1, 'the rest of the race is scaled to its own part of the plan');
+
+let r = race({ goal: G });
+ok(r.t <= G + 5 && r.t > best - 5 && !r.blown, `the right goal: ${f(r.t)} for ${f(G)}, never empty`);
+ok(r.jump <= 1 && r.hi - r.lo <= 12, `the target drifts, it never jumps (${r.lo}–${r.hi} W)`);
+r = race({ goal: G, hill: 0.08 }); ok(r.t <= G + 25 && !r.blown, `rolling hills: ${f(r.t)}`);
+r = race({ goal: G, fast: 0.15 }); ok(r.states.ease > 300 && !r.blown && r.t <= G + 5, `starts 7% too fast: told to ease, still makes it (${f(r.t)})`);
+r = race({ goal: G, teff: EFF * 0.97 }); ok(r.out && r.t < bestTime(K, { cp: CP, eff: EFF * 0.97 }) + 60, `headwind, out of reach: says so and runs the best left (${f(r.t)}, possible ${f(bestTime(K, { cp: CP, eff: EFF * 0.97 }))})`);
+r = race({ goal: G, teff: EFF * 1.03 }); ok(r.t < G - 60 && !r.blown, `a fast day: uses it (${f(r.t)})`);
+r = race({ goal: best * 0.95 }); ok(r.t < best + 30 && r.out, `a goal 5% too fast: best possible instead of blowing up (${f(r.t)} vs ${f(best)})`);
+r = race({ goal: G, tcp: CP * 0.96 }); ok(r.states.push > 100 && r.o.target > 0 && r.lo < 203, `a bad day: the target comes down to what he can hold (${r.lo} W, ${f(r.t)})`);
+const no = race({ goal: G, long: 0.015 }), yes = race({ goal: G, long: 0.015, marks: MI });
+ok(Math.abs(yes.P.scale - 1 / 1.015) < 0.004 && yes.t <= G, `watch 1.5% long: the mile markers correct it (${f(yes.t)}, without them ${f(no.t)})`);
+ok(!new RacePacer({ dist: K, goal: G, eff: EFF, cp: CP }).mark(MI), 'a marker tapped far from any marker does nothing');
+r = race({ goal: G, gap: 90 }); ok(r.t <= G + 20 && Number.isFinite(r.o.target), `the pod drops out for 90 s: carries on (${f(r.t)})`);
+r = race({ goal: G, hr: 180, hrMax: 183 }); ok(r.lo < race({ goal: G }).lo, 'heart rate at its ceiling early: a little less');
+ok(race({ goal: G }).projs.slice(5).every((x) => Math.abs(x - G) < 90), 'the finish time it shows stays close to the truth on a normal day');
+// Any goal, any day: never worse than sensible, never a wild number.
+let bad = 0; for (let i = 0; i < 120; i++) { const tcp = CP * (0.95 + 0.1 * rnd()), teff = EFF * (0.96 + 0.08 * rnd()), goal = best * (0.94 + 0.14 * rnd()), x = race({ goal, tcp, teff, hill: 0.06 * rnd(), long: 0.02 * rnd(), marks: rnd() < 0.5 ? MI : 0 }), b = bestTime(K, { cp: Math.min(CP, tcp), eff: teff }); if (!(x.t < Math.max(goal, b) * 1.035) || x.lo < 150 || x.hi > 1.13 * CP) { bad++; console.log('  ', f(goal), f(b), f(x.t), x.lo, x.hi, (tcp / CP).toFixed(2), (teff / EFF).toFixed(2)); } }
+ok(!bad, `120 random race days: always within 3.5% of the goal or of what was possible (${bad} off)`);
+console.log(fails ? `${fails} FAILED` : 'ALL PASS');

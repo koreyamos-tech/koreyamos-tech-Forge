@@ -1,0 +1,140 @@
+// Race pacer (Korey, Dec 25 2026: "a race pace live pace controller during the race. Referencing my training. Putting in a
+// goal and figuring out the best pacing throughout the race that keeps me on track").
+// Pure module, no DOM (tests: node tests/racepace.test.mjs). The watch runs the same code in Swift
+// (native/forge-watch-app/ForgeWatch/RacePacer.swift) — keep the two alike; tests/racepace-parity.sh compares them on the Mac.
+//
+// The idea: power is the effort he can hold, the clock is the score. Speed = eff × watts (eff: metres per second per watt,
+// from his own steady running), so goal time → speed → watts. What he can hold for the race = the power–duration model
+// Forge already uses (runcp.powerFor: CP, W′ and the slow fade past 40 min).
+//   Plan: even effort, a touch under for the first tenth, the rest of the tank in the last tenth. Even pacing is what
+//   holds up in the research on 5–42 km races (Tucker 2006, Lima-Silva 2010, Santos-Lozano 2014); starting fast is what
+//   wrecks slower runners' second half.
+//   Live: every second it re-solves the race — distance left, time left, what's left in the tank — and moves the target a
+//   little. It spreads what was lost over the whole rest of the race, never sprints after it, and never asks for more
+//   than he can hold to the line. Out of reach → it paces the best time still possible and says so.
+
+import { fractionFor, powerFor } from './runcp.js';
+
+export const MI = 1609.344;
+// Effort by how far into the race (fraction of the distance → factor on the average).
+export const SHAPE = [[0.1, 0.985], [0.7, 1], [0.9, 1.005], [1, 1.02]];
+export const BAND = 0.03;            // on target within ± 3%
+const CHASE = 1.04;                  // before the last fifth: at most this much over the plan to win time back
+const PRIOR = 300;                   // seconds of racing that weigh as much as his training speed-per-watt
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+// The factor at a distance, and what scales the rest of the race so its average effort comes out right.
+export const shapeAt = (x) => (SHAPE.find(([to]) => x < to) || SHAPE[SHAPE.length - 1])[1];
+export function restNorm(x) {
+  let from = clamp(x, 0, 0.999), w = 0, t = 0;
+  for (const [to, f] of SHAPE) { if (to <= from) continue; w += to - from; t += (to - from) / f; from = to; }
+  return t / w;
+}
+
+// ---------------------------------------------------------------- from training
+// Metres per second per watt on steady running: the median of his recent steady blocks ({ p watts, v m/s }).
+export function effOf(blocks) {
+  const r = (blocks || []).filter((b) => b && b.p > 80 && b.v > 1.2 && b.v < 7).map((b) => b.v / b.p).filter((e) => e > 0.006 && e < 0.025);
+  return r.length ? median(r) : null;
+}
+// Seconds for a distance at the most he can hold.
+export function bestTime(dist, { cp, tau = 60, eff }) {
+  if (!(dist > 0 && cp > 0 && eff > 0)) return null;
+  let t = dist / (cp * eff);
+  for (let i = 0; i < 40; i++) t = dist / (eff * powerFor(t, cp, tau));
+  return t;
+}
+// Is the goal real? ratio = watts it needs / watts he can hold that long.
+export function checkGoal({ dist, goal, cp, tau = 60, eff }) {
+  const best = bestTime(dist, { cp, tau, eff });
+  if (!best || !(goal > 0)) return null;
+  const need = dist / goal / eff, can = powerFor(goal, cp, tau), ratio = need / can;
+  const verdict = ratio <= 0.96 ? 'easy' : ratio <= 0.99 ? 'good' : ratio <= 1.015 ? 'limit' : ratio <= 1.045 ? 'stretch' : 'out';
+  return { best: Math.round(best), need: Math.round(need), can: Math.round(can), ratio, verdict, pct: need / cp };
+}
+// The plan: watts by distance, and the clock at each mark (every km or mile, and the finish).
+export function planOf({ dist, goal, eff }, unit = MI) {
+  const avg = dist / goal / eff, n = restNorm(0);
+  const segs = SHAPE.map(([to, f], i) => ({ from: Math.round((i ? SHAPE[i - 1][0] : 0) * dist), to: Math.round(to * dist), w: Math.round(avg * f * n) }));
+  const marks = []; for (let m = unit; m < dist - 0.05 * unit; m += unit) marks.push(m); marks.push(dist);
+  return { avg: Math.round(avg), segs, splits: marks.map((m, i) => { const t = planTime(m, dist, goal); return { n: i + 1, m, t: Math.round(t), lap: Math.round(t - (i ? planTime(marks[i - 1], dist, goal) : 0)) }; }) };
+}
+// The clock the plan has at a distance.
+export function planTime(d, dist, goal) {
+  const x = clamp(d / dist, 0, 1), n = restNorm(0); let from = 0, t = 0;
+  for (const [to, f] of SHAPE) { if (x <= from) break; t += (Math.min(x, to) - from) / (f * n); from = to; }
+  return t * goal;
+}
+
+// ---------------------------------------------------------------- the race, second by second
+export class RacePacer {
+  constructor({ dist, goal, eff, cp, tau = 60, hrMax = 0 }) {
+    Object.assign(this, { dist, goal, eff0: eff, cp, tau, hrMax });
+    this.raw = 0; this.scale = 1; this.baseRaw = 0; this.base = 0;     // course distance: watch distance, corrected at the markers
+    this.t = 0; this.work = 0; this.workT = 0; this.w = tau * cp;       // joules above CP left
+    this.cpHeld = cp * fractionFor(Math.max(goal, bestTime(dist, { cp, tau, eff }) || goal));
+    this.held0 = this.cpHeld;
+    this.recent = [];                                                   // [seconds, watts] of the last 2 minutes
+    this.target = this.planW(0); this.state = 'hold'; this.off = 0; this.offWas = 'hold'; this.hot = 0; this.low = 0; this.proj = goal;
+  }
+  get d() { return Math.min(this.dist, this.base + (this.raw - this.baseRaw) * this.scale); }
+  // Metres per second per watt: his training, with what this race has shown so far (hills and wind even out over it).
+  get eff() { return this.workT > 60 && this.work > 0 ? clamp((this.eff0 * PRIOR + (this.d / this.work) * this.workT) / (PRIOR + this.workT), this.eff0 * 0.88, this.eff0 * 1.12) : this.eff0; }
+  planW(x) { return (this.dist / this.goal / this.eff) * shapeAt(x) * restNorm(0); }
+  // The most he can average for the time still to run.
+  hold(left) { return this.cpHeld + this.w / Math.max(left, 60); }
+  // At a course marker (km or mile): the watch reads a little long (or short) — from here on it's corrected.
+  mark(m) {
+    const seen = this.raw - this.baseRaw, was = this.d;
+    if (!(m > this.base) || Math.abs(m - was) > 0.06 * m + 60) return false;      // not the marker he's at
+    if (seen > 400) this.scale = clamp((m - this.base) / seen, 0.95, 1.05);
+    this.base = m; this.baseRaw = this.raw;
+    return true;
+  }
+  // One reading: t = race clock (s), raw = watch distance (m), p = watts (null: pod gone), hr.
+  tick({ t, raw, p, hr = null }) {
+    const dt = clamp(t - this.t, 0, 5); this.t = t; if (raw > this.raw) this.raw = raw;
+    if (p > 0 && dt > 0) {
+      this.work += p * dt; this.workT += dt;
+      const full = this.tau * this.cp;
+      this.w = p > this.cpHeld ? Math.max(0, this.w - (p - this.cpHeld) * dt) : Math.min(full, this.w + (this.cpHeld - p) * ((full - this.w) / full) * dt);
+      this.recent.push([t, p]); while (this.recent.length && t - this.recent[0][0] > 120) this.recent.shift();
+    }
+    const d = this.d, x = d / this.dist, left = Math.max(0, this.dist - d), eff = this.eff;
+    if (left <= 0) return this.out({ done: true, left: 0, gap: this.goal - t });
+    const plan = this.planW(x), clock = this.goal - t;
+    const need = clock > 1 ? (left / clock / eff) * shapeAt(x) * restNorm(x) : Infinity;
+    const can = this.hold(left / (eff * this.cpHeld));
+    let aim;
+    if (x >= 0.95) aim = Math.min(can, 1.12 * this.cp);                                // the last 5%: what's left
+    else if (x < 0.1) aim = Math.min(plan, can);                                       // never chase early
+    else if (need <= plan) aim = x < 0.6 ? Math.min(plan, Math.max(need, 0.985 * can)) : Math.max(Math.min(plan, can), 0.985 * can);   // ahead: keep the plan, from 60% on use what's there
+    else aim = Math.min(need, can, x < 0.8 ? plan * CHASE : Infinity);                 // behind: spread it over what's left
+    // Heart rate near its ceiling for a minute with a quarter of the race to go: a little less.
+    this.hot = this.hrMax > 0 && hr >= 0.97 * this.hrMax && x < 0.75 ? this.hot + dt : 0;
+    if (this.hot > 60) aim *= 0.98;
+    // He's been under it for two minutes: today he can hold less than Forge thought. Meet him halfway, again each minute.
+    this.low = this.state === 'push' && x >= 0.1 && x < 0.95 ? this.low + dt : 0;
+    // It comes back slowly while he holds what's asked.
+    if (this.low > 120) { const m = this.mean(120); if (m && m < this.cpHeld) this.cpHeld -= 0.35 * (this.cpHeld - m); this.low = 60; }
+    else if (this.state === 'hold') this.cpHeld += (this.held0 - this.cpHeld) * dt / 900;
+    this.target += clamp(aim - this.target, -0.25 * dt, 0.25 * dt);                    // it drifts, it never jumps
+    const p10 = this.mean(10), now = this.mean(120);
+    // Too much or too little for 6 s changes the word; 1% slack at the edge.
+    const e = p10 ? p10 / this.target - 1 : 0, edge = (s) => BAND + (this.state === s ? -0.01 : 0.01);
+    const s = !p10 ? 'hold' : e > edge('ease') ? 'ease' : e < -edge('push') ? 'push' : 'hold';
+    if (s === this.state || s !== this.offWas) this.off = 0; else this.off += dt;
+    this.offWas = s; if (this.off >= 6 || s === 'hold') { this.state = s; if (s === 'hold') this.off = 0; }
+    // Finish at the power of the last two minutes, or what he can hold when that's less.
+    const v = eff * (now ? Math.min(now, can) : this.target), proj = t + left / v;
+    this.proj = t < 60 ? this.goal : this.proj + (proj - this.proj) * Math.min(1, dt / 20);
+    return this.out({ done: false, left, gap: planTime(d, this.dist, this.goal) - t, can, need });
+  }
+  mean(secs) { let s = 0, n = 0; for (const [at, p] of this.recent) if (this.t - at < secs) { s += p; n++; } return n ? s / n : null; }
+  // reach: can the goal still be made at what he can hold? tank: 0 – 1 of W′ left.
+  out({ done, left, gap, can = 0, need = 0 }) {
+    return { done, d: this.d, left, target: Math.round(this.target), lo: Math.round(this.target * (1 - BAND)), hi: Math.round(this.target * (1 + BAND)),
+      state: this.state, proj: Math.round(done ? this.t : this.proj), gap: Math.round(gap), tank: this.w / (this.tau * this.cp), reach: done ? gap >= 0 : need <= can * 1.01 };
+  }
+}
