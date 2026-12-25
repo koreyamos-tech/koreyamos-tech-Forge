@@ -261,6 +261,7 @@ struct RaceStart: View {
                 Text("At each \(race.unit ?? 1609 > 1500 ? "mile" : "km") marker tap the flag: it corrects the distance.").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
             }
         }
+        .defaultScrollAnchor(demoAnchor)
         .onAppear { Stryd.shared.start() }
     }
     var practice: RacePlan {
@@ -308,7 +309,7 @@ struct RaceMetrics: View {
             HStack(spacing: 2) {
                 Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
                 Metric(value: fmtPace(wm.paceSpeed), unit: "/mi", color: .primary)
-                Metric(value: String(format: "%.2f", (o?.left ?? wm.race?.dist ?? 0) / wm.raceUnit), unit: wm.raceUnit > 1500 ? "mi to go" : "km to go", color: .primary)
+                Metric(value: String(format: "%.2f", (o?.left ?? wm.race?.dist ?? 0) / wm.raceUnit), unit: wm.raceUnit > 1500 ? "mi left" : "km left", color: .primary)
                 Button { wm.atMarker() } label: {
                     VStack(spacing: 0) {
                         Image(systemName: "flag.fill").font(.system(size: 13, weight: .bold))
