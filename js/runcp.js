@@ -50,8 +50,8 @@ export function perSecond(time, vals, maxGap = 5) {
 // What the estimate needs from one run: its best powers and its steady stretches.
 // cp: also its work intervals with their settled heart rate (js/runpush.js).
 export function runFacts({ time, watts, hr, v }, cp = 0) {
-  const p = perSecond(time, watts), h = perSecond(time, hr);
-  return { mmp: mmpOf(p), blocks: steadyBlocks(p, h, perSecond(time, v)), ...(cp ? { reps: repsOf(p, h, cp) } : {}) };
+  const p = perSecond(time, watts), h = perSecond(time, hr), sp = perSecond(time, v);
+  return { mmp: mmpOf(p), blocks: steadyBlocks(p, h, sp), ...(cp ? { reps: repsOf(p, h, cp, v?.length ? sp : null) } : {}) };
 }
 // A watch run's record (rows [t, dist m, power, hr, ...], missing = -1) → the same.
 export function trackFacts(rows, cp = 0) {

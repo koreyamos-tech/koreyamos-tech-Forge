@@ -27,7 +27,7 @@ struct RunSummary {
     var workoutId: String? = nil  // the Forge workout that was run (nil = free run), so the phone can name and describe it
     var plan: RunWorkout? = nil   // that workout as it was run (description, zone, steps) — the phone keeps it as it was
     var race: RacePlan? = nil     // a race run with the pacer: its goal …
-    var finish: Double? = nil     // … and the race clock at the end
+    var finish: Double? = nil     // … and its time (none when he stopped before 95% of the distance)
     // Average pace in m/s (distance over moving time), for the "/mi" on the finish screen.
     var speed: Double? { time > 0 && miles > 0 ? miles * 1609.344 / time : nil }
 }
@@ -174,8 +174,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var raceWas = "hold"
     private var raceNudge = Date.distantPast
     private var outOfReach = 0.0
-    private var saidReach = false, saidLast = false, saidEnd = false
-    private(set) var raceFinish: Double?  // race clock when the distance was covered
+    private var saidReach = false, saidLast = false, saidEnd = false, saidDone = false
+    // The last second he was running, by the race clock. The finish time is this, not the second the pod says 10.00 km:
+    // a watch reads a course a little long, so that comes before the real line.
+    @Published private(set) var raceFinish: Double?
     @Published var summary: RunSummary?
     @Published var error: String?
     // Swim
@@ -288,8 +290,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         target = o.done ? nil : Double(o.target)
         if raceNote != nil, now >= raceNoteUntil { raceNote = nil }
         let dev = WKInterfaceDevice.current()
+        if power == nil || Double(power ?? 0) >= 0.6 * r.cp { raceFinish = clock }
         if o.done {
-            if raceFinish == nil { raceFinish = clock; dev.play(.success) }
+            if !saidDone { saidDone = true; dev.play(.success) }
             targetState = .inZone
             return
         }
@@ -437,7 +440,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = nil; builderDistance = 0; strydDistance = 0; podSpeed = 0; podBase = nil; gapSinceBase = false; gapAt = nil; gapWristAt = nil; gapWrist = nil; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
-        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; raceFinish = nil
+        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
@@ -594,7 +597,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout, race: race, finish: race == nil ? nil : raceFinish ?? raceClock)
+                saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout, race: race,
+                finish: (pace?.d ?? 0) >= 0.95 * (race?.dist ?? .infinity) ? raceFinish ?? raceClock : nil)
             summary = sum
             flushDistance(b, upTo: Date())
             Stryd.shared.stop()

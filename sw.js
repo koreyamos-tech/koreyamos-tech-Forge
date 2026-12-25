@@ -8,7 +8,7 @@ const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg',
   'js/ble.js', 'js/body.js', 'js/calendar.js', 'js/dircon.js', 'js/cycling.js', 'js/engine.js', 'js/fatigue.js', 'js/health.js', 'js/lifter.js', 'js/main.js',
-  'js/metrics.js', 'js/native-ble.js', 'js/native-health.js', 'js/native-watch.js', 'js/plan.js', 'js/progress.js', 'js/progress-ui.js', 'js/history.js', 'js/sim.js', 'js/smooth.js', 'js/store.js', 'js/strain.js', 'js/support.js', 'js/stress.js', 'js/runs.js', 'js/runpush.js', 'js/runcp.js', 'js/strava.js', 'js/sync.js', 'js/today.js', 'js/tri.js',
+  'js/metrics.js', 'js/native-ble.js', 'js/native-health.js', 'js/native-watch.js', 'js/plan.js', 'js/progress.js', 'js/racepace.js', 'js/progress-ui.js', 'js/history.js', 'js/sim.js', 'js/smooth.js', 'js/store.js', 'js/strain.js', 'js/support.js', 'js/stress.js', 'js/runs.js', 'js/runpush.js', 'js/runcp.js', 'js/strava.js', 'js/sync.js', 'js/today.js', 'js/tri.js',
   'js/tonal.js', 'js/workouts.js', 'js/readiness.js', 'js/guard.js', 'js/howwent.js',
   'js/gym/demo3d.js', 'js/gym/engine.js', 'js/gym/exercises.js', 'js/gym/howto.js', 'js/gym/moves.js', 'js/gym/ui.js',
   'js/vendor/OrbitControls.js', 'js/vendor/three.module.min.js',

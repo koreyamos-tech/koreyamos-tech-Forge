@@ -272,7 +272,7 @@ struct RaceMetrics: View {
         VStack(spacing: 2) {
             HStack(alignment: .top, spacing: 4) {
                 VStack(alignment: .leading, spacing: -2) {
-                    Text(o?.done == true ? "FINISHED" : "FINISH").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                    Text(o?.done == true ? "TIME" : "FINISH").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                     Text(fmtTime(o?.done == true ? (wm.raceFinish ?? 0) : Double(o?.proj ?? Int(wm.race?.goal ?? 0))))
                         .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                 }
@@ -320,7 +320,7 @@ struct RaceMetrics: View {
     }
     var word: String {
         guard let o = wm.pace else { return "HOLD" }
-        if o.done { return "DONE" }
+        if o.done { return "TO THE LINE" }
         return o.state == "push" ? "▲ PUSH" : o.state == "ease" ? "▼ EASE OFF" : "HOLD"
     }
     var color: Color {
@@ -646,6 +646,9 @@ struct SummaryView: View {
             VStack(spacing: 6) {
                 Text(s.name).font(.headline).lineLimit(2).multilineTextAlignment(.center)
                 Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                    if let r = s.race, let f = s.finish {
+                        GridRow { tile(fmtTime(f), "finish"); tile(fmtTime(r.goal), f <= r.goal ? "goal ✓" : "goal") }
+                    }
                     GridRow { tile(String(format: "%.2f", s.miles), "miles"); tile(fmtPace(s.speed), "/mi pace") }
                     GridRow { tile(s.avgPower.map(String.init) ?? "--", "avg W"); tile(s.avgHr.map(String.init) ?? "--", "avg ♥") }
                     GridRow { SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: .orange); tile(fmtTime(s.time), "time") }
@@ -665,7 +668,7 @@ struct SummaryView: View {
                 }
                 Text("✓ saves to Apple Health and sends it to Forge on your iPhone").font(.system(size: 10))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if let z = s.inZone { row("On target ±8%", "\(z)%") }
+                if let z = s.inZone { row(s.race == nil ? "On target ±8%" : "On pace ±3%", "\(z)%") }
                 if let u = s.under, let o = s.over { row("Under / over", "\(u)% / \(o)%") }
                 if let d = s.drift { row("HR drift", String(format: "%+.1f%%", d)) }
                 if !prog.isEmpty {

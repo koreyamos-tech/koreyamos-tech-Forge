@@ -12,7 +12,8 @@ export const MAX_STEP = { conservative: 0, standard: 2, aggressive: 4 };
 export const LIFT = 0.01;
 
 // p, hr: one value per second. A rep = 2½ min or longer at ≥ 80% CP (10 s average; a dip under 10 s doesn't end it).
-export function repsOf(p, hr, cp) {
+// v (optional): speed per second → each rep's own, after its first 20 s (the race pacer's metres per watt).
+export function repsOf(p, hr, cp, v = null) {
   if (!p?.length || !(cp > 0)) return [];
   const out = [], on = [];
   let sum = 0;
@@ -21,7 +22,8 @@ export function repsOf(p, hr, cp) {
     if (b - a < 150) return;
     // Heart rate takes 1–2 min to catch up with the power: only what comes after 90 s says what the rep cost.
     const P = p.slice(a, b), H = (hr || []).slice(a + 90, b).filter((x) => x > 60);
-    out.push({ secs: b - a, p: Math.round(P.reduce((t, x) => t + (x || 0), 0) / P.length), hr: H.length >= (b - a - 90) * 0.6 ? Math.round(H.reduce((t, x) => t + x, 0) / H.length) : null });
+    const V = v ? v.slice(a + 20, b).filter((x) => x > 0.5) : [];
+    out.push({ secs: b - a, p: Math.round(P.reduce((t, x) => t + (x || 0), 0) / P.length), ...(v ? { v: V.length > (b - a) / 2 ? +(V.reduce((t, x) => t + x, 0) / V.length).toFixed(3) : null } : {}), hr: H.length >= (b - a - 90) * 0.6 ? Math.round(H.reduce((t, x) => t + x, 0) / H.length) : null });
   };
   let a = null, off = 0;
   for (let i = 0; i < on.length; i++) {

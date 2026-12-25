@@ -25,6 +25,7 @@ import * as T from './tri.js';
 import * as RX from './runs.js';
 import * as RP from './runpush.js';
 import * as RCP from './runcp.js';
+import * as RPC from './racepace.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
 import * as RD from './readiness.js';
@@ -2380,7 +2381,8 @@ function syncWatch(planned) {
       }
     }
   } catch (e) { console.warn(e); }
-  sendWatchContext(watchContext({ settings, runs, todayId, swims, todaySwim: todaySwim?.id || null, lift, todayDate: today, days, swimDays }));
+  const race = raceSpec();
+  sendWatchContext(watchContext({ settings, runs, race: race?.goal && (!race.date || race.date >= today) ? raceForWatch(race) : null, todayId, swims, todaySwim: todaySwim?.id || null, lift, todayDate: today, days, swimDays }));
 }
 
 
@@ -2419,7 +2421,7 @@ const strydOf = (a) => (/stryd/i.test(a.summary?.device || '') ? true : a.summar
 // Is this Strava run still to be read? New ones; one that failed (up to 3 tries); a "no power" answer once more after a day.
 function runPwWanted(h, now) {
   if (!h) return true;
-  if (h.mmp) return !h.reps && now - h.at < 42 * 864e5;   // read before Forge looked at its work intervals
+  if (h.mmp) return (!h.reps || (h.reps.length > 0 && h.reps[0].v === undefined)) && now - h.at < 42 * 864e5;   // read before Forge looked at its work intervals (or their speed)
   if (h.none) return (h.tries || 1) < 2 && now - (h.noneAt || 0) > 864e5;
   return (h.fails || 0) < 3;
 }
@@ -2433,12 +2435,16 @@ async function fetchRunPower() {
     // Newest first, 8 per go (Strava allows 100 reads per 15 min; the rest come a minute later).
     const all = (strava.cached()?.activities || []).filter((a) => a.sport === 'run' && a.summary?.avgPower && (a.summary.secs || 0) >= 600
       && a.startedAt >= cut && !strava.isOwn(a) && strydOf(a) !== false && runPwWanted(have['s' + a.stravaId], now)).sort((a, b) => b.startedAt - a.startedAt);
-    const want = all.slice(0, 8);
+    // The watch's own runs are known from its record; one from before the interval speeds were kept is read back from the
+    // file Forge sent to Strava.
+    const mine = (strava.cached()?.activities || []).filter((a) => /^forge-wr\d/.test(a.external || '') && have[a.external.slice(6)]?.mmp && runPwWanted(have[a.external.slice(6)], now));
+    const want = [...mine, ...all].slice(0, 8);
     let failed = false;
     for (const a of want) {
-      const k = 's' + a.stravaId, h = have[k];
+      const own = /^forge-wr\d/.test(a.external || ''), k = own ? a.external.slice(6) : 's' + a.stravaId, h = have[k];
       try {
         const j = await strava.streams(settings, a.stravaId);
+        if (own) { const f = j.watts?.length ? RCP.runFacts(j, settings.cp) : null; have[k] = { ...h, reps: f?.reps?.length ? f.reps : (h.reps || []).map((x) => ({ ...x, v: x.v ?? null })) }; continue; }
         have[k] = j.watts?.length ? { at: a.startedAt, name: a.name || '', secs: a.summary.secs, stryd: strydOf(a), ...RCP.runFacts(j, settings.cp) }
           : h?.mmp ? { ...h, reps: [] } : { at: a.startedAt, none: true, noneAt: now, tries: (h?.tries || 0) + 1 };
       } catch (e) {
@@ -2836,7 +2842,7 @@ function showRunLive(m) {
   el.querySelector('.rl-main').innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
     : `<div class="rl-top"><span>⌚ ${m.name || 'Run'}${m.si != null && m.sn ? ` · step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
       <div class="rl-p" style="color:${zc}">${p ?? '–'}<small style="font-size:18px"> W</small></div>
-      <div class="rl-z">${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}</div>
+      <div class="rl-z">${m.proj ? `Finish ${fmtRace(m.proj)} · ${Math.abs(m.gap)} s ${m.gap >= 0 ? 'ahead' : 'behind'}${m.target ? ` · hold ${m.target} W` : ''}` : `${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}`}</div>
       <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>
       <div class="btnrow" style="margin-top:8px"><button class="btn" data-rl="pause">⏸ Pause</button></div>`;
   // No word from the watch for 20 s (phone locked, out of range): hide until it talks again.
@@ -2884,6 +2890,13 @@ function watchGymDone(x) {
   renderRateCard();
 }
 // A run finished on the watch: its numbers (on target ±8%, under/over, HR, drift) and "How did that feel?".
+// "Finished in 1:08:39, 21 s under your goal of 1:09:00."
+function raceResult(r) {
+  const goal = fmtRace(Math.round(r.goal)), what = r.rehearsal ? 'Practice at race pace' : 'Race';
+  if (!r.finish) return `${what}, goal ${goal}. Stopped before the finish.`;
+  const d = Math.round(r.finish - r.goal), by = Math.abs(d) >= 60 ? fmtRace(Math.abs(d)) : `${Math.abs(d)} s`;
+  return `${what}: finished in ${fmtRace(Math.round(r.finish))}, ${d === 0 ? `right on your goal of ${goal}` : `${by} ${d < 0 ? 'under' : 'over'} your goal of ${goal}`}.`;
+}
 function watchRunDone(x) {
   // Once by its id — and a run the watch sends again (from its own run record, `recovered`) is skipped when one
   // starting within 10 min is already logged, from the watch or Strava.
@@ -2896,7 +2909,12 @@ function watchRunDone(x) {
   // a name, then the workout is looked up now and kept if its name matches).
   const { steps: wSteps, desc: wDesc, cat: wCat, ...row } = x;
   const idNow = runIdOf(row);
-  if (!idNow.free && row.name && (wDesc || wSteps)) row.wk = { id: row.workoutId || null, name: row.name, desc: wDesc || '', steps: H.stepsLine(wSteps), cat: wCat || null };
+  if (row.race) {
+    // Paced by the race pacer: its ±3% isn't the ±8% runs are judged by, and its target follows the race, so the
+    // on-target numbers say nothing about how hard it was. The result is the finish time.
+    delete row.comp; delete row.under; delete row.over;
+    row.wk = { id: null, name: row.name, desc: raceResult(row.race), steps: '', cat: row.race.rehearsal ? 'Tempo' : 'Threshold' };
+  } else  if (!idNow.free && row.name && (wDesc || wSteps)) row.wk = { id: row.workoutId || null, name: row.name, desc: wDesc || '', steps: H.stepsLine(wSteps), cat: wCat || null };
   else if (idNow.w) row.wk = snapOf(idNow.w);
   x = row;
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
@@ -3164,7 +3182,7 @@ function howOfRide(ride) {
 function howOfRun(r) {
   const id = r.wk ? null : runIdOf(r);
   return { sport: 'run', cat: r.wk?.cat || (id && !id.free ? id.w?.cat : null) || null, secs: r.secs || 0, comp: r.comp ?? null, under: r.under ?? null, over: r.over ?? null,
-    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp, rep: r.start ? repsAt(r.start) : null };
+    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp, rep: r.start ? repsAt(r.start) : null, ...(r.race && !r.race.rehearsal ? { race: true } : {}) };
 }
 // Any ride or run as allActivities has it; plan = also look up the plan's workout / role for that day when the
 // activity itself doesn't say what it was (Strava, a nameless watch run).
@@ -3813,6 +3831,65 @@ function raceTabLabel() {
   if (t) t.textContent = T.raceOf(raceType()).short;
   const h = document.querySelector('#view-race > h2.h'); if (h) h.textContent = T.raceOf(raceType()).short;
 }
+// ---------------------------------------------------------------- race pacer (js/racepace.js)
+// Korey: "a race pace live pace controller during the race. Referencing my training. Putting in a goal and figuring out
+// the best pacing throughout the race". Run races only. The goal (cyc.plan.goal, seconds) and the course's markers
+// (cyc.plan.unit) sync with the race; the watch gets the plan with every context, so it paces without the phone.
+function raceSpec() {
+  const p = cyc().plan, RT = T.raceOf(raceType());
+  if (RT.sports.join() !== 'run' || !(settings.cp > 0)) return null;
+  const st = runCpState(), e = RPC.effFromRuns(runCpRuns(), { cp: settings.cp, re: ui.runCpRes?.re || st.re || null, kg: settings.weight || 80 });
+  if (!e) return { need: true, short: RT.short };
+  const dist = RT.short === '10K' ? 10000 : RT.short === '5K' ? 5000 : RT.dist.run === 21097 ? 21097.5 : RT.dist.run;
+  return { name: p.eventName || RT.label, short: RT.short, dist, goal: p.goal || null, date: p.event || null, unit: p.unit === 'km' ? 1000 : RPC.MI, cp: settings.cp, tau: st.tau || 60, hrMax: settings.maxHr || 0, ...e };
+}
+const raceForWatch = (r) => ({ name: r.name, dist: r.dist, goal: r.goal, eff: +r.eff.toFixed(6), cp: r.cp, tau: r.tau, hrMax: r.hrMax || null, date: r.date, unit: r.unit });
+const GOAL_SAY = {
+  easy: ['var(--good)', 'Within reach', 'Your training says you can go faster than this.'],
+  good: ['var(--good)', 'A good goal', 'Right for your training, with a little in hand.'],
+  limit: ['var(--good)', 'Right at your limit', 'This is what your training says you can do on a good day.'],
+  stretch: ['var(--warn)', 'A stretch', 'A little more than your training shows. Everything has to go right.'],
+  out: ['var(--bad)', 'Too fast for now', 'More than your training shows. The pacer would drop to the best time you can still run.'],
+};
+function parseGoal(v) {
+  const a = String(v || '').trim().split(/[:.\s]+/).map(Number);
+  if (!a.length || a.some((x) => !Number.isFinite(x) || x < 0)) return null;
+  return a.length === 3 ? a[0] * 3600 + a[1] * 60 + a[2] : a.length === 2 ? (a[0] < 5 && a[1] < 60 ? a[0] * 3600 + a[1] * 60 : a[0] * 60 + a[1]) : a[0] * 60;
+}
+function racePacerCard() {
+  const r = raceSpec();
+  if (!r) return '';
+  if (r.need) return `<div class="card" id="race-pacer"><div class="fc-title">Race pacer</div><p class="fine">Do one run with your Stryd and Forge can work out your ${esc(r.short)} goal and pace it live on your watch.</p></div>`;
+  const best = Math.round(RPC.bestTime(r.dist, r)), pace = (s) => fmtRace(Math.round(s / (r.dist / 1609.344))), c = r.goal ? RPC.checkGoal(r) : null, pl = r.goal ? RPC.planOf(r, r.unit) : null;
+  const near = (x) => Math.round(x / 15) * 15, chips = [['Safe', near(best * 1.03)], ['On form', near(best * 1.005)], ['Stretch', near(best * 0.975)]];
+  const [col, head, say] = c ? GOAL_SAY[c.verdict] : [];
+  const room = r.rep?.hr ? RP.roomOf(runCpRuns().filter((x) => Date.now() - x.at < 30 * 864e5).flatMap((x) => x.reps || []), { cp: r.cp, hrMax: hrBounds().max }) : null;
+  const u = r.unit === 1000 ? 'km' : 'mi';
+  return `<div class="card" id="race-pacer">
+    <div class="fc-head"><span class="fc-title">Race pacer</span><span class="meta">live on your watch</span></div>
+    <p class="fc-para">Your training says about <b>${fmtRace(best)}</b> for the ${esc(r.short)} right now: ${pace(best)} a mile at ${Math.round(r.dist / best / r.eff)} W.</p>
+    ${r.from === 'reps' && r.rep ? `<p class="fine">From ${r.n} race-pace intervals, like ${new Date(r.rep.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}: ${r.rep.p} W at ${fmtPace(r.rep.v)} a mile${r.rep.hr ? `, heart rate ${r.rep.hr}` : ''}.${room && room.room >= RP.ROOM ? ` Your heart rate there was about ${room.room} beats lower than I’d expect at that effort, so you may be faster than this. A CP test on fresh legs would tell.` : ''}</p>` : '<p class="fine">It gets sharper as you do race-pace runs with the Stryd.</p>'}
+    <label class="field"><span>Goal time</span><input id="race-goal" inputmode="numeric" value="${r.goal ? fmtRace(r.goal) : ''}" placeholder="${fmtRace(near(best * 1.005))}"></label>
+    <div class="chips wrap" id="race-goals">${chips.map(([n, s]) => `<button class="chip ${r.goal === s ? 'on' : ''}" data-goal="${s}">${n} ${fmtRace(s)}</button>`).join('')}</div>
+    ${c ? `<div class="rp-say" style="--c:${col}"><b>${head}</b><div class="sub">${say} It takes ${c.need} W; you can hold about ${c.can} W for that long.</div></div>
+    <div class="fc-head" style="margin-top:12px"><span class="fc-title">The plan</span><span class="meta">avg ${pl.avg} W</span></div>
+    ${pl.segs.map((s, i) => `<div class="rc-row"><div class="rc-n">${[`First ${(s.to / (u === 'km' ? 1000 : 1609.344)).toFixed(1)} ${u}`, 'Middle', 'Late', `Last ${((s.to - s.from) / (u === 'km' ? 1000 : 1609.344)).toFixed(1)} ${u}`][i]}</div><div class="rc-d"><b>${s.w} W</b> · ${['hold back, let people go', 'steady, the same effort up and down hills', 'hold it, this is where it’s won', 'everything that’s left'][i]}</div></div>`).join('')}
+    <details><summary class="meta">Clock at each ${u === 'km' ? 'kilometer' : 'mile'}</summary><table class="rp-table"><tr><th>${u === 'km' ? 'Km' : 'Mile'}</th><th>Split</th><th>Clock</th></tr>${pl.splits.map((s, i) => `<tr><td>${i === pl.splits.length - 1 ? 'Finish' : s.n}</td><td>${fmtRace(s.lap)}</td><td>${fmtRace(s.t)}</td></tr>`).join('')}</table></details>` : ''}
+    <div class="gym-l">Markers on the course</div><div class="chips" id="race-unit"><button class="chip ${u === 'mi' ? 'on' : ''}" data-u="mi">Miles</button><button class="chip ${u === 'km' ? 'on' : ''}" data-u="km">Kilometers</button></div>
+    <p class="fine">${onWatch() ? (r.goal ? 'It’s on your watch under <b>Race pacer</b> and works without the phone.' : 'Set a goal and it goes to your watch.') : 'Runs on your Apple Watch through the Forge iPhone app.'} It shows your finish time, how far ahead or behind you are, and the watts to hold. If you lose time it spreads it over the rest of the race. <b>Tap the flag at each marker</b>: watches read a course a little long, and that corrects it. Try <b>Practice 2 miles</b> on the watch before race day.</p>
+  </div>`;
+}
+function bindRacePacer(root) {
+  const set = (k, v, msg) => { cyc().plan[k] = v; saveCyc(); renderRaceTab(); renderToday(); toast(msg); };
+  const goal = (s) => {
+    const r = raceSpec(), best = RPC.bestTime(r.dist, r);
+    if (!s || s < best * 0.6 || s > best * 2.5) { toast('Type it like 1:08:00'); return; }
+    set('goal', s, `Goal ${fmtRace(s)} saved`);
+  };
+  const f = root.querySelector('#race-goal'); if (f) f.onchange = () => (f.value.trim() ? goal(parseGoal(f.value)) : set('goal', null, 'Goal removed'));
+  root.querySelector('#race-goals')?.addEventListener('click', (e) => { const b = e.target.closest('[data-goal]'); if (b) goal(+b.dataset.goal); });
+  root.querySelector('#race-unit')?.addEventListener('click', (e) => { const b = e.target.closest('[data-u]'); if (b) set('unit', b.dataset.u, `Markers every ${b.dataset.u === 'km' ? 'kilometer' : 'mile'}`); });
+}
 function renderRaceTab() {
   const root = $('#race'); if (!root) return;
   const { r, n } = triAnalysis();
@@ -3836,6 +3913,7 @@ function renderRaceTab() {
       <p class="fine">${esc(RT.label)}: ${distTxt}. Forge counts back from race day: Base → Build (${wkTxt(bdW)} out) → Race-specific (${wkTxt(spW)}) → Taper (${tpW < 1.5 ? 'last week' : wkTxt(tpW)}) → Race week. Long sessions shrink in the taper; intensity stays. Your cycling plan uses the same date.</p>
       <p class="fine"><b>Strength</b> stays 4× a week all the way to race day. Late in the build it gets shorter on key cardio days so the race sessions get your best legs: ${sm('build', true) < 60 ? `about ${sm('build', true)} min in Build, ` : ''}${sm('specific', true)} min in Race-specific, ${sm('taper', false)} min in the taper — <b>never under 30, never dropped</b>. Lighter lifting (fewer sets) only in the last 7 days.</p>
     </div>
+    ${racePacerCard()}
     ${n ? `<div class="card">
       <div class="fc-head"><span class="fc-title">This week</span><span class="meta">${WHERE_LABEL[whereNow()]}</span></div>
       <p class="fc-para">${esc(weekParagraph(r))}</p>
@@ -3889,9 +3967,11 @@ function renderRaceTab() {
       <p class="fine">Off goes back to the plain cycling + strength week. With a race date set, the calendar always follows the race.</p></div>`}
     <p class="fine">From Strava (Stryd runs, Zwift/TrainerRoad rides, swims), Forge rides and swims on your watch, merged so each workout counts once. FTP and CP come from Settings.</p>`;
   const saveRace = (msg) => {
-    p.eventName = $('#race-name').value.trim(); p.event = $('#race-date').value || null; p.raceType = $('#race-type').value;
+    p.eventName = $('#race-name').value.trim(); p.event = $('#race-date').value || null; if (p.raceType !== $('#race-type').value) p.goal = null;      // a goal belongs to its distance
+    p.raceType = $('#race-type').value;
     triCache.at = 0; saveCyc(); syncRaceToPlan(); raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); toast(msg);
   };
+  bindRacePacer(root);
   $('#race-save').onclick = () => saveRace(p.event || $('#race-date').value ? 'Race saved' : 'Saved');
   $('#race-type').onchange = () => saveRace(`Training for: ${T.raceOf($('#race-type').value).label}`);
   $('#race-clear')?.addEventListener('click', () => { p.event = null; saveCyc(); renderRaceTab(); renderToday(); renderCycCard(); });
@@ -3912,9 +3992,9 @@ function renderRaceTab() {
 // trains (bottom of the ranges); only very low readiness (< 35) or possible illness swaps a session for an easy one.
 const raceName = () => cyc().plan.eventName || T.raceOf(raceType()).label;
 function raceCard() {
-  const run = runWeek(gym.planState());
+  const run = runWeek(gym.planState()), r = raceSpec();
   return `<div class="slot"><div class="num">★</div><div><div class="kind">Race day</div><div class="name">${esc(raceName())}</div>
-    <div class="meta">Nothing else is planned today.</div><div class="why">${run ? 'Warm up 10–15 min easy with 3 or 4 short pick-ups, start a touch slower than you want to, then race.' : 'A short, easy warm-up, start a touch slower than you want to, then race.'}</div></div></div>`;
+    <div class="meta">Nothing else is planned today.</div><div class="why">${run ? 'Warm up 10–15 min easy with 3 or 4 short pick-ups, start a touch slower than you want to, then race.' : 'A short, easy warm-up, start a touch slower than you want to, then race.'}${r?.goal ? ` Goal <b>${fmtRace(r.goal)}</b>: start Race pacer on your watch.` : ''}</div></div></div>`;
 }
 // `eased`: what the hard-session guard did to today's key run ('easy' | 'notch'); toRace: days to the race.
 function todayPlanLine(rd, { eased = null, toRace = null } = {}) {

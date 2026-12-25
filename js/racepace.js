@@ -38,6 +38,17 @@ export function effOf(blocks) {
   const r = (blocks || []).filter((b) => b && b.p > 80 && b.v > 1.2 && b.v < 7).map((b) => b.v / b.p).filter((e) => e > 0.006 && e < 0.025);
   return r.length ? median(r) : null;
 }
+// The same from his runs ({ at, name, reps [{secs, p, v, hr}], blocks [{p, v}] }) of the last 60 days: work intervals near
+// race power first (easy jogging gives fewer metres per watt), then steady running, then `re` (running effectiveness ÷ kg).
+// → { eff, from: 'reps' | 'steady' | 're', rep: the best rep to show }
+export function effFromRuns(runs, { cp, now = Date.now(), re = null, kg = 80 }) {
+  const near = (runs || []).filter((r) => now - r.at < 60 * 864e5 && r.stryd !== false).sort((a, b) => b.at - a.at);
+  const reps = near.flatMap((r) => (r.reps || []).filter((x) => x.v && x.secs >= 150 && x.p >= 0.88 * cp && x.p <= 1.12 * cp).map((x) => ({ ...x, at: r.at, name: r.name })));
+  if (reps.length >= 2) { const e = effOf(reps.slice(0, 20)); if (e) return { eff: e, from: 'reps', rep: reps.filter((x) => x.secs >= 240)[0] || reps[0], n: reps.length }; }
+  const steady = near.flatMap((r) => (r.blocks || []).filter((b) => b.v && b.p >= 0.7 * cp)), e = steady.length >= 2 ? effOf(steady) : null;
+  if (e) return { eff: e, from: 'steady', rep: null, n: steady.length };
+  return re && kg ? { eff: re / kg, from: 're', rep: null, n: 0 } : null;
+}
 // Seconds for a distance at the most he can hold.
 export function bestTime(dist, { cp, tau = 60, eff }) {
   if (!(dist > 0 && cp > 0 && eff > 0)) return null;

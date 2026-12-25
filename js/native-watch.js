@@ -33,9 +33,9 @@ export const toWatchSwim = (w) => ({
 // What the watch needs, as compact JSON.
 // lift = today's gym workout in the watch's shape (gym.toWatchLift), or null.
 // todayDate / days / swimDays: the next 7 days ('YYYY-MM-DD' → workout id) so the watch picks by its own date.
-export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null, lift = null, todayDate = null, days = null, swimDays = null }) {
+export function watchContext({ settings, runs, todayId, swims = [], todaySwim = null, lift = null, todayDate = null, days = null, swimDays = null, race = null }) {
   return JSON.stringify({ v: 1, at: Date.now(), cp: settings.cp, ftp: settings.ftp, today: todayId || null, workouts: runs.map((w) => toWatchWorkout(w, settings.cp)),
-    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1, lift: lift || null,
+    swims: swims.map(toWatchSwim), todaySwim: todaySwim || null, swimLevel: settings.swim?.level || 1, lift: lift || null, ...(race ? { race } : {}),
     ...(todayDate ? { todayDate } : {}), ...(days ? { days } : {}), ...(swimDays ? { swimDays } : {}),
     // What the phone has received from the watch: the watch sends again any finished workout not listed here.
     got: watchGotIds() });

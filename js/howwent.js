@@ -156,7 +156,7 @@ export function analyse(x = {}) {
   const rep = x.rep || null;
   const n = numbersOf({ ...x, room: rep?.room ?? null });
   const known = !!KIND[cat] || (x.test && 'Test');
-  const kind = KIND[cat]?.[sport] || (x.test ? 'a test' : intended ? `${BY_INT[intended]} ${sport === 'run' ? 'run' : 'ride'}` : `a ${sport === 'run' ? 'run' : 'ride'}`);
+  const kind = (x.race ? 'a race' : KIND[cat]?.[sport]) || (x.test ? 'a test' : intended ? `${BY_INT[intended]} ${sport === 'run' ? 'run' : 'ride'}` : `a ${sport === 'run' ? 'run' : 'ride'}`);
   const LV = ['easy', 'mod', 'hard', 'max'];
   const li = m ? LV.indexOf(m.int) + (n.how === 'struggle' || n.how === 'costly' ? 1 : n.how === 'light' ? -1 : 0) : null;
   const measured = { int: m?.int || null, x: m?.x ?? null, from: m?.from || null, how: n.how, flags: n.flags, level: li != null ? LV[Math.max(0, Math.min(3, li))] : null };
