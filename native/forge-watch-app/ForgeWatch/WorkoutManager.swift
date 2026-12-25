@@ -26,6 +26,8 @@ struct RunSummary {
     var kcal: Int? = nil  // active calories from the workout (Apple's estimate)
     var workoutId: String? = nil  // the Forge workout that was run (nil = free run), so the phone can name and describe it
     var plan: RunWorkout? = nil   // that workout as it was run (description, zone, steps) — the phone keeps it as it was
+    var race: RacePlan? = nil     // a race run with the pacer: its goal …
+    var finish: Double? = nil     // … and the race clock at the end
     // Average pace in m/s (distance over moving time), for the "/mi" on the finish screen.
     var speed: Double? { time > 0 && miles > 0 ? miles * 1609.344 / time : nil }
 }
@@ -160,6 +162,20 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var target: Double?
     @Published var targetState: TargetState = .inZone
     @Published var finishedPlan = false
+    // Race pacer (RacePacer.swift): the race being run, what the pacer says this second, and a line shown for a few
+    // seconds (mile split, last mile, new finish time) in place of HOLD / PUSH / EASE OFF.
+    @Published var race: RacePlan?
+    @Published var pace: PacerOut?
+    @Published var raceNote: String?
+    private var raceNoteUntil = Date.distantPast
+    private var pacer: RacePacer?
+    private var raceMark = 0             // course markers passed
+    private var raceMarkT = 0.0          // race clock at the last one
+    private var raceWas = "hold"
+    private var raceNudge = Date.distantPast
+    private var outOfReach = 0.0
+    private var saidReach = false, saidLast = false, saidEnd = false
+    private(set) var raceFinish: Double?  // race clock when the distance was covered
     @Published var summary: RunSummary?
     @Published var error: String?
     // Swim
@@ -237,11 +253,66 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
-    func startRun(_ w: RunWorkout?, outdoor: Bool) {
+    func startRun(_ w: RunWorkout?, outdoor: Bool, race: RacePlan? = nil) {
         let cfg = HKWorkoutConfiguration()
         cfg.activityType = .running
         cfg.locationType = outdoor ? .outdoor : .indoor
-        begin(cfg, mode: .run, workout: w)
+        begin(cfg, mode: .run, workout: w, race: race)
+    }
+
+    // The race clock: from the start gun, not stopped by a pause (a rehearsal's is).
+    var raceClock: Double { race?.rehearsal == true ? elapsed : max(0, Date().timeIntervalSince(runStart)) }
+    var raceUnit: Double { race?.unit ?? 1609.344 }
+    var raceUnitName: String { raceUnit > 1500 ? "Mile" : "Km" }
+    /// The course marker he's nearest to (1, 2, 3 …), for the marker button; nil when none is close.
+    var nearMark: Int? {
+        guard let p = pace, !p.done else { return nil }
+        let n = Int((p.d / raceUnit).rounded())
+        return n >= 1 && abs(Double(n) * raceUnit - p.d) <= 0.06 * Double(n) * raceUnit + 60 && Double(n) * raceUnit < (race?.dist ?? 0) ? n : nil
+    }
+    /// Tapped at a mile (km) marker: the course is measured, the watch isn't — the distance goes to the marker's.
+    func atMarker() {
+        guard let n = nearMark, let P = pacer, P.mark(Double(n) * raceUnit) else { WKInterfaceDevice.current().play(.failure); return }
+        WKInterfaceDevice.current().play(.success)
+        note("\(raceUnitName.uppercased()) \(n) SET", 4)
+        if n > raceMark { raceMark = n; raceMarkT = raceClock }
+    }
+    private func note(_ s: String, _ secs: Double) { raceNote = s; raceNoteUntil = Date().addingTimeInterval(secs) }
+
+    // One second of the race: the pacer's target, and a word on the wrist only when it matters.
+    private func followRace(now: Date, dt: Double, power: Int?) {
+        guard let P = pacer, let r = race else { return }
+        let clock = raceClock
+        let o = P.tick(t: clock, raw: distance, p: power.map(Double.init), hr: hr.map(Double.init))
+        pace = o
+        target = o.done ? nil : Double(o.target)
+        if raceNote != nil, now >= raceNoteUntil { raceNote = nil }
+        let dev = WKInterfaceDevice.current()
+        if o.done {
+            if raceFinish == nil { raceFinish = clock; dev.play(.success) }
+            targetState = .inZone
+            return
+        }
+        // A split at every marker: time for it, and where he stands.
+        let n = Int(o.d / raceUnit)
+        if n > raceMark {
+            let lap = clock - raceMarkT; raceMark = n; raceMarkT = clock
+            dev.play(.notification)
+            note("\(raceUnitName.uppercased()) \(n)  \(fmtTime(lap))", 8)
+        }
+        if !saidLast, r.dist > 3 * raceUnit, o.left <= raceUnit { saidLast = true; dev.play(.start); note("LAST \(raceUnitName.uppercased())", 6) }
+        if !saidEnd, o.d / r.dist >= 0.95 { saidEnd = true; dev.play(.start); note("EMPTY THE TANK", 8) }
+        // The goal can't be made any more (for 45 s running): say the new finish once, and pace that.
+        outOfReach = o.reach || o.d / r.dist < 0.15 ? 0 : outOfReach + dt
+        if outOfReach > 45, !saidReach { saidReach = true; dev.play(.notification); note("BEST NOW \(fmtTime(Double(o.proj)))", 10) }
+        // HOLD / PUSH / EASE OFF: a tap when it changes away from HOLD, again every 15 s while it lasts.
+        targetState = o.state == "push" ? .under : o.state == "ease" ? .over : .inZone
+        workSecs += dt
+        switch targetState { case .inZone: inZoneSecs += dt; case .under: underSecs += dt; case .over: overSecs += dt }
+        if o.state != "hold", o.state != raceWas || now.timeIntervalSince(raceNudge) > 15 {
+            raceNudge = now; dev.play(o.state == "push" ? .directionUp : .directionDown)
+        }
+        raceWas = o.state
     }
 
     // A pool swim. The watch counts lengths itself (pool length set here); water lock goes on so the screen ignores water.
@@ -321,7 +392,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     // Also used when the iPhone launches the watch app with a workout configuration (Ride HR from Forge).
-    func begin(_ cfg: HKWorkoutConfiguration, mode m: Mode, workout w: RunWorkout?) {
+    func begin(_ cfg: HKWorkoutConfiguration, mode m: Mode, workout w: RunWorkout?, race r: RacePlan? = nil) {
         guard session == nil else { return }
         // A finished run still waiting for ✓ (e.g. the phone starts the next one within the 3 min): save it first,
         // or the new workout would wipe it — never sent, its record and route lost.
@@ -337,6 +408,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             mode = m
             workout = w
             steps = w.map { compile($0, cp: ContextStore.shared.ctx.cp) } ?? []
+            if m == .run, let r = r, r.dist > 0, r.goal > 0, r.eff > 0, r.cp > 0 { race = r; pacer = RacePacer(r); target = pacer?.target } else { race = nil; pacer = nil }
             if m != .swim { swim = nil }
             if m != .lift { lift = nil; liftSets = [] }
             feedSaves = false; feedLabel = "RIDE HR"; endedByPhone = false; discardNext = false; lastRef = nil
@@ -365,6 +437,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = nil; builderDistance = 0; strydDistance = 0; podSpeed = 0; podBase = nil; gapSinceBase = false; gapAt = nil; gapWristAt = nil; gapWrist = nil; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
+        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; raceFinish = nil
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
@@ -517,11 +590,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if m == .run {
             let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
             let sum = RunSummary(
-                name: workout?.name ?? "Free run", time: elapsed, miles: distance / 1609.344,
+                name: race?.name ?? workout?.name ?? "Free run", time: elapsed, miles: distance / 1609.344,
                 avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
                 avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                 inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout)
+                saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout, race: race, finish: race == nil ? nil : raceFinish ?? raceClock)
             summary = sum
             flushDistance(b, upTo: Date())
             Stryd.shared.stop()
@@ -553,7 +626,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             // The phone's live card shows the Stryd check / "Paused" (and offers Start / Resume).
             lastTick = nil
             RunTrack.shared.live = false
-            var msg: [String: Any] = ["mode": "run", "t": Int(elapsed), "name": workout?.name ?? "Free run"]
+            var msg: [String: Any] = ["mode": "run", "t": Int(elapsed), "name": race?.name ?? workout?.name ?? "Free run"]
             if holding {
                 let st = Stryd.shared
                 msg["hold"] = true
@@ -614,7 +687,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             // Distance takes every speed reading as it comes; the pace shown (here and on the phone) is steadied.
             paceSpeed = st.paceSpeed()
             if let v = paceSpeed { msg["speed"] = v }
-            followPlan(now: now, dt: dt)
+            if race != nil { followRace(now: now, dt: dt, power: raw ?? power3) } else { followPlan(now: now, dt: dt) }
             // Second by second for the Strava file (map, splits, pace graph): wall-clock time since the start, so pauses
             // show as gaps; power = the pod's own readings of the last second, unsmoothed.
             RunTrack.shared.live = true
@@ -623,7 +696,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                                 step: !steps.isEmpty && !finishedPlan ? stepIndex : -1)
             // So the phone can show the run live (Run tab).
             msg["dist"] = Int(distance.rounded())
-            msg["name"] = workout?.name ?? "Free run"
+            msg["name"] = race?.name ?? workout?.name ?? "Free run"
+            if let o = pace { msg["proj"] = o.proj; msg["gap"] = o.gap; msg["togo"] = Int(o.left.rounded()); msg["word"] = o.state }
             if let t = target { msg["target"] = Int(t.rounded()) }
             if !steps.isEmpty && !finishedPlan {
                 let s = steps[stepIndex]
@@ -821,6 +895,12 @@ extension WorkoutManager {
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
         d["outdoor"] = outdoor      // treadmill vs outdoor, for the Strava upload
+        if let r = s.race {
+            var x: [String: Any] = ["dist": r.dist, "goal": r.goal]
+            if let f = s.finish { x["finish"] = Int(f.rounded()) }
+            if r.rehearsal == true { x["rehearsal"] = true }
+            d["race"] = x
+        }
         // How the Stryd's power came in (readings, gaps, bursts, drops — kept in the phone's run log, `ble`).
         if Stryd.shared.stats.n > 0 { d["ble"] = Stryd.shared.stats.dict }
         // How the heart rate came in (fresh / missing seconds, age, longest gap, cadence lock) — `hrq` in the run log.

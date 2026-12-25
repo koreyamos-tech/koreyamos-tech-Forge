@@ -55,6 +55,16 @@ struct HomeView: View {
                         }
                     }
                 }
+                if let r = ctx.ctx.race {
+                    let today = r.date == localDay()
+                    NavigationLink { RaceStart(race: r) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(today ? "RACE DAY" : "RACE PACER").font(.caption2).foregroundStyle(forgeOrange)
+                            Text(r.name).font(.headline)
+                            Text("Goal \(fmtTime(r.goal))").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 NavigationLink { RunPicker(outdoor: false) } label: { Label("Treadmill", systemImage: "figure.run.treadmill") }
                 NavigationLink { RunPicker(outdoor: true) } label: { Label("Outdoor run", systemImage: "figure.run") }
                 NavigationLink { StartView(workout: nil) } label: { Label("Free run", systemImage: "bolt.heart.fill") }
@@ -222,12 +232,101 @@ struct RunView: View {
         } else {
             TabView(selection: $page) {
                 ControlsView().tag(0)
-                RunMetrics().tag(1)
+                if wm.race != nil { RaceMetrics().tag(1) } else { RunMetrics().tag(1) }
                 if !wm.steps.isEmpty { RunStepsView().tag(2) }
             }
             .onAppear { page = 1 }
         }
     }
+}
+
+// The race, or a two-mile practice of its pace (treadmill or outside) to learn the screen before race day.
+struct RaceStart: View {
+    let race: RacePlan
+    @ObservedObject var wm = WorkoutManager.shared
+    var body: some View {
+        let watts = Int((race.dist / race.goal / race.eff).rounded())
+        ScrollView {
+            VStack(spacing: 8) {
+                Text(race.name).font(.headline)
+                Text("Goal \(fmtTime(race.goal)) · \(fmtPace(race.dist / race.goal)) /mi · about \(watts) W").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                StrydRow().padding(.vertical, 2)
+                Button { wm.startRun(nil, outdoor: true, race: race) } label: { Label("Race", systemImage: "flag.checkered") }.tint(forgeOrange)
+                Button { wm.startRun(nil, outdoor: false, race: practice) } label: { Label("Practice 2 miles", systemImage: "figure.run.treadmill") }
+                Text("At each \(race.unit ?? 1609 > 1500 ? "mile" : "km") marker tap the flag: it corrects the distance.").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { Stryd.shared.start() }
+    }
+    var practice: RacePlan {
+        let d = 2 * 1609.344
+        return RacePlan(name: "\(race.name) pace practice", dist: d, goal: race.goal * d / race.dist, eff: race.eff, cp: race.cp, tau: race.tau, hrMax: race.hrMax, date: nil, unit: 1609.344, rehearsal: true)
+    }
+}
+
+// The race screen: finish time and where he stands on top, the power to hold in the middle, the marker button below.
+struct RaceMetrics: View {
+    @ObservedObject var wm = WorkoutManager.shared
+    var body: some View {
+        let o = wm.pace, p = wm.power3
+        VStack(spacing: 2) {
+            HStack(alignment: .top, spacing: 4) {
+                VStack(alignment: .leading, spacing: -2) {
+                    Text(o?.done == true ? "FINISHED" : "FINISH").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                    Text(fmtTime(o?.done == true ? (wm.raceFinish ?? 0) : Double(o?.proj ?? Int(wm.race?.goal ?? 0))))
+                        .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 2)
+                VStack(alignment: .trailing, spacing: -2) {
+                    let g = o?.gap ?? 0
+                    Text(g >= 0 ? "AHEAD" : "BEHIND").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                    Text(fmtGap(g)).font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(g >= -3 ? Color.green : g >= -20 ? Color.yellow : forgeOrange).lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 14).fill(color.opacity(0.28))
+                RoundedRectangle(cornerRadius: 14).stroke(color, lineWidth: 3)
+                VStack(spacing: 0) {
+                    Text(wm.raceNote ?? word).font(.system(size: 15, weight: .heavy)).foregroundStyle(wm.raceNote == nil ? color : .yellow)
+                        .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 6)
+                    Text(p.map(String.init) ?? "--").font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit()).minimumScaleFactor(0.6)
+                        .accessibilityLabel("\(p.map(String.init) ?? "no") watts")
+                    if let o = o, !o.done {
+                        Text("\(o.lo)–\(o.hi) W").font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    } else if o?.done == true {
+                        Text("Tap End at the line").font(.system(size: 13, weight: .semibold))
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+            HStack(spacing: 2) {
+                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
+                Metric(value: fmtPace(wm.paceSpeed), unit: "/mi", color: .primary)
+                Metric(value: fmtMiles(o?.left ?? wm.race?.dist ?? 0), unit: "to go", color: .primary)
+                Button { wm.atMarker() } label: {
+                    VStack(spacing: 0) {
+                        Image(systemName: "flag.fill").font(.system(size: 13, weight: .bold))
+                        Text(wm.nearMark.map { "\(wm.raceUnitName) \($0)" } ?? "–").font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(width: 44, height: 34).background(RoundedRectangle(cornerRadius: 9).fill(forgeOrange.opacity(wm.nearMark == nil ? 0.15 : 0.45)))
+                }
+                .buttonStyle(.plain).doubleTapAction()
+                .accessibilityLabel("At the marker")
+            }
+        }
+        .padding(.horizontal, 4)
+        .overlay { if wm.paused { PausedOverlay() } }
+    }
+    var word: String {
+        guard let o = wm.pace else { return "HOLD" }
+        if o.done { return "DONE" }
+        return o.state == "push" ? "▲ PUSH" : o.state == "ease" ? "▼ EASE OFF" : "HOLD"
+    }
+    var color: Color {
+        switch wm.pace?.state ?? "hold" { case "push": return Color(red: 0.25, green: 0.55, blue: 0.95); case "ease": return forgeOrange; default: return .green }
+    }
+    func fmtGap(_ g: Int) -> String { let a = abs(g); return a >= 60 ? String(format: "%d:%02d", a / 60, a % 60) : "\(a) s" }
 }
 
 // Before every run (Korey: "a Stryd pop before starting run on watch to show it's connected"): the pod's state, live
@@ -242,7 +341,7 @@ struct StrydCheck: View {
             let bad = stryd.state == .bluetoothOff
             ScrollView {
                 VStack(spacing: 6) {
-                    Text(wm.workout?.name ?? "Free run").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(wm.race.map { "\($0.name) · goal \(fmtTime($0.goal))" } ?? wm.workout?.name ?? "Free run").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     Image(systemName: ok ? "checkmark.circle.fill" : bad ? "exclamationmark.triangle.fill" : "antenna.radiowaves.left.and.right")
                         .font(.system(size: 34))
                         .foregroundStyle(ok ? Color.green : bad ? Color.red : Color.yellow)
@@ -250,7 +349,7 @@ struct StrydCheck: View {
                     Text(title(ok)).font(.headline).multilineTextAlignment(.center)
                     Text(detail(ok)).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button { wm.startHeld() } label: {
-                        Label(ok ? "Start run" : "Start without Stryd", systemImage: "play.fill")
+                        Label(wm.race != nil ? (ok ? "Start race" : "Start without Stryd") : ok ? "Start run" : "Start without Stryd", systemImage: "play.fill")
                     }
                     .tint(ok ? forgeOrange : .gray)
                     .doubleTapAction()

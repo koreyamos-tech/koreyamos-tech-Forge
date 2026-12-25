@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 req = PhoneLink.shared.takeStart()
             }
-            wm.begin(workoutConfiguration, mode: .run, workout: req?.workout)
+            wm.begin(workoutConfiguration, mode: .run, workout: req?.race == nil ? req?.workout : nil, race: req?.race)
         }
     }
 }

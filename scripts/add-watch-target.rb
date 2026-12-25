@@ -17,7 +17,7 @@ rel = '../../native/forge-watch-app/ForgeWatch' # from ios/App (the project fold
 
 watch = project.new_target(:application, 'ForgeWatch', :watchos, '10.0', nil, :swift)
 group = project.main_group.new_group('ForgeWatch', rel)
-sources = %w[ForgeWatchApp.swift Context.swift PhoneLink.swift Stryd.swift WorkoutManager.swift Views.swift]
+sources = %w[ForgeWatchApp.swift Context.swift PhoneLink.swift Stryd.swift WorkoutManager.swift RacePacer.swift Views.swift]
 watch.add_file_references(sources.map { |f| group.new_reference(f) })
 watch.add_resources([group.new_reference('Assets.xcassets')])
 group.new_reference('Info.plist')

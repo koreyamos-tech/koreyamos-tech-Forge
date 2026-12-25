@@ -10,7 +10,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
 
     // A run the phone asked for (Run tab → Treadmill/Outdoor on the watch). Arrives in the application context and,
     // when the watch app is already open, as a message too; each request is used once (by its timestamp).
-    struct StartRequest: Decodable { let at: Double; let outdoor: Bool; let workout: RunWorkout? }
+    struct StartRequest: Decodable { let at: Double; let outdoor: Bool; let workout: RunWorkout?; var race: RacePlan? = nil }
     private var pending: StartRequest?
     private var usedAt: Double = UserDefaults.standard.double(forKey: "forge.startUsedAt")
 

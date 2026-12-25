@@ -99,6 +99,7 @@ struct ForgeContext: Codable {
     var todayDate: String? = nil
     var days: [String: String]? = nil
     var swimDays: [String: String]? = nil
+    var race: RacePlan? = nil      // the race with his goal (Race tab), for the race pacer
 }
 
 // Local calendar date as the phone writes it ("YYYY-MM-DD").
