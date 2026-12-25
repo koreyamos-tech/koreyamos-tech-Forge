@@ -2425,6 +2425,10 @@ function runPwWanted(h, now) {
   if (h.none) return (h.tries || 1) < 2 && now - (h.noneAt || 0) > 864e5;
   return (h.fails || 0) < 3;
 }
+// A watch run's own record under its Strava copy ("forge-wr<at>", Strava may add the file type), and its intervals marked
+// as read for speed (null = none known), so they aren't asked for again.
+const wrOf = (a) => (/^forge-(wr\d+)/.exec(a.external || '') || [])[1] || null;
+const speedRead = (reps) => (reps || []).map((x) => ({ ...x, v: x.v ?? null }));
 async function fetchRunPower() {
   clearTimeout(ui.runPwT); ui.runPwT = null;
   if (!ui.stravaStreams || ui.runPwBusy || !navigator.onLine) { updateRunCp(); return; }
@@ -2437,16 +2441,17 @@ async function fetchRunPower() {
       && a.startedAt >= cut && !strava.isOwn(a) && strydOf(a) !== false && runPwWanted(have['s' + a.stravaId], now)).sort((a, b) => b.startedAt - a.startedAt);
     // The watch's own runs are known from its record; one from before the interval speeds were kept is read back from the
     // file Forge sent to Strava.
-    const mine = (strava.cached()?.activities || []).filter((a) => /^forge-wr\d/.test(a.external || '') && have[a.external.slice(6)]?.mmp && runPwWanted(have[a.external.slice(6)], now));
+    const mine = (strava.cached()?.activities || []).filter((a) => have[wrOf(a)]?.mmp && runPwWanted(have[wrOf(a)], now));
     const want = [...mine, ...all].slice(0, 8);
     let failed = false;
     for (const a of want) {
-      const own = /^forge-wr\d/.test(a.external || ''), k = own ? a.external.slice(6) : 's' + a.stravaId, h = have[k];
+      const own = wrOf(a), k = own || 's' + a.stravaId, h = have[k];
       try {
         const j = await strava.streams(settings, a.stravaId);
-        if (own) { const f = j.watts?.length ? RCP.runFacts(j, settings.cp) : null; have[k] = { ...h, reps: f?.reps?.length ? f.reps : (h.reps || []).map((x) => ({ ...x, v: x.v ?? null })) }; continue; }
+        if (own) { const f = j.watts?.length ? RCP.runFacts(j, settings.cp) : null; have[k] = { ...h, reps: speedRead(f?.reps?.length ? f.reps : h.reps) }; continue; }
         have[k] = j.watts?.length ? { at: a.startedAt, name: a.name || '', secs: a.summary.secs, stryd: strydOf(a), ...RCP.runFacts(j, settings.cp) }
-          : h?.mmp ? { ...h, reps: [] } : { at: a.startedAt, none: true, noneAt: now, tries: (h?.tries || 0) + 1 };
+          : h?.mmp ? { ...h, reps: speedRead(h.reps) } : { at: a.startedAt, none: true, noneAt: now, tries: (h?.tries || 0) + 1 };
+        if (have[k].reps) have[k].reps = speedRead(have[k].reps);
       } catch (e) {
         // Stop for now. Only Strava refusing this one activity counts against it (3 strikes, then retried once a day
         // later) — no connection, a rate limit or a server hiccup says nothing about the run (offshore Wi-Fi drops).
@@ -2454,7 +2459,7 @@ async function fetchRunPower() {
         const m = /streams failed \((\d{3})\)/.exec(e.message || ''), code = m && +m[1];
         if (e.status === 502 && code >= 400 && code < 500 && code !== 401 && code !== 429) {
           // that run only: struck (a day-later retry that fails again is final), and the others still get read
-          if (h?.mmp) { h.reps = []; continue; }   // keep what it already gave
+          if (h?.mmp) { h.reps = speedRead(h.reps); continue; }   // keep what it already gave
           have[k] = h?.none ? { at: a.startedAt, none: true, noneAt: now, tries: 2 }
             : (h?.fails || 0) + 1 >= 3 ? { at: a.startedAt, none: true, noneAt: now, tries: 1 } : { at: a.startedAt, fails: (h?.fails || 0) + 1 };
           continue;
@@ -2463,7 +2468,7 @@ async function fetchRunPower() {
       }
     }
     saveRunPw(have);
-    more = !failed && all.length > want.length;
+    more = !failed && mine.length + all.length > want.length;
   } finally { ui.runPwBusy = false; }
   if (more) ui.runPwT = setTimeout(fetchRunPower, 60e3);
   updateRunCp();
