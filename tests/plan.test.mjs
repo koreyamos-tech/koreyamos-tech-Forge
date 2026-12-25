@@ -370,6 +370,37 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const far = P.addHitch(a.p, { start: '2027-03-03', end: '2027-03-16', shift: 'days' });
   ok(!P.placeChanged(far, { today: '2027-02-03', fallback }) && wk(far, '2027-02-01') === wk(a.p, '2027-02-01'), 'a hitch weeks away: nothing moves now');
 }
+// ---------------------------------------------------------------- one cardio session a day (Korey, Dec 25: "dual runs and a workout")
+{
+  // His week: offshore, the race-pace run done on Monday, last Sunday's long run left on Friday by an older version.
+  const o = (acts, today = '2026-12-25') => ({ today, fallback: 'hitch', phase: 'specific', acts, minutesOf: (i) => (i.role === 'runL' ? 70 : null) });
+  let p = { ...P.defaultPlan(), raceType: '10k', since: '2026-12-17', locOverride: { '2026-12-22': 'home' }, hitches: [{ id: 'h', start: '2026-12-16', end: '2026-12-29', shift: 'days' }],
+    edits: { '2026-12-24:runQ': { date: '2026-12-21' }, '2026-12-20:runL': { date: '2026-12-25', madeUp: '2026-12-20', before: null } } };
+  const acts = { '2026-12-21': [{ kind: 'gym' }, { kind: 'run', int: true }], '2026-12-23': [{ kind: 'gym' }, { kind: 'run', int: true }] };
+  p.comp = { done: Object.fromEntries(P.itemsIn(p, '2026-12-17', '2026-12-24', 'hitch').map((i) => [`${i.id}@${i.date}`, i.date])), log: [], ran: '2026-12-25' };
+  const runs = (q, d) => P.itemsOn(q, d, 'hitch').filter((i) => !isStr(i)).map((i) => i.role).join('+');
+  ok(runs(p, '2026-12-25') === 'runE+runL' || runs(p, '2026-12-25') === 'runL+runE', `before: two runs today (${runs(p, '2026-12-25')})`);
+  ok(P.placeChanged(p, { today: '2026-12-25', fallback: 'hitch' }), 'it is noticed, also when today was already checked');
+  const r = P.compensate(p, o(acts));
+  ok(runs(r.plan, '2026-12-25') === 'runE' && runs(r.plan, '2026-12-27') === 'runL' && P.itemsOn(r.plan, '2026-12-25', 'hitch').filter(isStr).length === 1, `one run and the strength session; the long run stays on Sunday (${runs(r.plan, '2026-12-25')})`);
+  ok(/^Plan fixed: /.test(r.notes[0]) && P.isChange(r.notes[0]) && !P.placeChanged(r.plan, { today: '2026-12-25', fallback: 'hitch' }), `and says so, once (${r.notes})`);
+  // Monday had an easy run and the race-pace run planned; the hard run he did is the race-pace one, not the easy one.
+  const mon = P.matchDay(P.itemsOn(p, '2026-12-21', 'hitch'), acts['2026-12-21']).planned.filter((x) => !isStr(x.item));
+  ok(mon.find((x) => x.item.role === 'runQ').act && !mon.find((x) => x.item.role === 'runE').act && !P.matchDay(P.itemsOn(p, '2026-12-21', 'hitch'), [{ kind: 'run', int: false }]).planned.find((x) => x.item.role === 'runQ').act, 'the hard run done ticks off the hard run planned');
+  // A key run moved by hand onto an easy day: the easy session takes another day, and comes back when the run does.
+  const hp = { ...P.defaultPlan(), raceType: '10k', since: '2027-02-01' }, h = (q, t = '2027-02-01') => P.compensate(q, { ...o({}, t), fallback: 'home' }).plan;
+  const q = P.itemsOn(hp, '2027-02-04', 'home').find((i) => i.role === 'runQ');
+  const m = h(P.moveItem(h(hp), q, '2027-02-05')), wk = (x) => ['01', '02', '03', '04', '05', '06', '07'].map((d) => P.itemsOn(x, `2027-02-${d}`, 'home').filter((i) => !isStr(i)).map((i) => i.role).join('+')).join(' ');
+  ok(wk(m) === 'runE runI E runE runQ E runL', `moved by hand: they swap (${wk(m)})`);
+  const b = h(P.moveItem(m, P.itemsOn(m, '2027-02-05', 'home').find((i) => i.role === 'runQ'), '2027-02-04'));
+  ok(wk(b) === wk(hp), `moved back: the week as it was (${wk(b)})`);
+  // Two sessions Korey put on one day himself stay.
+  const e = P.itemsOn(hp, '2027-02-05', 'home').find((i) => i.role === 'runE');
+  ok(/runE/.test(wk(h(P.moveItem(h(hp), e, '2027-02-04'))).split(' ')[3]) && /runQ/.test(wk(h(P.moveItem(h(hp), e, '2027-02-04'))).split(' ')[3]), 'an easy run you put on a key day yourself stays');
+  // The 70.3 week keeps its double days.
+  const tri = { ...P.defaultPlan(), raceType: '703', since: '2027-02-01' };
+  ok(P.itemsOn(h(tri), '2027-02-06', 'home').filter((i) => !isStr(i)).length === 2, '70.3 weeks keep two-session days');
+}
 // Brute force: random misses over months of run-race weeks (home + hitches, late activities), the app opened daily.
 {
   let seed = 7;

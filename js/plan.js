@@ -403,7 +403,7 @@ function release(p, id) {
 }
 export function moveItem(plan, item, date) {
   const p = clone(plan);
-  if (item.madeUp) release(p, item.id);
+  release(p, item.id);
   if (item.added) p.added = p.added.map((a) => { if (a.id !== item.id) return a; const { madeUp, before, ...rest } = a; return { ...rest, date }; });
   else p.edits[item.id] = { ...p.edits[item.id], date: date === (item.origin || item.autoDate || item.id.split(':')[0]) ? undefined : date, madeUp: undefined, before: undefined, easier: undefined, tries: undefined, shiftedBy: undefined, from: undefined, gave: undefined };
   if (p.edits[item.id] && !Object.values(p.edits[item.id]).some((v) => v !== undefined)) delete p.edits[item.id];
@@ -422,7 +422,7 @@ export function changeItem(plan, item, patch) {
 }
 export function removeItem(plan, item, { today = iso(), doneToday = false } = {}) {
   const p = clone(plan);
-  if (item.madeUp) { unshift(p, item.id, today, { doneToday }); release(p, item.id); }
+  if (item.madeUp) { unshift(p, item.id, today, { doneToday }); } release(p, item.id);
   if (item.added) p.added = p.added.filter((a) => a.id !== item.id);
   else p.edits[item.id] = { ...p.edits[item.id], removed: true };
   return p;
@@ -460,6 +460,10 @@ export function matchDay(items, acts) {
   // Same kind first for every item, then stand-ins (Tonal for gym, a ride for a run): on a long-ride + brick-run day
   // where only the run was done, the run claims the run, and the ride shows as missed.
   const take = (ok) => { for (const r of res) { if (r.act) continue; const i = left.findIndex((a) => ok(r.item, a)); if (i >= 0) r.act = left.splice(i, 1)[0]; } };
+  // Two of a kind on one day: the hard one done is the hard one planned, an easy one the easy one (a.int, from the guard's
+  // classify — a race-pace run used to tick off the day's easy run, and the race-pace run then counted as missed).
+  take((it, a) => a.kind === it.kind && a.int === true && HARD_INT(it));
+  take((it, a) => a.kind === it.kind && a.int === false && !HARD_INT(it));
   take((it, a) => a.kind === it.kind);
   take((it, a) => (strength(it.kind) && strength(a.kind)) || (cardio(it.kind) && cardio(a.kind)));
   return { planned: res, extra: left };
@@ -489,7 +493,7 @@ const wdDate = (d) => parse(d).toLocaleDateString('en-US', { weekday: 'short', m
 // and without the extra; tri.resolve keeps 30 min steady), for the fold-in. Without it the full amount is assumed.
 // phase: the race phase now ('base' … 'taper'), for which session matters most.
 // What a note says it changed (the rest is only "let go"), for the toast and the Calendar card.
-export const isChange = (note) => /moved to|turned up|back on|grows to|goes into|^New schedule/.test(note);
+export const isChange = (note) => /moved to|turned up|back on|grows to|goes into|^New schedule|^Plan fixed/.test(note);
 const doneOn = (p, id, date, acts, fallback) => matchDay(itemsOn(p, date, fallback), acts[date] || []).planned.some((y) => y.item.id === id && y.act);
 // Make-ups still open whose own day now shows the session done (the activity arrived late).
 const lateOwn = (p, { today, fallback, acts }) => itemsIn(p, addDays(today, -10), addDays(today, 7), fallback).filter((it) => {
@@ -512,8 +516,39 @@ const isEasy = (it) => !isStr(it) && !isKey(it) && (it.kind === 'run' || it.kind
 const newSchedule = (t) => `New schedule: ${t.replace(/ (was|were) missed( again)? — /, ' — ')}`;
 const byForge = (e) => !!(e.madeUp || e.shiftedBy) && !e.picked && !e.removed;
 const sameDays = (a, b, from, to, f) => { for (let x = from; x <= to; x = addDays(x, 1)) if (f(a, x) !== f(b, x)) return false; return true; };
-// Is the schedule around today different from the one the last check saw (or a coming make-up on a no-go day)?
+// Run-race weeks have one cardio session a day (Korey, Dec 2026: "Today's workouts have dual runs and a workout. This
+// seems a bit much"). What breaks that, or the spacing, in the coming days: `easy` = easy runs / rides sharing a day with
+// another cardio session, `key` = a run Forge placed that sits with or next to another hard run, or a long run less than
+// 5 days from the next one. Sessions Korey put on a day himself don't count.
+function crowded(p, today, fallback) {
+  const out = { easy: [], key: false };
+  if (p.tri === false || weekKind(p) !== 'run') return out;
+  const all = itemsIn(p, today, addDays(today, 13), fallback).filter((y) => !isStr(y) && !y.added), ed = (y) => p.edits[y.id] || {};
+  const mine = (y) => !y.auto || (ed(y).date && !byForge(ed(y)) && !ed(y).pin);
+  const gap = (a, b) => Math.abs(dayNum(a.date) - dayNum(b.date));
+  for (const y of all) {
+    const same = all.filter((z) => z !== y && z.date === y.date);
+    if (isEasy(y)) { if (same.length && !mine(y) && (same.some((z) => !isEasy(z)) || byForge(ed(y)) || !out.easy.some((z) => z.date === y.date))) out.easy.push(y); }
+    else if (byForge(ed(y)) && all.some((z) => z !== y && !isEasy(z) && (gap(z, y) === 0 || (HARD_INT(z) && HARD_INT(y) && gap(z, y) < 2) || (z.role === 'runL' && y.role === 'runL' && gap(z, y) < 5)))) out.key = true;
+  }
+  return out;
+}
+// Easy cardio that shares its day moves to the nearest coming day without any, else it's let go for the week.
+function oneADay(p, { today, fallback, doneToday, acts }) {
+  for (const y of crowded(p, today, fallback).easy) {
+    if (doneOn(p, y.id, y.date, acts, fallback)) continue;
+    const other = itemsOn(p, y.date, fallback).find((z) => !isStr(z) && z.id !== y.id);
+    if (!other) continue;
+    const e = p.edits[y.id] || null, gap = (x) => Math.abs(dayNum(x) - dayNum(y.date));
+    const x = Array.from({ length: 7 }, (_, i) => addDays(today, i)).filter((d) => !(d === today && doneToday) && !isNoGo(p, d, fallback) && !itemsOn(p, d, fallback).some((z) => !isStr(z))).sort((a, b) => gap(a) - gap(b))[0];
+    p.edits[y.id] = x ? { ...(e || {}), date: x, shiftedBy: other.id, from: y.date, before: e } : { ...(e || {}), removed: true, replacedBy: other.id };
+  }
+}
+// Is the schedule around today different from the one the last check saw (or a coming make-up on a no-go day, or two
+// runs on one day)?
 export function placeChanged(plan, { today = iso(), fallback }) {
+  const c = crowded(plan, today, fallback);
+  if (plan.comp?.tight !== today && (c.key || c.easy.length)) return true;
   if (Object.values(plan.edits).some((e) => byForge(e) && (e.date || '') >= today && isNoGo(plan, e.date, fallback))) return true;
   const w = plan.comp?.where;
   if (!w || JSON.stringify(w) === JSON.stringify(whereOf(plan, fallback))) return false;
@@ -543,8 +578,10 @@ function settle(p, { today, fallback, acts }) {
   const ids = ([q, f], x) => `${isNoGo(q, x, f)} ${itemsOn(q, x, f).map((y) => y.id).sort()}`;
   const back = new Map();
   let lead = null;
+  // A plan that breaks the rules as it stands (left by an older version, say) is taken back whatever changed.
+  const force = crowded(p, today, fallback).key;
   const wet = live.some(([id]) => locationOn(p, had.get(id), fallback) === 'hitch' && itemsOn(p, had.get(id), fallback).some((y) => y.id === id && y.kind === 'swim'));
-  if (live.length && (wet || !sameDays([old, fb], [p, fallback], today, addDays(last, 2), ids))) {
+  if (live.length && (wet || force || !sameDays([old, fb], [p, fallback], today, addDays(last, 2), ids))) {
     const gone = new Set(live.map(([id]) => id));
     for (const [id, e] of live) {
       if (byForge(e)) {
@@ -593,7 +630,7 @@ function settle(p, { today, fallback, acts }) {
     if (was && !over(was)) loose.push({ item: y, d: was, re: { was, kept: true } });       // never had its chance
     else p.edits[y.id] = { ...(e || {}), removed: true, pin: true };                           // was never on that day's screen
   }
-  return { loose, lead, notes };
+  return { loose, lead, notes, fixed: sameDays([old, fb], [{ ...p, edits: old.edits }, fallback], today, end, ids) };
 }
 // Did a session the plan called missed turn up since? Then today's check runs again.
 export const turnedUp = (plan, o) => lateOwn(plan, o).length > 0 || lateMade(plan, o).some(([, e]) => e.put.at === o.today);
@@ -701,12 +738,17 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
     p.edits[item.id] = { ...(p.edits[item.id] || {}), ...(r.kept || d >= today ? { removed: true } : { date: d }), pin: true };
     if (!r.kept) p.comp.done[`${item.id}@${d}`] = today;
   }
+  oneADay(p, o);
   p.comp.where = whereOf(p, fallback);
+  delete p.comp.tight;
+  if (placeChanged(p, { today, fallback })) p.comp.tight = today;      // nothing better today: looked at again tomorrow
+  // Nothing about the schedule changed: the plan itself was put right.
+  if (re.fixed) notes.forEach((t, i) => { notes[i] = t.replace(/^New schedule: /, 'Plan fixed: '); });
   // Keep the "already looked at" marks for 3 weeks.
   for (const [k, v] of Object.entries(p.comp.done)) if (v < addDays(today, -21)) delete p.comp.done[k];
   notes.forEach((t, i) => { notes[i] = plural(t); });
   // Placed again for a new schedule: the earlier notes about where things moved no longer hold.
-  if (notes.some((n) => /^New schedule/.test(n) && isChange(n))) p.comp.log = p.comp.log.filter((x) => !isChange(x.text));
+  if (notes.some((n) => /^(New schedule|Plan fixed)/.test(n) && isChange(n))) p.comp.log = p.comp.log.filter((x) => !isChange(x.text));
   p.comp.log = [...notes.map((text) => ({ at: today, text })), ...p.comp.log].slice(0, 12);
   return { plan: p, notes };
 }

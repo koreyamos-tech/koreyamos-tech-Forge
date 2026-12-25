@@ -67,7 +67,7 @@ function compCard(plan, today) {
   if (!log.length) return '';
   const moved = log.filter((x) => P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
   const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
-  return `<div class="card cal-comp"><b>Plan adjusted${log.some((x) => /^New schedule/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
+  return `<div class="card cal-comp"><b>Plan adjusted${log.some((x) => /^(New schedule|Plan fixed)/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
     ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
 }
 const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');

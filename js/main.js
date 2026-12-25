@@ -4155,8 +4155,16 @@ function startPlanned(item) {
 // ---------------------------------------------------------------- Calendar tab
 // Finished workouts by local date: Forge rides, gym sessions, Strava activities and Tonal workouts.
 function actsByDate(from, to) {
-  const out = {};
-  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
+  const out = {}, now = Date.now();
+  // Rides and runs carry `int` (hard) and `vol` (long) from the guard's classify: a make-up keeps 48 h from hard ones, and
+  // the hard run done is matched to the hard run planned.
+  let ref = null;
+  const mark = (a) => {
+    if (!a.h || (a.kind !== 'bike' && a.kind !== 'run')) return a;
+    try { const c = GD.classify(guardShape(a.h, now), (ref ||= { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null })); a.int = !!c.int; a.vol = !!c.vol; } catch (err) { console.warn(err); }
+    return a;
+  };
+  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(mark(a)); };
   for (const h of allActivities()) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike';
     const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
@@ -4291,13 +4299,7 @@ function runCompensate() {
   if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: actsByDate(P.addDays(today, -10), today) })) return;
   if (session) { clearTimeout(compT); compT = setTimeout(runCompensate, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
-  // Done workouts marked hard (the guard's classify), so a make-up keeps 48 h from them too.
-  const acts = actsByDate(P.addDays(today, -8), today), now = Date.now();
-  const ref = { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null };
-  for (const list of Object.values(acts)) for (const e of list) {
-    if (!e.h || (e.kind !== 'bike' && e.kind !== 'run')) continue;
-    try { const c = GD.classify(guardShape(e.h, now), ref); e.int = !!c.int; e.vol = !!c.vol; } catch (err) { console.warn(err); }
-  }
+  const acts = actsByDate(P.addDays(today, -8), today);
   // A planned session's minutes, so a weekend long session counts as a hard day only when it really is long.
   const minutesOf = (it) => { try { const w = it.kind === 'bike' || it.kind === 'run' ? workoutById(it.ref) : null; return w ? Math.round(compile(w, 1).total / 60) : null; } catch { return null; } };
   // How many more race-power minutes a long session really takes (a 90-min ride or 50-min run may have no room).
@@ -4312,7 +4314,7 @@ function runCompensate() {
   gym.setPlan(r.plan);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);
-    toast(moved.length ? `${/^New schedule/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more on the Calendar)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
+    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more on the Calendar)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
     renderToday(); renderCalendarTab();
   }
 }
