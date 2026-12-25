@@ -1064,6 +1064,18 @@ extension WorkoutManager {
         var sets = [LiftSet(e: 0, w: 95, reps: 8, rest: 60, warm: true), LiftSet(e: 0, w: 140, reps: 5, rest: 60, warm: true)]
         for _ in 0..<3 { sets.append(LiftSet(e: 0, w: 185, reps: 5, rest: 150, warm: false)) }
         for _ in 0..<3 { sets.append(LiftSet(e: 1, w: 0, reps: 8, rest: 90, warm: false)) }
+        if screen.hasPrefix("race") {   // race | racepush | racemark | racelast | racedone | racesum
+            let r = RacePlan(name: "River 10K", dist: 10000, goal: 4140, eff: 0.01165, cp: 212, tau: 60, hrMax: 185, date: nil, unit: 1609.344)
+            race = r; hr = 163; power3 = screen == "racepush" ? 193 : 209; paceSpeed = 2.43; mode = .run; elapsed = 2010
+            var o = PacerOut(); o.d = 4830; o.left = 5170; o.target = 208; o.lo = 202; o.hi = 214; o.proj = 4122; o.gap = 9; o.tank = 0.7
+            if screen == "racepush" { o.state = "push"; o.gap = -74; o.proj = 4208 }
+            if screen == "racemark" { raceNote = "MILE 3  11:04" }
+            if screen == "racelast" { o.d = 9560; o.left = 440; raceNote = "EMPTY THE TANK" }
+            if screen == "racedone" { o.done = true; o.d = 10000; o.left = 0; o.gap = 21; raceFinish = 4119 }
+            pace = o
+            if screen == "racesum" { mode = nil; summary = RunSummary(name: r.name, time: 4180, miles: 6.31, avgPower: 208, avgHr: 158, inZone: 81, under: 8, over: 11, drift: 4.2, saved: false, kcal: 702, race: r, finish: 4119) }
+            return
+        }
         if screen == "run" || screen == "runnext" || screen == "ride" {
             hr = 151; elapsed = screen == "runnext" ? 1074 : 850; distance = 2900
             if screen == "ride" { feedLabel = "RIDE HR"; mode = .ride; return }
