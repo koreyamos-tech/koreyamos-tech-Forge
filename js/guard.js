@@ -38,6 +38,10 @@ const RACE_NAME = /\b(race|5k|10k|half marathon|marathon|triathlon|duathlon|iron
 const NOT_RACE = /race[ -]?(power|pace|week|effort|sim|opener)|run power|opener|long run|long ride|tempo|interval|threshold|vo2|sweet spot|easy|recovery|jog|steady|brick|strides|workout|treadmill|morning|lunch|afternoon|evening|night/i;
 // Race-pace minimums (C1): a block of race-pace work this long is as costly as a threshold session.
 const RACE_MIN = { bike: 40, run: 20 };
+// From how much of CP a run with no known workout counts as hard. A 70.3's race pace starts at 82%; for a run race that is
+// a steady run (Forge's own "Moderate" zone, 80–90%), so only a run averaging near threshold counts (Korey's 50 min at
+// 83% counted as hard and turned his race-pace day into an easy run).
+const RUN_HARD = { '5k': 0.88, '10k': 0.88, half: 0.88, marathon: 0.86 };
 
 // What a finished activity was, for the guard. a = an allActivities entry (Forge ride/run, watch run, Strava, gym, swim)
 // or a Tonal workout ({ source: 'tonal', targetArea }); a.w / a.steps = the workout's steps when known, a.wk / a.planCat /
@@ -98,9 +102,10 @@ export function classify(a, ref = {}) {
   if (I) {
     const x = I.x, w = mins * 0.8;
     if (x >= 0.97 && mins >= 10) return { ...out, int: true, what: 'a hard effort' };
-    if (I.from === 'power' && x >= 0.86 && w >= 20) return { ...out, int: true, what: 'threshold work' };
-    // Race pace from power alone: a run counts only above 82% CP (steady runs sit at 75–82%).
-    if (I.from === 'power' && x >= (sport === 'run' ? 0.82 : 0.76) && x > (sport === 'run' ? 0.82 : 0) && w >= raceMin) return { ...out, int: true, what: 'race-pace work' };
+    const line = sport === 'run' ? RUN_HARD[ref.raceType] || 0.82 : 0.76;
+    if (I.from === 'power' && x >= Math.max(0.86, sport === 'run' ? line : 0) && w >= 20) return { ...out, int: true, what: 'threshold work' };
+    // Race pace from power alone: a run counts only above its line (steady runs sit below it).
+    if (I.from === 'power' && (sport === 'run' ? x > line : x >= line) && w >= raceMin) return { ...out, int: true, what: 'race-pace work' };
   }
   return { ...out, what: longWhat };
 }

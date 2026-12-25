@@ -100,7 +100,8 @@ function dayHTML(date, today, byDate, acts, plan, ghosts) {
   const off = P.locationOn(plan, date, C.fallback()) === 'hitch';
   const nogo = P.isNoGo(plan, date, C.fallback());
   const wd = (d) => fmtDay(d, { weekday: 'short' });
-  const its = byDate[date] || [];
+  const race = C.race?.()?.date === date ? C.race() : null;
+  const its = race ? [] : byDate[date] || [];      // race day: the race is all there is
   const done = past || isToday ? (acts[date] || []) : [];
   const m = P.matchDay(its, done);
   // Before the plan started, past days show only what you actually did.
@@ -113,6 +114,7 @@ function dayHTML(date, today, byDate, acts, plan, ghosts) {
       <span class="ci-k">${esc(d.kind)}</span><span class="ci-n">${esc(d.name)}</span>
       <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.madeUp ? ` · made up from ${wd(item.madeUp)}` : item.added ? ' · added' : item.moved ? ' · moved' : item.noGoFrom ? ` · moved off ${wd(item.noGoFrom)}` : item.noGoSwap ? ' · run first' : item.noGoSpace ? ' · moved for spacing' : ''}</span></button>`;
   });
+  if (race) rows.unshift(`<div class="cal-it k-run"><span class="ci-k">Race day</span><span class="ci-n">★ ${esc(race.name)}</span></div>`);
   const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
       <span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-n">✓ ${esc(a.name)}</span><span class="ci-m">${esc(a.meta || '')}</span></button>`);
   // A missed session the plan moved: a faded line where it was.

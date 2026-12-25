@@ -716,13 +716,14 @@ function showToast(msg, act) {
   let t = $('#toast');
   if (!t) { t = document.createElement('div'); t.id = 'toast'; t.style.cssText = 'position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#2a2d33;border:1px solid #3a3d44;color:#f2f1ee;padding:10px 14px;border-radius:12px;z-index:60;max-width:90vw;font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.4)'; document.body.appendChild(t); }
   t.textContent = msg; t.hidden = false;
+  t.style.pointerEvents = act ? '' : 'none';   // the buttons under it still work
   const done = () => { clearTimeout(toastT); t.hidden = true; ui.toastActUntil = 0; const n = toastQ.shift(); if (n) showToast(n.msg, n.act); };
   if (act) {
     const b = document.createElement('button'); b.className = 'chip'; b.style.marginLeft = '10px'; b.textContent = act.label;
     // the button's own action first (it may show its own toast, e.g. "back to 230 W"); waiting toasts follow it
     b.onclick = () => { clearTimeout(toastT); t.hidden = true; ui.toastActUntil = 0; act.fn(); if (t.hidden) done(); }; t.appendChild(b);
   }
-  clearTimeout(toastT); toastT = setTimeout(done, act ? 8000 : 3500);
+  clearTimeout(toastT); toastT = setTimeout(done, act ? 8000 : Math.max(3500, Math.min(8000, String(msg).length * 60)));
 }
 
 // ---------------------------------------------------------------- sound / wake lock
@@ -1268,6 +1269,9 @@ function notePlanSnap(today, planned) {
 const capFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 // A run done in a ride's slot (or the reverse) stands in for it — it isn't the planned workout.
 const standIn = (a, item) => !!item && a.kind !== item.kind && ['bike', 'run', 'swim'].includes(a.kind) && ['bike', 'run', 'swim'].includes(item.kind);
+// A key run planned, an easy one done (Today had cut it down, or he took it easy): its power says so, and it keeps its own
+// name instead of the plan's. Intervals average above 80% of CP with the jogs in.
+const doneEasy = (h, item) => { const s = h?.summary || {}, p = s.np || s.avgPower; return ['runI', 'runQ'].includes(item?.role) && settings.cp > 0 && p > 0 && p / settings.cp < (s.np ? 0.8 : 0.77); };
 function actInfo(a, item) {
   const h = a.h, same = !!item && item.kind === a.kind, pi = same ? plannedInfo(item) : null;
   const of = (name, src, more = {}) => ({ name: name || src?.name || 'Workout', desc: src?.desc || '', steps: src?.steps || '', cat: src?.cat || null, w: src?.w || null, fromPlan: false, ...more });
@@ -1301,7 +1305,7 @@ function actInfo(a, item) {
       return fromPlan({ run: r }) || of('Watch run', null, { run: r, desc: 'Your watch didn’t say which workout this was (sent by an older watch app, or recovered from its run record), and no run was planned in this slot.' });
     }
   }
-  if (h.source === 'strava') return fromPlan({ aka: h.name }) || of(h.name, null);
+  if (h.source === 'strava') return (doneEasy(h, item) ? null : fromPlan({ aka: h.name })) || of(h.name, null);
   if (h.wk) return of(h.wk.name || h.name, snapInfo(h.wk));
   return of(h.name, named(byIdSafe(h.workoutId), h.name) || named(LIBRARY.find((x) => x.name === h.name && x.sport === h.sport), h.name) || (pi && pi.name === h.name ? pi : null));
 }
@@ -2164,7 +2168,7 @@ function guardCtx(rd) {
   const off = (d) => P.locationOn(pl, d, settings.location) === 'hitch';
   const hitch = off(today) ? GD.hitchDay(today, { hitchOn: (d) => (off(d) ? P.hitchOn(pl, d) : null), shiftOn: (d) => P.shiftOn(pl, d) }) : null;
   return { now, acts: guardActs(now), status: rd?.status || null, weeksToGo: wk, phase: wk == null ? null : rc.phase, push: pushSetting(), hitch, runWeek: runWeek(pl),
-    ref: { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null } };
+    ref: { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null, raceType: raceType() } };
 }
 // A planned workout in the shape classify() reads.
 const plannedShape = (w) => ({ sport: w.sport, name: w.name, cat: w.cat, w, startedAt: 0, summary: { secs: compile(w, 1).total } });
@@ -2268,7 +2272,7 @@ function todayContext() {
   const { f } = fatigueMod.fatigueNow(tc, fatigueActs());
   const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
-  const items = P.itemsOn(pl, today, settings.location);
+  const items = cyc().plan.event === today ? [] : P.itemsOn(pl, today, settings.location);   // race day: the race is all there is
   const { planned, extra } = matchDone(items, actsByDate(today, today)[today] || []);
   // What each of today's items resolves to (shared with the calendar).
   ui.todayRes = {};
@@ -2294,7 +2298,7 @@ function todayContext() {
       if (slot) ui.todaySlot[item.kind] = { itemId: item.id, planRef };
       const sw = slot && swap[item.kind] && workoutById(swap[item.kind]);
       ui.todayRes[item.id] = sw ? { ref: sw.id, swapped: true, planRef, why: `You changed today’s ${item.kind === 'bike' ? 'ride' : 'run'} to a ${sw.cat.toLowerCase()} workout. The plan had “${workoutById(planRef)?.name || 'another workout'}”.${gi ? guardNote(sw, gi) : ''}` }
-        : { ref: planRef, why: r.reason };
+        : { ref: planRef, why: r.reason, eased: act ? null : r.eased || null };
     } else if (item.kind === 'gym') {
       const sg = gym.suggestion(item.profile);
       const m = item.minutes ? Math.max(30, item.minutes) : sMin(sg.minutes, item), extra = rc && !item.minutes ? shortNote(sg.minutes, m) : '';
@@ -2917,11 +2921,16 @@ function watchRunDone(x) {
 const whereNow = () => (settings.location === 'hitch' ? (settings.shift === 'nights' ? 'nights' : 'days') : 'home');
 const WHERE_LABEL = { home: 'Home', days: 'Offshore · days', nights: 'Offshore · nights' };
 function markWhere() { $$('#where-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === whereNow())); }
+let planPull = null;   // the plan pull on its way (pullPlan)
 function setWhere(v) {
   settings.location = v === 'home' ? 'home' : 'hitch';
-  // Overrides the hitch dates for today, so Today and the calendar follow what you picked.
-  const pl = gym.planState(), today = P.iso();
-  if (P.locationOn(pl, today, settings.location) !== settings.location || pl.locOverride?.[today]) gym.setPlan({ ...pl, locOverride: { ...(pl.locOverride || {}), [today]: settings.location } });
+  // Overrides the hitch dates for today, so Today and the calendar follow what you picked. While the other device's plan is
+  // on its way it waits for that: stamped now, this older copy would replace it.
+  const put = () => {
+    const pl = gym.planState(), today = P.iso(), at = settings.location;
+    if (P.locationOn(pl, today, at) !== at || pl.locOverride?.[today]) gym.setPlan({ ...pl, locOverride: { ...(pl.locOverride || {}), [today]: at } });
+  };
+  if (planPull) planPull.finally(() => { put(); checkPlan(); renderToday(); renderCalendarTab(); }); else put();
   if (v !== 'home') { settings.shift = v; if (gym.profiles().some((p) => p.id === v)) gym.prepare({ profile: v }); }
   store.saveSettings(settings);
   markWhere();
@@ -3406,7 +3415,7 @@ function runFor(item, rd, g = null) {
   if (item.role === 'runL') {
     // Two hard days behind you (S4): a long run that is itself a hard day (≥ 90 min) becomes an easy run.
     const s4 = longS4({ ...item, ref: r.id }, g, 'run');
-    if (s4?.easy) return { id: 'tri:run-easy:45', reason: `Easy 45-min run today instead of ${s4.w.name} — ${s4.why} The long run comes back once you’ve had an easy day.` };
+    if (s4?.easy) return { id: 'tri:run-easy:45', eased: 'easy', reason: `Easy 45-min run today instead of ${s4.w.name} — ${s4.why} The long run comes back once you’ve had an easy day.` };
     const u = s4 ? null : upLong(item, r.id, rd?.status || g.status, g);
     const r0 = s4 ? { ...r, reason: `${r.reason} ${s4.note}` } : r;
     const r1 = u ? { id: u.id, reason: `${r.reason} ${u.why}` } : r0;
@@ -3427,7 +3436,7 @@ function runFor(item, rd, g = null) {
   const gd = gd0.act === 'ok' && item.easier ? { act: 'ease', rule: 'make-up', why: `Made up from a missed session next to ${item.easier}, so a notch easier.` } : gd0;
   if (gd.act === 'easy') {
     const m = Math.max(30, Math.min(45, Math.round(compile(w, 1).total / 300) * 5));
-    return { id: `tri:run-easy:${m}`, reason: `Easy ${m}-min run today instead of ${w.name} — ${gd.why} The quality comes back once you’ve had a day.` };
+    return { id: `tri:run-easy:${m}`, eased: 'easy', reason: `Easy ${m}-min run today instead of ${w.name} — ${gd.why} The quality comes back once you’ve had a day.` };
   }
   if (gd.act === 'ease' || (gd.act === 'cap' && (rd?.status || g.status) !== 'red')) {
     // cap = no harder than productive: runs have no readiness tiers, so that's the eased version — unless readiness is
@@ -3435,7 +3444,7 @@ function runFor(item, rd, g = null) {
     const id = `${r.id}:ease`, e = workoutById(id);
     const same = !e || JSON.stringify(e.steps) === JSON.stringify(w.steps);
     if (same) return { ...r, reason: `${r.reason} Already the shortest version, so it stays as planned: ${gd.why}` };
-    return { id, reason: `${r.reason} Eased a notch (${easeTxt(w, e)}): ${gd.why}` };
+    return { id, eased: 'notch', reason: `${r.reason} Eased a notch (${easeTxt(w, e)}): ${gd.why}` };
   }
   // Runs get a push on a green day too, as rides always have: one more rep (Aggressive, not in the taper).
   if (gd.act === 'ok' && g.push === 'aggressive' && rd?.status === 'green') {
@@ -3493,10 +3502,13 @@ function strengthWhy(focus, date = P.iso()) {
 // ---------------------------------------------------------------- the week in a paragraph
 function weekParagraph(r) {
   const home = whereNow() === 'home';
-  const pl = gym.planState(), from = P.iso(), to = P.addDays(from, 6);
-  const items = P.itemsIn(pl, from, to, settings.location);
+  const pl = gym.planState(), from = P.iso(), ev = cyc().plan.event, inWeek = ev && ev >= from && ev <= P.addDays(from, 6);
+  // Up to the race, when it's this week: what comes after it isn't this week's work.
+  const to = inWeek ? P.addDays(ev, -1) : P.addDays(from, 6);
+  const items = to >= from ? P.itemsIn(pl, from, to, settings.location) : [];
   const day = (d) => (d === from ? 'today' : d === P.addDays(from, 1) ? 'tomorrow' : P.parse(d).toLocaleDateString([], { weekday: 'short' }));
   const days = (f) => [...new Set(items.filter(f).map((i) => day(i.date)))];
+  const on = (d) => (/^to/.test(day(d)) ? day(d) : `on ${day(d)}`);
   const list = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a.at(-1) : a[0] || '');
   const strength = items.filter((i) => i.kind === 'gym' || i.kind === 'tonal');
   const legs = days((i) => (i.kind === 'gym' || i.kind === 'tonal') && /lower|Legs/.test(i.focus || ''));
@@ -3505,19 +3517,20 @@ function weekParagraph(r) {
   const lr = longRide && workoutById(longRide.ref), ln = longRun && workoutById(longRun.ref);
   const best = Object.entries(r.ready).filter(([k, v]) => k !== 'overall' && v != null).sort((a, b) => b[1] - a[1]);
   const weak = r.top.filter((c) => home || !c.homeOnly).map((c) => c.title.toLowerCase());
-  const sw = swimState();
+  const sw = swimState(), RT0 = T.raceOf(raceType());
   const parts = [];
-  parts.push(`You’re ${r.ready.overall}% race-ready${r.weeksToGo != null ? ` with ${r.weeksToGo} weeks to go (${T.PHASE_LABEL[r.phase].toLowerCase()} phase)` : ''}: ${best.map(([k, v]) => `${k} ${v}%`).join(', ')}.`);
+  parts.push(`You’re ${r.ready.overall}% race-ready${ev && ev < from ? '' : inWeek ? (ev === from ? ' — and it’s race day' : ` and it’s race week: the ${esc(RT0.short)} is ${on(ev)}`) : r.weeksToGo != null ? ` with ${r.weeksToGo} weeks to go (${T.PHASE_LABEL[r.phase].toLowerCase()} phase)` : ''}: ${best.map(([k, v]) => `${k} ${v}%`).join(', ')}.`);
   if (best.length > 1 && best[0][1] > 0) parts.push(`${best[0][0][0].toUpperCase() + best[0][0].slice(1)} is your strongest leg.`);
   const plan = [];
   if (home && swims.length) plan.push(`${swims.length} swim${swims.length > 1 ? 's' : ''} (${list(swims)}) at swim level ${sw.level} — ${T.SWIM_LEVELS[sw.level].label.toLowerCase()}, building to ${(r.raceInfo?.dist?.swim || 1900).toLocaleString()} m non-stop`);
-  if (lr) plan.push(`a ${T.fmtMin(Math.round(compile(lr, 1).total / 60))} long ride on ${day(longRide.date)}${brick ? ' with a brick run after (change, then start the run)' : ''}`);
-  else if (brick) plan.push(`a brick on ${day(brick.date)} (ride, change, then run)`);
-  if (ln) plan.push(`a ${T.fmtMin(Math.round(compile(ln, 1).total / 60))} long run on ${day(longRun.date)}`);
-  const keyRuns = items.filter((i) => i.role === 'runI' || i.role === 'runQ').map((i) => `${workoutById(i.ref)?.name || 'run'} ${day(i.date)}`);
+  if (lr) plan.push(`a ${T.fmtMin(Math.round(compile(lr, 1).total / 60))} long ride ${on(longRide.date)}${brick ? ' with a brick run after (change, then start the run)' : ''}`);
+  else if (brick) plan.push(`a brick ${on(brick.date)} (ride, change, then run)`);
+  if (ln) plan.push(`a ${T.fmtMin(Math.round(compile(ln, 1).total / 60))} long run ${on(longRun.date)}`);
+  // Today's run as Today has it (the guard may have made it an easy one).
+  const keyRuns = items.filter((i) => i.role === 'runI' || i.role === 'runQ').map((i) => `${workoutById((i.date === from && ui.todayRes?.[i.id]?.ref) || i.ref)?.name || 'run'} ${day(i.date)}`);
   if (keyRuns.length && P.weekKind(pl) === 'run') plan.push(`key runs: ${list(keyRuns)}`);
   const easyRides = days((i) => i.kind === 'bike' && i.role === 'E');
-  if (easyRides.length && P.weekKind(pl) === 'run') plan.push(`${home ? 'the bike' : 'the BikeErg'} ${list(easyRides)} (easy next to a hard run, harder only when recovery is good)`);
+  if (easyRides.length && P.weekKind(pl) === 'run') plan.push(`${home ? 'the bike' : 'the BikeErg'} ${list(easyRides)} (${ridePhase(from).taper ? 'easy spins this close to the race' : 'easy next to a hard run, harder only when recovery is good'})`);
   const FOC = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', Core: 'core', pull: 'pull', Pull: 'pull', upper2: 'push', push: 'push', Push: 'push', full: 'full body', Full: 'full body' };
   if (strength.length) plan.push(`strength ${strength.length}× (${list(strength.map((i) => `${day(i.date)} ${FOC[i.focus] || 'strength'}`))})`);
   if (plan.length) parts.push(`This week: ${list(plan)}.`);
@@ -3897,9 +3910,20 @@ function renderRaceTab() {
 // One line under the readiness row: which race and phase today's plan is built for, and what readiness does to it.
 // Korey: "use that data along with recovery but push, not baby" — green stretches, amber is full targets, red still
 // trains (bottom of the ranges); only very low readiness (< 35) or possible illness swaps a session for an easy one.
-function todayPlanLine(rd) {
+const raceName = () => cyc().plan.eventName || T.raceOf(raceType()).label;
+function raceCard() {
+  const run = runWeek(gym.planState());
+  return `<div class="slot"><div class="num">★</div><div><div class="kind">Race day</div><div class="name">${esc(raceName())}</div>
+    <div class="meta">Nothing else is planned today.</div><div class="why">${run ? 'Warm up 10–15 min easy with 3 or 4 short pick-ups, start a touch slower than you want to, then race.' : 'A short, easy warm-up, start a touch slower than you want to, then race.'}</div></div></div>`;
+}
+// `eased`: what the hard-session guard did to today's key run ('easy' | 'notch'); toRace: days to the race.
+function todayPlanLine(rd, { eased = null, toRace = null } = {}) {
   const bits = [];
-  if (rd?.score != null) {
+  if (toRace === 0) return '';
+  if (rd?.score != null && !rundown(rd) && (toRace != null && toRace > 0 && toRace <= 2 || eased)) {
+    const how = rd.manual ? `you picked ${rd.manual}` : rd.status === 'green' ? 'readiness good' : rd.status === 'amber' ? 'readiness OK' : 'readiness low';
+    bits.push(toRace > 0 && toRace <= 2 ? `${how} → race in ${toRace} day${toRace > 1 ? 's' : ''}: fresh legs come first` : eased === 'easy' ? `${how} → <b>easy run</b>: your last hard sessions need a day` : `${how} → today’s run a notch easier`);
+  } else if (rd?.score != null) {
     bits.push(rundown(rd) ? `${rd.manual ? 'you picked easy' : rd.ill ? 'possible illness' : 'very low readiness'} → easy versions today`
       : rd.status === 'green' ? `${rd.manual ? 'you picked hard' : 'readiness good'} → <b>pushing</b>: stretch targets`
       : rd.status === 'amber' ? `${rd.manual ? 'you picked normal' : 'readiness OK'} → full targets`
@@ -4015,29 +4039,31 @@ function renderToday() {
   const hasStrength = planned.some(({ item }) => item.kind === 'gym' || item.kind === 'tonal');
   const hasRide = planned.some(({ item }) => item.kind === 'bike');
   let note = '';
+  const ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(P.iso()) : null, raceDay = toRace === 0;
   // No-go day (travel / shift swap / offshore Tuesday): say why, and offer what fits if there's time.
-  const nogo = P.isNoGo(pl, P.iso(), settings.location) && !slots.some((x) => !x.done);
+  const nogo = !raceDay && P.isNoGo(pl, P.iso(), settings.location) && !slots.some((x) => !x.done);
   // No cardio on a run-race day: offer the ride (or missed run) that fits.
   const CARD = (k) => k === 'bike' || k === 'run' || k === 'swim';
-  const noCardio = !nogo && !P.isNoGo(pl, P.iso(), settings.location) && runWeek(pl) && !planned.some(({ item }) => CARD(item.kind)) && !extra.some((a) => CARD(a.kind));
+  const noCardio = !raceDay && !nogo && !P.isNoGo(pl, P.iso(), settings.location) && runWeek(pl) && !planned.some(({ item }) => CARD(item.kind)) && !extra.some((a) => CARD(a.kind));
   const sug = nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
-  if (!nogo && !slots.length && !sug.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
+  if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
   else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the race.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
-  if (!nogo && !hasStrength && strengthOn && legsDue && !legsSoon) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
+  if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
   el.hidden = false;
   el.innerHTML = `
     <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
     ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today — how hard? <em>(optional)</em></span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
-    ${todayPlanLine(rd)}
+    ${todayPlanLine(rd, { eased: planned.map(({ item, act }) => !act && ui.todayRes[item.id]?.eased).find(Boolean) || null, toRace })}
+    ${raceDay && !extra.some((a) => a.kind !== 'gym' && a.kind !== 'tonal' && (a.h?.summary?.secs || 0) >= 900) ? raceCard() : ''}
     ${slots.map((x, i) => { const rp = x.done ? '' : racePurpose(x.item); return `<div class="slot${x.done ? ' done' : ''}${x.done && !x.act ? '' : ' tappable'}" ${x.done ? (x.act ? `data-done="${i}"` : '') : `data-open="${x.item.id}"`}><div class="num">${x.done ? '✓' : i + 1}</div><div>${x.html.replace('<!--race-->', rp ? `<div class="race-why"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg><span>${esc(rp)}</span></div>` : '')}</div></div>`; }).join('')}
     ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso(), settings.location))}</div><div class="name">No training planned</div>
       <div class="meta">This week's sessions are on the other days. If you do have time, these fit best:</div>
       ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
     : sug.length ? `<div class="slot rest today-cardio"><div class="num">+</div><div><div class="kind">No cardio today</div><div class="name">${rundown(rd) && !rd.manual ? 'Rest, or an easy spin' : sug.length > 1 ? 'Room for one of these' : 'Room for a ride'}</div>
       ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
-    : slots.length ? '' : '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
+    : slots.length || raceDay ? '' : '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
     ${note ? `<div class="note">${note}</div>` : ''}`;
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
@@ -4162,7 +4188,7 @@ function markHard(list = []) {
   const now = Date.now(); let ref = null;
   for (const a of list) {
     if (!a.h || a.int != null || (a.kind !== 'bike' && a.kind !== 'run')) continue;
-    try { const c = GD.classify(guardShape(a.h, now), (ref ||= { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null })); a.int = !!c.int; a.vol = !!c.vol; } catch (err) { console.warn(err); }
+    try { const c = GD.classify(guardShape(a.h, now), (ref ||= { ftp: settings.ftp, cp: settings.cp, ...hrBounds(), raceDate: cyc().plan.event || null, raceType: raceType() })); a.int = !!c.int; a.vol = !!c.vol; } catch (err) { console.warn(err); }
   }
   return list;
 }
@@ -4290,12 +4316,17 @@ function cardioSuggest(rd) {
 // Once a day, once the finished workouts have loaded, missed sessions of the last few days are looked at:
 // key ones move to the best free day, easy ones are let go (P.compensate). Runs only when Strava/Tonal loaded
 // cleanly — offshore Wi-Fi drops would otherwise make done workouts look missed.
+// Each holds the day it last loaded: a page left open past midnight looks again before it calls yesterday's work missed.
 const loaded = { strava: false, tonal: false, sync: false, gym: false };
 const doneByDate = (from, to, pl = gym.planState()) => { const acts = actsByDate(from, to); for (const [d, l] of Object.entries(acts)) if (twoOfAKind(P.itemsOn(pl, d, settings.location))) markHard(l); return acts; };
-const checkPlan = () => { if (Object.values(loaded).every(Boolean)) runCompensate(); };
+function checkPlan() {
+  const v = Object.values(loaded), t = P.iso();
+  if (v.every((x) => x === t)) runCompensate();
+  else if (v.every(Boolean) && !session) refreshAll();
+}
 function noteLoaded(k, ok = true) {
   if (!ok) return;
-  loaded[k] = true;
+  loaded[k] = P.iso();
   checkPlan();
 }
 // Tonal only matters for home days: when it can't be reached and the last few days were offshore, don't wait for it.
@@ -4305,7 +4336,7 @@ function runCompensate() {
   const today = P.iso(), pl = gym.planState();
   // Once a day — again when a session it called missed turns up later (watch or Strava late) or the schedule changed.
   if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
-  if (session) { clearTimeout(compT); compT = setTimeout(runCompensate, 10 * 60e3); return; }   // after the workout
+  if (session) { clearTimeout(compT); compT = setTimeout(checkPlan, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   const acts = actsByDate(P.addDays(today, -8), today);
   Object.values(acts).forEach(markHard);
@@ -4332,6 +4363,7 @@ const calCtx = {
   plan: () => gym.planState(),
   setPlan: (p) => gym.setPlan(p),
   fallback: () => settings.location,
+  race: () => (cyc().plan.event ? { date: cyc().plan.event, name: raceName() } : null),
   doneToday: () => (actsByDate(P.iso(), P.iso())[P.iso()] || []).length > 0,
   acts: doneByDate,
   describe,
@@ -4686,24 +4718,31 @@ if (/strava=connected/.test(location.search) || location.hash === '#settings') {
 }
 async function pullSync() {
   const r = await sync.pull(settings, history);
-  noteLoaded('sync', r.ok !== false);
   // A workout saved while the pull was on its way (✓ on the finish screen) isn't in its list: keep it.
   const got = new Set(r.history.map((h) => h.id)), fresh = history.filter((h) => !got.has(h.id));
   history = fresh.length ? [...fresh, ...r.history].sort((a, b) => b.startedAt - a.startedAt) : r.history;
   if (fresh.length) store.saveHistory(history);
+  noteLoaded('sync', r.ok !== false);   // once the other device's rides are in
   renderHistory(); renderToday();
   if (r.settingsChanged) { fillSettings(); renderList(); updateRunCp(); }
   if (bodyMod) renderBody();
 }
 pullSync();
-gym.pull().then(() => { noteLoaded('gym', gym.pullOk()); afterPlanPull(); });
+pullPlan();
 renderPlanSettings();
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;
-  for (const k of Object.keys(loaded)) loaded[k] = false;   // a new day's make-up check waits for fresh data
-  pullSync(); gym.pull().then(() => { noteLoaded('gym', gym.pullOk()); afterPlanPull(); }); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); refreshDay(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
+  refreshAll();
 });
+function refreshAll() {
+  for (const k of Object.keys(loaded)) loaded[k] = false;   // a new day's make-up check waits for fresh data
+  pullSync(); pullPlan(); syncLocationToPlan(); renderToday(); loadReadiness(); autoSyncHealth(); refreshDay(); loadStrava(); loadTonal().then(() => { if (bodyMod) renderBody(); renderCalendarTab(); });
+}
+function pullPlan() {
+  const p = gym.pull().then(() => { if (planPull === p) planPull = null; noteLoaded('gym', gym.pullOk()); afterPlanPull(); });
+  return (planPull = p);
+}
 refreshDay();
 if (location.hash === '#health') $('#tabs [data-view=health]').click();
 if (location.hash === '#calendar') openTab('calendar');

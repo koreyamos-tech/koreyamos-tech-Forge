@@ -238,6 +238,17 @@ const chk = (o) => G.check({ ...base, ...o });
   assert.equal(chk({ ...o, runWeek: true, push: 'conservative' }).act, chk({ ...o, push: 'conservative' }).act, 'Conservative counts it');
 }
 
+// ---------------------------------------------------------------- a steady run with no known workout, by race
+{
+  // Korey, Dec 2026: 50 min at 176 W (83% of his CP) on Saturday, race-pace Monday, intervals Wednesday, race-pace day Friday.
+  const free = (d, w) => ({ source: 'watch-run', sport: 'run', name: 'Watch run', startedAt: at(d), summary: { secs: 3012, avgPower: w } }), r10 = { ...ref, cp: 212, raceType: '10k' };
+  assert.equal(G.classify(free(6, 176), r10).int, false, '10K: 83% of CP is a steady run'); assert.equal(G.classify(free(6, 192), r10).int, true, '10K: 90% is hard');
+  assert.equal(G.classify(free(6, 176), { ...r10, raceType: '703' }).int, true, '70.3: 83% is race pace');
+  const acts = () => [run(2, 18, 50, 'VO2 Max'), run(4, 13, 60, 'Threshold'), free(6, 176)], o = { kind: 'int', sport: 'run', status: 'amber', phase: 'specific', push: 'aggressive', runWeek: true };
+  assert.equal(chk({ ...o, acts: acts(), ref: r10 }).act, 'ease', 'two hard runs behind him: a notch easier, not an easy run');
+  assert.equal(chk({ ...o, acts: acts(), ref: { ...r10, raceType: '703' } }).act, 'easy');
+}
+
 // ---------------------------------------------------------------- long-run cap (S6)
 {
   const cap = G.longRunCap([run(5, 7, 75, 'Endurance'), run(10, 7, 40, 'Endurance'), ride(2, 7, 200, 'Endurance')], NOW);

@@ -20,7 +20,10 @@ async function call(s, path, body) {
 // reaches history, the 70.3 analysis, load, fatigue, feedback or duplicate checks.
 export const isPeloton = (a) => /peloton/i.test(`${a?.summary?.device || ''} ${a?.external || ''} ${a?.name || ''}`);
 const noPeloton = (c) => (c && Array.isArray(c.activities) ? { ...c, activities: c.activities.filter((a) => !isPeloton(a)) } : c);
-export const cached = () => noPeloton(safe(() => JSON.parse(localStorage.getItem(CACHE)), null));
+// Read for every activity on every screen: parsed once per stored version (150 upload ids and two months of activities
+// parsed over and over blocked the phone for seconds).
+const parsed = (key, make) => { let raw, val; return () => { const now = safe(() => localStorage.getItem(key), null); if (now !== raw || val === undefined) { raw = now; val = make(safe(() => JSON.parse(now), null)); } return val; }; };
+export const cached = parsed(CACHE, noPeloton);
 
 export async function status(s) { if (!ok(s)) return { connected: false }; return call(s, '/strava/status'); }
 
@@ -63,9 +66,9 @@ export async function uploadGym(s, act) { return call(s, '/strava/manual', act);
 // Activities Forge itself created on Strava (watch runs): bare copies with no power or heart rate, so the watch run
 // stays the record on this device and the copy is never shown or counted as a second workout.
 const OWN = 'forge.stravaOwn.v1';
-const ownIds = () => safe(() => JSON.parse(localStorage.getItem(OWN)), null) || [];
-export function markOwn(id) { if (id == null) return; const l = ownIds(); if (!l.includes(String(id))) safe(() => localStorage.setItem(OWN, JSON.stringify([...l, String(id)].slice(-200)))); }
-export const isOwn = (a) => (a?.stravaId != null && ownIds().includes(String(a.stravaId))) || /^forge-wr/.test(a?.external || '');
+const ownIds = parsed(OWN, (l) => new Set(Array.isArray(l) ? l : []));
+export function markOwn(id) { if (id == null) return; const l = [...ownIds()]; if (!l.includes(String(id))) safe(() => localStorage.setItem(OWN, JSON.stringify([...l, String(id)].slice(-200)))); }
+export const isOwn = (a) => (a?.stravaId != null && ownIds().has(String(a.stravaId))) || /^forge-wr/.test(a?.external || '');
 
 // ---- one workout, one entry ----
 // The same session often reaches Strava twice (Stryd + Apple Watch, Zwift + Forge). Peloton copies are already gone.
@@ -106,7 +109,7 @@ export function extras(history) {
   const mine = history.filter((h) => h.source !== 'strava');
   // A watch run's file (forge-wr…) shows when nothing here stands for it (another device, or a run that has left
   // this phone's run log); Forge's plain run copies (by id) and its ride uploads never do.
-  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-(?!wr)/.test(a.external)) && !(a.stravaId != null && ownIds().includes(String(a.stravaId))) && !mine.some((h) => sameWorkout(h, a)));
+  const fromStrava = c.activities.filter((a) => !(a.external && /^forge-(?!wr)/.test(a.external)) && !(a.stravaId != null && ownIds().has(String(a.stravaId))) && !mine.some((h) => sameWorkout(h, a)));
   return dedupe(fromStrava);
 }
 
