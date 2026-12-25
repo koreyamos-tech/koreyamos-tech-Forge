@@ -3933,6 +3933,8 @@ function racePurpose(item) {
   const ROLE_KIND = { L: 'bike', brickB: 'bike', Q: 'bike', E: 'bike', brickR: 'run', runL: 'run', runQ: 'run', runI: 'run', runE: 'run', swim: 'swim', swimQ: 'swim', swimL: 'swim' };
   const changed = !item.auto || ui.todayRes?.[item.id]?.swapped || (ROLE_KIND[role] !== k)
     || (rundown(tonal.cachedReadiness()?.readiness) && !['E', 'runE', 'swim'].includes(role));
+  // A key run cut to an easy one today (hard-session guard, low readiness) isn't race pace or intervals any more.
+  if (k === 'run' && /^tri:run-easy/.test(ui.todayRes?.[item.id]?.ref || '')) return byRole.runE;
   if (byRole[role] && !changed) return byRole[role];
   if (k === 'swim') return byRole.swim;
   if (k === 'gym' || k === 'tonal') return /lower|Legs/.test(item.focus || '') ? `Leg strength — holds form late in the ${race}, fewer injuries` : `Strength — posture and durability for the ${race}`;

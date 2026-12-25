@@ -384,6 +384,13 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const r = P.compensate(p, o(acts));
   ok(runs(r.plan, '2026-12-25') === 'runE' && runs(r.plan, '2026-12-27') === 'runL' && P.itemsOn(r.plan, '2026-12-25', 'hitch').filter(isStr).length === 1, `one run and the strength session; the long run stays on Sunday (${runs(r.plan, '2026-12-25')})`);
   ok(/^Plan fixed: /.test(r.notes[0]) && P.isChange(r.notes[0]) && !P.placeChanged(r.plan, { today: '2026-12-25', fallback: 'hitch' }), `and says so, once (${r.notes})`);
+  // The plan in his screenshot: Monday's version put the long run on Friday, then an update made Friday the race-pace day.
+  {
+    const s = { ...p, locOverride: undefined, edits: { '2026-12-20:runL': { date: '2026-12-25', madeUp: '2026-12-20', before: null }, '2026-12-25:runE': { removed: true, replacedBy: '2026-12-20:runL' } } };
+    ok(runs(s, '2026-12-25').split('+').sort().join() === 'runL,runQ' && runs(s, '2026-12-24') === '', `the screenshot: long run and race-pace run on Friday, Thursday empty (${runs(s, '2026-12-25')})`);
+    const f = P.compensate(s, o(acts));
+    ok(runs(f.plan, '2026-12-25') === 'runQ' && P.itemsOn(f.plan, '2026-12-25', 'hitch').find(isStr)?.focus === 'lowerB' && runs(f.plan, '2026-12-27') === 'runL', `fixed: the planned run and Legs B (${runs(f.plan, '2026-12-25')})`);
+  }
   // Monday had an easy run and the race-pace run planned; the hard run he did is the race-pace one, not the easy one.
   const mon = P.matchDay(P.itemsOn(p, '2026-12-21', 'hitch'), acts['2026-12-21']).planned.filter((x) => !isStr(x.item));
   ok(mon.find((x) => x.item.role === 'runQ').act && !mon.find((x) => x.item.role === 'runE').act && !P.matchDay(P.itemsOn(p, '2026-12-21', 'hitch'), [{ kind: 'run', int: false }]).planned.find((x) => x.item.role === 'runQ').act, 'the hard run done ticks off the hard run planned');
