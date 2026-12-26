@@ -231,7 +231,9 @@ export function check({ kind = 'int', sport = 'bike', now = Date.now(), acts = [
       }
     }
     // S1: two hard-intensity sessions a rolling week by default; a third only when it can pay.
-    let week = ints.filter((x) => dd(x) <= 6);
+    // (A run-race week moved a day by a hitch isn't an extra one: Fri, Tue, Thu is its own spacing, so the same weekday last
+    // week and the day after it don't count against a key run.)
+    let week = ints.filter((x) => dd(x) <= (runWeek && isRun && mode !== 'conservative' ? 5 : 6));
     // A run-race week plans two key runs and one harder ride: that ride never takes a notch off a key run (S2 – S4 still
     // keep the days around it apart). A second hard ride counts as usual.
     if (runWeek && isRun && mode !== 'conservative') { const r = week.find((x) => x.c.sport === 'bike'); week = week.filter((x) => x !== r); }

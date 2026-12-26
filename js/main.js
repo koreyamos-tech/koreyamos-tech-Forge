@@ -2143,6 +2143,8 @@ function rundown(rd) { return !!rd && (rd.ill || (rd.score != null && rd.score <
 // Aggressive unless he picks another (Korey, Dec 2026: "I do need to be pushed more").
 const pushSetting = () => GD.pushMode(settings.push || 'aggressive');
 // What the guard sees of a finished workout: the zone it was built for and its steps when Forge knows them.
+// Forge's own run names → what they are.
+const RUN_TITLE = [[/run power \d+×\d+/i, 'Threshold'], [/^VO2\b.*\d+×\d+/i, 'VO2 Max'], [/^threshold\b.*\d+×\d+|^CP test/i, 'Threshold'], [/^sweet ?spot\b.*\d+×\d+/i, 'Sweet Spot'], [/\blong run \d|^easy run \d+ min|strides \d+×\d+/i, 'Endurance']];
 function guardShape(a, now) {
   const recent = now - a.startedAt < 8 * 864e5;
   // A watch run — or the Strava copy that stands in for it (watchRunActs drops the watch run then) — is the workout the
@@ -2155,6 +2157,12 @@ function guardShape(a, now) {
   }
   if (a.source === 'watch-run') return { ...a, wk: null, cat: null, w: null };
   if (a.source === 'strava' && a.sport === 'run' && recent) {
+    // What it was comes from the run itself first: its title is the workout's name (Forge's own uploads), else its work
+    // intervals; only then from the plan's slot (a race-pace run on a day that held the long run counted as the long run).
+    const named = RUN_TITLE.find(([re]) => re.test(a.name || ''))?.[1];
+    if (named) return { ...a, cat: named };
+    const hard = (runPwStore()['s' + a.stravaId]?.reps || []).filter((x) => x.p >= 0.9 * settings.cp).reduce((t, x) => t + x.secs, 0);
+    if (hard >= 12 * 60) return { ...a, cat: 'Threshold' };
     const I = planInfoFor(a)?.info;
     return I?.fromPlan && I.cat ? { ...a, cat: I.cat, w: I.w || null, brick: a.brick || I.w?.brick === 'run' } : a;
   }
@@ -2914,6 +2922,7 @@ function watchGymDone(x) {
   }
   const s = gym.addWatchSession(x);
   if (!s) return;
+  setTimeout(checkPlan, 1500);
   const key = 'f' + s.id;
   if (x.feel && T.FEELS.some(([k]) => k === x.feel)) recordFeel({ key, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true);
   toast(`${s.name} saved from your watch — added to today’s strain`);
@@ -2954,6 +2963,7 @@ function watchRunDone(x) {
   // It counts at once: Today ✓, Body fatigue, history, strain.
   renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();
   const xi = x.wk ? { name: x.wk.name, wk: x.wk } : runIdOf(x);   // its workout ("Free run" when there was none)
+  setTimeout(checkPlan, 1500);      // the day's run is in: the plan is looked at again (a make-up for it comes off)
   if (x.recovered) { toast(`${xi.name} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
   // One that comes in a day late, or during a ride: no question popping up now (the Train tab asks).
@@ -3545,6 +3555,7 @@ const STRENGTH_WHY = {
 // The reason for a planned strength day, ending with what's coming up on this race's week (not always "the long ride").
 function strengthWhy(focus, date = P.iso()) {
   const base = STRENGTH_WHY[focus]; if (!base) return '';
+  if (/^pull$/i.test(focus) && !T.raceOf(raceType()).sports.includes('swim')) return 'Pull + core: rows, pull-ups/pulldowns and core — a strong back keeps you upright when the race gets long.';
   if (!/^(push|upper|Push)$/.test(focus)) return base;
   const pl = gym.planState(), its = P.itemsIn(pl, P.addDays(date, 1), P.addDays(date, 2), settings.location);
   const KEY = { L: 'the long ride', brickB: 'the long ride and brick', runL: 'the long run', runQ: 'the race-pace run', runI: 'the run intervals', Q: 'the quality ride' };
@@ -3631,14 +3642,12 @@ function raceRan(r) {
   if (RT.sports.join() !== 'run') return acts.reduce((t, a) => t + (a.summary?.secs || 0), 0) >= 45 * 60;
   return acts.some((a) => { const m = a.summary?.distance || 0; return m > 0 ? m >= 0.9 * RT.dist.run : (a.summary?.secs || 0) >= RT.dist.run / 4; });
 }
-// Leg days keep clear of the weeks around them from the Monday after this version first opens on (plan.legsFrom). A device
-// that still showed the old weeks until now moves it on if it was set a moment ago; a new device takes it as it is.
-const LEGS_SEEN = 'forge.legsFrom.v1', legsOld = !localStorage.getItem(LEGS_SEEN) && !!localStorage.getItem('forge.gym.v1');
+// Leg days keep clear of the weeks around them from the Monday after this version first opened on any device
+// (plan.legsFrom): set once, never moved — a second device moving it on would put a week in progress back to its old days.
 function startLegs() {
   if (settings.relayUrl && !gym.pullOk()) return;      // offline: not before this device has the other one's plan
-  const pl = gym.planState(), mon = P.addDays(P.mondayOf(P.iso()), 7), first = legsOld && !localStorage.getItem(LEGS_SEEN);
-  localStorage.setItem(LEGS_SEEN, P.iso());
-  if (!pl.legsFrom || (first && pl.legsFrom < mon && P.dayNum(mon) - P.dayNum(pl.legsFrom) <= 21)) gym.setPlan({ ...pl, legsFrom: mon });
+  const pl = gym.planState();
+  if (!pl.legsFrom) gym.setPlan({ ...pl, legsFrom: P.addDays(P.mondayOf(P.iso()), 7) });
 }
 function syncRaceToPlan() {
   const pl = gym.planState(), t = raceType(), ev = cyc().plan.event;
@@ -4121,9 +4130,16 @@ function racePurpose(item) {
 }
 // The workout library (ride list, cycling levels, connections, Strength builder) lives on its own page now, opened
 // from Home — it used to hang below Today as an endless list of rides (Korey: "random rides at the bottom").
+// The Strength screen opens on today's planned gym session (its focus, gym and minutes) while that isn't done yet. "Legs B"
+// on the card used to open on Auto, which can't even pick Legs A or B.
+function prepareGym(item = todayContext().planned.find(({ item: i, act }) => i.kind === 'gym' && !act)?.item) {
+  if (!item) return false;
+  gym.prepare({ profile: item.profile, split: item.auto && !item.fixedFocus ? 'auto' : ui.todayRes?.[item.id]?.focus || item.focus, minutes: ui.todayRes?.[item.id]?.minutes || (item.minutes ? Math.max(30, item.minutes) : null) });
+  return true;
+}
 function openLib(sport) {
   $('#home').hidden = true; $('#lib').hidden = false;
-  if (sport) { if (sport === 'strength') gym.focusAuto(); setSport(sport); }
+  if (sport) { if (sport === 'strength') { if (!prepareGym()) gym.focusAuto(); } setSport(sport); }
   renderPills(); window.scrollTo(0, 0);
 }
 function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; renderPills(); window.scrollTo(0, 0); }
@@ -4181,7 +4197,7 @@ function renderToday() {
   }).map((x, i) => x && { ...x, item: planned[i].item, done: !!planned[i].act }).filter(Boolean);
   // A make-up, or a session the app moved to fit one: say where it came from.
   const wdOf = (d) => P.parse(d).toLocaleDateString([], { weekday: 'long' });
-  for (const x of slots) { const t = x.done ? '' : x.item.madeUp ? `made up from ${wdOf(x.item.madeUp)}` : x.item.shiftedBy && x.item.from !== P.iso() ? `moved from ${wdOf(x.item.from)}` : ''; if (t) x.html = x.html.replace(/(<div class="kind">[^<]*)/, `$1 · ${t}`); }
+  for (const x of slots) { const t = x.done ? '' : x.item.madeUp && x.item.madeUp !== P.iso() ? `made up from ${wdOf(x.item.madeUp)}` : x.item.shiftedBy && x.item.from !== P.iso() ? `moved from ${wdOf(x.item.from)}` : ''; if (t) x.html = x.html.replace(/(<div class="kind">[^<]*)/, `$1 · ${t}`); }
   // Workouts done today that the plan didn't have (a strength session on a ride day, an extra run): shown done too, so
   // everything you did today is on Today (Korey: "didn't show today's workouts completed").
   for (const a of extra) { const I = actInfo(a, null); slots.push({ legs: false, done: true, extra: true, act: a, info: I, item: { id: 'x' + slots.length, kind: a.kind },
@@ -4326,8 +4342,7 @@ function startPlanned(item) {
   if (item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) chooseWhere(w, null); return; }
   if (item.kind === 'bike') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
-    gym.prepare({ profile: item.profile, split: item.auto ? 'auto' : item.focus, minutes: ui.todayRes?.[item.id]?.minutes || (item.minutes ? Math.max(30, item.minutes) : null) });
-    openTab('train'); openLib('strength');
+    openTab('train'); openLib('strength'); prepareGym(item); gym.renderBuilder($('#gym-panel'));
     return;
   }
   openTab('train'); closeLib(); setTimeout(() => $('#today').scrollIntoView({ behavior: 'smooth' }), 50);

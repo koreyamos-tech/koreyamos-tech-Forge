@@ -244,9 +244,12 @@ const chk = (o) => G.check({ ...base, ...o });
   const free = (d, w) => ({ source: 'watch-run', sport: 'run', name: 'Watch run', startedAt: at(d), summary: { secs: 3012, avgPower: w } }), r10 = { ...ref, cp: 212, raceType: '10k' };
   assert.equal(G.classify(free(6, 176), r10).int, false, '10K: 83% of CP is a steady run'); assert.equal(G.classify(free(6, 192), r10).int, true, '10K: 90% is hard');
   assert.equal(G.classify(free(6, 176), { ...r10, raceType: '703' }).int, true, '70.3: 83% is race pace');
-  const acts = () => [run(2, 18, 50, 'VO2 Max'), run(4, 13, 60, 'Threshold'), free(6, 176)], o = { kind: 'int', sport: 'run', status: 'amber', phase: 'specific', push: 'aggressive', runWeek: true };
+  const acts = () => [run(2, 18, 50, 'VO2 Max'), run(4, 13, 60, 'Threshold'), free(5, 176)], o = { kind: 'int', sport: 'run', status: 'amber', phase: 'specific', push: 'aggressive', runWeek: true };
   assert.equal(chk({ ...o, acts: acts(), ref: r10 }).act, 'ease', 'two hard runs behind him: a notch easier, not an easy run');
   assert.equal(chk({ ...o, acts: acts(), ref: { ...r10, raceType: '703' } }).act, 'easy');
+  // The first week home: hard runs Friday, Tuesday and now Thursday are the plan's own spacing.
+  const wk = [run(2, 18, 50, 'VO2 Max'), run(6, 7, 60, 'Threshold')], on = { ...o, status: 'green', acts: wk, ref: r10 };
+  assert.equal(chk(on).act, 'ok', 'Fri, Tue, Thu on a run week: no notch off'); assert.equal(chk({ ...on, runWeek: false }).act, 'ease', 'elsewhere it still counts');
 }
 
 // ---------------------------------------------------------------- long-run cap (S6)

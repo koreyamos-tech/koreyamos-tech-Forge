@@ -567,4 +567,31 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const tri = mk({ raceType: '703' }), lr = P.itemsOn(tri, '2027-01-09', 'home').find((i) => i.role === 'L');
   ok(P.itemsOn(P.moveItem(tri, lr, '2027-01-08'), '2027-01-08', 'home').some((i) => i.ref === lr.ref), 'a long ride moved to another day stays the long ride');
 }
+// ---------------------------------------------------------------- Fable on build 61
+{
+  const S = (i) => i.kind === 'gym' || i.kind === 'tonal', L = (i) => S(i) && /lower|Legs/.test(i.focus || '');
+  const mk = (o = {}) => P.normalize({ ...P.defaultPlan(), since: '2026-12-01', legsFrom: '2026-12-28', raceType: '10k', ...o }), on = (p, d) => P.itemsOn(p, d, 'home');
+  const wk = (p, d, n = 7) => Array.from({ length: n }, (_, k) => on(p, P.addDays(d, k)).map((i) => (i.role || i.focus) + (i.madeUp ? '*' : '')).join('+') || '-').join(' | ');
+  const doneOf = (p, from, to, skip = []) => { const a = {}; for (let d = from; d < to; d = P.addDays(d, 1)) if (!skip.includes(d)) a[d] = on(p, d).map((i) => ({ kind: i.kind, name: 'x', int: ['runI', 'runQ'].includes(i.role) })); return a; };
+  const step = (p, d, acts) => P.compensate(p, { today: d, fallback: 'home', acts, phase: 'specific' });
+  // Offshore Thursday evening, everything done, the hitch gets a day longer: Friday keeps its race-pace run.
+  const h = { id: 'h', start: '2027-01-13', end: '2027-01-26', shift: 'days' }; let p = mk({ hitches: [h] }), acts = {};
+  for (let d = '2027-01-04'; d <= '2027-01-21'; d = P.addDays(d, 1)) { p = step(p, d, acts).plan; acts[d] = doneOf(p, d, P.addDays(d, 1))[d]; }
+  const was = on(p, '2027-01-22').some((i) => i.role === 'runQ'); let r = step({ ...p, hitches: [{ ...h, end: '2027-01-27' }] }, '2027-01-21', acts);
+  ok(was && on(r.plan, '2027-01-22').some((i) => i.role === 'runQ') && !P.itemsIn(r.plan, '2027-01-22', '2027-01-24', 'home').some((i) => i.rp), `hitch changed on Thursday evening: Friday's race-pace run stays (${wk(r.plan, '2027-01-21', 4)})`);
+  // "Undo my changes": Forge's own make-up is placed again, not lost.
+  p = mk(); acts = doneOf(p, '2026-12-28', '2027-01-12'); r = step(p, '2027-01-13', acts); const made = (q) => P.itemsIn(q, '2027-01-13', '2027-01-17', 'home').filter((i) => i.madeUp).map((i) => i.role).join();
+  const un = P.resetFrom(r.plan, '2027-01-13', { acts, fallback: 'home' }), again = step(un, '2027-01-13', acts); ok(made(r.plan) === 'runI' && made(un) === '' && made(again.plan) === 'runI', `undo, then the missed intervals are placed again (${wk(again.plan, '2027-01-11')})`);
+  // A leg day made up as upper body stays that when he moves it, until he picks something else.
+  p = mk({ edits: { '2027-01-28:S:lower2': { date: '2027-01-31', madeUp: '2027-01-28', upper: 'upper2', before: null } } }); const u = on(p, '2027-01-31').find(S), mv = P.moveItem(p, u, '2027-01-30');
+  ok(u.focus === 'Push' && on(mv, '2027-01-30').find(S).focus === 'Push' && on(P.changeItem(mv, on(mv, '2027-01-30').find(S), { focus: 'Legs' }), '2027-01-30').find(S).focus === 'Legs', 'upper body made up for legs: still upper body after he moves it');
+  // A hard run done on a day that also held a long-run make-up is the hard run.
+  p = mk({ edits: { '2027-01-10:runL': { date: '2027-01-14', madeUp: '2027-01-10', before: null } } }); const it = on(p, '2027-01-14'), m = (int) => P.matchDay(it, [{ kind: 'run', name: 'x', int }]).planned.find((x) => x.act)?.item.role;
+  ok(m(true) === 'runQ' && m(undefined) === 'runQ' && m(false) === 'runL', 'two runs on a day: the hard one is the race-pace run, an unknown one the day\'s own');
+  // Called missed because it had been taken for the long run: back in its place, and Sunday's long run is a long run again.
+  const wrong = mk({ edits: { '2027-01-10:runL': { date: '2027-01-14', madeUp: '2027-01-10', before: null }, '2027-01-14:runQ': { date: '2027-01-17', madeUp: '2027-01-14', before: null }, '2027-01-17:runL': { short: true } }, comp: { done: { '2027-01-14:runQ@2027-01-14': '2027-01-15', '2027-01-10:runL@2027-01-10': '2027-01-11' }, log: [], ran: '2027-01-15' } });
+  acts = doneOf(mk(), '2027-01-04', '2027-01-15', ['2027-01-10']); acts['2027-01-14'] = [{ kind: 'run', name: '10K run power 5×6', int: true }, { kind: 'tonal', name: 'Legs' }];
+  const o = { today: '2027-01-15', fallback: 'home', acts }; r = step(wrong, '2027-01-15', acts);
+  ok(P.turnedUp(wrong, o) && !P.turnedUp(r.plan, o) && !P.itemsIn(r.plan, '2027-01-15', '2027-01-17', 'home').some((i) => i.role === 'runQ') && on(r.plan, '2027-01-17').some((i) => i.role === 'runL'), `taken for the wrong run: put right (${wk(r.plan, '2027-01-14', 4)})`);
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
