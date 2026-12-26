@@ -234,7 +234,9 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         DispatchQueue.main.async {
             let have = Set(got), now = Date().timeIntervalSince1970
             let s = WCSession.default
-            var a = self.outbox().filter { !have.contains($0.id) }
+            let before = self.outbox()
+            var a = before.filter { !have.contains($0.id) }
+            if a.count < before.count { self.problem = nil }      // something got through
             if s.activationState == .activated {
                 let queued = Set(s.outstandingUserInfoTransfers.flatMap { tr in tr.userInfo.values.compactMap { $0 as? String } })
                 for i in a.indices where a[i].held != true && now - a[i].t > 180 && now - a[i].sentAt > 600 && !queued.contains(a[i].json) {

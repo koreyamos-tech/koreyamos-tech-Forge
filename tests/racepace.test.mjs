@@ -45,7 +45,7 @@ r = race({ goal: G, fast: 0.15 }); ok(r.states.ease > 300 && !r.blown && r.t <= 
 r = race({ goal: G, teff: EFF * 0.97 }); ok(r.out && r.t < bestTime(K, { cp: CP, eff: EFF * 0.97 }) + 60, `headwind, out of reach: says so and runs the best left (${f(r.t)}, possible ${f(bestTime(K, { cp: CP, eff: EFF * 0.97 }))})`);
 r = race({ goal: G, teff: EFF * 1.03 }); ok(r.t < G - 60 && !r.blown, `a fast day: uses it (${f(r.t)})`);
 r = race({ goal: best * 0.95 }); ok(r.t < best + 30 && r.out, `a goal 5% too fast: best possible instead of blowing up (${f(r.t)} vs ${f(best)})`);
-r = race({ goal: G, tcp: CP * 0.96 }); ok(r.states.push > 100 && r.o.target > 0 && r.lo < 203, `a bad day: the target comes down to what he can hold (${r.lo} W, ${f(r.t)})`);
+r = race({ goal: G, tcp: CP * 0.96 }); { const b = bestTime(K, { cp: CP * 0.96, eff: EFF }); ok(r.states.push > 100 && r.t < b + 40 && r.hi <= 1.12 * CP + 1, `a bad day (CP −4%): close to what was possible, no wild target (${f(r.t)} vs ${f(b)})`); }
 const no = race({ goal: G, long: 0.015 }), yes = race({ goal: G, long: 0.015, marks: MI });
 ok(Math.abs(yes.P.scale - 1 / 1.015) < 0.004 && yes.t <= G, `watch 1.5% long: the mile markers correct it (${f(yes.t)}, without them ${f(no.t)})`);
 ok(!new RacePacer({ dist: K, goal: G, eff: EFF, cp: CP }).mark(MI), 'a marker tapped far from any marker does nothing');
@@ -63,6 +63,15 @@ r = race({ goal: G, nopod: true, own: 185 }); ok(r.projs.slice(12).every((x) => 
 r = race({ dist: 2 * MI, goal: 2 * MI * G / 10000, steady: true }); ok(r.hi <= 212 && r.o.tank > 0.6, `a 2-mile practice stays at race pace (${r.hi} W at most)`);
 { const P = new RacePacer({ dist: 42195, goal: 22000, eff: EFF, cp: CP }); P.tick({ t: 1, raw: 20 * MI, p: 170 }); ok(P.mark(20 * MI), 'mile 20 tapped'); P.tick({ t: 300, raw: 20.55 * MI, p: 170 }); ok(!P.mark(21 * MI) && Math.abs(P.d - 20.55 * MI) < 5, 'a stray tap between two markers does nothing'); P.tick({ t: 600, raw: 21.01 * MI, p: 170 }); ok(P.mark(21 * MI), 'the next one still works'); }
 { const P = new RacePacer({ dist: H, goal: HG, eff: EFF, cp: CP }); P.tick({ t: 600, raw: MI - 40, p: 190 }); P.mark(MI); ok(Math.abs(P.scale - 1) < 0.017, `one tap 40 m early moves the rest by ${((P.scale - 1) * 100).toFixed(1)}% at most`); }
+// Fable on build 61: hills, a crowded start, a really bad day, no pod.
+{
+  const wave = (d) => Math.floor(d / 1000) % 2;      // 1 km up, 1 km down
+  const hills = (dist, goal, obey) => { const P = new RacePacer({ dist, goal, eff: EFF, cp: CP }); let d = 0, t = 0, o = { target: P.target }, pw = P.target; const plan = dist / goal / EFF; while (d < dist && t < 3e4) { t++; const base = obey ? o.target : plan, up = !wave(d); pw += (base * (up ? 1.05 : 0.9) - pw) / 8; const v = EFF * pw * (up ? 0.94 : 1.1); d += v; o = P.tick({ t, raw: d, p: Math.round(pw), hr: 150 }); } return t; };
+  for (const [n, dist] of [['10K', 10000], ['half', H]]) { const goal = bestTime(dist, { cp: CP, eff: EFF }) * 1.005, a = hills(dist, goal, true), b = hills(dist, goal, false); ok(a < b + 25, `${n} on rolling hills: following the watch is as good as running by feel (${f(a)} vs ${f(b)})`); }
+  r = race({ goal: G, slow: [420, 330, 180] }); ok(r.t < G + 75, `10K, stuck in a crowd for 5½ min past the start: gets going again (${f(r.t)})`);
+  const five = bestTime(5000, { cp: CP, eff: EFF }) * 1.005; r = race({ dist: 5000, goal: five, tcp: CP * 0.92 }); ok(r.hi <= 1.12 * CP + 1, `5K on a bad day: never asks for more than 112% of CP (${r.hi} W)`);
+  r = race({ goal: G, nopod: true, own: 207 }); ok(r.t < G + 20 && (r.states.push || 0) < 400, `no pod, right on plan: it leaves him alone (${r.states.push || 0} s of PUSH)`);
+}
 // Any goal, any day: never worse than sensible, never a wild number.
 let bad = 0; for (let i = 0; i < 120; i++) { const tcp = CP * (0.95 + 0.1 * rnd()), teff = EFF * (0.96 + 0.08 * rnd()), goal = best * (0.94 + 0.14 * rnd()), x = race({ goal, tcp, teff, hill: 0.06 * rnd(), long: 0.02 * rnd(), marks: rnd() < 0.5 ? MI : 0 }), b = bestTime(K, { cp: Math.min(CP, tcp), eff: teff }); if (!(x.t < Math.max(goal, b) * 1.035) || x.lo < 150 || x.hi > 1.13 * CP) { bad++; console.log('  ', f(goal), f(b), f(x.t), x.lo, x.hi, (tcp / CP).toFixed(2), (teff / EFF).toFixed(2)); } }
 ok(!bad, `120 random race days: always within 3.5% of the goal or of what was possible (${bad} off)`);

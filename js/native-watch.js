@@ -122,8 +122,17 @@ export async function takeHeld() {
   if (!Array.isArray(items) || !items.length) return 0;
   const parts = items.flatMap((m) => Object.entries(m));
   const waiting = new Set(infoWaiting.map(([, j]) => j));
-  for (const [k, j] of parts) if (!waiting.has(j)) dispatchInfo({ [k]: j });
-  const got = readGot(), ids = parts.map(([k, j]) => { try { return infoId(k, JSON.parse(j)); } catch { return null; } }).filter((id) => id && got[id]);
+  const done = [];
+  for (const [k, j] of parts) {
+    let d; try { d = JSON.parse(j); } catch { continue; }
+    // A run's record stays on the phone's disk until its run is on Strava: this page's storage is small and may drop it.
+    const st = k === 'runTrack' && trackState ? trackState(d.at) : null, id = infoId(k, d);
+    if (st === 'done') { markGot(id); done.push(id); continue; }
+    if (st === 'missing' && readGot()[id]) { try { infoHandlers.runTrack?.(d); } catch (e) { console.warn('run record', e); } continue; }
+    if (!waiting.has(j) && st !== 'here') dispatchInfo({ [k]: j });
+    if (id && !st && readGot()[id]) done.push(id);
+  }
+  const ids = done.filter(Boolean);
   if (ids.length) { try { await W.ack({ ids }); } catch { /* next time */ } }
   return ids.length;
 }
@@ -153,7 +162,9 @@ export const onWatchGym = (cb) => onInfo('gymDone', cb);
 // A run finished on the watch ({ runDone: JSON {at, start, name, secs, miles, avgPower, avgHr, comp, under, over, drift} }).
 export const onWatchRunDone = (cb) => onInfo('runDone', cb);
 // A watch run second by second ({ runTrack: JSON {v, at, start, outdoor, rows} }; same `at` as its runDone), for Strava.
-export const onWatchRunTrack = (cb) => onInfo('runTrack', cb);
+// state(at) → 'done' | 'here' | 'missing': does this page still need that record, and has it got it?
+let trackState = null;
+export const onWatchRunTrack = (cb, state = null) => { trackState = state; return onInfo('runTrack', cb); };
 // A swim finished on the watch ({ swimDone: JSON {at, id, name, level, meters, secs, done, feel} }).
 export const onWatchSwim = (cb) => onInfo('swimDone', cb);
 

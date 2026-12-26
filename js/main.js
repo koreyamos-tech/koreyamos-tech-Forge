@@ -1816,8 +1816,17 @@ function saveTrack(x) {
   }
   pushStravaSoon();
 }
+// How long a run waits for its record before it goes to Strava without one: 2 h from its end, and 15 min from when the
+// result got here (a run delivered hours late comes before its record too).
+const trackUntil = (r) => Math.max(r.at + TRACK_WAIT, (r.gotAt || 0) + 15 * 60e3);
+// A record the phone app still has on its disk: 'done' = not needed any more, 'here', or 'missing' (read it again).
+function trackState(at) {
+  const r = (settings.runLog || []).find((x) => Math.abs(x.at - at) < 5000);
+  if ((r && (r.strava || r.trackBad || !(r.secs >= 300))) || Date.now() - at > 8 * 864e5) return 'done';
+  return loadTrack(at) ? 'here' : 'missing';
+}
 function loadTrack(at) {
-  const k = trackKey(at);
+  const k = trackKeys().find((y) => Math.abs(+y.slice(TRACK_PRE.length) - at) < 5000) || trackKey(at);      // (a recovered copy of a run is a few ms off)
   if (ui.trackMem?.[k]) return ui.trackMem[k];
   try { return JSON.parse(localStorage.getItem(k)) || null; } catch { return null; }
 }
@@ -1832,7 +1841,7 @@ function pruneTracks(now = Date.now()) {
 function runRoute(r, now = Date.now(), manual = false) {
   const tr = !r.trackBad && loadTrack(r.at);
   if (tr) return ui.stravaTrack ? { r, tr } : { r, hold: 'relay' };
-  if (!manual && r.track && !r.trackBad && now - r.at < TRACK_WAIT) return { r, hold: 'track', wait: r.at + TRACK_WAIT - now };
+  if (!manual && r.track && !r.trackBad && now < trackUntil(r)) return { r, hold: 'track', wait: trackUntil(r) - now };
   return ui.stravaRuns ? { r } : { r, hold: 'relay' };
 }
 // Strava won't take this run's file: FIT → TCX (same map, splits and graphs) → a plain run (time, distance, calories).
@@ -2027,7 +2036,7 @@ function stravaRowInner(key) {
     : key.run != null ? runStravaCand(now).some((x) => x.at === key.run) : key.swim != null ? swimStravaCand(now).some((x) => x.at === key.swim) : false;
   let note = settings.stravaAuto === false || !autoReach ? '' : 'or it goes by itself shortly';
   const r = key.run != null && (settings.runLog || []).find((y) => y.at === key.run);
-  if (r && r.track && !r.trackBad && !loadTrack(r.at) && now - r.at < TRACK_WAIT) note = 'The map and splits file hasn’t come from the watch yet — sending now sends the run without them. Wait and it goes with them by itself.';
+  if (r && r.track && !r.trackBad && !loadTrack(r.at) && now < trackUntil(r)) note = 'The map and splits file hasn’t come from the watch yet — sending now sends the run without them. Wait and it goes with them by itself.';
   const g = key.gym && gym.sessionById(key.gym);
   if (g && (g.fromWatch || g.mirrored) && now - g.endedAt < STRAVA_WAIT) note = `If Strava also copies workouts from Apple Health, sending before ${new Date(g.endedAt + STRAVA_WAIT).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} can make two.`;
   return `<button class="btn primary" data-strava-send="${k}">Send to Strava now</button>${note ? ` <span class="fine">${note}</span>` : ''}`;
@@ -2072,7 +2081,7 @@ function renderStravaNote() {
     // A run goes 20 min after the end, or once its map file is here (it waits up to 2 h for it); one held for the
     // relay update is already said above.
     ...runStravaCand(now).map((r) => ({ r, h: runRoute(r, now) })).filter(({ r, h }) => h.hold !== 'relay' && (now - r.at < STRAVA_WAIT || h.hold === 'track'))
-      .map(({ r, h }) => ({ name: runStravaActivity(r).name, due: h.hold === 'track' ? Math.max(r.at + STRAVA_WAIT, now + 60e3) : r.at + STRAVA_WAIT, track: h.hold === 'track', end: r.at + TRACK_WAIT })),
+      .map(({ r, h }) => ({ name: runStravaActivity(r).name, due: h.hold === 'track' ? Math.max(r.at + STRAVA_WAIT, now + 60e3) : r.at + STRAVA_WAIT, track: h.hold === 'track', end: trackUntil(r) })),
     ...(ui.stravaRuns ? swimStravaCand(now) : []).filter((l) => now - l.at < STRAVA_WAIT).map((l) => ({ name: swimStravaActivity(l).name, due: l.at + STRAVA_WAIT })),
   ].sort((a, b) => a.due - b.due);
   const wait = waiting.map((w) => w.track ? `Next: <b>${esc(w.name)}</b> goes to Strava when its map and splits file arrives from the watch (by ${at(w.end)} at the latest, then without it).`
@@ -2863,19 +2872,19 @@ function showRunLive(m) {
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
 // A result from the watch counts as received only once it's saved here for good: with the storage full it was shown until
 // the next start and the watch had already been told to drop its copy. Not saved → thrown → kept and tried again.
-const kept = (fn) => (x) => {
+const kept = (fn, strength = false) => (x) => {
   fn(x);
-  if (store.saveSettings(settings) && gym.persist()) return;
+  if (store.saveSettings(settings) && (!strength || gym.persist())) return;
   toast('This phone’s storage for Forge is full, so your workout couldn’t be saved yet. It’s kept safe and tried again.');
   throw new Error('not saved: storage full');
 };
 if (watchLink()) onWatchSwim(kept((x) => logSwim({ ...x, watch: true }))).catch(() => {});
 if (watchLink()) onWatchRunDone(kept((x) => watchRunDone(x))).catch(() => {});
-if (watchLink()) onWatchRunTrack((x) => { saveTrack(x); noteTrackFacts(x); }).catch(() => {});
+if (watchLink()) onWatchRunTrack((x) => { saveTrack(x); noteTrackFacts(x); }, trackState).catch(() => {});
 try { pruneTracks(); } catch (e) { console.warn('tracks', e); }
 try { updateRunCp(); } catch (e) { console.warn('run cp', e); }      // from what's stored, before Strava answers
 if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
-if (watchLink()) onWatchGym(kept((x) => watchGymDone(x))).catch(() => {});
+if (watchLink()) onWatchGym(kept((x) => watchGymDone(x), true)).catch(() => {});
 if (watchLink()) onWatchLift((m) => gym.watchLiftEvent(m)).catch(() => {});
 if (watchLink()) onWatchLiftHr((x) => gym.patchSessionHr(x)).catch(() => {});
 // A strength workout done on the watch: logged as a gym session (sets, weights, heart rate) → strain, fatigue and the
@@ -2886,6 +2895,7 @@ function watchGymDone(x) {
     // Its session: the phone's (mirrored), the watch's own (gw<at>), or the phone session it was folded into.
     const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id)
       || gym.overlapsMirrored({ at: x.at, start: x.start }) || gym.sessionAround(x.start || x.at);
+    if (!s && Date.now() - x.at < 2 * 864e5) throw new Error('its session isn’t here yet');      // tried again
     if (s && x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + s.id, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); renderRateCard(); }
     return;
   }
@@ -2939,7 +2949,7 @@ function watchRunDone(x) {
     row.wk = { id: null, name: row.name, desc: raceResult(row.race), steps: '', cat: row.race.rehearsal ? 'Tempo' : 'Threshold' };
   } else  if (!idNow.free && row.name && (wDesc || wSteps)) row.wk = { id: row.workoutId || null, name: row.name, desc: wDesc || '', steps: H.stepsLine(wSteps), cat: wCat || null };
   else if (idNow.w) row.wk = snapOf(idNow.w);
-  x = row;
+  x = { ...row, gotAt: Date.now() };
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
   // It counts at once: Today ✓, Body fatigue, history, strain.
   renderHistory(); renderToday(); renderRateCard(); if (bodyMod) renderBody();

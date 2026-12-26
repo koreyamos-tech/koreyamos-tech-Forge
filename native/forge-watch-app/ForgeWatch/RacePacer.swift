@@ -67,6 +67,7 @@ final class RacePacer {
     private(set) var state = "hold"
     private var off = 0.0, offWas = "hold", hot = 0.0, low = 0.0, proj: Double, best = 0.0
     private var blind = 0.0, dWas = 0.0, trail: [(Double, Double)] = []
+    private var drops = 0, dropAt = -1e9
 
     init(dist: Double, goal: Double, eff: Double, cp: Double, tau: Double = 60, hrMax: Double = 0, steady: Bool = false) {
         self.dist = dist; self.goal = goal; eff0 = eff; self.cp = cp; self.tau = tau; self.hrMax = hrMax; self.steady = steady
@@ -94,7 +95,7 @@ final class RacePacer {
         base = m; baseRaw = raw; dWas = d; trail = []
         return true
     }
-    func near(_ m: Double) -> Bool { m > base && abs(m - d) <= 0.06 * (m - base) + 60 }
+    func near(_ m: Double) -> Bool { m > base && abs(m - d) <= 0.04 * (m - base) + 60 }
 
     func tick(t now: Double, raw r: Double, p: Double?, hr: Double? = nil) -> PacerOut {
         let dt = Self.clamp(now - t, 0, 5); t = now
@@ -111,37 +112,46 @@ final class RacePacer {
         dWas = d
         trail.append((t, d)); while let f = trail.first, t - f.0 > 120 { trail.removeFirst() }
         let x = d / dist, left = max(0, dist - d), eff = self.eff
-        if left <= 0 { return out(done: true, left: 0, gap: goal - t, can: 0, need: 0) }
+        if left <= 0 { return out(done: true, left: 0, gap: goal - t) }
         let plan = planW(x), clock = goal - t
         let need = clock > 1 ? (left / clock / eff) * Self.shapeAt(x) * Self.restNorm(x) : Double.infinity
         let can = hold(left / (eff * cpHeld))
+        let top = x < 0.4 && drops == 0 ? can * 1.025 : can
         var aim: Double
-        if steady { aim = min(plan, can) }
-        else if x >= 0.95 { aim = min(can, 1.12 * cp) }
-        else if x < 0.1 { aim = min(plan, can) }
-        else if need <= plan { aim = x < open ? min(plan, max(need, 0.985 * can)) : max(min(plan, can), 0.985 * can) }
-        else { aim = min(need, can, x < 0.8 ? plan * Self.chase : Double.infinity) }
-        hot = hrMax > 0 && (hr ?? 0) >= 0.97 * hrMax && x < 0.75 ? hot + dt : 0
-        if hot > 60 { aim *= 0.98 }
-        let easyNow = 0.8 * target, p10 = mean(10)
-        if state != "push" || x < 0.1 || x >= 0.95 { low = 0 } else if (p10 ?? 0) >= easyNow { low += dt }
-        if low > 120 {
-            if let m = mean(120, easyNow), m < cpHeld { cpHeld -= 0.35 * (cpHeld - m) }
-            low = 60
-        } else if state != "push" { cpHeld += (held0 - cpHeld) * dt / (state == "ease" ? 300 : 900) }
+        let run = mean(120, 0.8 * target, 60), noPower = recent.isEmpty
+        if steady { aim = min(plan, top) }
+        else if x >= 0.95 { aim = can }
+        else if x < 0.1 { aim = min(plan, top) }
+        else if need <= plan { aim = x < open || noPower ? min(plan, max(need, 0.985 * can)) : max(min(plan, can), min(0.985 * can, plan * 1.03)) }
+        else { aim = min(need, top, x < 0.8 ? plan * Self.chase : Double.infinity) }
+        aim = min(aim, 1.12 * cp)
+        if drops >= 2, x < 0.95, let r = run { aim = min(aim, r * 1.03) }
+        hot = hrMax > 0 && (hr ?? 0) >= 0.98 * hrMax && x < 0.75 ? hot + dt : 0
+        if hot > 120 { aim *= 0.98 }
+        let easyNow = 0.8 * target, p10 = mean(10), pace = speed(120), wait = dist <= 6000 ? 180.0 : 240.0
+        if state != "push" || x < 0.1 || x >= 0.95 { low = 0 }
+        else if (p10 ?? 0) >= easyNow, pace > 0, pace < 0.96 * eff * target { low += dt }
+        if low > wait {
+            if let m = mean(120, easyNow), m < cpHeld {
+                cpHeld -= 0.35 * (cpHeld - m); w *= 0.8
+                if t - dropAt > 150 { drops += 1 }
+                dropAt = t
+            }
+            low = wait - 60
+        } else if state != "push" { cpHeld += (held0 - cpHeld) * dt / (state == "ease" || drops <= 1 ? 180 : 900) }
         target += Self.clamp(aim - target, -0.25 * dt, 0.25 * dt)
         let sp = p10 != nil ? 0 : speed(60)
-        let e = p10.map { $0 / target - 1 } ?? (sp > 0 ? sp / (eff * target) - 1 : 0)
+        let e = p10 != nil ? (mean(20) ?? target) / target - 1 : (sp > 0 ? sp / (eff * target) - 1 : 0)
         func edge(_ s: String) -> Double { Self.band + (p10 != nil ? 0 : 0.02) + (state == s ? -0.01 : 0.01) }
         let s = e > edge("ease") ? "ease" : e < -edge("push") ? "push" : "hold"
         if s == state || s != offWas { off = 0 } else { off += dt }
         offWas = s
         if off >= 6 || s == "hold" { state = s; if s == "hold" { off = 0 } }
         let now2 = mean(120, 0.8 * target, 30), far = recent.isEmpty ? speed(120) : 0
-        let v = now2.map { eff * min($0, can) } ?? (far > 0 ? far : eff * min(target, can)), pr = t + left / v
-        best = t + left / (eff * can)
+        let v = now2.map { eff * min($0 / (Self.shapeAt(x) * Self.restNorm(x)), can) } ?? (far > 0 ? far : eff * min(target, can)), pr = t + left / v
+        best = t + left / (eff * top)
         proj = t < 60 ? goal : proj + (pr - proj) * min(1, dt / 20)
-        return out(done: false, left: left, gap: Self.planTime(d, dist, goal) - t, can: can, need: need)
+        return out(done: false, left: left, gap: Self.planTime(d, dist, goal) - t)
     }
     private func mean(_ secs: Double, _ floor: Double = 0, _ least: Double = 1) -> Double? {
         var s = 0.0, n = 0.0
@@ -152,8 +162,8 @@ final class RacePacer {
         guard let a = trail.first(where: { t - $0.0 <= secs }), let b = trail.last, b.0 - a.0 >= 30 else { return 0 }
         return max(0, (b.1 - a.1) / (b.0 - a.0))
     }
-    private func out(done: Bool, left: Double, gap: Double, can: Double, need: Double) -> PacerOut {
+    private func out(done: Bool, left: Double, gap: Double) -> PacerOut {
         PacerOut(done: done, d: d, left: left, target: Self.round(target), lo: Self.round(target * (1 - Self.band)), hi: Self.round(target * (1 + Self.band)),
-                 state: state, proj: Self.round(done ? t : proj), best: Self.round(done ? t : best), gap: Self.round(gap), tank: w / (tau * cp), reach: done ? gap >= 0 : need <= can * 1.01)
+                 state: state, proj: Self.round(done ? t : proj), best: Self.round(done ? t : best), gap: Self.round(gap), tank: w / (tau * cp), reach: done ? gap >= 0 : best <= goal + max(20, 0.006 * goal))
     }
 }

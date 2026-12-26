@@ -16,12 +16,13 @@ export function loadSettings() {
   return { ...DEFAULTS, ...safe(() => JSON.parse(localStorage.getItem(KEY)) || {}, {}) };
 }
 // Everything Forge keeps on this device shares about 5 MB. When a save doesn't fit, what can be fetched or read again makes
-// room: the Tonal class list, the second-by-second run records (oldest first), today's Health buckets. → was it saved?
+// room: the Tonal class list, the Health buckets, then the second-by-second run records, oldest first (the phone app still has
+// the ones that aren't on Strava yet on its own disk). → was it saved?
 export function put(key, value) {
   const set = () => { try { localStorage.setItem(key, value); return true; } catch (e) { return false; } };
   if (set()) return true;
   const tracks = safe(() => Object.keys(localStorage).filter((k) => k.startsWith('forge.track.v1.')).sort(), []);
-  for (const k of ['forge.tonallib.v3', ...tracks, 'forge.dayhealth.v1']) {
+  for (const k of ['forge.tonallib.v3', 'forge.dayhealth.v1', ...tracks]) {
     if (k === key || safe(() => localStorage.getItem(k), null) == null) continue;
     localStorage.removeItem(k);
     if (set()) return true;
