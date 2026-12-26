@@ -18,7 +18,7 @@ import * as fatigueMod from './fatigue.js';
 import { buildPlan, loadLibrary, pickTonal, pickTonalList } from './today.js';
 import { renderHealth } from './health.js';
 import { nativeHealth, lastHealthSync, syncAppleHealth, readDay } from './native-health.js';
-import { watchLink, watchStatus, watchContext, sendWatchContext, onWatchGot, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, onWatchRunTrack, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
+import { watchLink, askWatch, watchStatus, watchContext, sendWatchContext, onWatchGot, WatchHrDevice, startWatchRun, watchRunControl, onWatchRun, onWatchSwim, onWatchRunDone, onWatchRunTrack, startWatchLift, onWatchGym, syncWatchLift, onWatchLift, onWatchLiftHr } from './native-watch.js';
 import * as gym from './gym/ui.js';
 import * as P from './plan.js';
 import * as T from './tri.js';
@@ -4863,6 +4863,11 @@ async function pullSync() {
 pullSync();
 pullPlan();
 renderPlanSettings();
+// Finished workouts still on the watch, or waiting on this phone: fetched whenever Forge opens or comes back.
+if (watchLink()) {
+  askWatch();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') askWatch(); });
+}
 // Coming back to Forge refreshes everything (Tonal, readiness, synced rides) — no need to reload the page.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || session) return;

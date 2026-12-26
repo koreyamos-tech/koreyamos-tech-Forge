@@ -6,6 +6,7 @@ import WatchConnectivity
 final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     static let shared = PhoneLink()
     @Published var reachable = false
+    @Published var waiting = 0     // finished workouts the phone hasn't confirmed yet (watch home)
     var onStopRide: (() -> Void)?
 
     // A run the phone asked for (Run tab → Treadmill/Outdoor on the watch). Arrives in the application context and,
@@ -83,9 +84,17 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
 
     func start() {
         seedFromRunHistory()
+        #if DEBUG
+        // Simulator tests only: a finished run, as at the end of a real one.
+        if ProcessInfo.processInfo.arguments.contains("-demoOut") {
+            let at = (Date().timeIntervalSince1970 * 1000).rounded()
+            sendInfo(["runDone": "{\"at\":\(at),\"start\":\(at - 1_800_000),\"name\":\"Easy run 30 min\",\"secs\":1800,\"miles\":2.4,\"avgPower\":150,\"avgHr\":128,\"outdoor\":false}"])
+        }
+        #endif
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.pushOutbox() }
     }
 
     func send(_ msg: [String: Any]) {
@@ -102,8 +111,8 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         DispatchQueue.main.async {
             for (k, v) in info { if let json = v as? String { self.keep(k, json) } }
             let s = WCSession.default
-            guard s.activationState == .activated else { return }
-            s.transferUserInfo(info)
+            if s.activationState == .activated { s.transferUserInfo(info) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.pushOutbox(force: true) }
         }
     }
 
@@ -154,7 +163,9 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     }
 
     // MARK: outbox
-    struct OutItem: Codable { let id: String; let key: String; let json: String; let t: Double; var sentAt: Double }
+    // held = the phone answered that it has it on its disk: not sent again (it leaves the outbox once the page has it, `got`).
+    struct OutItem: Codable { let id: String; let key: String; let json: String; let t: Double; var sentAt: Double; var held: Bool? = nil }
+    private var pushing = Set<String>(), pushedAt: [String: Double] = [:]
     private let outKey = "forge.outbox.v1"
     private func outbox() -> [OutItem] {
         guard let d = UserDefaults.standard.data(forKey: outKey), let a = try? JSONDecoder().decode([OutItem].self, from: d) else { return [] }
@@ -178,6 +189,31 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         a.append(OutItem(id: id, key: key, json: json, t: now, sentAt: now))
         saveOut(a)
     }
+    /// Sends what the phone hasn't confirmed straight to it (a message wakes Forge on the iPhone), with an answer — besides
+    /// the queued transfer, which can sit for long. On finishing a workout, when the phone comes into reach, when Forge opens
+    /// on either device, every 30 s while it's open, and from the watch home's button.
+    func pushOutbox(force: Bool = false) {
+        DispatchQueue.main.async {
+            let s = WCSession.default, now = Date().timeIntervalSince1970
+            let a = self.outbox().filter { $0.held != true }
+            let n = a.filter { now - $0.t > 45 }.count
+            if self.waiting != n { self.waiting = n }
+            guard s.activationState == .activated, s.isReachable else { return }
+            for x in a where !self.pushing.contains(x.id) && (force || now - (self.pushedAt[x.id] ?? 0) > 25) {
+                self.pushing.insert(x.id); self.pushedAt[x.id] = now
+                s.sendMessage(["info": [x.key: x.json]], replyHandler: { r in
+                    DispatchQueue.main.async {
+                        self.pushing.remove(x.id)
+                        guard r["ok"] as? Bool == true else { return }
+                        var b = self.outbox()
+                        if let i = b.firstIndex(where: { $0.id == x.id }) { b[i].held = true; self.saveOut(b) }
+                        self.waiting = b.filter { $0.held != true && now - $0.t > 45 }.count
+                    }
+                }, errorHandler: { _ in DispatchQueue.main.async { self.pushing.remove(x.id) } })
+            }
+            self.reconcileTracks([])
+        }
+    }
     // The phone's context lists what it has received: drop those, send again what's missing (not in the first 3 min,
     // at most every 10 min each, and not while the same one is still queued).
     private func reconcile(ctxJson: String) {
@@ -189,13 +225,14 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
             var a = self.outbox().filter { !have.contains($0.id) }
             if s.activationState == .activated {
                 let queued = Set(s.outstandingUserInfoTransfers.flatMap { tr in tr.userInfo.values.compactMap { $0 as? String } })
-                for i in a.indices where now - a[i].t > 180 && now - a[i].sentAt > 600 && !queued.contains(a[i].json) {
+                for i in a.indices where a[i].held != true && now - a[i].t > 180 && now - a[i].sentAt > 600 && !queued.contains(a[i].json) {
                     s.transferUserInfo([a[i].key: a[i].json])
                     a[i].sentAt = now
                 }
             }
             self.saveOut(a)
             self.reconcileTracks(have)
+            self.pushOutbox()
         }
     }
     // Once, on the first start of this version: the runs of the last 4 days from the watch's own run record go into
@@ -227,6 +264,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     }
 
     private func handle(_ m: [String: Any]) {
+        if m["cmd"] as? String == "resend" { pushOutbox(force: true) }
         if m["cmd"] as? String == "stopRide" { DispatchQueue.main.async { self.onStopRide?() } }
         if m["cmd"] as? String == "startRun", let st = m["start"] as? String { parseStart(st) }
         if m["cmd"] as? String == "startLift", let l = m["lift"] as? String { parseLift(l) }
@@ -244,10 +282,11 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         load(session.receivedApplicationContext)
         DispatchQueue.main.async { self.reachable = session.isReachable }
+        pushOutbox(force: true)
     }
     func sessionReachabilityDidChange(_ session: WCSession) {
         DispatchQueue.main.async { self.reachable = session.isReachable }
-        if session.isReachable { flushLive() }
+        if session.isReachable { flushLive(); pushOutbox(force: true) }
     }
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) { load(applicationContext) }
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { handle(message) }

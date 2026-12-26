@@ -50,8 +50,10 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
 @main
 struct ForgeWatchApp: App {
     @WKApplicationDelegateAdaptor var delegate: AppDelegate
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup { RootView() }
+            .onChange(of: phase) { _, p in if p == .active { PhoneLink.shared.pushOutbox(force: true) } }
     }
 }

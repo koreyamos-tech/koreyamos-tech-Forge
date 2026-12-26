@@ -21,6 +21,9 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         CAPPluginMethod(name: "startLift", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "liftSync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "runControl", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pending", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "ack", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "askWatch", returnType: CAPPluginReturnPromise),
     ]
 
     private let health = HKHealthStore()
@@ -153,6 +156,65 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         call.resolve()
     }
 
+    // MARK: finished workouts, kept until the page has them
+    // Korey, Dec 25 2026: "Forge isn't syncing my run from watch to app". The event to the page was the only copy on the
+    // phone: with the app asleep iOS can stop the page, and the result was gone until the watch sent it again. Now every
+    // result is written to disk first; the page takes them (`pending`) whenever it opens and says which it has (`ack`).
+    private let keys = ["runDone", "gymDone", "swimDone", "runTrack"]
+    private func heldDir() -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let d = base.appendingPathComponent("forge-watch-held", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    // Same id as infoId in native-watch.js (kind:at in ms, ":f" for a strength feel answer), as a file name.
+    private func heldName(_ key: String, _ json: String) -> String? {
+        guard keys.contains(key), let d = json.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let at = (o["at"] as? NSNumber)?.doubleValue else { return nil }
+        return "\(key)_\(Int64(at.rounded()))" + ((o["feelOnly"] as? Bool) == true ? "_f" : "") + ".json"
+    }
+    @discardableResult private func hold(_ info: [String: Any]) -> Bool {
+        guard let dir = heldDir() else { return false }
+        var ok = true, any = false
+        for (k, v) in info {
+            guard let json = v as? String, let name = heldName(k, json), let d = json.data(using: .utf8) else { continue }
+            any = true
+            do { try d.write(to: dir.appendingPathComponent(name), options: .atomic) } catch { ok = false }
+        }
+        return any && ok
+    }
+    // pending() → { items: [{ runDone: JSON }, …] }, oldest first (a run's second-by-second record after the results).
+    @objc func pending(_ call: CAPPluginCall) {
+        var items: [[String: Any]] = []
+        if let dir = heldDir(), let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            let old = Date().addingTimeInterval(-14 * 86400)
+            for f in files.sorted(by: { ($0.lastPathComponent.hasPrefix("runTrack") ? 1 : 0, $0.lastPathComponent) < ($1.lastPathComponent.hasPrefix("runTrack") ? 1 : 0, $1.lastPathComponent) }) {
+                if let t = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, t < old { try? FileManager.default.removeItem(at: f); continue }
+                let key = f.lastPathComponent.components(separatedBy: "_")[0]
+                if keys.contains(key), let json = try? String(contentsOf: f, encoding: .utf8) { items.append([key: json]) }
+            }
+        }
+        call.resolve(["items": items])
+    }
+    // ack({ ids: ['runDone:1798…', …] }): the page has them.
+    @objc func ack(_ call: CAPPluginCall) {
+        if let dir = heldDir() {
+            for id in call.getArray("ids", String.self) ?? [] {
+                let name = id.replacingOccurrences(of: ":", with: "_")
+                guard name.range(of: "^[A-Za-z0-9_]+$", options: .regularExpression) != nil else { continue }
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(name + ".json"))
+            }
+        }
+        call.resolve()
+    }
+    // askWatch(): Forge was opened — a watch in reach sends what it still has.
+    @objc func askWatch(_ call: CAPPluginCall) {
+        let s = WCSession.default
+        guard WCSession.isSupported(), s.activationState == .activated, s.isReachable else { call.resolve(["sent": false]); return }
+        s.sendMessage(["cmd": "resend"], replyHandler: nil, errorHandler: nil)
+        call.resolve(["sent": true])
+    }
+
     // MARK: WCSessionDelegate
     public func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         notifyListeners("status", data: statusDict())
@@ -165,13 +227,21 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
     public func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         notifyListeners("live", data: message)
     }
+    // A finished workout sent directly, with an answer: "ok" once it's on this phone's disk (the watch can stop then).
+    public func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        guard let info = message["info"] as? [String: Any] else { notifyListeners("live", data: message); replyHandler([:]); return }
+        replyHandler(["ok": hold(info)])
+        notifyListeners("info", data: info, retainUntilConsumed: true)
+    }
     // A run's second-by-second record (file transfer) → JS as {runTrack: JSON}, kept until the page listens. The file
     // is deleted when this returns, so it's read here.
     public func session(_ session: WCSession, didReceive file: WCSessionFile) {
         guard (file.metadata?["kind"] as? String) == "runTrack", let json = try? String(contentsOf: file.fileURL, encoding: .utf8) else { return }
+        hold(["runTrack": json])
         notifyListeners("info", data: ["runTrack": json], retainUntilConsumed: true)
     }
     public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        hold(userInfo)
         // Kept until Forge's page listens (a swim result can arrive before the page has loaded).
         notifyListeners("info", data: userInfo, retainUntilConsumed: true)
     }

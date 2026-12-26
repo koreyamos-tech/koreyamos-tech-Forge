@@ -112,12 +112,37 @@ function dispatchInfo(m) {
     if (!runInfo(key, m[key])) infoWaiting.push([key, m[key]]);
   }
 }
+// The phone keeps every finished workout on its disk until this page says it has it (an event sent while the app was
+// asleep could get lost). Called when Forge opens or comes back, and after each event. An older app build has neither call.
+let heldTimer = null;
+export async function takeHeld() {
+  const W = plugin();
+  if (!W) return 0;
+  let items; try { items = (await W.pending())?.items; } catch { return 0; }
+  if (!Array.isArray(items) || !items.length) return 0;
+  const parts = items.flatMap((m) => Object.entries(m));
+  const waiting = new Set(infoWaiting.map(([, j]) => j));
+  for (const [k, j] of parts) if (!waiting.has(j)) dispatchInfo({ [k]: j });
+  const got = readGot(), ids = parts.map(([k, j]) => { try { return infoId(k, JSON.parse(j)); } catch { return null; } }).filter((id) => id && got[id]);
+  if (ids.length) { try { await W.ack({ ids }); } catch { /* next time */ } }
+  return ids.length;
+}
+const heldSoon = () => { clearTimeout(heldTimer); heldTimer = setTimeout(takeHeld, 1500); };
+// Forge was opened or came back: the context goes out again even if nothing in it changed (the watch checks on it what
+// the phone still misses), and a watch in reach is asked for it directly.
+export async function askWatch() {
+  const W = plugin();
+  if (!W) return;
+  lastSent = '';
+  try { await W.askWatch(); } catch { /* older app build */ }
+  await takeHeld();
+}
 async function onInfo(key, cb) {
   const W = plugin();
   if (!W) return () => {};
   infoHandlers[key] = cb;
   for (let i = infoWaiting.length - 1; i >= 0; i--) if (infoWaiting[i][0] === key) { const [k, j] = infoWaiting.splice(i, 1)[0]; runInfo(k, j); }
-  if (!infoSub) infoSub = W.addListener('info', dispatchInfo);
+  if (!infoSub) infoSub = W.addListener('info', (m) => { dispatchInfo(m); heldSoon(); });
   await infoSub;
   return () => { if (infoHandlers[key] === cb) delete infoHandlers[key]; };
 }

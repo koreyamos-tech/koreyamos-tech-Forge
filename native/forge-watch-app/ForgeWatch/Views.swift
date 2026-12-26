@@ -43,10 +43,20 @@ struct HomeView: View {
     @ObservedObject var ctx = ContextStore.shared
     @ObservedObject var stryd = Stryd.shared
     @ObservedObject var wm = WorkoutManager.shared
+    @ObservedObject var link = PhoneLink.shared
 
     var body: some View {
         NavigationStack {
             List {
+                if link.waiting > 0 {
+                    Button { link.pushOutbox(force: true); WKInterfaceDevice.current().play(.click) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(link.waiting) WORKOUT\(link.waiting == 1 ? "" : "S") NOT ON IPHONE YET").font(.caption2).foregroundStyle(.yellow)
+                            Text("Send now").font(.headline)
+                            Text(link.reachable ? "Saved here. Tap to send." : "Saved here. Goes when your iPhone is near.").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 if let t = ctx.todayWorkout {
                     NavigationLink { StartView(workout: t) } label: {
                         VStack(alignment: .leading, spacing: 2) {
