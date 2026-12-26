@@ -90,9 +90,10 @@ function legDaysAgo() {
     ...(H.tonalWorkouts?.() || []).filter((w) => /leg|lower|glute|squat/i.test(`${w.targetArea} ${w.name}`)).map((w) => Date.parse(w.start) || 0));
   return t ? (Date.now() - t) / 864e5 : 99;
 }
-export function suggestion(pid) {
+// min: the minutes picked in the builder. Without it, the gym's own — a 30-min day must not make the next days 30 too.
+export function suggestion(pid, min = null) {
   const p = state.profiles.find((x) => x.id === pid) || profile();
-  const minutes = Math.max(30, ui.minutes || p.minutes || 45);
+  const minutes = Math.max(30, min || p.minutes || 45);
   const c = G.chooseSplit({ fatigue: H.fatigue(), sessions: sessions(), goal: state.prefs.goal, minutes, status: H.readiness()?.status, legDaysAgo: legDaysAgo() });
   return { ...c, minutes, profile: p, label: G.SPLITS[c.split].label, goal: G.GOALS[state.prefs.goal].label };
 }
@@ -265,7 +266,7 @@ export const SPLIT_KEYS = Object.keys(G.SPLITS);
 function currentPlan(force) {
   const p = profile();
   const minutes = Math.max(30, ui.minutes || p.minutes || 45);
-  const sug = suggestion();
+  const sug = suggestion(null, ui.minutes);
   const split = ui.split === 'auto' ? sug.split : ui.split;
   const key = [p.id, p.equipment.join(','), G.dbLead(p), state.prefs.goal, split, minutes, ui.seed, state.prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
   if (!force && ui.plan && ui.planKey === key) return { plan: ui.plan, sug };
@@ -366,7 +367,7 @@ export function renderBuilder(el) {
     else if (g === 'start') start(plan);
     else if (g === 'watch') { if (H.mirrorLift) start(plan); else H.startLiftOnWatch?.(toWatchLift(plan, { profile: p })); }
     else if (g === 'resume') openLive();
-    else if (g === 'add') addSheet((id) => { plan.blocks.push({ kind: 'single', items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal, !!(plan.easy || plan.deload))], rest: 90 }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
+    else if (g === 'add') addSheet((id) => { const it = G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal, !!(plan.easy || plan.deload)); plan.blocks.push({ kind: 'single', items: [it], rest: it.rest }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
     else if (g === 'howto') howToSheet(t.dataset.ex);
     else if (g === 'swap') swapSheet(plan, +t.dataset.b, +t.dataset.i, () => renderBuilder(el));
     else if (g === 'remove') {
@@ -939,7 +940,7 @@ function finish(opts = {}) {
   delete s.restEnd; delete s.restFor; delete s.focus; delete s.notes; delete s._cd; delete s.auto; delete s._scroll;
   if (live.watch) s.mirrored = true;
   delete s.watch; delete s.hr; delete s.hrAt; delete s.hrN; delete s.hrSum; delete s.hrMax;
-  for (const b of s.blocks) for (const it of b.items) { it.done = it.done.filter(Boolean).map(({ inferred, ...d }) => d); delete it.warm; delete it.warmDone; delete it.u; }
+  for (const b of s.blocks) for (const it of b.items) { it.done = it.done.filter(Boolean).map(({ inferred, ...d }) => d); if (it.warm?.length) it.warmDone = Math.min(it.warmDone || 0, it.warm.length); else delete it.warmDone; delete it.warm; delete it.u; }
   s.summary = G.summarize(s, bodyLb(), sessions());
   state.sessions = [s, ...state.sessions];
   live = null; saveLive(); save();

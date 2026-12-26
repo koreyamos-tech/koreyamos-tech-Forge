@@ -244,10 +244,16 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const mP = estimate({ blocks: push }) / 60, mU = estimate({ blocks: upper }) / 60;
   ok(Math.abs(mP - 26.3) < 1.5 && Math.abs(mU - 39.1) < 3.5, `the estimate matches what he did: Push ${mP.toFixed(1)} (26.3 min), Upper ${mU.toFixed(1)} (39.1)`);
   // Pace: learned from finished sessions, within 15%; one left open, or too few of them, changes nothing.
-  const now = Date.parse('2027-01-20T12:00:00Z'), ses = (k, x, o = {}) => { const st = now - k * 2 * DAY, secs = estimate({ blocks: push }) * x; return { startedAt: st, endedAt: st + secs * 1000 + (o.open || 0), goal: 'tri', blocks: push.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, warmDone: i.warmup ? 1 : 0, done: i.plan.map((q) => ({ ...q, rating: 'right', t: st + secs * 1000 - 60e3 })) })) })) }; };
+  const now = Date.parse('2027-01-20T12:00:00Z'), ses = (k, x, o = {}) => { const st = now - k * 2 * DAY, secs = estimate({ blocks: push }) * x; return { startedAt: st, endedAt: st + secs * 1000 + (o.open || 40e3), goal: 'tri', blocks: push.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, ...(o.warm != null && i.warmup ? { warmDone: o.warm } : {}), done: i.plan.map((q) => ({ ...q, rating: 'right', t: st + secs * 1000 })) })) })) }; };
   ok(paceOf([], now) === 1 && paceOf([ses(1, 0.8), ses(2, 0.8)], now) === 1, 'no pace from two sessions');
   ok(paceOf([ses(1, 0.9), ses(2, 0.92), ses(3, 0.9)], now) === 0.9 && paceOf([1, 2, 3, 4].map((k) => ses(k, 0.7)), now) === 0.85, 'quicker than the estimate: learned, at most 15%');
   ok(paceOf([ses(1, 1, { open: 45 * 60e3 }), ses(2, 1, { open: 30 * 60e3 }), ses(3, 1)], now) === 1, 'a session left open after the last set isn\'t a slow one');
+  // As ui.js saves them: before Dec 26 without `warmDone` (the warm-up planned counts as done), since then with it.
+  ok(paceOf([1, 2, 3].map((k) => ses(k, 1)), now) === 1 && paceOf([1, 2, 3].map((k) => ses(k, 1, { warm: 1 })), now) === 1, 'the warm-up is counted, in old sessions too (his real pace read 12% slow)');
+  ok(paceOf([1, 2, 3].map((k) => ses(k, 1, { warm: 0 })), now) > 1, 'a warm-up he skipped isn\'t');
+  // A lift added by hand counts the rest its timer uses.
+  const sq = makeItem(id(/^Barbell back squat/i), null, {}, p0, 180, 'tri'); ok(estimate({ blocks: [...push, { kind: 'single', rest: 90, items: [sq] }] }) === estimate({ blocks: [...push, { kind: 'single', rest: sq.rest, items: [sq] }] }), 'an added lift counts its own rest');
+  ok(estimate({ blocks: [] }) === 0 && estimate({ blocks: [{ rest: 90, items: [{ ex: sq.ex, sets: 2, plan: [], lo: 5 }] }] }) > 0, 'no lifts, or one without a plan: no crash');
   // Four weeks of sessions: what the card says is what they take, whatever his pace.
   const out = [], short = [];
   for (const [pid, eq, dbLead] of [['days', DEFAULT_EQUIP, true], ['nights', all, false]]) for (const m of [30, 40, 45, 60]) for (const pc of [1, 0.88]) {
@@ -257,7 +263,7 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
       const at = now + d * DAY, split = ['lowerA', 'push', 'lowerB', 'pull'][d % 7], w = buildWorkout({ profile: { ...p0, id: pid, equipment: eq, dbLead }, goal: 'tri', split, minutes: m, bodyLb: 180, seed: 's' + d, now: at, sessions: ss }), real = estimate({ blocks: w.blocks }) * pc / 60;
       if (d >= 7) { out.push(real / m); if (real < m * 0.93 || real > m * 1.07 || Math.abs(w.estMin - real) > 2) short.push(`${pid} ${split} ${m}: ${real.toFixed(0)} (says ${w.estMin})`); }
       ok(w.blocks.every((b) => b.kind === 'single' && b.items.length === 1 && b.items[0].sets >= 2 && b.items[0].plan.length === b.items[0].sets) && new Set(w.blocks.map((b) => b.items[0].ex)).size === w.blocks.length || !console.log(pid, split, m), `${pid} ${split} ${m}: one lift at a time, none twice`);
-      ss = [{ startedAt: at, endedAt: at + real * 60e3, split, goal: 'tri', blocks: w.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, warmDone: i.warmup ? 1 : 0, done: i.plan.map((x) => ({ ...x, rating: 'right' })) })) })) }, ...ss];
+      ss = [{ startedAt: at, endedAt: at + real * 60e3, split, goal: 'tri', blocks: w.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((x) => ({ ...x, rating: 'right', t: at + real * 60e3 })) })) })) }, ...ss];
     }
   }
   ok(!short.length, `sessions last what they say: ${Math.round(Math.min(...out) * 100)}–${Math.round(Math.max(...out) * 100)}% of the minutes ${short.slice(0, 3).join(' / ')}`);

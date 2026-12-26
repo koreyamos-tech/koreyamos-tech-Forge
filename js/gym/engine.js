@@ -625,6 +625,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
 // How long a session really takes, from Start to the last set. (Korey: "My workouts aren't lasting what they say they should
 // be" — it counted 2 min of setting up before Start and a rest after the last set: his 26-min Push read as 30.)
 // w.pace: his own pace (paceOf).
+const restIn = (b) => (b.items.length === 1 ? b.items[0].rest ?? b.rest : b.rest) || 0;      // what the rest timer uses
 export function estimate(w) {
   let t = 0;
   for (const b of w.blocks) {
@@ -633,18 +634,18 @@ export function estimate(w) {
       for (const it of b.items) {
         if (r >= it.sets) continue;
         const ex = byId[it.ex];
-        const p = it.plan[r] || it.plan[0];
+        const p = it.plan[r] || it.plan[0] || { reps: it.lo || 8 };
         t += (ex.timed ? p.reps : p.reps * 3.5) * (ex.uni ? 2 : 1) + 15 + (b.items.length > 1 ? b.between : 0);
       }
-      t += b.rest;
+      t += restIn(b);
     }
     t += 60 + (b.items[0].warmup ? 150 : 0);
   }
-  if (w.blocks.length) t -= w.blocks[w.blocks.length - 1].rest || 0;
+  if (w.blocks.length) t -= restIn(w.blocks[w.blocks.length - 1]);
   return t * (w.pace || 1);
 }
-// His own pace against that estimate: the middle one of his last 8 sessions (at least 3), Start to a minute after the last
-// set, so a session left open doesn't count as slow. Kept within 15%: rushing the rests mustn't pile on sets.
+// His own pace against that estimate: the middle one of his last 8 sessions (at least 3), Start to the last set, so a
+// session left open doesn't count as slow. Kept within 15%: rushing the rests mustn't pile on sets.
 const restOf = (ex, goal) => (ex.pattern === 'power' ? 120 : (GOALS[goal] || GOALS.muscle)[ex.kind === 'big' ? 'big' : ex.kind === 'compound' ? 'compound' : 'iso'].rest);
 export function paceOf(sessions, now = Date.now()) {
   const r = [];
@@ -657,10 +658,10 @@ export function paceOf(sessions, now = Date.now()) {
       if (items.length !== 1) { if (items.length) n = -99; continue; }      // (old supersets aren't timed)
       const { it, ex, done } = items[0];
       n += done.length; for (const x of done) last = Math.max(last, x.t || 0);
-      blocks.push({ rest: s.fromWatch ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal), items: [{ ex: it.ex, sets: done.length, plan: done, warmup: !!(it.warmDone || (s.fromWatch && !blocks.length && ex.kind !== 'iso' && ex.load !== 'bw' && !ex.timed)) }] });
+      blocks.push({ rest: s.fromWatch ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal), items: [{ ex: it.ex, sets: done.length, plan: done, warmup: !!(it.warmDone ?? (it.warmup || (s.fromWatch && !blocks.length && ex.kind !== 'iso' && ex.load !== 'bw' && !ex.timed))) }] });      // (sessions before Dec 26 2026 don't say if the warm-up was done)
     }
     if (n < 6) continue;
-    const x = ((last ? Math.min(s.endedAt, last + 60e3) : s.endedAt) - s.startedAt) / 1000 / estimate({ blocks });
+    const x = ((last > s.startedAt ? Math.min(s.endedAt, last) : s.endedAt) - s.startedAt) / 1000 / estimate({ blocks });
     if (x >= 0.6 && x <= 1.4) r.push(x);
   }
   if (r.length < 3) return 1;

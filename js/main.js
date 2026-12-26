@@ -1823,6 +1823,8 @@ const trackUntil = (r) => Math.max(r.at + TRACK_WAIT, (r.gotAt || 0) + 15 * 60e3
 function trackState(at) {
   const r = (settings.runLog || []).find((x) => Math.abs(x.at - at) < 5000);
   if ((r && (r.strava || r.trackBad || !(r.secs >= 300))) || Date.now() - at > 8 * 864e5) return 'done';
+  // (This page holds 5: with more runs waiting for Strava, the older ones stay on the phone's disk until there's room.)
+  if ((settings.runLog || []).filter((x) => x.track && !x.strava && !x.trackBad && x.at > at + 5000 && Date.now() - x.at < 8 * 864e5).length >= 5) return 'here';
   return loadTrack(at) ? 'here' : 'missing';
 }
 function loadTrack(at) {
@@ -2162,7 +2164,7 @@ function guardShape(a, now) {
     const named = RUN_TITLE.find(([re]) => re.test(a.name || ''))?.[1];
     if (named) return { ...a, cat: named };
     const hard = (runPwStore()['s' + a.stravaId]?.reps || []).filter((x) => x.p >= 0.9 * settings.cp).reduce((t, x) => t + x.secs, 0);
-    if (hard >= 12 * 60) return { ...a, cat: 'Threshold' };
+    if (hard >= 12 * 60 && (a.summary?.secs || 0) < 75 * 60) return { ...a, cat: 'Threshold' };      // (longer: a long run with a fast finish)
     const I = planInfoFor(a)?.info;
     return I?.fromPlan && I.cat ? { ...a, cat: I.cat, w: I.w || null, brick: a.brick || I.w?.brick === 'run' } : a;
   }
@@ -2903,7 +2905,7 @@ function watchGymDone(x) {
     // Its session: the phone's (mirrored), the watch's own (gw<at>), or the phone session it was folded into.
     const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id)
       || gym.overlapsMirrored({ at: x.at, start: x.start }) || gym.sessionAround(x.start || x.at);
-    if (!s && Date.now() - x.at < 2 * 864e5) throw new Error('its session isn’t here yet');      // tried again
+    if (!s && Date.now() - x.at < 12 * 3600e3) throw new Error('its session isn’t here yet');      // tried again
     if (s && x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + s.id, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); renderRateCard(); }
     return;
   }
@@ -4141,14 +4143,18 @@ function racePurpose(item) {
 // from Home — it used to hang below Today as an endless list of rides (Korey: "random rides at the bottom").
 // The Strength screen opens on today's planned gym session (its focus, gym and minutes) while that isn't done yet. "Legs B"
 // on the card used to open on Auto, which can't even pick Legs A or B.
-function prepareGym(item = todayContext().planned.find(({ item: i, act }) => i.kind === 'gym' && !act)?.item) {
-  if (!item) return false;
-  gym.prepare({ profile: item.profile, split: item.auto && !item.fixedFocus ? 'auto' : ui.todayRes?.[item.id]?.focus || item.focus, minutes: ui.todayRes?.[item.id]?.minutes || (item.minutes ? Math.max(30, item.minutes) : null) });
-  return true;
+const gymToday = () => todayContext().planned.find(({ item, act }) => item.kind === 'gym' && !act)?.item || null;
+function prepareGym(item) {
+  gym.prepare({ profile: item.profile, split: item.auto && !item.fixedFocus ? 'auto' : ui.todayRes?.[item.id]?.focus || item.focus, minutes: ui.todayRes?.[item.id]?.minutes || strengthMins(gym.profiles().find((p) => p.id === item.profile)?.minutes || 45, item) });
+}
+// Once per planned session: a focus or time he picks there himself stays when he comes back to it the same day.
+function openGym() {
+  const it = gymToday(), r = it && ui.todayRes[it.id], key = [P.iso(), it?.id, r?.focus || it?.focus, r?.minutes, it?.profile].join('|');
+  if (ui.gymFor !== key) { ui.gymFor = key; if (it) prepareGym(it); else gym.prepare({ split: 'auto' }); } else if (!it) gym.focusAuto();
 }
 function openLib(sport) {
   $('#home').hidden = true; $('#lib').hidden = false;
-  if (sport) { if (sport === 'strength') { if (!prepareGym()) gym.focusAuto(); } setSport(sport); }
+  if (sport) { if (sport === 'strength') openGym(); setSport(sport); }
   renderPills(); window.scrollTo(0, 0);
 }
 function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; renderPills(); window.scrollTo(0, 0); }
