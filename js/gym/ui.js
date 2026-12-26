@@ -1,4 +1,5 @@
 // Gym strength sessions: equipment profiles, workout builder, live session with rest timer and set ratings.
+import { put } from '../store.js';
 import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo } from './exercises.js';
 import * as G from './engine.js';
 import * as P from '../plan.js';
@@ -22,8 +23,10 @@ function load() {
   const s = safe(() => JSON.parse(localStorage.getItem(KEY)), null);
   return s && s.profiles?.length ? s : G.defaultState();
 }
+// Saved on this phone? (Makes room when the storage is full; the watch's results are confirmed only after this.)
+export const persist = () => put(KEY, JSON.stringify(state));
 function save({ sync = true } = {}) {
-  safe(() => localStorage.setItem(KEY, JSON.stringify(state)));
+  persist();
   if (sync) pushSoon();
 }
 const stored = () => state.profiles.find((p) => p.id === state.activeProfile) || state.profiles[0];

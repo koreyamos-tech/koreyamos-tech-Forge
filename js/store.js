@@ -15,10 +15,23 @@ const safe = (fn, fallback) => { try { return fn(); } catch (e) { return fallbac
 export function loadSettings() {
   return { ...DEFAULTS, ...safe(() => JSON.parse(localStorage.getItem(KEY)) || {}, {}) };
 }
-export function saveSettings(s) { safe(() => localStorage.setItem(KEY, JSON.stringify(s))); }
+// Everything Forge keeps on this device shares about 5 MB. When a save doesn't fit, what can be fetched or read again makes
+// room: the Tonal class list, the second-by-second run records (oldest first), today's Health buckets. → was it saved?
+export function put(key, value) {
+  const set = () => { try { localStorage.setItem(key, value); return true; } catch (e) { return false; } };
+  if (set()) return true;
+  const tracks = safe(() => Object.keys(localStorage).filter((k) => k.startsWith('forge.track.v1.')).sort(), []);
+  for (const k of ['forge.tonallib.v3', ...tracks, 'forge.dayhealth.v1']) {
+    if (k === key || safe(() => localStorage.getItem(k), null) == null) continue;
+    localStorage.removeItem(k);
+    if (set()) return true;
+  }
+  return false;
+}
+export function saveSettings(s) { return put(KEY, JSON.stringify(s)); }
 
 export function loadHistory() { return safe(() => JSON.parse(localStorage.getItem(HIST)) || [], []); }
-export function saveHistory(h) { safe(() => localStorage.setItem(HIST, JSON.stringify(h))); }
+export function saveHistory(h) { return put(HIST, JSON.stringify(h)); }
 
 let dbp;
 function db() {

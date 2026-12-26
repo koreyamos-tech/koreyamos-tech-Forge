@@ -1810,7 +1810,7 @@ function saveTrack(x) {
   for (;;) {
     try { localStorage.setItem(k, v); break; } catch {
       const old = trackKeys().find((y) => y !== k);
-      if (!old) { (ui.trackMem ||= {})[k] = x; break; }
+      if (!old) { (ui.trackMem ||= {})[k] = x; pushStravaSoon(); throw new Error('no room for the run record'); }   // not received: asked for again
       localStorage.removeItem(old);
     }
   }
@@ -2861,13 +2861,21 @@ function showRunLive(m) {
   runLiveT = setTimeout(() => { el.hidden = true; }, m.waiting ? 45e3 : 20e3);
 }
 if (watchLink()) onWatchRun(showRunLive).catch(() => {});
-if (watchLink()) onWatchSwim((x) => logSwim({ ...x, watch: true })).catch(() => {});
-if (watchLink()) onWatchRunDone((x) => watchRunDone(x)).catch(() => {});
+// A result from the watch counts as received only once it's saved here for good: with the storage full it was shown until
+// the next start and the watch had already been told to drop its copy. Not saved → thrown → kept and tried again.
+const kept = (fn) => (x) => {
+  fn(x);
+  if (store.saveSettings(settings) && gym.persist()) return;
+  toast('This phone’s storage for Forge is full, so your workout couldn’t be saved yet. It’s kept safe and tried again.');
+  throw new Error('not saved: storage full');
+};
+if (watchLink()) onWatchSwim(kept((x) => logSwim({ ...x, watch: true }))).catch(() => {});
+if (watchLink()) onWatchRunDone(kept((x) => watchRunDone(x))).catch(() => {});
 if (watchLink()) onWatchRunTrack((x) => { saveTrack(x); noteTrackFacts(x); }).catch(() => {});
 try { pruneTracks(); } catch (e) { console.warn('tracks', e); }
 try { updateRunCp(); } catch (e) { console.warn('run cp', e); }      // from what's stored, before Strava answers
 if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
-if (watchLink()) onWatchGym((x) => watchGymDone(x)).catch(() => {});
+if (watchLink()) onWatchGym(kept((x) => watchGymDone(x))).catch(() => {});
 if (watchLink()) onWatchLift((m) => gym.watchLiftEvent(m)).catch(() => {});
 if (watchLink()) onWatchLiftHr((x) => gym.patchSessionHr(x)).catch(() => {});
 // A strength workout done on the watch: logged as a gym session (sets, weights, heart rate) → strain, fatigue and the
@@ -2917,6 +2925,9 @@ function watchRunDone(x) {
   const overlaps = (s, e) => s < x.at && (x.start || x.at) < e;
   if ((settings.runLog || []).some((r) => r.at === x.at || (x.recovered && (Math.abs(r.at - x.at) < 5 * 60e3 || overlaps(r.start || r.at, r.at))))) return;
   if (x.recovered && (strava.cached()?.activities || []).some((a) => a.sport === 'run' && overlaps(a.startedAt, a.startedAt + ((a.summary?.elapsed || a.summary?.secs || 0) * 1000)))) return;
+  // The run itself after its short "recovered" copy: it takes that one's place.
+  const copy = x.recovered ? null : (settings.runLog || []).find((r) => r.recovered && overlaps(r.start || r.at, r.at));
+  if (copy) { settings.runLog = settings.runLog.filter((r) => r !== copy); if (copy.strava) x = { ...x, strava: copy.strava }; }
   // What was run, kept as it was (the watch sends the workout's description, zone and steps; an older watch build only
   // a name, then the workout is looked up now and kept if its name matches).
   const { steps: wSteps, desc: wDesc, cat: wCat, ...row } = x;
@@ -2935,6 +2946,8 @@ function watchRunDone(x) {
   const xi = x.wk ? { name: x.wk.name, wk: x.wk } : runIdOf(x);   // its workout ("Free run" when there was none)
   if (x.recovered) { toast(`${xi.name} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
   if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
+  // One that comes in a day late, or during a ride: no question popping up now (the Train tab asks).
+  if (session || Date.now() - x.at > 864e5) { toast(`${xi.name} is in from your watch`); return; }
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) }, eff = effortOf('run', effIn);
   const meta = { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn, how: howOfRun(x) };

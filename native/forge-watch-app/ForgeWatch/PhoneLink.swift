@@ -110,8 +110,9 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     // alone never reached the phone (the phone handed them to the wrong listener) — this way nothing is lost for good.
     func sendInfo(_ info: [String: Any]) {
         DispatchQueue.main.async {
-            for (k, v) in info { if let json = v as? String { self.keep(k, json) } }
             let s = WCSession.default
+            // Not queued with the system now (link still starting): due at once, not in 10 minutes.
+            for (k, v) in info { if let json = v as? String { self.keep(k, json, queued: s.activationState == .activated) } }
             if s.activationState == .activated { s.transferUserInfo(info) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.pushOutbox(force: true) }
         }
@@ -166,7 +167,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     // MARK: outbox
     // held = the phone answered that it has it on its disk: not sent again (it leaves the outbox once the page has it, `got`).
     struct OutItem: Codable { let id: String; let key: String; let json: String; let t: Double; var sentAt: Double; var held: Bool? = nil }
-    private var pushedAt: [String: Double] = [:]
+    private var pushedAt: [String: Double] = [:], failed: [String: Int] = [:]
     private let outKey = "forge.outbox.v1"
     private func outbox() -> [OutItem] {
         guard let d = UserDefaults.standard.data(forKey: outKey), let a = try? JSONDecoder().decode([OutItem].self, from: d) else { return [] }
@@ -182,12 +183,12 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
               let at = (o["at"] as? NSNumber)?.doubleValue else { return nil }
         return "\(key):\(Int64(at.rounded()))" + ((o["feelOnly"] as? Bool) == true ? ":f" : "")
     }
-    private func keep(_ key: String, _ json: String) {
+    private func keep(_ key: String, _ json: String, queued: Bool) {
         guard ["runDone", "gymDone", "swimDone"].contains(key), let id = PhoneLink.outId(key, json) else { return }
         var a = outbox()
         guard !a.contains(where: { $0.id == id }) else { return }
         let now = Date().timeIntervalSince1970
-        a.append(OutItem(id: id, key: key, json: json, t: now, sentAt: now))
+        a.append(OutItem(id: id, key: key, json: json, t: now, sentAt: queued ? now : 0))
         saveOut(a)
     }
     /// Sends what the phone hasn't confirmed straight to it (a message wakes Forge on the iPhone), with an answer — besides
@@ -199,14 +200,15 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
             let a = self.outbox().filter { $0.held != true }
             let n = a.filter { now - $0.t > 45 }.count
             if self.waiting != n { self.waiting = n }
+            if a.isEmpty { self.problem = nil }
             guard s.activationState == .activated, !a.isEmpty else { return }
             // The queued transfer failed, or its 10 minutes are up without a word from the phone: queued again.
             let queued = Set(s.outstandingUserInfoTransfers.flatMap { tr in tr.userInfo.values.compactMap { $0 as? String } })
-            var all = self.outbox()
+            var all = self.outbox(), requeued = false
             for i in all.indices where all[i].held != true && now - all[i].sentAt > 600 && !queued.contains(all[i].json) {
-                s.transferUserInfo([all[i].key: all[i].json]); all[i].sentAt = now
+                s.transferUserInfo([all[i].key: all[i].json]); all[i].sentAt = now; requeued = true
             }
-            self.saveOut(all)
+            if requeued { self.saveOut(all) }
             guard s.isReachable else { return }
             // A message can go unanswered for minutes (the phone's app starting up), so an earlier try never blocks the next.
             for x in a where now - (self.pushedAt[x.id] ?? 0) > (force ? 3 : 25) {
@@ -245,10 +247,11 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
             self.pushOutbox()
         }
     }
-    // Once, on the first start of this version: the runs of the last 4 days from the watch's own run record go into
+    // Once, on the first start of this version (again in Dec 2026: a phone with full storage could say it had a run it then
+    // lost): the runs of the last 4 days from the watch's own run record go into
     // the outbox, so a run lost before the outbox existed still reaches the phone (it skips one it already has).
     private func seedFromRunHistory() {
-        let flag = "forge.outboxSeeded.v1"
+        let flag = "forge.outboxSeeded.v2"
         guard !UserDefaults.standard.bool(forKey: flag) else { return }
         UserDefaults.standard.set(true, forKey: flag)
         let now = Date().timeIntervalSince1970
@@ -298,14 +301,18 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         DispatchQueue.main.async { self.reachable = session.isReachable }
         if session.isReachable { flushLive(); pushOutbox(force: true) }
     }
-    // A queued transfer ended. With an error it never got there (nobody noticed before): queued again within 30 s.
+    // A queued transfer ended. With an error it never got there (nobody noticed before): queued again after 30 s, 1 min,
+    // 2 min … at most every 10 minutes.
     func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
         guard let error = error else { return }
         let jsons = userInfoTransfer.userInfo.values.compactMap { $0 as? String }
         DispatchQueue.main.async {
             self.problem = error.localizedDescription
             var a = self.outbox(); let now = Date().timeIntervalSince1970
-            for i in a.indices where jsons.contains(a[i].json) { a[i].sentAt = now - 575 }
+            for i in a.indices where jsons.contains(a[i].json) {
+                let n = self.failed[a[i].id] ?? 0; self.failed[a[i].id] = n + 1
+                a[i].sentAt = now - 600 + min(600, 30 * pow(2, Double(min(n, 5))))
+            }
             self.saveOut(a)
         }
     }

@@ -179,7 +179,7 @@ public class ForgeWatchPlugin: CAPPlugin, CAPBridgedPlugin, WCSessionDelegate {
         for (k, v) in info {
             guard let json = v as? String, let name = heldName(k, json), let d = json.data(using: .utf8) else { continue }
             any = true
-            do { try d.write(to: dir.appendingPathComponent(name), options: .atomic) } catch { ok = false }
+            do { try d.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) } catch { ok = false }
         }
         return any && ok
     }
