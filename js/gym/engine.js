@@ -434,7 +434,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const wk = weekSets(sessions);
   const used = new Set(), perSession = {};
   const dbf = dbLead(profile);
-  let budget = minutes * 60 - 120;              // ~2 min to get set up
+  const pace = paceOf(sessions, now), est = () => estimate({ blocks, pace });
+  let budget = (minutes * 60) / pace + 60;      // (the last lift's last rest isn't taken)
   const short = minutes <= 45;
   let spent = 0;
   const items = [];
@@ -575,9 +576,9 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       more = false;
       for (const it of order) {
         const ex = byId[it.ex], mus = Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
-        if (it.sets >= (it.anchor ? (minutes <= 35 ? 3 : 4) : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
+        if (it.sets >= (it.anchor ? (minutes <= 35 && stretch === 1 ? 3 : 4) : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
         it.sets++; it.plan.push({ ...it.plan[0] });
-        if (estimate({ blocks }) > minutes * 60) { it.sets--; it.plan.pop(); continue; }
+        if (est() > minutes * 60 + (stretch > 1 ? 90 : 45)) { it.sets--; it.plan.pop(); continue; }
         for (const m of mus) perSession[m] = (perSession[m] || 0) + 1;
         more = true; break;
       }
@@ -586,7 +587,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   fill();
 
   // Trim to the time you have: drop sets from the end first (never below 2), then whole exercises.
-  const over = () => estimate({ blocks }) > minutes * 60 + (minutes <= 35 ? 150 : 90);
+  const over = () => est() > minutes * 60 + 90;
   for (let guard = 0; guard < 30 && over(); guard++) {
     const its = blocks.flatMap((b) => b.items).reverse();
     const most = Math.max(...its.map((i) => i.sets));
@@ -596,14 +597,36 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     break;
   }
   fill();   // dropping a whole exercise can leave minutes over
-  if (estimate({ blocks }) < minutes * 54) fill(1.2);   // still more than 10% short: one set past the usual per-muscle ceiling
+  if (est() < minutes * 57) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
+  // … and if the main lifts are full, one or two small lifts of the day's own kind (or calves / trunk) at the end.
+  for (let k = 0; k < 3 && !easy && !isDeload && est() < minutes * 57; k++) {
+    const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
+    const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
+    const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
+      .map((ex) => ({ ex, s: hash(seed + ex.id) * 0.6 + (ex.kind === 'iso' ? 1 : 0) + (blocks.some((b) => byId[b.items[0].ex].pattern === ex.pattern) ? -0.8 : 0) - (inLast(ex.id, 2) ? 2 : 0) - (ex.low ? 0.8 : 0) - (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id) ? 5 : 0) }))
+      .sort((a, b) => b.s - a.s);
+    let put = false;
+    for (const { ex } of add.slice(0, 8)) {
+      const tier = ex.kind === 'compound' ? tiers.compound : tiers.iso, [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
+      const sug = suggest(ex, lo, hi, tier.rir, stats, profile, bodyLb, {});
+      blocks.push({ kind: 'single', rest: tier.rest, items: [{ ex: ex.id, sets: 2, lo, hi, rir: tier.rir, rest: tier.rest, warmup: false, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: false, plan: [0, 1].map(() => ({ w: sug.w, reps: sug.reps })), done: [] }] });
+      if (est() > minutes * 60 + 90) { blocks.pop(); continue; }
+      used.add(ex.id); for (const [m, v] of Object.entries(ex.muscles)) if (v >= 0.9) perSession[m] = (perSession[m] || 0) + 2;
+      put = true; break;
+    }
+    if (!put) break;
+    fill(1.2);
+  }
   for (const b of blocks) if (b.items.length === 1) b.kind = 'single';
 
-  return { goal, split, minutes, easy, scheme, deload: !!isDeload, block: blk, blocks, estMin: Math.round(estimate({ blocks }) / 60) };
+  return { goal, split, minutes, easy, scheme, deload: !!isDeload, block: blk, blocks, pace, estMin: Math.round(est() / 60) };
 }
 
+// How long a session really takes, from Start to the last set. (Korey: "My workouts aren't lasting what they say they should
+// be" — it counted 2 min of setting up before Start and a rest after the last set: his 26-min Push read as 30.)
+// w.pace: his own pace (paceOf).
 export function estimate(w) {
-  let t = 120;
+  let t = 0;
   for (const b of w.blocks) {
     const rounds = Math.max(...b.items.map((i) => i.sets));
     for (let r = 0; r < rounds; r++) {
@@ -617,7 +640,33 @@ export function estimate(w) {
     }
     t += 60 + (b.items[0].warmup ? 150 : 0);
   }
-  return t;
+  if (w.blocks.length) t -= w.blocks[w.blocks.length - 1].rest || 0;
+  return t * (w.pace || 1);
+}
+// His own pace against that estimate: the middle one of his last 8 sessions (at least 3), Start to a minute after the last
+// set, so a session left open doesn't count as slow. Kept within 15%: rushing the rests mustn't pile on sets.
+const restOf = (ex, goal) => (ex.pattern === 'power' ? 120 : (GOALS[goal] || GOALS.muscle)[ex.kind === 'big' ? 'big' : ex.kind === 'compound' ? 'compound' : 'iso'].rest);
+export function paceOf(sessions, now = Date.now()) {
+  const r = [];
+  for (const s of [...(sessions || [])].sort((a, b) => b.startedAt - a.startedAt)) {
+    if (r.length >= 8 || now - s.startedAt > 90 * DAY) break;
+    if (!s.endedAt || !s.startedAt) continue;
+    const blocks = []; let n = 0, last = 0;
+    for (const b of s.blocks || []) {
+      const items = (b.items || []).map((it) => ({ it, ex: byId[it.ex], done: (it.done || []).filter((x) => x && !x.warmup && x.reps > 0) })).filter((x) => x.ex && x.done.length);
+      if (items.length !== 1) { if (items.length) n = -99; continue; }      // (old supersets aren't timed)
+      const { it, ex, done } = items[0];
+      n += done.length; for (const x of done) last = Math.max(last, x.t || 0);
+      blocks.push({ rest: s.fromWatch ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal), items: [{ ex: it.ex, sets: done.length, plan: done, warmup: !!(it.warmDone || (s.fromWatch && !blocks.length && ex.kind !== 'iso' && ex.load !== 'bw' && !ex.timed)) }] });
+    }
+    if (n < 6) continue;
+    const x = ((last ? Math.min(s.endedAt, last + 60e3) : s.endedAt) - s.startedAt) / 1000 / estimate({ blocks });
+    if (x >= 0.6 && x <= 1.4) r.push(x);
+  }
+  if (r.length < 3) return 1;
+  r.sort((a, b) => a - b);
+  const k = r.length >> 1;
+  return +Math.max(0.85, Math.min(1.15, r.length % 2 ? r[k] : (r[k - 1] + r[k]) / 2)).toFixed(2);
 }
 
 // Swap one exercise for another that does the same job with this equipment.

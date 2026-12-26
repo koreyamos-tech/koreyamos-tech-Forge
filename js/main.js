@@ -2304,7 +2304,7 @@ function todayContext() {
   const swap = settings.todaySwap?.date === today ? settings.todaySwap : {};
   // Race build: strength is trimmed toward 30 min on key cardio days late in the build — never shorter, never dropped.
   const rc = pl.tri !== false ? raceCtx() : null;
-  const sMin = (base, item) => (rc ? T.strengthMinutes(base, { type: rc.type, phase: rc.phase, keyDay: !!item.keyDay }) : base);
+  const sMin = (base, item) => strengthMins(base, item, rc);
   const shortNote = (base, m) => (m < base ? ` Kept to ${m} min (${T.PHASE_LABEL[rc.phase].toLowerCase()} for your ${rc.R.short}) so the cardio work gets your best legs — strength is never dropped.` : '');
   // Hard-session guard: today's not-yet-done rides and runs are checked against what you've done lately.
   let g = null;
@@ -3611,6 +3611,15 @@ function weekParagraph(r) {
 const DISC = { swim: 'Swim', bike: 'Bike', run: 'Run', brick: 'Brick', all: 'Overall' };
 // Race type (Race tab): '703' unless Korey picks another. Mirrored into the calendar plan so its week follows the race.
 const raceType = () => (T.RACES[cyc().plan.raceType] ? String(cyc().plan.raceType) : '703');
+// How long a planned strength session is: Today, the Calendar and the watch all say the same (the Calendar said 45 min for
+// a day that turned out to be 30). A coming day goes by how close the race is on that day.
+function strengthMins(base, item, rc = gym.planState().tri !== false ? raceCtx() : null) {
+  if (item.minutes) return Math.max(30, item.minutes);
+  if (!rc) return base;
+  const ev = cyc().plan.event, wk = ev && item.date ? (Date.parse(ev + 'T12:00:00') - Date.parse(item.date + 'T12:00:00')) / (7 * 864e5) : null;
+  const phase = item.date > P.iso() ? T.phaseFor(wk != null && wk < 0 ? null : wk, rc.type) : rc.phase;
+  return T.strengthMinutes(base, { type: rc.type, phase, keyDay: !!item.keyDay });
+}
 function raceCtx() {
   const p = cyc().plan, type = raceType();
   const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.now()) / (7 * 864e5) : null;
@@ -4406,7 +4415,7 @@ function describe(item) {
   }
   if (item.kind === 'gym') {
     const prof = gym.profiles().find((p) => p.id === item.profile) || gym.profiles()[0];
-    return { kind: `Gym · ${prof?.name || 'gym'}`, name: gym.splitLabel(r.focus || item.focus), meta: `${r.minutes || item.minutes || prof?.minutes || 45} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
+    return { kind: `Gym · ${prof?.name || 'gym'}`, name: gym.splitLabel(r.focus || item.focus), meta: `${r.minutes || strengthMins(prof?.minutes || 45, item)} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
   }
   const focus = r.focus || item.focus;
   return { kind: 'Tonal', name: r.pick ? r.pick.title : `${focus} session`, meta: r.pick ? `${r.pick.min} min · ${focus}` : `${focus}${item.minutes ? ` · about ${item.minutes} min` : ''} · coach-led class picked on the day`, why: r.why };
