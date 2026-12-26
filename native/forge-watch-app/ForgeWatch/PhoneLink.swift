@@ -7,6 +7,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     static let shared = PhoneLink()
     @Published var reachable = false
     @Published var waiting = 0     // finished workouts the phone hasn't confirmed yet (watch home)
+    @Published var problem: String?   // why the last try failed (shown with them)
     var onStopRide: (() -> Void)?
 
     // A run the phone asked for (Run tab → Treadmill/Outdoor on the watch). Arrives in the application context and,
@@ -198,18 +199,27 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
             let a = self.outbox().filter { $0.held != true }
             let n = a.filter { now - $0.t > 45 }.count
             if self.waiting != n { self.waiting = n }
-            guard s.activationState == .activated, s.isReachable else { return }
+            guard s.activationState == .activated, !a.isEmpty else { return }
+            // The queued transfer failed, or its 10 minutes are up without a word from the phone: queued again.
+            let queued = Set(s.outstandingUserInfoTransfers.flatMap { tr in tr.userInfo.values.compactMap { $0 as? String } })
+            var all = self.outbox()
+            for i in all.indices where all[i].held != true && now - all[i].sentAt > 600 && !queued.contains(all[i].json) {
+                s.transferUserInfo([all[i].key: all[i].json]); all[i].sentAt = now
+            }
+            self.saveOut(all)
+            guard s.isReachable else { return }
             // A message can go unanswered for minutes (the phone's app starting up), so an earlier try never blocks the next.
             for x in a where now - (self.pushedAt[x.id] ?? 0) > (force ? 3 : 25) {
                 self.pushedAt[x.id] = now
                 s.sendMessage(["info": [x.key: x.json]], replyHandler: { r in
                     DispatchQueue.main.async {
                         guard r["ok"] as? Bool == true else { return }
+                        self.problem = nil
                         var b = self.outbox()
                         if let i = b.firstIndex(where: { $0.id == x.id }) { b[i].held = true; self.saveOut(b) }
                         self.waiting = b.filter { $0.held != true && now - $0.t > 45 }.count
                     }
-                }, errorHandler: { _ in })      // tried again in 30 s, and the queued transfer is still on its way
+                }, errorHandler: { e in DispatchQueue.main.async { self.problem = e.localizedDescription } })      // tried again in 30 s
             }
             self.reconcileTracks([])
         }
@@ -287,6 +297,17 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     func sessionReachabilityDidChange(_ session: WCSession) {
         DispatchQueue.main.async { self.reachable = session.isReachable }
         if session.isReachable { flushLive(); pushOutbox(force: true) }
+    }
+    // A queued transfer ended. With an error it never got there (nobody noticed before): queued again within 30 s.
+    func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
+        guard let error = error else { return }
+        let jsons = userInfoTransfer.userInfo.values.compactMap { $0 as? String }
+        DispatchQueue.main.async {
+            self.problem = error.localizedDescription
+            var a = self.outbox(); let now = Date().timeIntervalSince1970
+            for i in a.indices where jsons.contains(a[i].json) { a[i].sentAt = now - 575 }
+            self.saveOut(a)
+        }
     }
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) { load(applicationContext) }
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { handle(message) }

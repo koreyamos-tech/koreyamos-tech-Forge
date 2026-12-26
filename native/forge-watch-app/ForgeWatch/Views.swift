@@ -54,6 +54,7 @@ struct HomeView: View {
                             Text("\(link.waiting) WORKOUT\(link.waiting == 1 ? "" : "S") NOT ON IPHONE YET").font(.caption2).foregroundStyle(.yellow)
                             Text("Send now").font(.headline)
                             Text(link.reachable ? "Saved here. Tap to send." : "Saved here. Goes when your iPhone is near.").font(.caption2).foregroundStyle(.secondary)
+                            if let p = link.problem { Text("Last try: \(p)").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(3) }
                         }
                     }
                 }
