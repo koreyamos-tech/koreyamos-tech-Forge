@@ -165,7 +165,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     // MARK: outbox
     // held = the phone answered that it has it on its disk: not sent again (it leaves the outbox once the page has it, `got`).
     struct OutItem: Codable { let id: String; let key: String; let json: String; let t: Double; var sentAt: Double; var held: Bool? = nil }
-    private var pushing = Set<String>(), pushedAt: [String: Double] = [:]
+    private var pushedAt: [String: Double] = [:]
     private let outKey = "forge.outbox.v1"
     private func outbox() -> [OutItem] {
         guard let d = UserDefaults.standard.data(forKey: outKey), let a = try? JSONDecoder().decode([OutItem].self, from: d) else { return [] }
@@ -199,17 +199,17 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
             let n = a.filter { now - $0.t > 45 }.count
             if self.waiting != n { self.waiting = n }
             guard s.activationState == .activated, s.isReachable else { return }
-            for x in a where !self.pushing.contains(x.id) && (force || now - (self.pushedAt[x.id] ?? 0) > 25) {
-                self.pushing.insert(x.id); self.pushedAt[x.id] = now
+            // A message can go unanswered for minutes (the phone's app starting up), so an earlier try never blocks the next.
+            for x in a where now - (self.pushedAt[x.id] ?? 0) > (force ? 3 : 25) {
+                self.pushedAt[x.id] = now
                 s.sendMessage(["info": [x.key: x.json]], replyHandler: { r in
                     DispatchQueue.main.async {
-                        self.pushing.remove(x.id)
                         guard r["ok"] as? Bool == true else { return }
                         var b = self.outbox()
                         if let i = b.firstIndex(where: { $0.id == x.id }) { b[i].held = true; self.saveOut(b) }
                         self.waiting = b.filter { $0.held != true && now - $0.t > 45 }.count
                     }
-                }, errorHandler: { _ in DispatchQueue.main.async { self.pushing.remove(x.id) } })
+                }, errorHandler: { _ in })      // tried again in 30 s, and the queued transfer is still on its way
             }
             self.reconcileTracks([])
         }
