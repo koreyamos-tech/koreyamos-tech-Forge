@@ -482,6 +482,7 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .left-0 b { color: var(--bad); }
 .left-1 b, .left-2 b { color: var(--good); }
 .left-3 b { color: var(--z2); }
+.left-l { margin: 14px 0 8px; font-weight: 600; }
 .left-got .chip { min-width: 46px; justify-content: center; }
 .lift-rest { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 14px calc(14px + var(--safe-b)); background: rgba(25,27,31,.97); border-top: 1px solid rgba(255,106,43,.45); box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
 .rt-top { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; color: var(--mute); }

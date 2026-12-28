@@ -91,7 +91,7 @@ export const WHY = [
 // have been done in a one, two, 3+ format"), stored as `left` (3 = 3+). Reps he couldn't do: `goal` = what was planned,
 // `reps` = what he got, `left` 0. `rating` stays beside it (max / right / easy): the words of older sessions, and what the
 // progression rules below read.
-export const LEFTS = [['0', 'nothing left'], ['1', '1 more'], ['2', '2 more'], ['3+', '3 or more']];
+export const LEFTS = [['0', 'nothing left'], ['1', 'one more'], ['2', 'two more'], ['3+', 'three or more']];
 export const LEFTS_S = [['0 s', 'nothing left'], ['5 s', '5 s more'], ['10 s', '10 s more'], ['15+ s', '15 s or more']];
 export const rateOf = (left, target = 2) => (left === 0 ? 'max' : left === 3 && target < 3 ? 'easy' : 'right');      // 3 left wanted (easy day, power): 3+ is right
 // Older sessions: No more / Just right / Easy / Super easy, and before that good / hard / fail.

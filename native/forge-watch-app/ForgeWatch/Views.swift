@@ -1100,7 +1100,7 @@ struct LeftRow: View {
         Button(action: tap) {
             Text(s).font(.system(size: small ? 11 : 16, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(on ? .black : .white)
-                .frame(maxWidth: .infinity, minHeight: 34)
+                .padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 34)
                 .background(RoundedRectangle(cornerRadius: 9).fill(on ? c : Color.white.opacity(0.14)))
         }
         .buttonStyle(.plain)

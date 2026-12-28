@@ -852,7 +852,7 @@ function liveItem(b, bi, it, ii, n) {
       <div class="meta">${it.sets} × ${ex.timed ? `${it.lo}–${it.hi} s` : `${it.lo}–${it.hi} reps`} · aim for ${it.rir === 0 ? 'failure' : `${it.rir} rep${it.rir === 1 ? '' : 's'} left`}${b.kind === 'single' ? ` · rest ${restTxt(it.rest)}` : ''}</div></div>
       <div class="li-hb"><button class="chip howto-b" data-l="howto" data-b="${bi}" data-i="${ii}" aria-label="How to do ${esc(ex.name)}">▶ How to</button>${it.done.length < it.sets ? `<button class="chip" data-l="swap" data-b="${bi}" data-i="${ii}" aria-label="Swap ${esc(ex.name)}">⇄ Swap</button>` : ''}</div></div>
     ${ex.cue ? `<div class="li-cue">${esc(ex.cue)}</div>` : ''}
-    ${it.fresh && !it.done.length ? '<div class="li-note">First time with this one — pick a weight you could do for a few more reps than shown, then rate the set honestly. Forge calibrates from there.</div>' : ''}
+    ${it.fresh && !it.done.length ? '<div class="li-note">First time with this one — pick a weight you could do for a few more reps than shown, then say how many you had left. Forge finds your weight from there.</div>' : ''}
     ${note ? `<div class="li-note">${esc(note)}</div>` : ''}
     <div class="sets">${(it.warm || []).map((p, k) => row(k, p, true)).join('')}${it.plan.slice(0, it.sets).map((p, k) => row(k, p, false)).join('')}</div>
     <div class="li-acts"><button class="linkbtn" data-l="addset" data-b="${bi}" data-i="${ii}">+ Set</button>${it.sets > it.done.length ? `<button class="linkbtn" data-l="dropset" data-b="${bi}" data-i="${ii}">− Set</button>` : ''}</div>
@@ -925,10 +925,10 @@ function onLiveClick(e) {
 function leftSheet(ex, goal, cb, had) {
   const opts = ex.timed ? G.LEFTS_S : G.LEFTS, was = had && had.left != null && !G.missed(had) ? had.left : null, by = ex.timed ? 5 : 1;
   const got = []; for (let r = goal - by; r >= 1 && got.length < 40; r -= by) got.push(r);
-  const chip = (r) => `<button class="chip ${had && G.missed(had) && had.reps === r ? 'on' : ''}" data-got="${r}">${r}${ex.timed ? ' s' : ''}</button>`, first = 6;
-  H.sheet(`<h2>${ex.timed ? 'How much longer could you have held it?' : 'How many more could you have done?'}</h2><div class="desc">With good form. This picks your next set.</div>
+  const chip = (r) => `<button class="chip ${had && G.missed(had) && had.reps === r ? 'on' : ''}" data-got="${r}">${r}${ex.timed ? ' s' : ''}</button>`, first = got.length <= 7 ? 7 : 6;
+  H.sheet(`<h2>${ex.timed ? 'How much longer could you hold it?' : 'How many more could you do?'}</h2><div class="desc">With good form. This picks your next set.</div>
     <div class="rate-grid">${opts.map(([n, sub], i) => `<button class="rate-b left-${i} ${was === i ? 'on' : ''}" data-left="${i}"><b>${n}</b><span>${sub}</span></button>`).join('')}</div>
-    ${got.length ? `<div class="gym-l">Couldn’t do all ${goal}${ex.timed ? ' s' : ''}? Tap what you got</div><div class="chips wrap left-got">${got.slice(0, first).map(chip).join('')}${got.length > first ? '<button class="chip" data-more>fewer…</button>' : ''}</div>` : ''}`, (root) => {
+    ${got.length ? `<div class="left-l">Couldn’t do all ${goal}${ex.timed ? ' s' : ''}? Tap what you got:</div><div class="chips wrap left-got">${got.slice(0, first).map(chip).join('')}${got.length > first ? '<button class="chip" data-more>fewer…</button>' : ''}</div>` : ''}`, (root) => {
     root.onclick = (e) => {
       const l = e.target.closest('[data-left]'), g = e.target.closest('[data-got]'), m = e.target.closest('[data-more]');
       if (m) { m.outerHTML = got.slice(first).map(chip).join(''); return; }
