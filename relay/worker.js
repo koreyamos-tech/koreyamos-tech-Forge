@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-11', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-12', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -100,7 +100,7 @@ export default {
         }
         if (url.pathname === '/strava/status') {
           const t = JSON.parse((await env.HEALTH.get('strava:tokens')) || 'null');
-          return json({ connected: !!t, athlete: t?.athlete || null, manual: 8, streams: 1 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files; 8 = … as FIT (app-9); streams = /strava/streams (app-8)
+          return json({ connected: !!t, athlete: t?.athlete || null, manual: 9, streams: 1 });   // 6 = /strava/manual takes runs; 7 = /strava/upload takes watch-run files; 8 = … as FIT (app-9); 9 = strength sessions with their sets (app-12); streams = /strava/streams (app-8)
         }
         if (url.pathname === '/strava/disconnect' && req.method === 'POST') {
           const tk = await stravaToken(env).catch(() => null);
@@ -843,6 +843,8 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   if (name) fd.append('name', name);
   if (description) fd.append('description', description);
   if (externalId) fd.append('external_id', externalId);
+  // app-12: a strength session's file (every set in it): filed as Weight Training whatever Strava makes of the file.
+  if (sport === 'WeightTraining') fd.append('sport_type', sport);
   fd.append('trainer', trainer === false ? '0' : '1');
   const r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
   const j = await r.json();

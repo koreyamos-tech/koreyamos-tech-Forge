@@ -7,6 +7,7 @@ import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
 import { stone, workoutStones, drawColumns } from './stones.js';
 import { Session } from './engine.js';
+import { strengthFIT } from './strengthfit.js';
 import { summarize, toTCX, trackTCX, trackFIT, toBase64, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
@@ -1138,7 +1139,7 @@ function showSummary(ride) {
         : ride.strava?.duplicate ? 'Already on Strava ✓'
         : ui.stravaConnected ? '<button class="btn primary" id="strava-ride-up">Upload to Strava</button>'
         : 'Connect Strava in Settings to upload rides automatically.'}</div>
-      <div class="btnrow"><button class="btn ghost" id="tcx">Save ride file (.tcx)</button></div>
+      <div class="btnrow"><button class="btn ghost" id="tcx">Save ride file (.tcx)</button><button class="btn ghost" data-wolf="${esc(JSON.stringify({ ride: ride.id }))}">Wolf picture</button></div>
     </div>
     <div class="btnrow" style="margin-top:14px"><button class="btn" id="sum-done">Done</button><button class="btn ghost" id="sum-del" style="color:var(--bad)">Delete ride</button></div>
     ${isRun ? '<p class="fine">*Run stress uses your Critical Power as the threshold.</p>' : ''}
@@ -1724,14 +1725,16 @@ function planInfoFor(h) {
 }
 const UNNAMED = /^(watch run|workout|run|swim|strength( · apple watch)?)$/i;
 const stravaText = (I, nums, tail) => [I?.desc || '', I?.steps || '', I?.fromPlan ? 'Name and description from your plan for that day.' : '',
-  `${nums}${nums ? ' · ' : ''}${tail}`].filter(Boolean).join('\n');
+  nums, tail].filter(Boolean).join('\n');
+// Last line of everything Forge sends (Korey: "Send the wolf to Strava too"; pictures only Strava's partners can send).
+const WOLF = '🐺 Recorded with Forge on Apple Watch';
 function runStravaActivity(r) {
   const I = r.wk ? { name: r.wk.name, desc: r.wk.desc, steps: r.wk.steps } : planInfoFor({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', startedAt: r.start, summary: { secs: r.secs } })?.info;
   const base = runIdOf(r).name, reps = r.start ? repsAt(r.start) : null;
   const name = (I?.name && !UNNAMED.test(I.name) && I.name) || (!UNNAMED.test(base) && base) || (r.outdoor === true ? 'Outdoor run' : r.outdoor === false ? 'Treadmill run' : 'Run');
   const nums = [r.avgPower ? `avg ${r.avgPower} W` : '', r.avgHr ? `avg heart rate ${r.avgHr}` : '', reps ? `work intervals ${reps.p} W at ${reps.hr} bpm` : '', r.comp != null ? `${r.comp}% on target (±${RUN_PCT}%)` : '',
     r.drift != null ? `HR drift ${r.drift > 0 ? '+' : ''}${r.drift}%` : '', r.kcal ? `${Math.round(r.kcal)} kcal` : ''].filter(Boolean).join(' · ');
-  const description = stravaText(I && I.name === name ? I : null, nums, 'recorded with Forge on Apple Watch');
+  const description = stravaText(I && I.name === name ? I : null, nums, WOLF);
   return { name, sportType: 'Run', start: r.start, secs: Math.round(r.secs), distance: (+r.miles || 0) * 1609.34,
     ...(r.outdoor === true ? { trainer: false } : {}), tz: -new Date(r.start).getTimezoneOffset(), description };
 }
@@ -1746,13 +1749,22 @@ function gymStravaName(x) {
 function swimStravaCand(now = Date.now(), days = RUN_DAYS) {
   return (settings.swim?.log || []).filter((l) => l.watch && !l.strava && l.secs >= 300 && now - l.at < days);
 }
+// How a strength session goes up: a file with every set (Strava's workout log + muscle map), or — an older relay, or
+// a file Strava wouldn't take — the plain activity with the sets in its description, as before.
+function gymFile(x, name) {
+  const act = () => ({ ...gym.stravaActivity(x), name });
+  let fit = null;
+  if (ui.stravaSets && !x.fitBad) try { fit = strengthFIT(x, { tz: -new Date(x.startedAt).getTimezoneOffset() }); } catch (e) { console.warn('strength fit', e); }
+  if (!fit) return { act };
+  return { gym: x.id, file: true, act: () => { const a = act(); return { fit: toBase64(fit), name, externalId: `forge-gym-${x.id}`, description: a.description, start: a.start, secs: a.secs, tz: a.tz }; }, send: (f) => strava.uploadSets(settings, f) };
+}
 function swimStravaActivity(l) {
   const start = l.at - (l.secs || 0) * 1000;
   const I = planInfoFor({ id: 'sw' + l.at, source: 'forge-swim', sport: 'swim', name: l.name || 'Swim', ref: swimRef(l), wk: l.wk || null, startedAt: start, summary: { secs: l.secs, distance: l.meters } })?.info;
   const name = (I?.name && !UNNAMED.test(I.name) && I.name) || l.wk?.name || l.name || 'Pool swim';
   const nums = [l.meters ? `${l.meters.toLocaleString()} m` : '', l.level ? `swim level ${l.level}` : ''].filter(Boolean).join(' · ');
   return { name, sportType: 'Swim', start, secs: Math.round(l.secs), distance: l.meters || 0, trainer: false,
-    tz: -new Date(start).getTimezoneOffset(), description: stravaText(I && I.name === name ? I : null, nums, 'recorded with Forge on Apple Watch') };
+    tz: -new Date(start).getTimezoneOffset(), description: stravaText(I && I.name === name ? I : null, nums, WOLF) };
 }
 function markSwimStrava(at, info) {
   const l = (settings.swim?.log || []).find((x) => x.at === at); if (!l) return;
@@ -1874,7 +1886,7 @@ async function pushToStrava(opts = {}) {
     if (runsDue.length || swimList.length) await strava.refresh(settings).catch(() => null);
     const sv = (strava.cached()?.activities || []).filter((a) => !strava.isOwn(a));
     const jobs = [
-      ...(manual ? gym.stravaUnsent(now, MANUAL_DAYS / 864e5) : gym.stravaPending(now)).filter((x) => want('gym', x.id)).map((x) => { const name = gymStravaName(x); return { name, at: x.startedAt, act: () => ({ ...gym.stravaActivity(x), name }), done: (r) => gym.markStrava(x.id, r) }; }),
+      ...(manual ? gym.stravaUnsent(now, MANUAL_DAYS / 864e5) : gym.stravaPending(now)).filter((x) => want('gym', x.id)).map((x) => { const name = gymStravaName(x); return { name, at: x.startedAt, ...gymFile(x, name), done: (r) => gym.markStrava(x.id, r) }; }),
       ...swimList.map((l) => { const a = swimStravaActivity(l); return { swim: l, name: a.name, at: a.start, act: () => a, done: (res) => markSwimStrava(l.at, res) }; }),
       ...runsDue.map(({ r, tr }) => {
         const a = runStravaActivity(r);
@@ -1904,14 +1916,20 @@ async function pushToStrava(opts = {}) {
           // Strava is still reading the file: keep the record and look again in 2 min (a re-send finds the
           // finished activity — the relay's twin check or Strava's duplicate check — or a refusal → plain run).
           // At most 10 looks (20 min) from here: past that, the next open / sync tries again.
-          j.run.pendN = (j.run.pendN || 0) + 1; store.saveSettings(settings);
-          if (j.run.pendN <= 10) { waits.push(2 * 60e3); retry.push({ run: j.run.at }); }
+          const looks = j.gym ? gym.noteStravaFile(j.gym, { stravaN: (gym.sessionById(j.gym)?.stravaN || 0) + 1 })?.stravaN || 1 : (j.run.pendN = (j.run.pendN || 0) + 1);
+          if (!j.gym) store.saveSettings(settings);
+          if (looks <= 10) { waits.push(2 * 60e3); retry.push(j.gym ? { gym: j.gym } : { run: j.run.at }); }
           res.sent++; res.pending = true; if (manual && !opts.follow) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
         }
         if (r?.ok) {
           if (r.duplicate) res.dup++; else res.sent++;
-          j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file });
+          j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file, sets: !!(j.gym && j.file) });
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
+        } else if (j.gym && r?.error) {
+          // Strava couldn't read the sets: the plain activity instead, with them in its description.
+          gym.noteStravaFile(j.gym, { fitBad: true }); changed = true; again = true; retry.push({ gym: j.gym });
+          if (manual) toast(`Strava couldn’t read ${j.name}’s sets — sending it as plain text…`);
+          noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the workout’s sets (${r.error}) — sending it as plain text instead.` });
         } else if (j.file && r?.error) {
           // Strava couldn't read the file: the other kind next (still with graphs), then a plain run.
           const next = fileRefused(j.run); changed = true; again = true; retry.push({ run: j.run.at });
@@ -1921,7 +1939,8 @@ async function pushToStrava(opts = {}) {
       } catch (e) {
         if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; retry.push({ run: j.run.at }); if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
         // Strava refused the file outright three times: the other kind of file, then a plain run.
-        if (j.file && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
+        if (j.gym && e.status && e.status !== 404) { const f = (gym.sessionById(j.gym)?.stravaFails || 0) + 1; gym.noteStravaFile(j.gym, { stravaFails: f, ...(f >= 3 ? { fitBad: true } : {}) }); if (f >= 3) { again = true; retry.push({ gym: j.gym }); } }
+        else if (j.file && j.run && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
         res.failed++;
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); if (manual) toast('Couldn’t send: the relay needs its update.'); break; }
         console.warn('Strava upload', e);
@@ -1963,6 +1982,7 @@ async function pushToStrava(opts = {}) {
 // key: {gym: id} | {run: at} | {swim: at}. Shows where it stands: on Strava (link), sending, or a Send button.
 function stravaMark(key) {
   if (key.gym) return gym.sessionById(key.gym)?.strava || null;
+  if (key.ride) return history.find((h) => h.id === key.ride)?.strava || null;
   if (key.run != null) return (settings.runLog || []).find((r) => r.at === key.run)?.strava || null;
   if (key.swim != null) return (settings.swim?.log || []).find((l) => l.at === key.swim)?.strava || null;
   return null;
@@ -2012,8 +2032,43 @@ function stravaRowInner(key) {
   return `<button class="btn primary" data-strava-send="${k}">Send to Strava now</button>${note ? ` <span class="fine">${note}</span>` : ''}`;
 }
 function stravaRowHtml(key) {
-  return `<div class="card" style="margin-top:12px"><h3>Strava</h3><div class="strava-row" data-strava-key="${JSON.stringify(key).replace(/"/g, '&quot;')}" style="font-size:14px">${stravaRowInner(key)}</div></div>`;
+  const k = JSON.stringify(key).replace(/"/g, '&quot;');
+  return `<div class="card" style="margin-top:12px"><h3>Strava</h3><div class="strava-row" data-strava-key="${k}" style="font-size:14px">${stravaRowInner(key)}</div><button class="linkbtn" data-wolf="${k}">Wolf picture for Strava</button></div>`;
 }
+// ---- the wolf picture (js/card.js): what the workout was and its numbers, for Strava or anyone.
+function cardData(key) {
+  const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }), eff = (k, sport, at) => { const f = fbState().find((x) => x.key === k) || fbState().find((x) => x.sport === sport && Math.abs(x.at - at) < 30 * 60e3); return EF.valid(f?.rpe) ? [`${f.rpe}/10`, 'effort'] : null; };
+  const shape = (wk, sport) => { const w = wk?.id && byIdSafe(wk.id); return w && w.steps && w.name === wk.name ? { c: compile(w, refFor(sport)), sport } : {}; };
+  if (key.run != null) {
+    const r = (settings.runLog || []).find((x) => x.at === key.run); if (!r) return null;
+    const v = r.miles && r.secs ? r.miles * 1609.34 / r.secs : 0;
+    return { title: runStravaActivity(r).name, when: day(r.start), stats: [r.miles && [(+r.miles).toFixed(2), 'miles'], [fmtDur(r.secs), 'time'], v && [fmtPace(v), 'per mile'], r.avgPower && [`${r.avgPower}`, 'watts'], r.avgHr && [`${r.avgHr}`, 'heart rate'], eff('wr' + r.at, 'run', r.start)].filter(Boolean), ...shape(r.wk, 'run') };
+  }
+  if (key.swim != null) {
+    const l = (settings.swim?.log || []).find((x) => x.at === key.swim); if (!l) return null;
+    return { title: swimStravaActivity(l).name, when: day(l.at), stats: [l.meters && [l.meters.toLocaleString(), 'meters'], [fmtDur(l.secs), 'time'], l.meters && [fmtDur(Math.round(l.secs / l.meters * 100)), 'per 100 m'], eff('sw' + l.at, 'swim', l.at)].filter(Boolean) };
+  }
+  if (key.gym) {
+    const x = gym.sessionById(key.gym); if (!x) return null;
+    const sets = (x.blocks || []).flatMap((b) => b.items || []).flatMap((it) => (it.done || []).filter(Boolean)).map((d) => +d.w || 0), top = Math.max(0, ...sets), sm = x.summary || {};
+    return { title: gymStravaName(x), when: day(x.startedAt), stats: [[sm.sets ?? sets.length, 'sets'], sm.volume && [Math.round(sm.volume).toLocaleString(), 'lb lifted'], [fmtDur(Math.round((x.endedAt - x.startedAt) / 1000)), 'time'], x.avgHr && [`${x.avgHr}`, 'heart rate'], eff('f' + x.id, 'strength', x.startedAt)].filter(Boolean), heights: sets.slice(0, 30).map((w) => (top ? 0.25 + 0.75 * w / top : 0.6)) };
+  }
+  const h = key.ride && history.find((x) => x.id === key.ride); if (!h) return null;
+  const s = h.summary || {};
+  return { title: h.wk?.name || h.name, when: day(h.startedAt), stats: [[fmtDur(s.secs), 'time'], s.avgPower && [`${s.avgPower}`, 'watts'], s.avgHr && [`${s.avgHr}`, 'heart rate'], s.tss && [`${s.tss}`, h.sport === 'run' ? 'RSS' : 'TSS'], s.kj && [`${s.kj}`, 'calories'], eff('f' + h.id, h.sport === 'run' ? 'run' : 'bike', h.startedAt)].filter(Boolean), ...shape(h.wk, h.sport === 'run' ? 'run' : 'bike') };
+}
+async function wolfPicture(key) {
+  const d = cardData(key); if (!d) { toast('That workout isn’t on this phone any more'); return; }
+  let blob = null; try { const C = await import('./card.js'); blob = await C.toBlob(await C.workoutCard(d)); } catch (e) { console.warn('wolf picture', e); }
+  if (!blob) { toast('The picture couldn’t be made'); return; }
+  const file = new File([blob], `Forge ${d.title.replace(/[^\w\s-]/g, '')}.jpg`.replace(/\s+/g, ' '), { type: 'image/jpeg' }), url = URL.createObjectURL(blob), can = !!navigator.canShare?.({ files: [file] }), m = stravaMark(key), id = m?.id || m?.activityId;
+  sheet(`<h2>Your picture</h2><p class="desc">Strava only lets its partners’ apps send pictures, so this one goes by hand: ${can ? 'tap <b>Save or share</b>, then <b>Save Image</b>' : 'press and hold it, then <b>Save to Photos</b>'}. In Strava open the workout, tap <b>Edit</b> and add it.</p>
+    <img class="wolf-pic" src="${url}" alt="${esc(d.title)}: ${esc(d.stats.map((x) => x.join(' ')).join(', '))}">
+    <div class="btnrow">${can ? '<button class="btn primary" data-share>Save or share</button>' : ''}${id ? `<a class="btn" href="https://www.strava.com/activities/${id}" target="_blank" rel="noopener">Open in Strava</a>` : ''}<button class="btn ghost" data-close>Done</button></div>`, (b) => {
+    $('[data-share]', b)?.addEventListener('click', () => navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast('Press and hold the picture, then Save to Photos'); }));
+  });
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-wolf]'); if (b) { try { wolfPicture(JSON.parse(b.dataset.wolf)); } catch (x) { console.warn(x); } } });
 function refreshStravaRows() {
   for (const el of document.querySelectorAll('[data-strava-key]')) { try { el.innerHTML = stravaRowInner(JSON.parse(el.getAttribute('data-strava-key'))); } catch {} }
   renderStravaSend();
@@ -2042,7 +2097,7 @@ function renderStravaNote() {
   const n = stravaUpNote(), held = ui.stravaConnected ? runStravaCand().filter((r) => runRoute(r).hold === 'relay').length : 0;
   const hold = held ? `<span style="color:var(--warn, #d9a400)">${held} watch run${held > 1 ? 's' : ''} waiting: the relay needs its update (Cloudflare → forge-relay) before runs can go to Strava.</span>` : '';
   const when = n ? new Date(n.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-  const last = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : n.file ? ' with map, splits and graphs' : ''} · ${when} ✓`
+  const last = !n ? '' : n.ok ? `Last upload: <b>${esc(n.name)}</b>${n.dup ? ' (already on Strava)' : n.sets ? ' with every set' : n.file ? ' with map, splits and graphs' : ''} · ${when} ✓`
     : `<span style="color:var(--bad)">Last upload failed</span> · ${esc(n.name)} · ${when}: ${esc(n.err)} Forge tries again when you open the app.`;
   // Workouts done on the watch wait 20 min before they go (so Strava's own Apple Health copy can land first): say so.
   const now = Date.now(), at = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -2066,7 +2121,7 @@ async function renderStrava() {
   if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
   try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
-  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaStreams = !!st.streams;
+  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams;
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
@@ -2088,7 +2143,7 @@ async function renderStrava() {
 async function loadStrava(force) {
   if (!settings.relayUrl || !settings.relayKey) { noteLoaded('strava'); return; }
   try {
-    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
+    if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
     noteLoaded('strava');

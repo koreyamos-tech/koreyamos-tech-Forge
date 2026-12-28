@@ -275,13 +275,15 @@ export function stravaActivity(x) {
   const sm = x.summary || G.summarize(x, bodyLb(), []);
   const tail = [`${sm.sets} sets`, sm.volume ? `${Math.round(sm.volume).toLocaleString()} lb lifted` : '', x.avgHr ? `avg heart rate ${x.avgHr}` : ''].filter(Boolean).join(' · ');
   return { name: stravaName(x) || 'Strength', sportType: 'WeightTraining', start: x.startedAt, secs: Math.round((x.endedAt - x.startedAt) / 1000),
-    tz: -new Date(x.startedAt).getTimezoneOffset(), description: `${lines.join('\n')}\n${tail} · from Forge` };
+    tz: -new Date(x.startedAt).getTimezoneOffset(), description: `${lines.join('\n')}\n${tail}\n🐺 Forge` };
 }
 export function markStrava(id, info) {
   const x = state.sessions.find((y) => y.id === id); if (!x) return;
   x.strava = { id: info.activityId || null, at: Date.now(), ...(info.duplicate ? { duplicate: true } : {}) };
   save();
 }
+// Where a session's Strava file stands ({ stravaN: looks while Strava reads it, stravaFails, fitBad: send it plain }).
+export function noteStravaFile(id, o) { const x = state.sessions.find((y) => y.id === id); if (x) { Object.assign(x, o); save(); } return x; }
 export const sessionById = (id) => state.sessions.find((x) => x.id === id && !x.deleted) || null;
 // The finished session that was running at time t (a watch session folded into the phone's).
 export const sessionAround = (t) => (t ? state.sessions.find((x) => !x.deleted && x.startedAt - 5 * 60e3 <= t && (x.endedAt || 0) + 5 * 60e3 >= t) || null : null);

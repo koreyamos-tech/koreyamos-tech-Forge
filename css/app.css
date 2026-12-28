@@ -1067,3 +1067,5 @@ main { position: relative; z-index: 1; }
 .rpe-b { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 74px; gap: 4px; } .rpe-b b { font: 600 32px/1 var(--num); } .rpe-b .stone { width: 100%; }
 .rpe-b:nth-child(-n+5) { min-height: 62px; } .rpe-b:active b { color: var(--ember); }
 .rpe-w { display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px; color: var(--mute); } .rpe-no { min-height: 44px; margin-top: 4px; }
+.wolf-pic { display: block; width: 100%; max-width: 380px; height: auto; margin: 6px auto 14px; -webkit-touch-callout: default; }
+a.btn { color: inherit; text-decoration: none; }

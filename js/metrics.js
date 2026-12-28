@@ -190,18 +190,12 @@ export function fitCrc(bytes, crc = 0) {
 }
 // base types: [id, size, invalid]
 const FT = { enum: [0x00, 1, 0xFF], u8: [0x02, 1, 0xFF], u16: [0x84, 2, 0xFFFF], s32: [0x85, 4, 0x7FFFFFFF], u32: [0x86, 4, 0xFFFFFFFF], u32z: [0x8C, 4, 0], str: [0x07, 0, 0] };
-export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
-  const rows0 = (track?.rows || []).filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(+r[0]));
-  if (rows0.length < 2) return null;
-  const val = (v) => (v != null && Number.isFinite(+v) && +v >= 0 ? +v : null);
-  const ts = (r) => Math.round((track.start + r[0] * 1000) / 1000) - FIT_EPOCH;
-  // One row per second (the newest of a second wins).
-  const rows = [];
-  for (const r of rows0) { if (rows.length && ts(rows[rows.length - 1]) === ts(r)) rows[rows.length - 1] = r; else if (!rows.length || ts(r) > ts(rows[rows.length - 1])) rows.push(r); }
-  if (rows.length < 2) return null;
+// A FIT file being written: msg(local type, global number, fields [[num, type, value]]) and bytes() with header and CRCs.
+export const FIT_START = FIT_EPOCH;
+export function fitWriter() {
   const out = []; let localDefs = {};
   const put = (n, size) => { for (let i = 0; i < size; i++) out.push((n / 2 ** (8 * i)) & 0xFF); };   // little endian, works past 2^31
-  // msg: local type, global number, fields [[num, type, value]] (value null = invalid; str: value = string, size padded)
+  // value null = invalid; str: value = string, size padded
   const msg = (local, global, fields) => {
     const sig = global + ':' + fields.map((f) => f[0] + '/' + f[1] + '/' + (f[1] === 'str' ? f[3] : '')).join(',');
     if (localDefs[local] !== sig) {
@@ -220,6 +214,25 @@ export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
       put(n, size);
     }
   };
+  const bytes = () => {
+    const hdr = [14, 0x20]; const pv = 2132; hdr.push(pv & 0xFF, pv >> 8);
+    const n = out.length; hdr.push(n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >>> 24) & 0xFF, 0x2E, 0x46, 0x49, 0x54);
+    const hc = fitCrc(hdr); hdr.push(hc & 0xFF, hc >> 8);
+    const body = [...hdr, ...out]; const c = fitCrc(body); body.push(c & 0xFF, c >> 8);
+    return Uint8Array.from(body);
+  };
+  return { msg, bytes };
+}
+export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
+  const rows0 = (track?.rows || []).filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(+r[0]));
+  if (rows0.length < 2) return null;
+  const val = (v) => (v != null && Number.isFinite(+v) && +v >= 0 ? +v : null);
+  const ts = (r) => Math.round((track.start + r[0] * 1000) / 1000) - FIT_EPOCH;
+  // One row per second (the newest of a second wins).
+  const rows = [];
+  for (const r of rows0) { if (rows.length && ts(rows[rows.length - 1]) === ts(r)) rows[rows.length - 1] = r; else if (!rows.length || ts(r) > ts(rows[rows.length - 1])) rows.push(r); }
+  if (rows.length < 2) return null;
+  const { msg, bytes } = fitWriter();
   const t0 = ts(rows[0]), tEnd = ts(rows[rows.length - 1]);
   const semi = (d) => Math.round(d * (2 ** 31 / 180));
   const hasPos = (r) => r.length >= 8 && Math.abs(+r[6]) <= 90 && Math.abs(+r[7]) <= 180 && !(+r[6] === 0 && +r[7] === 0);
@@ -273,11 +286,7 @@ export function trackFIT(track, { kcal = null, tz = 0 } = {}) {
     [21, 'u16', pws.length ? Math.max(...pws) : null], [25, 'u16', 0], [26, 'u16', lapMsgs.length], [0, 'enum', 8], [1, 'enum', 1], [28, 'enum', 0]]);
   const tzs = Number.isFinite(+tz) ? Math.round(+tz) * 60 : 0;
   msg(5, 34, [[253, 'u32', tEnd], [0, 'u32', timer * 1000], [1, 'u16', 1], [2, 'enum', 0], [3, 'enum', 26], [4, 'enum', 1], [5, 'u32', tEnd + tzs]]);
-  const hdr = [14, 0x20]; const pv = 2132; hdr.push(pv & 0xFF, pv >> 8);
-  const n = out.length; hdr.push(n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >>> 24) & 0xFF, 0x2E, 0x46, 0x49, 0x54);
-  const hc = fitCrc(hdr); hdr.push(hc & 0xFF, hc >> 8);
-  const body = [...hdr, ...out]; const c = fitCrc(body); body.push(c & 0xFF, c >> 8);
-  return Uint8Array.from(body);
+  return bytes();
 }
 export const toBase64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 

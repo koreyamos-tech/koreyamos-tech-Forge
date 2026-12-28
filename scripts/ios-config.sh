@@ -16,6 +16,8 @@ set_plist NSLocalNetworkUsageDescription string "Forge finds and controls your K
 /usr/libexec/PlistBuddy -c "Delete :NSBonjourServices" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _wahoo-fitness-tnp._tcp" "$PLIST"
+# The wolf picture of a workout: "Save Image" in the share sheet (without this text iOS closes the app on it).
+set_plist NSPhotoLibraryAddUsageDescription string "Forge saves the picture of your workout to your photos."
 # Apple Health (read-only): the permission text plus the HealthKit entitlement on the App target.
 set_plist NSHealthShareUsageDescription string "Forge reads your heart rate, active calories, HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO2 max to work out your daily readiness, strain and stress."
 # No apostrophes in these texts: PlistBuddy rejects them ("Unclosed Quotes").
