@@ -583,7 +583,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
         const ex = byId[it.ex], mus = Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
         if (it.sets >= (it.anchor ? (minutes <= 35 && stretch === 1 ? 3 : 4) : stretch > 1.2 ? 4 : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
         it.sets++; it.plan.push({ ...it.plan[0] });
-        if (est() > minutes * 60 + (stretch > 1 ? 90 : 45)) { it.sets--; it.plan.pop(); continue; }
+        if (est() > minutes * 60 + (stretch > 1 ? (minutes <= 30 ? 150 : 90) : 45)) { it.sets--; it.plan.pop(); continue; }
         for (const m of mus) perSession[m] = (perSession[m] || 0) + 1;
         more = true; break;
       }
@@ -602,11 +602,12 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     break;
   }
   fill();   // dropping a whole exercise can leave minutes over
-  if (est() < minutes * 57) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
-  if (est() < minutes * 57 && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
+  const floor = minutes <= 30 ? 60 : 57;      // half an hour is his minimum ("no shorter"), not a target
+  if (est() < minutes * floor) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
+  if (est() < minutes * floor && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
   // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
   // An easy day is lighter, so shorter than the card — but never under half an hour (Korey: "no shorter"). Race week stays short.
-  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? 30 : minutes) * (blocks.length > maxLifts && !easy ? 54 : 57); k++) {
+  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? 30 : minutes) * (blocks.length > maxLifts && !easy ? 54 : easy ? 57 : floor); k++) {
     const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
     const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
@@ -617,7 +618,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       const tier = ex.kind === 'compound' ? tiers.compound : tiers.iso, [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
       const rir = Math.min(3, tier.rir + (easy ? 1 : 0)), sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy });
       blocks.push({ kind: 'single', rest: tier.rest, items: [{ ex: ex.id, sets: 2, lo, hi, rir, rest: tier.rest, warmup: false, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: false, plan: [0, 1].map(() => ({ w: sug.w, reps: sug.reps })), done: [] }] });
-      if (est() > minutes * 60 + 90) { blocks.pop(); continue; }
+      if (est() > minutes * 60 + (minutes <= 30 ? 150 : 90)) { blocks.pop(); continue; }
       used.add(ex.id); for (const [m, v] of Object.entries(ex.muscles)) if (v >= 0.9) perSession[m] = (perSession[m] || 0) + 2;
       put = true; break;
     }
@@ -661,12 +662,13 @@ export function paceOf(sessions, now = Date.now()) {
     const sets = []; let ok = true, warm = 0;
     for (const b of s.blocks || []) {
       const items = (b.items || []).map((it) => ({ it, ex: byId[it.ex], done: (it.done || []).filter((x) => x && !x.warmup && x.reps > 0) })).filter((x) => x.ex && x.done.length);
-      if (items.length > 1) ok = false;      // (old supersets aren't timed)
-      if (items.length !== 1) continue;
-      const { it, ex, done } = items[0], rest = s.fromWatch && !s.rests ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal);
+      if (items.length > 1 && b.kind !== 'single') ok = false;      // (old supersets aren't timed)
+      for (const { it, ex, done } of ok ? items : []) {
+      const rest = s.fromWatch && !s.rests ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal);
       // Sessions before Dec 26 2026 don't say if the warm-up was done: the one planned counts.
       if (it.warmDone ?? (it.warmup || (s.fromWatch && !sets.length && ex.kind !== 'iso'))) warm += warmSecs(ex, done[0].w, done[0].reps);
       for (const x of done) sets.push({ t: x.t || 0, work: workSecs(ex, x.reps), rest });
+      }
     }
     if (!ok || sets.length < 6 || sets.some((x) => !(x.t > s.startedAt))) continue;
     sets.sort((a, b) => a.t - b.t);

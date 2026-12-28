@@ -1483,7 +1483,7 @@ function renderTonal(err) {
   try { renderToday(); } catch (e) { console.warn(e); }      // a Tonal session that just arrived ticks off today's
   try { strengthCard(err); } catch (e) { console.warn('strength card', e); }      // (never in the way of the daily plan check)
 }
-function strengthCard(err) {
+function strengthCard(err = ui.tonalErr) {
   const card = $('#tonal-card'), relay = !!settings.relayUrl;
   const ins = relay ? tonal.insights(tonal.cached()) : null, wk = Date.now() - 7 * 864e5;
   const all = [...gym.historyEntries().filter((h) => h.source === 'gym').map((h) => ({ at: h.startedAt, name: h.name, secs: h.summary.secs, lb: h.summary.volume, legs: legDay(h) })),
@@ -1498,6 +1498,7 @@ function strengthCard(err) {
   const adv = ready < 60 ? ['easy', `Legs are ${ready}% recovered${legTxt} — upper body or easy cardio suits them best.`]
     : rs === 'red' ? ['easy', `Legs are ${ready}% recovered, but ${rdy.manual ? 'you picked an easy day' : 'your body is run down today'} — keep it easy.`]
       : ready < 85 ? ['easy', `Legs are ${ready}% recovered${legTxt} — train as planned, nothing extra for the legs.`]
+        : leg && Date.now() - leg.at < 36 * 3600e3 ? ['easy', `Legs feel ${ready}% recovered${legTxt} — train as planned, no second leg day yet.`]
         : rs === 'amber' ? ['easy', `Legs are fresh (${ready}%). Readiness is normal — train as planned.`] : ['go', `Legs are fresh (${ready}%) — ready for a hard run or a leg day.`];
   const home = whereNow() === 'home', c = tonal.cached(), age = c?.readinessAt ? (Date.now() - Date.parse(c.readinessAt)) / 3600e3 : 0;
   card.innerHTML = `
@@ -1666,8 +1667,8 @@ async function loadTonal(fresh = false) {
   const c = tonal.cached();
   if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); noteLoaded('tonal'); return; }
   renderTonal();
-  try { await tonal.fetchTonal(settings, { fresh }); renderTonal(); noteLoaded('tonal', !tonal.cached()?.stale); }
-  catch (e) { renderTonal(e.message); noteLoaded('tonal', !homeLately()); }
+  try { await tonal.fetchTonal(settings, { fresh }); ui.tonalErr = null; renderTonal(); noteLoaded('tonal', !tonal.cached()?.stale); }
+  catch (e) { ui.tonalErr = e.message; renderTonal(); noteLoaded('tonal', !homeLately()); }
 }
 
 const clamp = (v, a, b, d) => (Number.isFinite(v) && v >= a && v <= b ? v : d);
@@ -2922,6 +2923,7 @@ function watchGymDone(x) {
   if (m?.skipped) return;
   // A separate watch session (the phone's start reached the watch late) while the phone's session runs or just ran:
   // its sets and heart rate join the phone's session instead of logging the workout twice.
+  if (!m && gym.dropWanted(x)) { /* the phone's copy the watch had asked for, too late: the workout itself is logged below */ }
   if (!m && gym.hasLive()) { const g = gym.mergeWatchSets(x); if (g) { toast(`Watch sets added to your session on the phone (${g.merged})`); return; } }
   if (!m) { const p = gym.overlapsMirrored(x); if (p) { gym.patchSessionHr({ id: p.id, avgHr: x.avgHr, maxHr: x.maxHr }); toast('Your watch workout matched the session you finished on the phone — heart rate added, not logged twice'); return; } }
   if (m) {
@@ -3574,7 +3576,7 @@ function strengthWhy(focus, date = P.iso()) {
   const next = its.find((i) => KEY[i.role]);
   if (!next) return base + ' Upper body only, so your legs stay fresh for the runs and rides.';
   const when = next.date === P.addDays(date, 1) ? 'tomorrow' : P.parse(next.date).toLocaleDateString([], { weekday: 'long' });
-  return `${base} Keep legs out of it — ${KEY[next.role]} is ${when}.`;
+  return `${base} Keep legs out of it — ${KEY[next.role]} ${next.role === 'runI' ? 'are' : 'is'} ${when}.`;
 }
 
 // ---------------------------------------------------------------- the week in a paragraph
@@ -4717,7 +4719,7 @@ async function openBody() {
   if (settings.relayUrl && settings.relayKey) {
     const c = tonal.cached();
     if (!c || Date.now() - Date.parse(c.fetchedAt) > 5 * 60e3) {
-      try { await tonal.fetchTonal(settings); ui.bodyTonalErr = null; renderTonal(); } catch (e) { ui.bodyTonalErr = e.message; }
+      try { await tonal.fetchTonal(settings); ui.tonalErr = ui.bodyTonalErr = null; renderTonal(); } catch (e) { ui.tonalErr = ui.bodyTonalErr = e.message; try { strengthCard(); } catch (x) { console.warn(x); } }
       renderBody();
     }
   }

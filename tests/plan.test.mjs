@@ -604,13 +604,13 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   let p = mk(), acts = {}; for (let d = '2027-01-11'; d < '2027-01-19'; d = P.addDays(d, 1)) { p = step(p, d, acts).plan; acts[d] = doneOf(p, d); }
   const T = '2027-01-19', M = '2027-01-18'; ok(on(p, T).some(L), 'a planned leg day'); acts[M] = [...acts[M], legs];
   const o = { today: T, fallback: 'home', acts }; let r = step(p, T, acts);
-  ok(!on(r.plan, T).some(L) && on(r.plan, T).filter(S).length === 1 && r.notes.some((n) => /leg day is upper body instead: you did legs yesterday/.test(n)), `legs yesterday: upper body today (${on(r.plan, T).map((i) => i.focus || i.role)})`);
+  ok(!on(r.plan, T).some(L) && on(r.plan, T).filter(S).length === 1 && r.notes.some((n) => /^Tue's leg day is upper body instead: you did legs on Mon\./.test(n)), `legs yesterday: upper body today (${on(r.plan, T).map((i) => i.focus || i.role)})`);
   ok(P.turnedUp(p, o) && !P.turnedUp(r.plan, o) && step(r.plan, T, acts).notes.length === 0, 'checked again when the leg session arrives, then never again');
-  const eve = step(p, M, acts); ok(!on(eve.plan, T).some(L) && eve.notes.some((n) => /^Tomorrow's leg day/.test(n)), 'legs today: tomorrow changes at once');
+  const eve = step(p, M, acts); ok(!on(eve.plan, T).some(L) && eve.notes.some((n) => /^Tue's leg day/.test(n)), 'legs today: tomorrow changes at once');
   // The session is deleted, or he wants the legs after all.
   const gone = step(r.plan, T, { ...acts, [M]: acts[M].filter((a) => a !== legs) }); ok(on(gone.plan, T).some(L), 'that session deleted: the leg day is back');
   const own = P.changeItem(r.plan, on(r.plan, T).find(S), { focus: 'Legs' }), kept = step(own, T, acts); ok(on(kept.plan, T).some(L) && !P.turnedUp(kept.plan, o), 'legs picked by hand stay legs');
-  ok(!on(kept.plan, T).find(S).legsDid, '… and are no longer marked as swapped');
+  ok(!on(kept.plan, T).find(S).legsDid && !kept.plan.comp.log.some((x) => /leg day is upper body/.test(x.text)), '… and are no longer marked as swapped, nor in the notes');
   const later = step(r.plan, P.addDays(T, 9), {}); ok(!on(later.plan, T).some(L), 'nine days on, that day still reads upper body');
   // The upper body it became is missed, made up a day later, and only then the leg session is deleted: still not legs.
   const W = P.addDays(T, 1), late = step(r.plan, W, { ...acts, [T]: doneOf(r.plan, T).filter((a) => a.kind === 'run') }), made = P.itemsIn(late.plan, W, P.addDays(W, 5), 'home').find((i) => S(i) && i.madeUp && i.legsDid);

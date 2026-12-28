@@ -510,6 +510,8 @@ export function moveItem(plan, item, date) {
 }
 export function changeItem(plan, item, patch) {
   const p = clone(plan);
+  // Legs after all: the note that they were swapped goes too.
+  if (patch.focus && p.edits[item.id]?.legsDid && p.comp?.log) p.comp.log = p.comp.log.filter((x) => !x.text.startsWith(`${wdName(item.date)}'s leg day is upper body instead`));
   if (item.added) p.added = p.added.map((a) => { if (a.id !== item.id) return a; const { support, ...rest } = a; return { ...(patch.ref || patch.kind ? rest : a), ...patch }; });
   else {
     // A different workout drops the race-power minutes folded into this one (they were for the planned session).
@@ -695,7 +697,8 @@ function legsAgain(p, { today, fallback, acts }) {
     // Not the same half of the upper body as the next one.
     const next = near.find((z) => isStr(z) && !isLegs(z) && z.date > y.date && dayNum(z.date) - dayNum(y.date) <= 3);
     p.edits[y.id] = { ...e, upper: next ? (/push/i.test(next.focus) ? 'upper' : 'upper2') : e.upper || (/:S:lower2$/.test(y.id) ? 'upper' : 'upper2'), legsDid: d };
-    notes.push(`${cap(dayName(y.date, today))}'s leg day is upper body instead: you did legs ${d === today ? 'today' : 'yesterday'}.`);
+    // (Weekdays, not "today": the note stays on the Calendar for days.)
+    notes.push(`${wdName(y.date)}'s leg day is upper body instead: you did legs on ${wdName(d)}.`);
   }
   return notes;
 }
@@ -932,7 +935,9 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   }
   notes.push(...longAgain(p, o));
   oneADay(p, o);
-  notes.push(...legsAgain(p, o));
+  const swapped = legsAgain(p, o);
+  if (swapped.length) for (let i = 0; i < notes.length; i++) notes[i] = notes[i].replace(/; leg days? (is|are) [^.;]+/, '');      // where the legs were going to be
+  notes.push(...swapped);
   p.comp.where = whereOf(p, fallback);
   delete p.comp.tight;
   if (placeChanged(p, { today, fallback, raceDate })) p.comp.tight = today;      // nothing better today: looked at again tomorrow

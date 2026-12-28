@@ -179,6 +179,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var raceBest = 0.0, raceBestAt = 0.0       // the last "BEST NOW" said, and when
     private var markAsk: Int?, markAskAt = Date.distantPast
     private var raceMoveD = 0.0, raceMoveT = 0.0   // still running? (by distance, when there's no power)
+    private var raceDoneD: Double?                  // the watch's distance when the race distance was covered
     private var saidReach = false, saidLast = false, saidEnd = false, saidDone = false
     // The last second he was running, by the race clock. The finish time is this, not the second the pod says 10.00 km:
     // a watch reads a course a little long, so that comes before the real line.
@@ -307,7 +308,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // His time: the last second he moved forward — any way, walking too, until the distance is covered; after that (the
         // watch reads a little long, so the line is still ahead) only while he runs, so a walk past the line doesn't count.
         let step = o.done ? 1.5 : 0.5
-        if o.done, let w = power { if Double(w) >= 0.6 * r.cp { raceFinish = clock }; raceMoveD = distance; raceMoveT = clock }
+        // (At most 2% past it: a cool-down jog after the 2-mile practice isn't part of the time.)
+        if o.done, raceDoneD == nil { raceDoneD = distance }
+        if o.done, distance - (raceDoneD ?? distance) > 0.02 * r.dist { raceMoveD = distance; raceMoveT = clock }
+        else if o.done, let w = power { if Double(w) >= 0.6 * r.cp { raceFinish = clock }; raceMoveD = distance; raceMoveT = clock }
         else if distance - raceMoveD >= max(2, step * (clock - raceMoveT)) { raceFinish = clock; raceMoveD = distance; raceMoveT = clock }
         else if clock - raceMoveT > 15 { raceMoveD = distance; raceMoveT = clock }
         if o.done {
@@ -465,7 +469,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = nil; builderDistance = 0; strydDistance = 0; podSpeed = 0; podBase = nil; gapSinceBase = false; gapAt = nil; gapWristAt = nil; gapWrist = nil; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
-        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
+        pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
         efP = []; efH = []; runStart = Date()
         liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }

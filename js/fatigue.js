@@ -16,6 +16,15 @@ export function fatigueNow(tonal, rides) {
       if (typeof r === 'number') f[m] = (100 - r) * Math.exp(-hrs / TAU_H);
     }
   }
+  // A Tonal workout newer than that reading (Tonal often sends none for hours) counts by itself, about a hard set per
+  // muscle every 6 minutes — "Legs are fresh (95%)" three hours after a leg class.
+  const readAt = tonal?.readiness ? Date.parse(tonal.readinessAt || tonal.fetchedAt || '') || 0 : 0;
+  for (const w of tonal?.workouts || []) {
+    const at = Date.parse(w.start), end = at + (w.durationSec || 0) * 1000, h = (now - end) / 3600e3;
+    if (!(at > 0) || h > 120 || at > now || end <= readAt) continue;
+    const add = (1 - 0.91 ** Math.max(3, Math.min(8, (w.durationSec || 1800) / 360))) * 100 * Math.exp(-Math.max(0, h) / TAU_H);
+    for (const m of new Set(musclesOf(w))) if (m in f && add >= 2) f[m] = 100 * (1 - (1 - f[m] / 100) * (1 - add / 100));
+  }
   const W = { bike: { Quads: 1, Glutes: 0.8, Hamstrings: 0.5, Calves: 0.4 }, run: { Calves: 1, Quads: 0.8, Hamstrings: 0.8, Glutes: 0.7 } };
   for (const r of rides || []) {
     const h = (now - r.startedAt) / 3600e3;

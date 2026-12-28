@@ -178,7 +178,8 @@ export function addWatchSession(x) {
     it.done.push(set); it.plan.push({ w: set.w, reps: set.reps }); it.sets += 1;
   }
   if (!items.length) return null;
-  const s = { id, name: x.name || 'Strength · Apple Watch', split: 'watch', goal: state.prefs.goal, profileId: state.activeProfile, startedAt: Math.round(x.start || x.at - (x.secs || 0) * 1000),
+  const mineToo = sent && sent.id === x.id;      // the plan this phone sent: which day it was (leg days, no repeats) and which gym
+  const s = { id, name: x.name || 'Strength · Apple Watch', split: (mineToo && sent.plan.split) || 'watch', goal: state.prefs.goal, profileId: (mineToo && sent.profileId) || state.activeProfile, startedAt: Math.round(x.start || x.at - (x.secs || 0) * 1000),
     endedAt: Math.round(x.at), avgHr: x.avgHr || null, maxHr: x.maxHr || null, fromWatch: true, ...(rests && items.every((it) => rests[it.ex]) ? { rests: true } : {}), blocks: items.map((it) => ({ kind: 'single', rest: it.rest, items: [it] })) };
   s.summary = G.summarize(s, bodyLb(), sessions());
   state.sessions = [s, ...state.sessions];
@@ -594,6 +595,7 @@ function startForWatch(want) {
   } else plan = currentPlan().plan;
   if (!plan?.blocks?.length) return;
   start(plan, { profile: p, startedAt: t });
+  live.wantId = want.id || null; saveLive();
   H.toast('Strength started on your watch — it’s live here too: edit sets or tap ▶ How to');
 }
 let syncT = null, quietSave = false, pgCache = {};
@@ -935,10 +937,12 @@ function finish(opts = {}) {
     return;
   }
   if (!opts.fromWatch) endOnWatch();
-  const s = { ...live, endedAt: Date.now() };
+  // Ended on the watch: at the watch's time, not when this page heard of it (a lift grew by the whole run after it).
+  const lastSet = Math.max(live.startedAt, ...live.blocks.flatMap((b) => b.items.flatMap((i) => (i.done || []).map((d) => d?.t || 0))));
+  const s = { ...live, endedAt: opts.at > 0 ? Math.min(Date.now(), Math.max(lastSet, Math.round(opts.at))) : Date.now() };
   if (live.hrN >= 20) { s.avgHr = Math.round(live.hrSum / live.hrN); s.maxHr = live.hrMax; }
   if (opts.avgHr) { s.avgHr = opts.avgHr; s.maxHr = opts.maxHr || s.maxHr; }
-  delete s.seq;
+  delete s.seq; delete s.wantId;
   delete s.restEnd; delete s.restFor; delete s.focus; delete s.notes; delete s._cd; delete s.auto; delete s._scroll;
   if (live.watch) s.mirrored = true;
   delete s.watch; delete s.hr; delete s.hrAt; delete s.hrN; delete s.hrSum; delete s.hrMax;
@@ -958,7 +962,7 @@ export function finishFromWatch(x) {
   if (live && x.id === live.id) {
     watchLiftEvent({ final: true, events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating, t: st.t })) });
     if (!G.workingSets(live).length) { live = null; saveLive(); closeLive(); H.onChange?.(); return { skipped: true }; }
-    return finish({ fromWatch: true, avgHr: x.avgHr, maxHr: x.maxHr });
+    return finish({ fromWatch: true, at: x.at, avgHr: x.avgHr, maxHr: x.maxHr });
   }
   const s = state.sessions.find((y) => y.id === x.id);
   if (s) { if (x.avgHr) { s.avgHr = x.avgHr; s.maxHr = x.maxHr || null; s.summary = G.summarize(s, bodyLb(), sessions().filter((y) => y.startedAt < s.startedAt)); save(); } return { skipped: true }; }
@@ -977,8 +981,21 @@ export function overlapsMirrored(x) {
 }
 // A strength workout done on the watch as its own session (it opened before the phone's start reached it) while
 // the phone runs one: its sets go into the phone's session by exercise, and its heart rate too — one session.
+// Only when it is the same workout: a phone session left open since yesterday swallowed today's watch workout ("Watch sets
+// added … (0)"). Sets that have no place in the phone's plan are added to it.
 export function mergeWatchSets(x) {
-  if (!live || !x.sets?.length || (x.start && x.start < live.startedAt - 15 * 60e3)) return null;
+  if (!live || !x.sets?.length) return null;
+  const from = x.start || x.at - (x.secs || 0) * 1000, items = () => live.blocks.flatMap((b) => b.items), mine = items();
+  const last = Math.max(live.startedAt, ...mine.flatMap((i) => (i.done || []).map((d) => d?.t || 0)));
+  if (from < live.startedAt - 15 * 60e3 || from > last + 45 * 60e3) return null;
+  const work = x.sets.filter((st) => !st.warm && byId[x.exercises?.[st.e]?.id]).map((st) => x.exercises[st.e].id);
+  if (!work.length || work.filter((id) => mine.some((i) => i.ex === id)).length < work.length / 2) return null;
+  for (const id of new Set(work)) {
+    const n = work.filter((y) => y === id).length, its = items().filter((i) => i.ex === id), room = its.reduce((t, i) => t + i.sets - (i.done || []).filter(Boolean).length, 0);
+    if (!its.length) { const it = { ...G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal, !!live.light), sets: n, warmup: false }; it.plan = Array.from({ length: n }, () => ({ ...(it.plan[0] || { w: 0, reps: 8 }) })); live.blocks.push({ kind: 'single', rest: it.rest, items: [it] }); }
+    else for (let k = room; k < n; k++) { const it = its[its.length - 1]; it.sets++; it.plan.push({ ...(it.plan[it.plan.length - 1] || { w: 0, reps: 8 }) }); }
+  }
+  uids();
   const events = [];
   const claimed = new Set();
   for (const st of x.sets) {
@@ -994,6 +1011,14 @@ export function mergeWatchSets(x) {
   watchLiftEvent({ final: true, events: events.map(({ _st, ...e }) => e) });
   if (x.avgHr && (live.hrN || 0) < 20) { live.hrN = 20; live.hrSum = x.avgHr * 20; live.hrMax = Math.max(live.hrMax || 0, x.maxHr || 0); saveLive(); }
   return { merged: events.length };
+}
+
+// The watch had asked for its workout to be opened here too, but the request came late: the workout is over. The phone's
+// copy goes (nothing was entered in it); → true when it did.
+export function dropWanted(x) {
+  if (!live || !live.wantId || live.wantId !== x.id || live.blocks.some((b) => b.items.some((i) => (i.done || []).some((d) => d && !d.watch)))) return false;
+  endOnWatch(true); live = null; saveLive(); closeLive(); H.onChange?.();
+  return true;
 }
 
 export function showSummary(s, opts = {}) {

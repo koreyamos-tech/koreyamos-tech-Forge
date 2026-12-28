@@ -3,6 +3,7 @@
 // - The phone keeps the watch up to date with CP, FTP and the run workouts (and which one is on today's calendar).
 import { Emitter } from './ble.js';
 import { compile } from './workouts.js';
+import { put } from './store.js';
 
 function plugin() {
   const cap = typeof window !== 'undefined' ? window.Capacitor : null;
@@ -77,15 +78,16 @@ const infoHandlers = {};
 const infoWaiting = [];
 let infoSub = null;
 const GOT_KEY = 'forge.watchGot.v1';
-const readGot = () => { try { return JSON.parse(localStorage.getItem(GOT_KEY)) || {}; } catch { return {}; } };
+const gotMem = {};      // also in memory: with storage full, the watch still hears it while the app is open
+const readGot = () => { try { return { ...(JSON.parse(localStorage.getItem(GOT_KEY)) || {}), ...gotMem }; } catch { return { ...gotMem }; } };
 // The same id the watch gives it: kind:at (ms) — plus ":f" for a strength "how did it feel" answer sent on its own.
 export function infoId(key, d) { return d && d.at != null ? `${key}:${Math.round(+d.at)}${d.feelOnly ? ':f' : ''}` : null; }
 function markGot(id) {
   if (!id) return;
   const g = readGot(), cut = Date.now() - 15 * 864e5;
-  g[id] = Date.now();
+  g[id] = gotMem[id] = Date.now();
   for (const k of Object.keys(g)) if (g[k] < cut) delete g[k];
-  try { localStorage.setItem(GOT_KEY, JSON.stringify(g)); } catch { /* full */ }
+  put(GOT_KEY, JSON.stringify(g));      // makes room when storage is full: unsaved, the watch would show "not on iPhone yet" for days
 }
 // Ids of watch results received in the last 14 days (newest 80), for the watch context.
 export function watchGotIds() {

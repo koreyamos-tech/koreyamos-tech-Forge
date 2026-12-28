@@ -268,7 +268,7 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
       if (d % 7 > 4) continue;
       const at = now + d * DAY, split = ['lowerA', 'push', 'lowerB', 'pull', 'lower'][d % 7], w = buildWorkout({ profile: { ...p0, id: pid, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 's' + d, now: at, sessions: ss });
       const s = save(w.blocks, at, { k, goal, split, tail: 0 }), real = (s.endedAt - at) / 60e3;
-      if (d >= 7) { out.push(real / m); if (real < m * 0.92 || real > m * 1.08 || Math.abs(w.estMin - real) > 2.5) short.push(`${goal} ${pid} ${split} ${m} ×${k}: ${real.toFixed(0)} (says ${w.estMin})`); }
+      if (d >= 7) { out.push(real / m); if (real < m * 0.92 || real > m * (m <= 30 ? 1.1 : 1.08) || Math.abs(w.estMin - real) > 2.5) short.push(`${goal} ${pid} ${split} ${m} ×${k}: ${real.toFixed(0)} (says ${w.estMin})`); }
       if (!w.blocks.every((b) => b.kind === 'single' && b.items.length === 1 && b.items[0].sets >= 2 && b.items[0].sets <= 4 && b.items[0].plan.length === b.items[0].sets) || new Set(w.blocks.map((b) => b.items[0].ex)).size !== w.blocks.length || w.blocks.some((b) => byId[b.items[0].ex].travel)) bad.push(`${pid} ${split} ${m}`);
       most[m] = Math.max(most[m] || 0, w.blocks.length);
       if (dbLead) { lifts += w.blocks.length; bar += w.blocks.filter((b) => byId[b.items[0].ex].load === 'bb').length; }
@@ -292,6 +292,17 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   ok(chooseSplit(base).split === 'lower', 'legs due: Auto picks legs');
   const no = chooseSplit({ ...base, noLegs: 'a leg day is planned for tomorrow' }); ok(['push', 'pull', 'upper'].includes(no.split) && /No legs: a leg day is planned for tomorrow/.test(no.reason), `legs planned tomorrow: ${no.split}`);
   ok(chooseSplit({ ...base, status: 'red', noLegs: 'you did legs yesterday' }).split === 'upper' && chooseSplit({ ...base, status: 'red' }).split === 'full', 'a low day after legs: light upper body');
+}
+// ---------------------------------------------------------------- Fable on build 63
+{
+  const { fatigueNow } = await import('../js/fatigue.js'), now = Date.now(), H = 3600e3, iso = (h) => new Date(now - h * H).toISOString(), full = Object.fromEntries(MUSCLES.map((m) => [m, 95]));
+  const legsOf = (t) => { const f = fatigueNow(t, []).f; return 100 - (f.Quads + f.Glutes + f.Hamstrings) / 3; }, w = { name: 'Lower Body Burn', targetArea: 'Lower Body', start: iso(3), durationSec: 2400 };
+  ok(legsOf({ readiness: full, readinessAt: iso(14), workouts: [w] }) < 65 && legsOf({ readiness: full, readinessAt: iso(14), workouts: [] }) > 90, 'a Tonal leg class newer than Tonal\'s own reading tires the legs');
+  ok(legsOf({ readiness: full, readinessAt: iso(1), workouts: [w] }) > 90, '… one the reading already knows isn\'t counted twice');
+  ok(Object.values(fatigueNow({ readiness: null, workouts: [{ name: 'No time' }, { ...w, start: iso(-2) }] }, []).f).every((x) => x === 0), 'no start time, or one in the future: ignored');
+  // Half an hour is a floor.
+  const p0 = defaultState().profiles[0], low = []; for (const goal of ['tri', 'muscle']) for (const split of ['lowerA', 'push', 'lowerB', 'pull', 'upper']) for (let k = 0; k < 12; k++) { const x = buildWorkout({ profile: { ...p0, dbLead: true }, goal, split, minutes: 30, bodyLb: 180, seed: 'f' + k, now, sessions: [] }); low.push(estimate({ blocks: x.blocks }) / 60); }
+  ok(low.filter((x) => x >= 29.9).length >= low.length * 0.9 && Math.min(...low) >= 29 && Math.max(...low) <= 32.6, `"30 min" is at least 30 (${Math.min(...low).toFixed(1)}–${Math.max(...low).toFixed(1)}, ${low.filter((x) => x < 29.9).length} of ${low.length} under)`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);
