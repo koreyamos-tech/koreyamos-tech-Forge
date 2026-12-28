@@ -95,6 +95,7 @@ function nextHitchText(plan, today) {
   return nx ? `Next hitch ${fmtDay(nx.start, { weekday: 'short', month: 'short', day: 'numeric' })} – ${fmtDay(nx.end, { month: 'short', day: 'numeric' })}` : 'No upcoming hitch entered.';
 }
 
+const isStrength = (it) => it.kind === 'gym' || it.kind === 'tonal';
 function dayHTML(date, today, byDate, acts, plan, ghosts) {
   const past = date < today, isToday = date === today;
   const off = P.locationOn(plan, date, C.fallback()) === 'hitch';
@@ -118,7 +119,7 @@ function dayHTML(date, today, byDate, acts, plan, ghosts) {
   const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
       <span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-n">✓ ${esc(a.name)}</span><span class="ci-m">${esc(a.meta || '')}</span></button>`);
   // A missed session the plan moved: a faded line where it was.
-  const gone = (ghosts[date] || []).filter((it) => !planned.some((x) => x.item.id === it.id)).map((it) => `<div class="cal-it ghost"><span class="ci-k">${esc(P.KIND_LABEL[it.kind] || '')}</span><span class="ci-n">${esc(P.sessionName(it))}</span><span class="ci-m">${date < today ? 'missed → ' : ''}moved to ${wd(it.date)}</span></div>`);
+  const gone = (ghosts[date] || []).filter((it) => !planned.some((x) => x.item.id === it.id)).map((it) => `<div class="cal-it ghost"><span class="ci-k">${esc(P.KIND_LABEL[it.kind] || '')}</span><span class="ci-n">${esc(isStrength(it) ? P.nameThen(plan, it) : P.sessionName(it))}</span><span class="ci-m">${date < today ? 'missed → ' : ''}moved to ${wd(it.date)}</span></div>`);
   const empty = nogo && !rows.length ? `<div class="cal-rest nogo">${esc(noGoWhy(plan, date))} · no training planned${past ? '' : ' — + adds one if you have time'}</div>`
     : !rows.length && !extras.length && !gone.length ? `<div class="cal-rest">${past ? '—' : 'Rest'}</div>` : '';
   return `<div class="cal-day ${off ? 'off' : ''} ${nogo ? 'nogo' : ''} ${isToday ? 'today' : ''} ${past ? 'past' : ''}">

@@ -4407,9 +4407,10 @@ const legDay = (h) => { const n = legSets(h), rest = Object.entries(h.muscleSets
 const PUSH_M = ['Chest', 'Shoulders', 'Triceps'], PULL_M = ['Back', 'Biceps'];
 function trainedGroups(a) {
   let m = a.kind === 'gym' ? a.h.muscleSets || {} : {};
-  if (a.kind === 'tonal') { const w = a.tonal || {}; m = Array.isArray(w.muscles) && w.muscles.length ? Object.fromEntries(w.muscles.map((x) => [x.group, x.value / 25])) : Object.fromEntries(fatigueMod.musclesOf(w).map((x) => [x, 4])); }
+  if (a.kind === 'tonal' && a.tonal?.durationSec > 0 && a.tonal.durationSec < 600) return [];      // a few sets of curls aren't a pull day
+  if (a.kind === 'tonal') { const w = a.tonal || {}; m = Array.isArray(w.muscles) && w.muscles.length ? Object.fromEntries(w.muscles.map((x) => [fatigueMod.canon(x.group) || x.group, x.value / 25])) : Object.fromEntries(fatigueMod.musclesOf(w).map((x) => [x, 4])); }
   const sum = (l) => l.reduce((t, k) => t + (m[k] || 0), 0), v = { legs: sum(['Quads', 'Glutes', 'Hamstrings']) / 1.5, push: sum(PUSH_M), pull: sum(PULL_M) }, top = Math.max(...Object.values(v));
-  return Object.keys(v).filter((k) => v[k] >= 2 && v[k] >= top * 0.4);
+  return Object.keys(v).filter((k) => v[k] >= (a.kind === 'gym' ? 4 : 2) && v[k] >= top * 0.4);
 }
 const trainedLegs = (a) => (a.kind === 'gym' ? legDay(a.h) : a.kind === 'tonal' && LEG_NAME.test(`${a.tonal?.targetArea || ''} ${a.tonal?.name || ''}`));
 // Why the builder's Auto leaves the legs out today ('' = it may pick them): it used to look at tired muscles only.

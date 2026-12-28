@@ -614,7 +614,7 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   ok(!on(kept.plan, T).find(S).legsDid && !kept.plan.comp.log.some((x) => /leg day is upper body/.test(x.text)), '… and are no longer marked as swapped, nor in the notes');
   const later = step(r.plan, P.addDays(T, 9), {}); ok(!on(later.plan, T).some(L), 'nine days on, that day still reads upper body');
   // The upper body it became is missed, made up a day later, and only then the leg session is deleted: still not legs.
-  const W = P.addDays(T, 1), late = step(r.plan, W, { ...acts, [T]: doneOf(r.plan, T).filter((a) => a.kind === 'run') }), made = P.itemsIn(late.plan, W, P.addDays(W, 5), 'home').find((i) => S(i) && i.madeUp && i.legsDid);
+  const W = P.addDays(T, 1), late = step(r.plan, W, { ...acts, [T]: doneOf(r.plan, T).filter((a) => a.kind === 'run') }), made = P.itemsIn(late.plan, W, P.addDays(W, 5), 'home').find((i) => S(i) && i.madeUp);
   if (made) { const z = step(late.plan, W, { ...acts, [M]: acts[M].filter((a) => a !== legs), [T]: doneOf(r.plan, T).filter((a) => a.kind === 'run') }).plan; ok(!L(P.itemsIn(z, W, P.addDays(W, 5), 'home').find((i) => i.id === made.id)), 'made up as upper body, the leg session deleted afterwards: stays upper body'); } else ok(false, 'case not reached');
   ok(on(step(p, T, { ...acts, [M]: [...doneOf(p, M), { kind: 'gym', name: 'Push', legs: false }] }).plan, T).some(L), 'an extra upper-body session changes nothing');
   // Random weeks with leg sessions of his own: never legs planned the day after legs, four strength sessions stay, and it settles.
@@ -675,17 +675,25 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   { const q = run(M, [], H, {}, 2), own = P.changeItem(q.p, on(q.p, add(M, 3)).find(S), { focus: 'push' }), a = { ...q.acts, [add(M, 2)]: [] }, t = step(own, add(M, 3), a); ok(on(t.plan, add(M, 3)).find(S).focus === 'push', 'a day he picked himself keeps its focus'); }
   { const q = run(M, [], H, {}, 2), a = { ...q.acts, [add(M, 2)]: doneOf(q.p, add(M, 2), false) }, t = step(q.p, add(M, 3), a), late = { ...a, [add(M, 2)]: doneOf(q.p, add(M, 2)) }, o = { today: add(M, 3), fallback: 'home', acts: late }, b = step(t.plan, add(M, 3), late); ok(on(t.plan, add(M, 3)).find(S).focus === 'pull' && P.turnedUp(t.plan, o) && wk(b.plan, M) === wk(q.p, M) && !P.turnedUp(b.plan, o), `turned up late: the week is back as it was (${wk(b.plan, M)})`); }
   ok(P.dealtFor(run(M, [add(M, 2)], H, {}, 4).p, on(run(M, [add(M, 2)], H, {}, 4).p, add(M, 3)).find(S)) === add(M, 2), 'a changed day knows what it was changed for');
+  // Two misses running (his Dec 28 plan): the half that waited longest goes first, and never the same one two days running.
+  { const t = run(M, [M, add(M, 1)], {}, {}, 7), seq = Array.from({ length: 7 }, (_, k) => on(t.p, add(M, k)).find(S)?.focus || '-').slice(2); ok(!seq.some((x, i) => i && x !== '-' && x === seq[i - 1]), `home, Monday and Tuesday missed (${F(t)})`);
+    const h = run(M, [add(M, 2), add(M, 3)], H, {}, 7); ok(['Pull', 'pull'].includes(on(h.p, add(M, 4)).find(S)?.focus), `offshore, Pull missed twice: Friday is Pull (${F(h)})`); }
+  // The missed session syncs after another day was missed too: set by what was trained, no legs two days running.
+  { const t = run(M, [M, add(M, 1)], {}, {}, 2), a = { ...t.acts, [M]: [{ kind: 'run', name: 'x', int: false }, { kind: 'tonal', name: 'late', legs: false, groups: ['pull'] }] }, w = step(t.p, add(M, 2), a), days = Array.from({ length: 5 }, (_, k) => on(w.plan, add(M, k + 2)).find(S)); ok(!days.some((x, i) => i && x && days[i - 1] && L(x) && L(days[i - 1])) && days[0]?.focus === 'Push' && w.notes.some((n) => /Mon's Tonal pull turned up after all/.test(n)) && !P.turnedUp(w.plan, { today: add(M, 2), fallback: 'home', acts: a }), `Monday's Pull syncs late, Tuesday missed: Wednesday is Push (${wk(w.plan, M)})`); }
+  // A strength session Forge can't place counts as the one planned.
+  { const q = run(M, [], H, {}, 3), a = { ...q.acts, [add(M, 2)]: [{ kind: 'tonal', name: 'Tonal workout', legs: false, groups: [] }], [add(M, 3)]: [] }, t = step(q.p, add(M, 4), a); ok(on(t.plan, add(M, 4)).find(S).focus === 'push', 'an unnamed session on the Pull day is a pull session: the missed Push is next'); }
   // Random months: one strength a day, none on days off, never legs after legs, it settles, and a week with a free day left gets its four.
   let twice = 0, off = 0, legs = 0, loops = 0, short = [], weeks = 0;
   for (let seed = 1; seed <= 24; seed++) {
-    let z = seed * 104729; const rnd = () => ((z = (z * 1103515245 + 12345) % 2147483648) / 2147483648); let p = mk(rnd() < 0.5 ? H : {}); const acts = {}, lifted = {};
+    let z = seed * 104729, gone = null; const rnd = () => ((z = (z * 1103515245 + 12345) % 2147483648) / 2147483648); let p = mk(rnd() < 0.5 ? H : {}); const acts = {}, lifted = {};
     for (let d = '2027-01-04'; d < '2027-02-15'; d = add(d, 1)) {
       const r = step(p, d, acts); p = r.plan; if (P.turnedUp(p, { today: d, fallback: 'home', acts })) loops++;
+      if (r.notes.some((n) => /same muscles two days running/.test(n))) gone = P.mondayOf(d);
       const its = on(p, d).filter(S); if (its.length > 1) twice++; if (its.length && P.isNoGo(p, d, 'home')) off++;
       if (its.some((i) => L(i) && i.auto) && (acts[add(d, -1)] || []).some((a) => a.legs)) legs++;
       const does = rnd() > 0.2; acts[d] = doneOf(p, d, does); if (rnd() < 0.1) acts[d] = acts[d].filter((a) => a.kind !== 'run' && a.kind !== 'bike'); lifted[d] = its.length && does ? 1 : 0;
       if (P.mondayOf(d) === add(d, -6)) { weeks++; const w = Array.from({ length: 7 }, (_, k) => add(d, k - 6)), n = w.reduce((t, y) => t + (lifted[y] || 0), 0); // a missed day was followed by a day it could have gone to
-        const lastMiss = w.filter((y) => !lifted[y] && on(p, y).length >= 0).length; if (n < 4 && lifted[d] === 0 && !its.length && !P.isNoGo(p, d, 'home')) short.push(`${seed} ${d} ${n}`); }
+        const lastMiss = w.filter((y) => !lifted[y] && on(p, y).length >= 0).length; if (n < 4 && lifted[d] === 0 && !its.length && !P.isNoGo(p, d, 'home') && gone !== P.mondayOf(d)) short.push(`${seed} ${d} ${n}`); }
     }
   }
   ok(!twice && !off && !legs && !loops, `24 random months: one strength a day (${twice}), none on days off (${off}), no legs after legs (${legs}), settles (${loops})`);

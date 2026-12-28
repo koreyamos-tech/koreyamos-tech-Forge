@@ -82,7 +82,7 @@ export function musclesOf(w) {
   return [...out];
 }
 
-const canon = (g) => {
+export const canon = (g) => {
   const s = String(g || '').toLowerCase();
   return MUSCLES.find((m) => s.startsWith(m.toLowerCase().slice(0, 4))) || ({ lats: 'Back', traps: 'Back', delts: 'Shoulders', deltoids: 'Shoulders', hams: 'Hamstrings' })[s] || null;
 };
