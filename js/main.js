@@ -1762,7 +1762,7 @@ function gymFile(x, name) {
   if (!fit) return { gym: x.id, act };
   return { gym: x.id, file: true, act: () => { const a = act(); return { fit: toBase64(fit), name, externalId: `forge-gym-${x.id}`, description: a.description, start: a.start, secs: a.secs, tz: a.tz }; }, send: async (f) => {
     // Strava is still reading it: ask how far it is, don't send it again.
-    const up = gym.sessionById(x.id)?.stravaUp, st = up ? await strava.uploadStatus(settings, up) : null;
+    const up = gym.sessionById(x.id)?.stravaUp, st = up ? await strava.uploadStatus(settings, up).catch((e) => { if (e.status === 404) return { gone: true }; throw e; }) : null;
     return st && !st.gone ? st : strava.uploadSets(settings, f);
   } };
 }
@@ -1870,7 +1870,11 @@ async function pushToStrava(opts = {}) {
     return null;
   }
   // Not sending now, but the Settings button and the rows still follow what's waiting (auto-upload off = the button is the way).
-  if (!manual && settings.stravaAuto === false) { refreshStravaRows(); return null; }
+  if (!manual && settings.stravaAuto === false) {
+    const sent = gym.stravaUnsent(Date.now(), MANUAL_DAYS / 864e5).filter((x) => x.stravaUp).map((x) => ({ gym: x.id }));   // he sent these himself; Strava was still reading them
+    if (sent.length) return pushToStrava({ manual: true, only: sent, follow: true });
+    refreshStravaRows(); return null;
+  }
   // An old relay (no /strava/manual) answered "Not found": wait 15 min (or until the app comes back) before asking again.
   if (!manual && ui.stravaOldAt && Date.now() - ui.stravaOldAt < 15 * 60e3) { refreshStravaRows(); return null; }
   stravaBusy = true;
@@ -1935,7 +1939,7 @@ async function pushToStrava(opts = {}) {
         }
         if (r?.ok) {
           // Strava's own reading of the file Forge sent, found on a later look, isn't somebody else's copy.
-          if (j.gym && r.duplicate && gym.sessionById(j.gym)?.stravaN > 0) r.duplicate = false; else if (j.gym && j.file && r.duplicate) r.had = true;
+          if (j.gym && r.duplicate && gym.sessionById(j.gym)?.stravaN > 0) r.duplicate = false; else if (j.gym && j.file && r.duplicate && r.own === false) r.had = true;
           if (r.duplicate) res.dup++; else res.sent++;
           j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file, sets: !!(j.gym && j.file) });
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
@@ -1955,6 +1959,7 @@ async function pushToStrava(opts = {}) {
         // Strava refused the file outright three times: the other kind of file, then a plain run.
         if (j.gym && j.file && e.status && e.status !== 404) {
           // Strava busy or down isn't a no: one count an hour at most, and only six of them send it without its sets.
+          waits.push(10 * 60e3); if (manual) retry.push({ gym: j.gym });
           const g = gym.sessionById(j.gym) || {}; if (now - (g.stravaFailAt || 0) > 3600e3) { const f = (g.stravaFails || 0) + 1; gym.noteStravaFile(j.gym, { stravaFails: f, stravaFailAt: now, ...(f >= 6 ? { fitBad: true } : {}) }); if (f >= 6) { again = true; retry.push({ gym: j.gym }); } }
         }
         else if (j.file && j.run && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
@@ -2688,6 +2693,7 @@ function undoRunCp(at) {
 function runCpSetByYou(from, synced = false) {
   const c = synced ? cpLog().find((l) => !l.undone && l.to === settings.cp) : null, next = RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes);
   if (c) { Object.assign(next.log[0], { method: c.method, at: c.at, from: c.from }); next.since = c.at; }
+  else if (synced && cpLog().some((l) => l.undone && l.from === settings.cp)) { next.log.shift(); next.since = cpChanges().since; }   // taken back on the other device: nothing new to note
   else noteCp(from, settings.cp, 'you');
   setRunCp({ ...next, cpSeen: settings.cp });
 }
@@ -3297,7 +3303,7 @@ function undoAnswer(key, meta, ride, after) {
     const t = Date.now(), L = cyc().levels || {};
     settings.fb = [...(settings.fb || []).filter((f) => f.key !== key), old ? { ...old, ts: t } : { key, at: meta.at || t, ts: t, undone: true }].sort((a, b) => a.at - b.at);
     if (meta.sport === 'swim' && did.swim !== was.swim && JSON.stringify(settings.swim || null) === did.swim) settings.swim = JSON.parse(was.swim) || undefined;
-    for (const z of Object.keys(did.levels)) if (JSON.stringify(did.levels[z]) !== JSON.stringify(was.levels[z]) && JSON.stringify(L[z]) === JSON.stringify(did.levels[z])) L[z] = { ...(was.levels[z] || { v: z === 'Endurance' ? 3 : 2 }), at: t };   // `at` now, or a synced copy wins
+    for (const z of Object.keys(did.levels)) if (JSON.stringify(did.levels[z]) !== JSON.stringify(was.levels[z]) && JSON.stringify(L[z]) === JSON.stringify(did.levels[z])) L[z] = { v: C.currentLevels(was.levels, t)[z], at: t };   // as it read before (`at` now, or a synced copy wins)
     if (rc) { ride.summary.cyc = JSON.parse(rc); await store.putRide(ride); sync.pushRide(settings, ride); history = history.map((h) => (h.id === ride.id ? { ...h, summary: { ...h.summary, cyc: ride.summary.cyc } } : h)); store.saveHistory(history); }
     triCache.at = 0; saveCyc(); renderFocus(); renderRateCard(); renderList(); if (ui.view === 'race') renderRaceTab(); after?.();
   };

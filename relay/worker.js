@@ -875,7 +875,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   const tk = await stravaToken(env);
   if (sport && start && secs) {
     const hit = await findTwin(tk, SAME_SPORT[sport] || [sport], start, secs, tz);
-    if (hit) return { ok: true, duplicate: true, activityId: hit.id };
+    if (hit) return { ok: true, duplicate: true, activityId: hit.id, own: /^forge-/.test(hit.external_id || '') };
     const wait = sport === 'WeightTraining' ? await pendingOf(env, sport, start) : null; if (wait) return wait;
   }
   const fd = new FormData();
@@ -901,7 +901,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   if (j.error) return uploadResult(j);
   if (!j.activity_id && sport === 'WeightTraining' && j.id && start) await env.HEALTH.put(pendKey(sport, start), String(j.id), { expirationTtl: 1800 }).catch(() => {});
   // Still being read by Strava: say so (a watch run's file keeps its record and is checked again).
-  if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status };
+  if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status, ...(photo && j.photo_metadata ? { photo: await stravaPhoto(j, photo) } : {}) };
   return { ok: true, activityId: j.activity_id, status: j.status, ...(photo ? { photo: await stravaPhoto(j, photo) } : {}) };
 }
 

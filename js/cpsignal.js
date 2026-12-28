@@ -51,8 +51,10 @@ export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastU
   const from = Math.max(since, proven, now - R.days * DAY), usual = ownUsual(runs, { before: from, cp }), list = [];
   for (const e of [...fb].sort((a, b) => a.at - b.at)) {
     if (e.sport !== 'run' || !(e.at > from) || e.at > now || e.test || e.race || !e.feel || e.feel === 'skip') continue;
-    const r = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map((x) => settled(x)).filter(Boolean).sort((a, b) => (b.hr ? 1 : 0) - (a.hr ? 1 : 0))[0];
-    const pct = r ? r.p / cp : null, miss = e.feel === 'fail' || e.how === 'struggle';
+    const miss = e.feel === 'fail' || e.how === 'struggle';
+    // Only its work near CP: a brisk warm-up isn't part of the judgement.
+    const r = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map((x) => settled(x, cp) || (miss && settled(x))).filter(Boolean).sort((a, b) => (b.hr ? 1 : 0) - (a.hr ? 1 : 0))[0];
+    const pct = r ? r.p / cp : null;
     // Threshold-type work only: 14 min or more near CP, in reps of 5 min+ (VO2 repeats say nothing about it).
     // (Fell short: whatever was done counts, down to 85%.)
     if (!r || pct > NEAR[1] || pct < (miss ? 0.85 : NEAR[0]) || (r.secs < 840 && !miss)) continue;
@@ -107,6 +109,6 @@ export function changesOf(log, cp) {
   return { since: a.at, up: l.find((x) => x.to > x.from)?.at || 0, raised: a.method === 'runs' && a.to > a.from ? a.at : 0, start: a.carry || 0 };
 }
 // The steps already earned (runpush.js) carry over a raise that came from those same runs: the watts he's on don't drop
-// back, and the next hard run is 1% more than the last.
+// back, and the next hard run is 1 to 2% more than the last.
 // (From step 2 a run has one more rep: that stays too.)
 export const carryStep = (v, pct, mode) => clamp(Math.max((v || 0) >= 2 ? 2 : 0, (v || 0) - pct * 100 + 1), 0, MAX_STEP[mode] ?? 2);

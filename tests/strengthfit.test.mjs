@@ -37,4 +37,7 @@ const quick = read(strengthFIT({ ...x, blocks: [{ items: [{ ex: 'bb-bench', done
 ok(quick.length === 9 && quick.every((r) => r.f[0] >= 1000), 'sets logged one second apart (caught up later) still make a proper file');
 const hold = read(strengthFIT({ ...x, blocks: [{ items: [{ ex: 'plank', done: [0, 5, 9].map((s) => ({ w: 0, reps: 60, t: T0 + 20 * m + s * 1000 })) }] }] })).out.filter((r) => r.g === 225).map((r) => r.f);
 ok(hold.every((s) => s[0] === 60000) && hold[2][6] - hold[1][6] === 60 && hold[1][6] - hold[0][6] === 60, 'three 60 s planks ticked off together are three full minutes, one after the other');
+const pile = (n, ex, reps, first, len) => read(strengthFIT({ ...x, endedAt: T0 + len * m, blocks: [{ items: [{ ex, done: Array.from({ length: n }, (_, i) => ({ w: 100, reps, t: T0 + (first + i * 5) * 1000 })) }] }] })).out.filter((r) => r.g === 225).map((r) => r.f);
+const apart = (l) => l.every((s, i) => s[254] > s[6] && (!i || s[6] >= l[i - 1][254]));
+{ const a = pile(3, 'plank', 60, 20, 40), b = pile(20, 'bb-bench', 8, 15, 6); ok(apart(a) && a.every((s) => s[254] - s[6] === 60 && s[0] === 60000), 'planks ticked off in the first minute: still one after the other, a minute each'); ok(apart(b) && b[19][254] + E0 <= T0 / 1000 + 360, 'twenty sets ticked off at once in a six-minute session: squeezed in, in order'); }
 console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);

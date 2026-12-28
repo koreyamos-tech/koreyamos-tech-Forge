@@ -62,6 +62,9 @@ export function strengthFIT(x, { tz = 0 } = {}) {
     const s = list[i]; s.dur = Math.max(1, Math.round(s.ex.timed ? s.d.reps : s.d.reps * REP * (s.ex.uni ? 2 : 1)));
     s.b = Math.max(t0 + 1, Math.min(T(s.end), next)); s.a = Math.max(t0, s.b - s.dur); next = s.a;
   }
+  // Ticked off faster than they can be lifted, right at the start: from there on, one after the other (squeezed in if it must).
+  let at = t0; for (const s of list) { s.a = Math.max(at, s.b - s.dur); s.b = at = Math.max(s.b, s.a + s.dur); }
+  if (at > t1) { const all = list.reduce((t, s) => t + s.dur, 0); let u = 0; for (const s of list) { s.a = t0 + Math.floor(u / all * secs); u += s.dur; s.b = Math.max(s.a + 1, t0 + Math.floor(u / all * secs)); } }
   rec(t0);
   let prev = t0;
   list.forEach((s, i) => {

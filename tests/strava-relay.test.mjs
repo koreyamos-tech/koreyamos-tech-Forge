@@ -41,4 +41,7 @@ r = await get({}, '/strava/manual', plain); ok(r.duplicate && r.activityId === 7
 r = await get({ err: 'malformed' }, '/strava/manual', plain); ok(r.ok && r.activityId === 78 && sent.plain, 'couldn’t be read: the plain one goes at once');
 r = await get({ after: 1 }, '/strava/upload-status?id=5'); ok(r.ok && r.activityId === 77, 'asked later: it’s there'); r = await get({ err: 'The file is malformed' }, '/strava/upload-status?id=5'); ok(!r.ok && /malformed/.test(r.error), 'or it couldn’t be read'); r = await get({}, '/strava/upload-status?id=5;x'); ok(r.status >= 400, 'only a number is looked up');
 KV.clear(); r = await get({}, '/strava/manual', { name: 'Legs', sportType: 'WeightTraining', start: 1.8e12, secs: 2700, tz: -360 }); ok(r.ok && r.activityId === 78 && sent.plain, 'nothing pending: the plain activity is made as before');
+const near = (ext) => [{ id: 9, external_id: ext, sport_type: 'WeightTraining', start_date: new Date(1.8e12).toISOString(), start_date_local: new Date(1.8e12).toISOString(), elapsed_time: 2700 }];
+KV.clear(); r = await up({ near: near('forge-gym-1.fit') }); const r2 = await up({ near: near(null) }); ok(r.own === true && r2.own === false, 'a copy already there: says whether it’s Forge’s own'); KV.clear();
+r = await up({ meta: slot, after: 99 }, { photo: jpg }); ok(r.pending && r.photo === 'sent' && sent.put.n === 903, 'Strava slow, but it gave a place for the picture: it goes at once'); KV.clear();
 console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);
