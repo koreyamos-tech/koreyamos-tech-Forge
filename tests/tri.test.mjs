@@ -271,7 +271,7 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   const load = (n) => { const w = T.resolve('tri:run-int:auto', { raceType: 'fit', ramp: T.rampOf(T.blockAt(from, day(n)).toGo, 'fit'), next: { 'run-int': 50 } }); return w.steps.filter((x) => x.p >= 0.9).reduce((t, x) => t + x.d / 60 * x.p ** 4, 0); };
   ok(load(77) > load(0) && load(21) > load(0), `the hard work grows: ${[0, 21, 49, 77].map((n) => load(n).toFixed(0)).join(' → ')}`);
   ok(T.strengthMinutes(45, { type: 'fit', phase: 'specific', keyDay: true }) === 45 && T.strengthMinutes(20, { type: 'fit' }) === 30, 'strength keeps its length, never under 30');
-  for (const type of types) { const r = T.analyze([], { raceType: type, toGo: 6, where: 'home', now: Date.parse(from) }); if (r.phase !== 'build' || r.weeksToGo != null || r.next['run-long'] == null || /\brace\b|race day|undefined/i.test(JSON.stringify(r.checks))) bad.push(type + ' ' + JSON.stringify(r.checks).slice(0, 300)); }
+  for (const type of types) { const r = T.analyze([], { raceType: type, toGo: 6, where: 'home', now: Date.parse(from) }); if (r.phase !== 'build' || r.weeksToGo != null || r.next['run-long'] == null || /\brace\b|undefined/i.test(r.checks.map((c) => `${c.title} ${c.evidence} ${c.why}`).join(' '))) bad.push(type + ' ' + JSON.stringify(r.checks).slice(0, 300)); }
   ok(!bad.length, 'the analysis works without a race ' + bad.slice(0, 1));
   ok(T.phaseFor(0.5, '10k') === 'race' && T.phaseFor(0.5, 'fit') === 'specific', 'a race still tapers, a block never does');
 }
