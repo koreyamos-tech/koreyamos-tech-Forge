@@ -1191,13 +1191,43 @@ function replanRun(p, list, o) {
   }
   return { plan: out, notes, handled };
 }
+// Strength missed with the next one like it close by, or a strength make-up missed too: a free day of the same week (no
+// strength on it yet), so the week keeps its four. Korey: "make up on free days" — it used to be let go. Legs become upper
+// body: the next leg day is near, and never two days of legs running. → { plan, note }, or null when the week has no free
+// day left or has its four anyway (a session of his own counts).
+function onFreeDay(p, item, d, { today, fallback, raceDate, doneToday, acts = {} }) {
+  if (p.tri === false) return null;
+  const mon = mondayOf(d), week = Array.from({ length: 7 }, (_, k) => addDays(mon, k)), lifted = (x) => (acts[x] || []).some((a) => a.kind === 'gym' || a.kind === 'tonal');
+  const near = itemsIn(p, addDays(mon, -1), addDays(mon, 7), fallback).filter((y) => y.id !== item.id), on = (x) => near.filter((y) => y.date === x), planned = (x) => x >= today && on(x).some(isStr);
+  if (today > addDays(mon, 6) || week.filter((x) => lifted(x) || planned(x)).length >= 4) return null;
+  const days = week.filter((x) => x >= today && !lifted(x) && !planned(x) && !(x === today && doneToday) && !isNoGo(p, x, fallback) && !nearRace(raceDate, x, 3) && strengthOptions(p, locationOn(p, x, fallback)).length);
+  const half = (y) => (/push/i.test(y.focus || '') ? 'push' : /pull/i.test(y.focus || '') ? 'pull' : ''), legs = isLegs(item);
+  let best = null;
+  for (const x of days) {
+    const by = [-1, 1].flatMap((k) => on(addDays(x, k)).filter(isStr).map(half));
+    for (const f of legs ? ['push', 'pull'] : [half(item)]) {
+      const pen = (dayNum(x) - dayNum(today)) * 0.5 + (on(x).some(isKey) ? 3 : 0) + (f && by.includes(f) ? 4 : 0);
+      if (!best || pen < best.pen) best = { x, f, pen };
+    }
+  }
+  const fit = best && fitTo({ ...item, date: best.x }, p, best.x, fallback);
+  if (!fit) return null;
+  const old = p.edits[item.id] || null, patch = { date: best.x, madeUp: item.madeUp || d, ...(legs ? { upper: best.f === 'push' ? 'upper2' : 'upper' } : {}), ...Object.fromEntries(['kind', 'focus', 'profile', 'ref'].filter((k) => fit[k] !== item[k]).map((k) => [k, fit[k]])) };
+  const before = item.added ? (item.madeUp ? item.before : { date: item.date, kind: item.kind, focus: item.focus, profile: item.profile, ref: item.ref }) : item.madeUp ? old?.before || null : old;
+  const q = item.added ? { ...p, added: p.added.map((a) => (a.id === item.id ? { ...a, ...patch, before } : a)) } : { ...p, edits: { ...p.edits, [item.id]: { ...old, ...patch, before } } };
+  const to = best.x === today ? 'today' : best.x === addDays(today, 1) ? 'tomorrow' : wdName(best.x);
+  return { plan: q, note: `${cap(wdName(d))}'s ${sessionName(item)} was missed${item.madeUp ? ' again' : ''} — moved to ${to}${legs ? ' as upper body, since the next leg day is close' : ''}.` };
+}
 function makeUp(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, minutesOf = null, roomOf = null, re = null }) {
   const name = sessionName(item), was = `${wdName(d)}'s ${name}`;
   const keep = (note) => ({ plan: p, note });
-  if (item.madeUp) return keep(`${cap(was)} (already a make-up) was missed too — let go; the plan carries on.`);
+  const freeDay = () => (isStr(item) && !re ? onFreeDay(p, item, d, { today, fallback, raceDate, doneToday, acts }) : null);
+  if (item.madeUp) return freeDay() || keep(`${cap(was)} (already a make-up) was missed too — let go; the plan carries on.`);
   if (!isKey(item) && !isStr(item) && !(item.kind === 'swim' && item.role !== 'swim')) return keep(`${cap(was)} was missed — easy sessions aren't made up; the key ones matter more.`);
   if (raceDate && dayNum(raceDate) - dayNum(today) <= 3) return keep(`${cap(was)} was missed — not made up this close to the race; rest wins.`);
   // The window: the next 5 days, up to the next session of the same kind (that one covers it if it's within 3 days).
+  // Four strength sessions done this week already, one of his own among them: a missed upper-body one isn't a fifth.
+  if (isStr(item) && !isLegs(item) && !re && p.tri !== false && today <= addDays(mondayOf(d), 6) && Array.from({ length: 7 }, (_, k) => addDays(mondayOf(d), k)).filter((x) => (acts[x] || []).some((a) => a.kind === 'gym' || a.kind === 'tonal')).length >= 4) return keep(`${cap(was)} was missed — you already have four strength sessions this week, so it's let go.`);
   const horizon = addDays(today, 5);
   const ahead = itemsIn(p, today, addDays(horizon, 1), fallback);
   const same = (y) => (isStr(item) ? isStr(y) && isLegs(y) === isLegs(item) : y.role === item.role || (item.quality && y.quality));
@@ -1206,7 +1236,7 @@ function makeUp(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, m
   const LONG = ['L', 'runL', 'brickB'];
   if (nx && dayNum(nx.date) - dayNum(today) <= (LONG.includes(item.role) ? 5 : 3) && !isStr(item)) return keep(`${cap(was)} was missed — the next one is ${wdDate(nx.date)}, so it isn't doubled up.`);
   // One that lost its day to a new schedule still counts: only a leg day right next to another keeps it off.
-  if (nx && isStr(item) && dayNum(nx.date) - dayNum(today) <= (re ? 0 : isLegs(item) ? 3 : 1)) return keep(`${cap(was)} was missed — the next ${isLegs(item) ? 'leg' : 'upper-body'} session is ${nx.date === today ? 'today' : nx.date === addDays(today, 1) ? 'tomorrow' : wdDate(nx.date)}.`);
+  if (nx && isStr(item) && dayNum(nx.date) - dayNum(today) <= (re ? 0 : isLegs(item) ? 3 : 1)) return freeDay() || keep(`${cap(was)} was missed — the next ${isLegs(item) ? 'leg' : 'upper-body'} session is ${nx.date === today ? 'today' : nx.date === addDays(today, 1) ? 'tomorrow' : wdDate(nx.date)}.`);
   // Before a race: nothing on the last 3 days, no long session in the last 6.
   const late = (x) => nearRace(raceDate, x, LONG.includes(item.role) ? 6 : 3), run = p.tri !== false && weekKind(p) === 'run';
   const days = [];
