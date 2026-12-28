@@ -41,7 +41,7 @@ const RACE_MIN = { bike: 40, run: 20 };
 // From how much of CP a run with no known workout counts as hard. A 70.3's race pace starts at 82%; for a run race that is
 // a steady run (Forge's own "Moderate" zone, 80–90%), so only a run averaging near threshold counts (Korey's 50 min at
 // 83% counted as hard and turned his race-pace day into an easy run).
-const RUN_HARD = { '5k': 0.88, '10k': 0.88, half: 0.88, marathon: 0.86 };
+const RUN_HARD = { '5k': 0.88, '10k': 0.88, half: 0.88, marathon: 0.86, fit: 0.86, fitdu: 0.86, fitrun: 0.86, fittri: 0.86, fitbike: 0.86 };
 
 // What a finished activity was, for the guard. a = an allActivities entry (Forge ride/run, watch run, Strava, gym, swim)
 // or a Tonal workout ({ source: 'tonal', targetArea }); a.w / a.steps = the workout's steps when known, a.wk / a.planCat /

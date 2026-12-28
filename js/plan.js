@@ -93,8 +93,18 @@ const BIKEW = {
   home: [['S:upper', 'E'], ['Q', 'S:lower'], ['E'], ['Q', 'S:lower2'], ['S:upper2'], ['L'], ['runE']],
   hitch: [['S:upper', 'E'], ['Q', 'S:lower'], ['E'], ['Q', 'S:lower2'], ['S:upper2'], ['L'], ['runE']],
 };
-const WEEKS = { tri: TRI, du: DU, run: RUNW, bike: BIKEW };
-const WEEK_OF = { sprint: 'tri', olympic: 'tri', 703: 'tri', ironman: 'tri', duathlon: 'du', '5k': 'run', '10k': 'run', half: 'run', marathon: 'run', bike: 'bike' };
+// No race, just fitness (tri.js `fit` types): the same shape without race practice — no brick runs, and Thursday's race-pace
+// run is intervals. Running alone uses the run week, riding alone the bike week.
+const FITW = {
+  home: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runI', 'S:lower2'], ['S:upper2', 'runE'], ['L'], ['runL']],
+  hitch: [['S:upper', 'runE'], ['Q', 'S:lower'], ['E'], ['runI', 'S:lower2'], ['S:upper2', 'runE'], ['L'], ['runL']],
+};
+const FITTRI = {
+  home: [['S:upper', 'swim'], ['Q', 'S:lower'], ['E', 'swimQ'], ['runI', 'S:lower2'], ['S:upper2', 'swimL'], ['L'], ['runL']],
+  hitch: FITW.hitch,
+};
+const WEEKS = { tri: TRI, du: DU, run: RUNW, bike: BIKEW, fit: FITW, fittri: FITTRI };
+const WEEK_OF = { fit: 'fit', fitdu: 'du', fitrun: 'run', fitbike: 'bike', fittri: 'fittri',  sprint: 'tri', olympic: 'tri', 703: 'tri', ironman: 'tri', duathlon: 'du', '5k': 'run', '10k': 'run', half: 'run', marathon: 'run', bike: 'bike' };
 export const weekKind = (plan) => WEEK_OF[plan?.raceType] || 'tri';
 // The race type a date was planned with: after a change, the days before it keep the week they had (plan.past, settle).
 const typeAt = (plan, date) => (plan.past || []).find((x) => date <= x.to) || plan;
@@ -134,6 +144,8 @@ export const KEY_ROLES = ['Q', 'L', 'runQ', 'runI', 'runL', 'brickB'];
 export function keyOrder(raceType, phase) {
   const wk = WEEK_OF[raceType] || 'tri', late = phase === 'specific' || phase === 'taper' || phase === 'race';
   if (wk === 'bike') return ['L', 'Q', 'runL', 'runQ', 'runI'];
+  if (wk === 'fit' || wk === 'fittri') return ['runL', 'L', 'runI', 'Q', 'brickB', 'runQ'];
+  if (raceType === 'fitrun') return ['runI', 'runL', 'runQ'];
   if (wk !== 'run') return ['L', 'brickB', 'runL', 'runQ', 'Q', 'runI'];
   if (raceType === 'half' || raceType === 'marathon') return phase === 'build' || late ? ['runL', 'runQ', 'runI'] : ['runL', 'runI', 'runQ'];
   if (raceType === '5k') return late ? ['runI', 'runQ', 'runL'] : ['runI', 'runL', 'runQ'];
@@ -605,6 +617,9 @@ export function matchDay(items, acts) {
 export const ROLE_NAME = { Q: 'quality ride', E: 'easy ride', L: 'long ride', R: 'recovery spin', runE: 'easy run', runQ: 'race-pace run', runI: 'run intervals',
   runL: 'long run', brickB: 'brick ride', brickR: 'brick run', swim: 'swim', swimQ: 'swim', swimL: 'long swim' };
 const FOCUS_NAME = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', pull: 'pull', Pull: 'pull', push: 'push', Push: 'push', full: 'full body', Core: 'core' };
+// No race: Thursday's run is tempo, not race pace (main.js raceTabLabel sets it with the race type).
+export const WORDS = { power: 'race power' };
+export function setFit(on) { ROLE_NAME.runQ = on ? 'tempo run' : 'race-pace run'; WORDS.power = on ? 'tempo' : 'race power'; }
 export const sessionName = (it) => (isStr(it) ? `${it.kind === 'tonal' ? 'Tonal' : 'gym'} ${FOCUS_NAME[it.focus] || 'strength'}` : ROLE_NAME[it.role] || KIND_LABEL[it.kind]?.toLowerCase() || 'workout');
 const wdName = (d) => parse(d).toLocaleDateString('en-US', { weekday: 'short' });
 // "intervals" is plural.
@@ -1024,7 +1039,7 @@ function foldIn(p, item, d, was, { today, fallback, doneToday, roomOf = null, ra
   const into = sessionName(t);
   const folded = [...(e.folded || []), { from: d, id: item.id, min: add, name: sessionName(item), into }];
   const q = { ...p, edits: { ...p.edits, [t.id]: { ...e, folded, rp: Math.min(30, folded.reduce((s, f) => s + f.min, 0)) } } };
-  return { plan: q, note: `${cap(was)} was missed — no day this week keeps 48 h from your other hard sessions, so it goes into ${t.date === today ? 'today' : `${wdName(t.date)}`}'s ${into} instead: +${add} min at race power.` };
+  return { plan: q, note: `${cap(was)} was missed — no day this week keeps 48 h from your other hard sessions, so it goes into ${t.date === today ? 'today' : `${wdName(t.date)}`}'s ${into} instead: +${add} min at ${WORDS.power}.` };
 }
 // A long run that finds no day: its endurance goes into the next easy ride instead (the bike is the cheapest place for
 // aerobic time — runners who swapped easy running for riding kept their race times): 90 min at home, 75 offshore or

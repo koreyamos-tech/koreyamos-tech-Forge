@@ -202,7 +202,7 @@ for (const rt of ['10k', '5k', 'half', 'marathon']) {
 {
   const bad = [];
   let made = 0, easier = 0, folded = 0;
-  for (const raceType of ['703', '10k', 'bike', 'duathlon']) {
+  for (const raceType of ['703', '10k', 'bike', 'duathlon', 'fit', 'fitrun', 'fittri', 'fitdu']) {
     const plan = { ...P.defaultPlan(), raceType, since: '2026-12-28', hitches: [{ id: 'h', start: '2027-01-06', end: '2027-01-19', shift: 'nights', swapAt: '2027-01-13' }] };
     for (let d = '2026-12-28'; d <= '2027-01-31'; d = P.addDays(d, 1)) {
       const today = P.addDays(d, 1);

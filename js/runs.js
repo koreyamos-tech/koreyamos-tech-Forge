@@ -16,11 +16,11 @@ export const VARIANTS = ['Easier', 'Productive', 'Harder'];
 export const LENGTHS = [30, 40, 50, 60, 75, 90];
 
 const WHY = {
-  endurance: 'Easy aerobic running builds the engine and the durability for the 21 km without costing recovery for the key sessions.',
+  endurance: 'Easy aerobic running builds the engine and the durability for longer runs without costing recovery for the key sessions.',
   tempo: 'Moderate-zone running (80–90% CP) raises the power you can hold comfortably for a long time.',
   sweetspot: 'Sweet Spot (88–92% CP) sits just under threshold: it lifts your CP almost as much as threshold work but costs far less recovery, so you can do more of it.',
   threshold: 'Threshold work (90–100% CP) lifts your CP — the ceiling every other zone hangs from.',
-  vo2: 'Short hard repeats (100–115% CP) raise your top end, which makes race power feel easier.',
+  vo2: 'Short hard repeats (100–115% CP) raise your top end, which makes every effort below it feel easier.',
 };
 
 // n repeats of (work + rest) in the time between warm-up and cool-down: work shrinks (to ≥ 1.5 min) when the run is
@@ -47,8 +47,8 @@ function build(type, v, min, { lift = 0, more = 0 } = {}) {
     if (v === 0) return { name: `Easy run ${min} min`, steps: [R(5, 0.6, 0.74, 'Warm-up'), S(main, 0.74, 'Easy'), ...cool], desc: 'Conversational the whole way.' };
     if (v === 1) return { name: `Steady run ${min} min`, steps: [R(5, 0.6, 0.76, 'Warm-up'), S(main, 0.77, 'Steady'), ...cool], desc: 'Top of the Easy zone — relaxed but purposeful.' };
     const fin = Math.min(15, Math.max(8, Math.round(main * 0.2)));
-    return { name: `Steady + race-power finish ${min} min`, steps: [R(5, 0.6, 0.76, 'Warm-up'), S(main - fin, 0.77, 'Steady'), S(fin, 0.85, '70.3 run power'), ...cool],
-      desc: 'Steady, then the last minutes at race power — holding form when tired.' };
+    return { name: `Steady + strong finish ${min} min`, steps: [R(5, 0.6, 0.76, 'Warm-up'), S(main - fin, 0.77, 'Steady'), S(fin, 0.85, 'Tempo finish'), ...cool],
+      desc: 'Steady, then the last minutes strong, holding form when tired.' };
   }
   if (type === 'tempo') {
     const [work, rest, p] = [[8, 2, 0.84], [10, 2, 0.86], [15, 3, 0.87]][v];

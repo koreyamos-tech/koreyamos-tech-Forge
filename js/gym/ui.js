@@ -69,7 +69,7 @@ const prefsOf = (p) => ({ ...state.prefs, goal: goalOf(p), exclude: neverOf(p) }
 const focusOf = (p) => (G.SPLITS[p?.split] ? p.split : 'auto');
 const neverAgain = (id, p = profile()) => savePlace({ exclude: [...new Set([...neverOf(p), id])] }, [p.id]);
 export const placeName = (n) => String(n || '').replace(/ · /g, ' ');
-const goalName = (k) => (k === 'tri' ? `${H.raceShort?.() || '70.3'} race` : G.GOALS[k].label);
+const goalName = (k) => (k === 'tri' ? (H.raceShort?.() === 'Fitness' ? 'Endurance' : `${H.raceShort?.() || '70.3'} race`) : G.GOALS[k].label);   // 'Fitness' = no race
 // Picking a gym is not an edit: it must never make this device's copy of the equipment look newer than another's.
 // Undo is for the ticks just made, not ones from hours ago.
 const undoable = (p) => ui.eqWas?.id === p.id && Date.now() - ui.eqWas.t < 6e5;

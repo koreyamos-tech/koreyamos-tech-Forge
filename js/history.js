@@ -37,27 +37,27 @@ const LEG_MUSCLES = ['Quads', 'Glutes', 'Hamstrings', 'Calves'];
 export function effectOf(a, { ftp, cp, rest, max, race = null } = {}) {
   const R = race || { short: 'race', sports: ['swim', 'bike', 'run'], dist: {} };
   const leg = (k) => (R.dist?.[k] ? ` for the ${km(R.dist[k])} ${k}` : '');
-  const sport = a.source === 'gym' || a.sport === 'strength' ? 'strength' : a.sport;
+  const sport = a.source === 'gym' || a.sport === 'strength' ? 'strength' : a.sport, F = !!R.fit;   // no race: what it does for him, not for a race
   if (sport === 'strength') {
     const ms = a.muscleSets || {};
     const legs = LEG_MUSCLES.reduce((t, m) => t + (ms[m] || 0), 0);
     const all = Object.values(ms).reduce((t, v) => t + v, 0);
-    if (all && legs / all >= 0.5) return { label: 'Leg strength', why: `Stronger legs hold form late in the ${R.short} and cut injury risk` };
-    if (all) return { label: 'Upper-body strength', why: `Posture and core for the ${R.short} — arms and back keep you upright when tired` };
-    return { label: 'Strength', why: `Durability for the ${R.short}` };
+    if (all && legs / all >= 0.5) return { label: 'Leg strength', why: F ? 'Stronger legs make every ride and run cheaper' : `Stronger legs hold form late in the ${R.short} and cut injury risk` };
+    if (all) return { label: 'Upper-body strength', why: F ? 'Posture and core: arms and back keep you upright when tired' : `Posture and core for the ${R.short} — arms and back keep you upright when tired` };
+    return { label: 'Strength', why: F ? 'Strength and durability' : `Durability for the ${R.short}` };
   }
-  if (sport === 'swim') return { label: 'Swim', why: `Skill and fitness toward the ${R.dist?.swim ? km(R.dist.swim) + ' ' : ''}swim` };
+  if (sport === 'swim') return { label: 'Swim', why: F ? 'Swim skill and fitness' : `Skill and fitness toward the ${R.dist?.swim ? km(R.dist.swim) + ' ' : ''}swim` };
   const I = intensityOf(a, { ftp, cp, rest, max });
   const x = I?.x ?? 0.7, mins = (a.summary?.secs || 0) / 60;
   const longish = mins >= (sport === 'run' ? 75 : 120);
   const what = sport === 'run' ? 'run' : 'bike';
   // Bike for a run-only race still builds the engine without the pounding.
-  if (sport === 'bike' && R.sports && !R.sports.includes('bike')) return { label: x >= 0.85 ? 'Hard aerobic' : 'Aerobic', why: `Aerobic fitness for the ${R.short} without running impact` };
+  if (sport === 'bike' && R.sports && !R.sports.includes('bike')) return { label: x >= 0.85 ? 'Hard aerobic' : 'Aerobic', why: F ? 'Aerobic fitness without running impact' : `Aerobic fitness for the ${R.short} without running impact` };
   if (x < 0.6) return { label: 'Recovery', why: 'Easy movement — helps you absorb the hard days' };
-  if (x < 0.76) return { label: longish ? 'Long endurance' : 'Endurance', why: longish ? `Durability${leg(what)} — the base the whole race sits on` : `Aerobic base${leg(what)}: more fat burning, easier long efforts` };
-  if (x < 0.86) return { label: 'Tempo · race effort', why: `Practises ${R.short} effort${leg(what)} — muscular endurance at race pace` };
-  if (x < 0.97) return { label: 'Threshold', why: `Raises the ${what === 'run' ? 'power you can run at (CP)' : 'power you can hold (FTP)'} — race pace feels easier` };
-  return { label: 'VO2 max', why: `Raises your ceiling — everything below it, race pace included, gets easier` };
+  if (x < 0.76) return { label: longish ? 'Long endurance' : 'Endurance', why: longish ? `Durability${leg(what)} — the base ${F ? 'everything' : 'the whole race'} sits on` : `Aerobic base${leg(what)}: more fat burning, easier long efforts` };
+  if (x < 0.86) return F ? { label: 'Tempo', why: 'Muscular endurance: strong, controlled work' } : { label: 'Tempo · race effort', why: `Practises ${R.short} effort${leg(what)} — muscular endurance at race pace` };
+  if (x < 0.97) return { label: 'Threshold', why: `Raises the ${what === 'run' ? 'power you can run at (CP)' : 'power you can hold (FTP)'}${F ? '' : ' — race pace feels easier'}` };
+  return { label: 'VO2 max', why: `Raises your ceiling — everything below it${F ? '' : ', race pace included,'} gets easier` };
 }
 
 // Monday of the week a date (ISO) falls in.
