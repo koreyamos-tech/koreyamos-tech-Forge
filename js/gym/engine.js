@@ -604,8 +604,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   if (est() < minutes * 57) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
   if (est() < minutes * 57 && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
   // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
-  // An easy day lasts its minutes too (Korey: strength "no shorter" than 30) — by small lifts, never more sets. Race week stays short.
-  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < minutes * (blocks.length > maxLifts && !easy ? 54 : 57); k++) {
+  // An easy day is lighter, so shorter than the card — but never under half an hour (Korey: "no shorter"). Race week stays short.
+  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? 30 : minutes) * (blocks.length > maxLifts && !easy ? 54 : 57); k++) {
     const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
     const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
