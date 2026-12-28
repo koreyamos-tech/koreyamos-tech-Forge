@@ -4421,6 +4421,12 @@ function noLegsWhy() {
   const next = P.itemsOn(pl, n, settings.location), legs = next.find(P.legsItem), key = next.find((i) => P.keyItem(i) && (i.kind === 'run' || i.kind === 'bike'));
   return legs ? 'a leg day is planned for tomorrow' : key ? `they stay fresh for tomorrow’s ${P.sessionName(key)}` : '';
 }
+// When each muscle group was last trained before the days a plan check looks at (`acts`): a group left for two weeks goes first.
+function lastTrained(today) {
+  const out = {}, acts = actsByDate(P.addDays(today, -45), P.addDays(today, -9));
+  for (const d of Object.keys(acts).sort()) for (const a of acts[d]) for (const g of a.groups || []) out[g] = d;
+  return out;
+}
 function actsByDate(from, to) {
   const out = {};
   const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
@@ -4576,7 +4582,7 @@ function runCompensate() {
       return rpMin(workoutById(`${base}:rp${cur + n}`)) - rpMin(workoutById(cur ? `${base}:rp${cur}` : base));
     } catch { return 0; }
   };
-  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan });
+  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan, last: lastTrained(today) });
   r.plan.comp.ran = today;
   gym.setPlan(r.plan);
   if (r.notes.length) {

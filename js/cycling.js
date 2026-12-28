@@ -272,7 +272,7 @@ export function phaseOn(date, cyc = {}) {
   const t = isoDay(date);
   let phase, week, recovery;
   if (cyc.event && isoDay(cyc.event) >= t) {
-    const wk = Math.floor((isoDay(cyc.event) - t) / (7 * DAYMS));   // weeks to go (0 = race week)
+    const wk = Math.floor((isoDay(cyc.event) - t + 72e5) / (7 * DAYMS));   // weeks to go (0 = race week)
     if (wk === 0) return { phase: 'Race week', week: 0, recovery: false, taper: true };
     if (wk <= 6) { phase = 'Specialty'; week = 7 - wk; }
     else if (wk <= 14) { phase = 'Build'; week = 15 - wk; }
@@ -280,7 +280,7 @@ export function phaseOn(date, cyc = {}) {
     recovery = phase !== 'Specialty' ? (wk % 4 === 3) : wk === 3;
     return { phase, week, recovery, weeksToGo: wk, taper: wk <= 1 };
   }
-  const n = Math.floor((t - isoDay('2026-01-05')) / (7 * DAYMS));   // Monday-anchored
+  const n = Math.floor((t - isoDay('2026-01-05') + 72e5) / (7 * DAYMS));   // Monday-anchored (2 h of slack: summer time is an hour short)
   const c = ((n % 12) + 12) % 12;
   phase = c < 6 ? 'Base' : c < 10 ? 'Build' : 'Specialty';
   week = c < 6 ? c + 1 : c < 10 ? c - 5 : c - 9;
