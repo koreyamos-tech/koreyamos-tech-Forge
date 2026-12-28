@@ -2584,7 +2584,8 @@ function noteCp(from, to, method, more = {}) { cyc().cpLog = [{ at: Date.now(), 
 // When it last changed, when it last went up, when runs alone raised it, and the steps carried over that change.
 function cpChanges() {
   const c = CPS.changesOf(cpLog(), settings.cp); if (c) return c;
-  const log = settings.fitLog || []; let since = 0, up = 0, start = 0;
+  // From before that log was kept: the fitness record, up to the log's first line when that one was undone.
+  const L = cpLog(), first = L[L.length - 1], log = (settings.fitLog || []).filter((x) => !(first?.undone && first.from === settings.cp) || x.at < first.at); let since = 0, up = 0, start = 0;
   for (let i = 1; i < log.length; i++) if (log[i].cp !== log[i - 1].cp) { since = log[i].at; start = log[i].carry || 0; if (log[i].cp > log[i - 1].cp) up = log[i].at; }
   return { since, up, raised: 0, start };
 }

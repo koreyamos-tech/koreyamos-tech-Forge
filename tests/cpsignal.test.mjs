@@ -31,7 +31,7 @@ r = S(easy3, { summed: 0.04 }); ok(r.dir === 'test' && /4%/.test(r.why), 'two ra
 ok(S(easy3, { hold: true }).dir === null, 'taper, race week: nothing moves'); ok(S(easy3, { since: now - 12 * DAY }).n === 2, 'runs from before the last change don’t count again');
 ok(S([[3, 214, 152, 6, 7, 180], [10, 214, 151, 6, 7, 180], [17, 214, 153, 6, 7, 180]]).n === 0 && S([[3, 190, 142, 5, 1, 1800]]).n === 0, '3-minute repeats and a long run at 88% say nothing about CP');
 const word = (feel, hr = 152) => S(easy3.map((x) => [x[0], x[1], hr, null, 5, 360, { rpe: null, feel }]));
-ok(word('good').dir === null && word('good').effort === 0 && word('good').rpe === null, 'old answers in words: Good means as it should be, so nothing moves'); ok(word('easy').dir === null, 'Too easy three times still isn’t a number: no raise without two real ones');
+ok(word('good').dir === null && word('good').effort === 0 && word('good').rpe === null && S([[3, 214, 152, 6]]).rpe === 6, 'old answers in words: Good means as it should be, so nothing moves'); ok(word('easy').dir === null, 'Too easy three times still isn’t a number: no raise without two real ones');
 ok(S([[3, 214, 152, 6], [10, 214, 152, 5], [17, 214, 152, null, 5, 360, { rpe: null, feel: 'easy' }]]).dir === 'up', 'two numbers and one Too easy agree');
 ok(S(easy3, { proven: now - 2 * DAY }).n === 0 && S(easy3, { proven: now - 12 * DAY }).n === 2, 'a test settles what came before it, even one that changed nothing');
 ok(S([[3, 231, 158, 7, 5, 240], [10, 231, 158, 7, 5, 240], [17, 231, 158, 7, 5, 240]]).n === 0, 'VO2 5×4 at 107% isn’t threshold work'); ok(S([[3, 214, 152, 6, 3, 303]]).n === 1, '3×5 counts, even with a rep a few seconds short');

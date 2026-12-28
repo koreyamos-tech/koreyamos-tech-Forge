@@ -62,7 +62,7 @@ export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastU
     list.push({ at: e.at, name: e.name || '', p: Math.round(r.p), pct, rpe, said, eff: rpe - should, hr: r.hr ? Math.round(r.hr) : null, d, off: d != null && Math.abs(d) >= R.misread, miss, fail: e.feel === 'fail' });
   }
   const good = list.filter((x) => !x.miss), beats = good.filter((x) => x.d != null && !x.off).map((x) => x.d), bad = list.filter((x) => x.miss && now - x.at < 14 * DAY);
-  const n = good.length, need = R.need, told = good.filter((x) => x.said), rpe = told.length >= 2 ? Math.round(mean(told.map((x) => x.rpe)) * 10) / 10 : null, effort = mean(good.map((x) => x.eff)), hr = beats.length >= 2 ? mean(beats) : null, last = good[n - 1];
+  const n = good.length, need = R.need, told = good.filter((x) => x.said), rpe = told.length ? Math.round(mean(told.map((x) => x.rpe)) * 10) / 10 : null, effort = mean(good.map((x) => x.eff)), hr = beats.length >= 2 ? mean(beats) : null, last = good[n - 1];
   const out = { dir: null, pct: 0, n, need, hr: hr == null ? null : Math.round(hr * 10) / 10, effort: effort == null ? null : Math.round(effort * 10) / 10, rpe, miss: list.length - n, usual: !!usual, list, why: '' };
   const say = (dir, why, pct = 0) => ({ ...out, dir, why, pct });
   const days = `your last ${n} hard runs`;
@@ -73,7 +73,7 @@ export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastU
   if (n < need) return out;
   const fell = trend?.real && trend.pct < 0, light = effort <= R.effort && last.eff <= 0.5;
   // Heart rate is there and isn't above his usual, and the easy runs don't say the opposite.
-  if (light && rpe != null && hr != null && hr <= R.hr && !fell) {
+  if (light && told.length >= 2 && hr != null && hr <= R.hr && !fell) {
     const why = `on ${days} you held ${Math.round(mean(good.map((x) => x.pct)) * 100)}% of CP, it felt like ${rpe} of 10, and your heart rate was ${hr <= -1 ? `${Math.round(-hr)} beat${Math.round(-hr) === 1 ? '' : 's'} under` : 'at'} your usual`;
     // Twice in a row on runs alone: proof first.
     if (raised && now - raised >= R.gap * DAY && now - raised < R.proof * DAY) return say('test', `Your runs raised CP ${Math.round((now - raised) / DAY / 7)} weeks ago and say it’s higher again: ${why}. Time to prove it.`);
