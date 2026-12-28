@@ -4,7 +4,7 @@
   "webDir": "www",
   "ios": {
     "contentInset": "never",
-    "backgroundColor": "#121316"
+    "backgroundColor": "#050606"
   },
   "plugins": {
     "BluetoothLe": {

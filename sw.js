@@ -1,6 +1,6 @@
 // Network-first so updates show up right away; cached copy keeps workouts running on weak rig internet.
 // Only page navigations fall back to index.html — scripts never get HTML in their place.
-// Every new version saves the whole app (SHELL, ~1.7 MB) in the background, so nothing depends on which screens were opened.
+// Every new version saves the whole app (SHELL, ~2.9 MB) in the background, so nothing depends on which screens were opened.
 // The 2 MB anatomy model lives in its own cache that survives app updates; Settings → "Ready for offshore" fetches it.
 const CACHE = 'forge-v76';
 const MODELS = 'forge-models-v1';

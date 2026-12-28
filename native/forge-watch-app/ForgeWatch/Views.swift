@@ -16,7 +16,9 @@ let numFont: String? = {
     CTFontManagerRegisterGraphicsFont(f, nil)
     return f.postScriptName as String?
 }()
-func num(_ size: CGFloat) -> Font { numFont.map { Font.custom($0, fixedSize: size) } ?? Font.system(size: size, weight: .semibold).monospacedDigit() }
+func num(_ size: CGFloat) -> Font {
+    numFont.map { Font.custom($0, fixedSize: size) } ?? Font.system(size: size / 1.3, weight: .semibold).width(.compressed).monospacedDigit()
+}
 
 // The one thing to do on a screen: solid ice, dark label.
 struct IceButton: ButtonStyle {
@@ -41,7 +43,7 @@ struct StoneBar: View {
     let lit: Bool
     var body: some View {
         Color.clear.frame(height: height)
-            .overlay(alignment: .top) { Image(lit ? "Ice" : "Rock").resizable().scaledToFill() }
+            .overlay(alignment: .top) { Image(decorative: lit ? "Ice" : "Rock").resizable().scaledToFill().allowsHitTesting(false) }
             .clipped()
     }
 }
@@ -105,7 +107,7 @@ struct HomeView: View {
                 if let t = ctx.todayWorkout {
                     NavigationLink { StartView(workout: t) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(ctx.runDoneToday ? "Today, done ✓" : "Today").font(.caption2).foregroundStyle(ctx.runDoneToday ? ice : ice)
+                            Text(ctx.runDoneToday ? "Today, done ✓" : "Today").font(.caption2).foregroundStyle(ctx.runDoneToday ? .secondary : ice)
                             Text(t.name).font(.headline)
                             Text("\(t.mins) min · \(t.cat)").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -152,7 +154,7 @@ struct HomeView: View {
             .scrollContentBackground(.hidden)
             .background(alignment: .top) {
                 GeometryReader { g in
-                    Image("Wolf").resizable().scaledToFill().frame(width: g.size.width, height: g.size.width)
+                    Image(decorative: "Wolf").resizable().scaledToFill().frame(width: g.size.width, height: g.size.width * 0.86, alignment: .top).clipped()
                         .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
                 }
                 .ignoresSafeArea()
@@ -350,7 +352,7 @@ struct RaceMetrics: View {
                     let g = o?.gap ?? 0
                     Text(g >= 0 ? "AHEAD" : "BEHIND").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                     Text(fmtGap(g)).font(num(32))
-                        .foregroundStyle(g >= -3 ? ice : g >= -20 ? amber : ice).lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(g >= -3 ? ice : g >= -20 ? amber : coral).lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             ZStack {
@@ -359,7 +361,7 @@ struct RaceMetrics: View {
                 VStack(spacing: 0) {
                     Text(wm.raceNote ?? word).font(.system(size: 15, weight: .heavy)).foregroundStyle(wm.raceNote == nil ? color : amber)
                         .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 6)
-                    Text(p.map(String.init) ?? "--").font(num(62)).minimumScaleFactor(0.6)
+                    Text(p.map(String.init) ?? "--").font(num(62)).minimumScaleFactor(0.5)
                         .accessibilityLabel("\(p.map(String.init) ?? "no") watts")
                     if let o = o, !o.done {
                         Text("\(o.lo)–\(o.hi) W").font(.system(size: 15, weight: .semibold).monospacedDigit())
@@ -485,7 +487,7 @@ struct RunMetrics: View {
                         Text(s.label.isEmpty ? "Step" : s.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
                     }
                     Spacer(minLength: 2)
-                    Text(fmtTime(left)).font(num(36))
+                    Text(fmtTime(left)).font(num(30))
                         .foregroundStyle(left <= 10 ? amber : Color.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .accessibilityLabel("\(fmtTime(left)) left in this interval")
@@ -513,7 +515,7 @@ struct RunMetrics: View {
                     }
                     // Tap the number: live / 5 s / 10 s average (shown after the range).
                     Text(p.map(String.init) ?? "--").font(num(84)).padding(.vertical, -9)
-                        .minimumScaleFactor(0.6)
+                        .lineLimit(1).minimumScaleFactor(0.5)
                         .contentShape(Rectangle()).onTapGesture { wm.cyclePowerWindow() }
                         .accessibilityLabel("\(p.map(String.init) ?? "no") watts, \(wm.powerWindow <= 1 ? "live" : "\(wm.powerWindow) second average")")
                         .accessibilityAddTraits(.isButton).accessibilityHint("Changes the averaging")
@@ -685,7 +687,7 @@ struct RideView: View {
         VStack(spacing: 6) {
             Text(wm.feedLabel).font(.caption2.bold()).foregroundStyle(ice)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(wm.hr.map(String.init) ?? "--").font(num(76))
+                Text(wm.hr.map(String.init) ?? "--").font(num(76)).lineLimit(1).minimumScaleFactor(0.6)
                 Image(systemName: "heart.fill").foregroundStyle(coral)
             }
             Text(link.reachable ? "Sending to iPhone" : "Open Forge on iPhone").lineLimit(1).minimumScaleFactor(0.7)
@@ -882,11 +884,11 @@ struct SwimMetrics: View {
                     RoundedRectangle(cornerRadius: 4).fill((s.isRest ? stone : ice).opacity(0.25))
                     VStack(spacing: 0) {
                         if s.isRest {
-                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(num(62))
+                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(num(62)).lineLimit(1).minimumScaleFactor(0.6)
                             Text("then \(nextLabel)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         } else {
                             let left = max(0, wm.swimNeed(s) - (wm.swimDist - wm.swimStepStartDist))
-                            Text("\(Int(left))").font(num(62))
+                            Text("\(Int(left))").font(num(62)).lineLimit(1).minimumScaleFactor(0.6)
                             Text("\(unit) to go of \(Int(wm.swimNeed(s)))").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
@@ -898,7 +900,7 @@ struct SwimMetrics: View {
                     Spacer()
                 }
                 VStack(spacing: 0) {
-                    Text("\(Int(wm.swimDist))").font(num(72))
+                    Text("\(Int(wm.swimDist))").font(num(72)).lineLimit(1).minimumScaleFactor(0.6)
                     Text("\(unit) · \(lengths) lengths").font(.caption2).foregroundStyle(.secondary)
                 }
                 .frame(maxHeight: .infinity)
@@ -1141,7 +1143,7 @@ struct LeftRow: View {
     private func cell(_ s: String, on: Bool, step: Int, small: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(spacing: 1) {
-                Text(s).font(small ? .system(size: 11, weight: .semibold) : num(26)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(on ? ice : .white)
+                Text(s).font(small ? .system(size: 11, weight: .semibold) : num(22)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(on ? ice : .white)
                 StoneBar(height: CGFloat(5 + step * 5), lit: on)
             }
             .frame(maxWidth: .infinity, minHeight: 42, alignment: .bottom).contentShape(Rectangle())
@@ -1167,7 +1169,7 @@ struct MissedView: View {
             HStack(spacing: 8) {
                 Button { got = Double(max(by, n - by)) } label: { Image(systemName: "minus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
                 VStack(spacing: -2) {
-                    Text("\(n)").font(num(56))
+                    Text("\(n)").font(num(56)).lineLimit(1).minimumScaleFactor(0.6)
                     Text("of \(m.planned)\(m.timed ? " s" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)

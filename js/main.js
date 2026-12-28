@@ -670,7 +670,7 @@ function openWorkout(w, opts = {}) {
       ${devices.hr?.state === 'connected' ? '' : `<button class="btn ghost" data-act="hr">Add heart-rate strap (optional)</button>`}
     </div>`}
     ${w.sport === 'run' && !w.free && watchLink() ? '<button class="btn" style="width:100%;margin-bottom:8px" data-act="where">Start on Apple Watch or phone…</button>' : ''}
-    <button class="btn primary" style="width:100%;padding:15px;font-size:17px" data-act="go" ${ready || w.sport === 'bike' ? '' : 'disabled'}>${ready || w.sport === 'bike' ? 'Start workout' : `Connect ${needLbl} to start`}</button>
+    <button class="btn primary sheet-go" style="width:100%;padding:15px;font-size:17px" data-act="go" ${ready || w.sport === 'bike' ? '' : 'disabled'}>${ready || w.sport === 'bike' ? 'Start workout' : `Connect ${needLbl} to start`}</button>
   `, (body) => {
     $('[data-act=where]', body)?.addEventListener('click', () => { closeSheet(); chooseWhere(w, null); });
     $('[data-act=conn]', body)?.addEventListener('click', () => connect(role));
@@ -684,7 +684,7 @@ function sheet(html, bind) {
   const body = $('#sheet-body');
   body.onclick = null; body.onchange = null; body.oninput = null;   // a handler left by the previous sheet must not fire here
   body.innerHTML = html;
-  $('#sheet').hidden = false;
+  $('#sheet').hidden = false; body.scrollTop = 0;
   bind?.($('#sheet-body'));
 }
 function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; }
@@ -968,7 +968,7 @@ function finishOverview(ride) {
   // Calories ≈ kJ of work (cycling and Stryd running: ~24% efficiency cancels the kJ→kcal factor). Progress vs this
   // sport's earlier sessions (history doesn't hold this one yet).
   const prog = finishProgress(s, ride.sport, history.filter((h) => h.id !== ride.id), Date.now());
-  el.innerHTML = `<h2>${isRun ? 'Run' : 'Ride'} done</h2>
+  el.innerHTML = `<h2>${isRun ? 'Run' : 'Ride'} done</h2><img class="wolf" src="img/face.webp" alt="">
     <div class="sub">${esc(ride.name)} · ${fmtDur(s.secs)}</div>
     <div class="ft">
       <div><b>${s.distance ? (s.distance / 1609.34).toFixed(2) : '0.00'}</b><span>${isRun ? 'miles' : 'miles (virtual)'}</span></div>
@@ -1091,7 +1091,7 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
       g.fillStyle = '#ff7060'; g.beginPath(); g.arc(lx, ly, 3.5, 0, Math.PI * 2); g.fill();
       if (cursor != null) {
         g.font = '600 13px "Sofia Sans", system-ui, sans-serif'; g.textBaseline = 'middle';
-        const label = `♥ ${last.hr}`, tw = g.measureText(label).width;
+        const label = `♥\uFE0E ${last.hr}`, tw = g.measureText(label).width;
         const tx = Math.min(W - tw - 4, lx + 7), ty = Math.max(9, Math.min(H - 9, ly));
         g.fillStyle = 'rgba(5,6,6,.82)'; g.fillRect(tx - 3, ty - 9, tw + 6, 18);
         g.fillStyle = '#ff7060'; g.fillText(label, tx, ty);
@@ -2263,7 +2263,9 @@ function todayContext() {
   const { f } = fatigueMod.fatigueNow(tc, fatigueActs());
   const strengthDone = [...(tc?.workouts || []), ...gym.asTonalLike()];
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
-  const items = cyc().plan.event === today ? [] : P.itemsOn(pl, today, settings.location);   // race day: the race is all there is
+  // The shift he picked at the top (it follows the hitch by itself once a day) says which gym today's strength is in.
+  const here = (it) => (it.kind === 'gym' && !it.added && loc === 'hitch' && ['days', 'nights'].includes(it.profile) && ['days', 'nights'].includes(settings.shift) ? { ...it, profile: settings.shift } : it);
+  const items = cyc().plan.event === today ? [] : P.itemsOn(pl, today, settings.location).map(here);   // race day: the race is all there is
   const { planned, extra } = matchDone(items, actsByDate(today, today)[today] || []);
   // What each of today's items resolves to (shared with the calendar).
   ui.todayRes = {};
@@ -2968,13 +2970,13 @@ function setWhere(v) {
     const pl = gym.planState(), today = P.iso(), at = settings.location;
     if (P.locationOn(pl, today, at) !== at || pl.locOverride?.[today]) gym.setPlan({ ...pl, locOverride: { ...(pl.locOverride || {}), [today]: at } });
   };
-  if (planPull) planPull.finally(() => { put(); checkPlan(); renderToday(); renderCalendarTab(); }); else put();
+  if (planPull) planPull.finally(() => { put(); checkPlan(); renderToday(); renderCalendarTab(); showLift(); }); else put();
   if (v !== 'home') { settings.shift = v; if (gym.profiles().some((p) => p.id === v)) gym.prepare({ profile: v }); }
   store.saveSettings(settings);
-  markWhere();
+  markWhere(); ui.gymFor = null;
   if (devices.trainer && devices.trainer.state !== 'connected') devices.trainer = null;
   if (settings.simulate && devices.trainer) { devices.trainer.disconnect(); devices.trainer = null; }
-  checkPlan(); renderList(); renderToday();
+  checkPlan(); renderList(); renderToday(); showLift();
   if ($('#view-race').classList.contains('active')) renderRaceTab();
 }
 
@@ -3310,20 +3312,12 @@ function plannedStrainLoad(planned) {
   }
   return Math.round(L);
 }
+// Strain on the same straight band as the live ride: the target range, and where today stands.
 function strainGauge(d) {
-  const W = 220, cx = 110, cy = 112, R = 92, a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
-  const ang = (v) => a0 + (a1 - a0) * Math.min(1, Math.max(0, v / SX.MAX));
-  const pt = (a, r = R) => [cx + r * Math.cos(a), cy + r * Math.sin(a)];
-  const arc = (v0, v1, r = R) => { const [x0, y0] = pt(ang(v0), r), [x1, y1] = pt(ang(v1), r); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${ang(v1) - ang(v0) > Math.PI ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
-  const col = d.standing.state === 'in' ? 'var(--good)' : d.standing.state === 'over' ? 'var(--bad)' : 'var(--ember)';
-  return `<svg class="sx-g" viewBox="0 0 ${W} 190" role="img" aria-label="Strain ${d.strain} of target ${d.target.lo} to ${d.target.hi}">
-    <path d="${arc(0, SX.MAX)}" stroke="var(--line)" stroke-width="14" fill="none" stroke-linecap="round"/>
-    <path d="${arc(d.target.lo, d.target.hi, R + 13)}" stroke="var(--good)" stroke-width="6" fill="none" stroke-linecap="round" opacity=".9"/>
-    ${d.strain > 0 ? `<path d="${arc(0, d.strain)}" stroke="${col}" stroke-width="14" fill="none" stroke-linecap="round"/>` : ''}
-    <text x="${cx}" y="${cy - 2}" text-anchor="middle" class="sx-v">${d.strain.toFixed(1)}</text>
-    <text x="${cx}" y="${cy + 22}" text-anchor="middle" class="sx-u">of ${d.target.lo.toFixed(1)}–${d.target.hi.toFixed(1)} target</text>
-    ${[0, 7, 14, 21].map((v) => { const [x, y] = pt(ang(v), R - 22); return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" class="sx-t">${v}</text>`; }).join('')}
-  </svg>`;
+  const at = (v) => `${Math.min(100, Math.max(0, v / SX.MAX * 100)).toFixed(1)}%`, in_ = d.standing.state;
+  return `<div class="sx-now"><b>${d.strain.toFixed(1)}</b><span>target ${d.target.lo.toFixed(1)}–${d.target.hi.toFixed(1)}</span></div>
+    <div class="g-bar sx-bar s-${in_}" role="img" aria-label="Strain ${d.strain.toFixed(1)} of target ${d.target.lo.toFixed(1)} to ${d.target.hi.toFixed(1)}"><i style="left:${at(d.target.lo)};width:${((d.target.hi - d.target.lo) / SX.MAX * 100).toFixed(1)}%"></i><b style="left:${at(d.strain)}"></b></div>
+    <div class="sx-ends"><span>0</span><span>${SX.MAX}</span></div>`;
 }
 function renderStrain() {
   const el = $('#strain-card'); if (!el) return;
@@ -3619,7 +3613,13 @@ function ridePhase(date) {
 // The calendar plan syncs newest-wins as a whole, so the race switch is set only after a pull has brought this
 // device the other devices' plan (Fable: a stale plan stamped at start-up could win over newer edits made elsewhere).
 // Offline (pull failed) it still runs: the race week matters more than a possible edit from another device.
-function afterPlanPull() { try { startLegs(); syncRaceToPlan(); } catch (e) { console.warn(e); } }
+// Only once this phone has the other one's settings: a fresh install would stamp its empty ones as the newest and wipe
+// the goal, the never-suggest list and the Tonal settings everywhere.
+function goalOnce() {
+  if (settings.relayUrl && !gym.pullOk()) return;
+  if (gym.planState().tri !== false && gym.goalOnce('tri', 'triGoalSet')) setTimeout(() => toast(`Strength goal set for your ${T.raceOf(raceType()).short}: heavy legs, 4–6 reps`), 1500);
+}
+function afterPlanPull() { try { goalOnce(); startLegs(); syncRaceToPlan(); } catch (e) { console.warn(e); } }
 // The race was saved, changed or cleared here: into the plan — after a plan pull that's on its way (it runs afterPlanPull
 // itself; written now, this older copy would replace the other device's newer one) — and the plan is checked again.
 function raceToPlan() { if (planPull) planPull.finally(checkPlan); else { syncRaceToPlan(); checkPlan(); } }
@@ -4112,20 +4112,24 @@ function prepareGym(item) {
 }
 // Lift opens where he is: today's planned gym session, else the shift's gym offshore or the Tonal at home, with what
 // that place has saved. Once per situation: a focus, time or place he picks there himself stays when he comes back to it.
+const gymKey = (it = gymToday(), r = it && ui.todayRes[it.id]) => [P.iso(), whereNow(), it?.id, r?.focus || it?.focus, r?.minutes, it?.profile].join('|');
 function openGym() {
-  const it = gymToday(), r = it && ui.todayRes[it.id], at = whereNow(), key = [P.iso(), at, it?.id, r?.focus || it?.focus, r?.minutes, it?.profile].join('|');
+  const it = gymToday(), at = whereNow(), key = gymKey(it);
   if (ui.gymFor === key) return;
   ui.gymFor = key;
   if (it) prepareGym(it); else gym.prepare({ profile: at === 'home' ? null : at, tonal: at === 'home' && homeTonal() });
 }
+// The place was switched in the header while Lift is open: that place's workout.
+function showLift() { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') { openGym(); gym.renderBuilder($('#gym-panel')); } }
 const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');
 // The Tonal as a place on the Lift screen: classes for a focus and length, the plan's own for today first.
-function tonalClasses(focus, minutes) {
+function tonalClasses(focus, minutes, picked) {
   const { plan, planned } = todayContext(), it = planned.find(({ item, act }) => item.kind === 'tonal' && !act)?.item, res = it && ui.todayRes[it.id];
   const auto = focus === 'auto', group = auto ? res?.focus || plan.strength.group : focus;
   const done = [...(tonal.cached()?.workouts || []), ...gym.asTonalLike()];
   const list = pickTonalList(ui.lib?.[group], done, auto && plan.strength.light, { seen: settings.tonalSeen || {}, day: P.iso(), minMin: Math.max(20, minutes - 12), maxMin: minutes + 5 });
-  const first = auto && res?.pick;
+  // The plan's own class goes first, unless he set a time here that it doesn't come near.
+  const first = auto && res?.pick && (!picked || Math.abs(res.pick.min - minutes) <= 12 || !list.length) ? res.pick : null;
   return { focus: group, why: String((auto && (res?.why || plan.strength.reason)) || '').replace(/<[^>]+>/g, ''), list: [...(first ? [first] : []), ...list.filter((w) => w.id !== first?.id)].slice(0, 6), loading: !!ui.libLoading };
 }
 function classSheet(w) {
@@ -4168,7 +4172,7 @@ function renderToday() {
       return { legs: false, min: sw.minutes, name: sw.name, kind: `Swim, level ${sw.level}`, meta: `${sw.meters.toLocaleString()} m, about ${sw.minutes} min: freestyle, breaststroke, sidestroke`, pic: swimSVG(sw), go: 'See the swim set', btn: `data-today-swim="${sw.id}"` };
     }
     if (item.kind === 'gym') {
-      return { legs: /^lower/.test(r.focus || ''), min: r.minutes, name: gym.splitLabel(r.focus), kind: `Gym, ${gym.placeName(r.profileName)}`, meta: `${r.minutes} min, built from your equipment and last weights`, why: r.why, go: `Build ${gym.splitLabel(r.focus)}`, btn: `data-today-gym="${item.id}"` };
+      return { legs: /^lower/.test(r.focus || ''), min: r.minutes, name: gym.splitLabel(r.focus), kind: `Gym, ${esc(gym.placeName(r.profileName))}`, meta: `${r.minutes} min, built from your equipment and last weights`, why: r.why, go: `Build ${gym.splitLabel(r.focus)}`, btn: `data-today-gym="${item.id}"` };
     }
     if (item.kind === 'tonal') {
       const pk = r.pick;
@@ -4841,6 +4845,7 @@ function markTabs() {
 // the top the header has no ground of its own.
 function headerClear() {
   $('#top').classList.toggle('clear', window.scrollY < 30 && $('#where-seg').hidden);
+  $('#wolf').classList.toggle('low', ui.view === 'health' || ui.view === 'history');
   $('#wolf').hidden = ui.view === 'body' || (ui.view === 'train' && $('#lib').hidden);   // those two have their own
 }
 window.addEventListener('scroll', headerClear, { passive: true });
@@ -4932,7 +4937,8 @@ gym.init({
   watchLink: () => watchLink(),
   raceShort: () => T.raceOf(raceType()).short,
   // A place's settings changed on the Lift screen: today's card and the plan's minutes follow.
-  onPlace: () => { try { renderToday(); renderCalendarTab(); } catch (e) { console.warn(e); } },
+  // His own change on Lift isn't a new situation: the focus he picked for today stays with it.
+  onPlace: () => { try { renderToday(); renderCalendarTab(); if (ui.gymFor) ui.gymFor = gymKey(); } catch (e) { console.warn(e); } },
   get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet } : null; },
   // A session started on the phone opens on the watch too and stays in step with it (native app only).
   mirrorLift: watchLink() ? { start: (state) => startWatchLift(state), sync: (state) => syncWatchLift(state) } : null,
@@ -4946,7 +4952,7 @@ gym.init({
 });
 // The 70.3 week lifts for the race: heavy 4–6-rep legs, 6–10-rep upper body (goal '70.3', set once; change it any time).
 try { raceTabLabel(); } catch (e) { console.warn(e); }
-if (gym.planState().tri !== false && gym.goalOnce('tri', 'triGoalSet')) setTimeout(() => toast(`Strength goal set for your ${T.raceOf(raceType()).short} — heavy legs, 4–6 reps`), 1500);
+if (!settings.relayUrl) goalOnce();
 syncLocationToPlan();
 markWhere();
 fillSettings();

@@ -41,9 +41,27 @@ function setEquipment(ids, equipment) {
 // equipment, mostly dumbbells, time, focus, goal and the never-suggest list, each saved to that place the moment it's
 // changed. A place that never had its own goal or list follows the shared ones from before (state.prefs).
 function savePlace(patch, ids = [profile().id]) {
-  const now = Date.now();
-  state.profiles = state.profiles.map((x) => (ids.includes(x.id) ? { ...x, ...patch, at: now } : x));
-  state.profilesAt = now; save(); H?.onPlace?.();
+  const now = Date.now(), wait = unseen();
+  state.profiles = state.profiles.map((x) => (ids.includes(x.id) ? { ...x, ...patch, ...(wait ? {} : { at: now }) } : x));
+  if (wait) { early.push({ ids, patch, t: now }); put(EARLY, JSON.stringify(early)); } else state.profilesAt = now;
+  save(); H?.onPlace?.();
+}
+// A change made before this phone has seen the other one's copy (Wi-Fi still connecting): stamped now, this older copy
+// of the place, and this list of places, would replace the newer one as a whole. So the change waits with its own time
+// and goes on top of what the first pull brings, unless that place was changed elsewhere later.
+const EARLY = 'forge.gym.early.v1';
+let early = safe(() => JSON.parse(localStorage.getItem(EARLY)), null) || [], seen = false;
+const unseen = () => { const s = H?.settings?.() || {}; return !seen && !!s.relayUrl && !!s.relayKey; };
+function applyEarly() {
+  seen = true;
+  if (!early.length) return false;
+  for (const e of early) {
+    let hit = false;
+    state.profiles = state.profiles.map((x) => { if (!e.ids.includes(x.id) || (x.at || 0) > e.t) return x; hit = true; return { ...x, ...e.patch, at: e.t }; });
+    if (hit) state.profilesAt = Math.max(state.profilesAt || 0, e.t);
+  }
+  early = []; safe(() => localStorage.removeItem(EARLY));
+  return true;
 }
 const goalOf = (p) => (G.GOALS[p?.goal] ? p.goal : state.prefs.goal);
 const neverOf = (p) => (Array.isArray(p?.exclude) ? p.exclude : state.prefs.exclude || []);
@@ -56,6 +74,8 @@ const goalName = (k) => (k === 'tri' ? `${H.raceShort?.() || '70.3'} race` : G.G
 // Undo is for the ticks just made, not ones from hours ago.
 const undoable = (p) => ui.eqWas?.id === p.id && Date.now() - ui.eqWas.t < 6e5;
 function setActive(id) { state.activeProfile = id; state.activeAt = Date.now(); ui.eqWas = null; }
+// The place a running workout was started for: its plates and dumbbells, not those of the place the Lift screen shows now.
+const livePlace = () => (live && state.profiles.find((x) => x.id === live.profileId)) || profile();
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const sessions = () => state.sessions.filter((s) => !s.deleted && s.endedAt);
 const bodyLb = () => Math.round((H.settings().weight || 82) * 2.20462);
@@ -72,7 +92,7 @@ async function relay(path, body) {
   if (!r.ok) throw new Error(`relay ${r.status}`);
   return r.json();
 }
-async function push() { try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: false }); } } catch (e) {} }
+async function push() { try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: applyEarly() }); } } catch (e) {} }
 // Did the last pull reach the relay (or is there no relay)? Missed-session checks wait for it.
 let pullOkFlag = false;
 export const pullOk = () => pullOkFlag;
@@ -81,9 +101,9 @@ export async function pull() {
   try {
     const remote = await relay('/forge/gym');
     pullOkFlag = true;
-    if (!remote?.sessions) { if (state.sessions.length || state.profilesAt) push(); return false; }
+    if (!remote?.sessions) { if (applyEarly()) save({ sync: false }); if (state.sessions.length || state.profilesAt) push(); return false; }
     const before = JSON.stringify(state);
-    state = G.mergeState(state, remote);
+    state = G.mergeState(state, remote); applyEarly();
     save({ sync: false });
     // An edit made while the relay couldn't be reached goes up now.
     if (state.profiles.some((p) => (p.at || 0) > (remote.profiles?.find((q) => q.id === p.id)?.at || 0))) pushSoon();
@@ -302,7 +322,7 @@ function currentPlan(force) {
   const key = [p.id, p.equipment.join(','), G.dbLead(p), prefs.goal, split, minutes, ui.seed, prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
   if (!force && ui.plan && ui.planKey === key) return { plan: ui.plan, sug };
   ui.plan = G.buildWorkout({ profile: p, goal: prefs.goal, split, minutes, fatigue: H.fatigue(), sessions: sessions(), prefs,
-    bodyLb: bodyLb(), easy: want === 'auto' && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
+    bodyLb: bodyLb(), easy: (want === 'auto' || (!ui.split && !ui.planned)) && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
   ui.planKey = key;
   return { plan: ui.plan, sug };
 }
@@ -332,7 +352,7 @@ export function renderBuilder(el) {
   const ready = H.readiness(), [title, kind] = G.SPLITS[plan.split].label.split(' · '), n = plan.blocks.reduce((a, b) => a + b.items.length, 0);
   el.innerHTML = `
     <div class="lb-top"><h1 class="${title.length > 7 ? 'long' : ''}">${title}</h1><div>${kind ? `${kind[0].toUpperCase()}${kind.slice(1)}, ` : ''}about ${plan.estMin} min</div></div>
-    ${live ? `<div class="banner warn"><b>Workout in progress:</b> ${esc(placeName(live.name))}, ${G.workingSets(live).length} sets logged.<div class="btnrow"><button class="btn primary" data-g="resume">Resume</button></div></div>` : ''}
+    ${live ? `${liveBanner()}` : ''}
     ${ready?.ill ? '<div class="banner warn">Your readiness shows several warning signs (possible illness). A walk or easy spin may be the better call today.</div>' : ''}
     <details class="place gym-opts" ${fold('place')}><summary><span><b>${esc(placeName(p.name))}</b><span>${esc(placeLine({ ...p, minutes }))}</span></span>${CHEV}</summary><div class="place-b">
       ${placeRows(p.id)}
@@ -420,13 +440,15 @@ function placeClick(t, el) {
   return false;
 }
 
+const liveBanner = () => `<div class="banner warn"><b>Workout in progress:</b> ${esc(titleOf(live.name))}, ${G.workingSets(live).length} sets logged.<div class="btnrow"><button class="btn primary" data-g="resume">Resume</button></div></div>`;
 // ---- Home = the Tonal: coach-led classes by focus and length (H.tonal from main.js), its own time and focus saved.
 const tonalPrefs = () => ({ minutes: 45, focus: 'auto', ...(state.prefs.tonal || {}) });
 function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPrefs(), ...patch } }; state.prefsAt = Date.now(); save(); }
 function renderTonalPlace(el) {
-  const pf = tonalPrefs(), T = H.tonal.classes(pf.focus, pf.minutes), first = T.list[0];
+  const pf = tonalPrefs(), T = H.tonal.classes(pf.focus, pf.minutes, !!state.prefs.tonal?.minutes), first = T.list[0];
   el.innerHTML = `
     <div class="lb-top"><h1 class="${T.focus.length > 7 ? 'long' : ''}">${esc(T.focus)}</h1><div>On your Tonal, ${first?.min || pf.minutes} min</div></div>
+    ${live ? liveBanner() : ''}
     <details class="place gym-opts" ${fold('place')}><summary><span><b>Home</b><span>Tonal, about ${pf.minutes} min</span></span>${CHEV}</summary><div class="place-b">
       ${placeRows('tonal')}
       <div class="gym-l">Saved for Home</div>
@@ -441,6 +463,7 @@ function renderTonalPlace(el) {
   el.onclick = (e) => {
     const t = e.target.closest('button'); if (!t) return;
     if (placeClick(t, el)) return;
+    if (t.dataset.g === 'resume') { openLive(); return; }
     if (t.dataset.min) { saveTonal({ minutes: +t.dataset.min }); renderBuilder(el); }
     else if (t.dataset.split) { saveTonal({ focus: t.dataset.split }); renderBuilder(el); }
     else if (t.dataset.class) H.tonal.open(T.list.find((w) => w.id === t.dataset.class));
@@ -504,7 +527,7 @@ function howToSheet(id) {
     root.onclick = (e) => {
       const b = e.target.closest('[data-d],[data-view]'); if (!b || !demo) return;
       if (b.dataset.view) { demo.view(b.dataset.view); root.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x === b)); return; }
-      if (b.dataset.d === 'play') { if (demo.playing) demo.pause(); else { demo.play(); demo.start(); } b.textContent = demo.playing ? '❚❚' : '▶'; b.setAttribute('aria-label', demo.playing ? 'Pause' : 'Play'); }
+      if (b.dataset.d === 'play') { if (demo.playing) demo.pause(); else { demo.play(); demo.start(); } b.textContent = demo.playing ? '❚❚' : '▶\uFE0E'; b.setAttribute('aria-label', demo.playing ? 'Pause' : 'Play'); }
       if (b.dataset.d === 'slow') { const on = b.getAttribute('aria-pressed') !== 'true'; demo.setSpeed(on ? 0.5 : 1); b.setAttribute('aria-pressed', on); b.classList.toggle('on', on); }
     };
   });
@@ -577,8 +600,8 @@ function neverSheet(done) {
 }
 
 function addSheet(pick, usedIds = []) {
-  const eq = profile().equipment;
-  const avail = EXERCISES.filter((ex) => canDo(ex, eq) && !usedIds.includes(ex.id) && !neverOf(profile()).includes(ex.id));
+  const at = document.getElementById('lift')?.hidden === false ? livePlace() : profile(), eq = at.equipment;
+  const avail = EXERCISES.filter((ex) => canDo(ex, eq) && !usedIds.includes(ex.id) && !neverOf(at).includes(ex.id));
   // Search by name, muscle or movement ("calves", "row", "curl").
   const hit = (ex, q) => !q || `${ex.name} ${PATTERNS[ex.pattern]} ${Object.entries(ex.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(' ')}`.toLowerCase().includes(q);
   const body = (q) => Object.keys(PATTERNS).map((pat) => {
@@ -667,7 +690,7 @@ function startForWatch(want) {
   if (!plan?.blocks?.length) return;
   start(plan, { profile: p, startedAt: t });
   live.wantId = want.id || null; saveLive();
-  H.toast('Strength started on your watch — it’s live here too: edit sets or tap ▶ How to');
+  H.toast('Strength started on your watch — it’s live here too: edit sets or tap How to');
 }
 let syncT = null, quietSave = false, pgCache = {};
 // Every exercise in the live session gets its own id (u): watch refs name it, so a swap, skip or added exercise on
@@ -684,7 +707,7 @@ function saveLive() {
 // what's done, and the rest timer. The watch shows it and sends back what's done/changed there by ref.
 function liftState({ ended = false, discard = false } = {}) {
   uids();
-  const p = profile(), exercises = [], idx = {}, sets = [];
+  const p = livePlace(), exercises = [], idx = {}, sets = [];
   // Progress figures don't change during a session: worked out once.
   if (pgCache.id !== live.id) { const st = G.exerciseStats(sessions(), bodyLb()), bw = bodyLb(); pgCache = { id: live.id, fn: (id) => progressOf(id, st, bw) }; }
   const exOf = (it) => {
@@ -738,7 +761,7 @@ export function watchLiftEvent(m) {
   if (!live || (m.id && m.id !== live.id && !m.events)) return false;
   if (m.hr) {
     live.hr = m.hr; live.hrAt = Date.now(); live.hrN = (live.hrN || 0) + 1; live.hrSum = (live.hrSum || 0) + m.hr; live.hrMax = Math.max(live.hrMax || 0, m.hr);
-    const el = document.getElementById('lift-hr'); if (el) el.textContent = `♥ ${m.hr}`;
+    const el = document.getElementById('lift-hr'); if (el) el.textContent = `♥\uFE0E ${m.hr}`;
   }
   let changed = false, sync = false;
   for (const e of m.events || []) {
@@ -808,7 +831,7 @@ function tickLive() {
   const el = document.getElementById('lift-elapsed');
   if (el) el.textContent = mmss((Date.now() - live.startedAt) / 1000);
   const hr = document.getElementById('lift-hr');
-  if (hr && (!live.hrAt || Date.now() - live.hrAt > 10e3)) hr.textContent = '♥ --';
+  if (hr && (!live.hrAt || Date.now() - live.hrAt > 10e3)) hr.textContent = '♥\uFE0E --';
   const r = document.getElementById('lift-rest');
   if (!r) return;
   if (!live.restEnd) { r.hidden = true; return; }
@@ -838,7 +861,7 @@ function renderLive() {
     <img class="wolf" src="img/face.webp" alt="">
     <div class="ride-top">
       <button class="icon" data-l="close" aria-label="Minimise">${CHEV}</button>
-      <div class="ride-title"><div>${esc(live.name.split(' · ')[0])}</div><div class="sub"><span id="lift-elapsed">${mmss((Date.now() - live.startedAt) / 1000)}</span>, ${done} of ${total} sets${live.watch ? `, <span id="lift-hr" class="lift-hr">${live.hr && Date.now() - live.hrAt < 10e3 ? `♥ ${live.hr}` : '♥ --'}</span>` : ''}</div></div>
+      <div class="ride-title"><div>${esc(live.name.split(' · ')[0])}</div><div class="sub"><span id="lift-elapsed">${mmss((Date.now() - live.startedAt) / 1000)}</span>, ${done} of ${total} sets${live.watch ? `, <span id="lift-hr" class="lift-hr">${live.hr && Date.now() - live.hrAt < 10e3 ? `♥\uFE0E ${live.hr}` : '♥\uFE0E --'}</span>` : ''}</div></div>
       <button class="btn ghost small" data-l="finish">Finish</button>
     </div>
     <div class="lift-body">${live.blocks.map((b, bi) => (bi === live.focus ? liveBlock(b, bi) : '')).join('')}${live.blocks.map((b, bi) => (bi === live.focus ? '' : liveBlock(b, bi))).join('')}
@@ -887,7 +910,7 @@ function liveItem(b, bi, it, ii, n) {
     if (d) return `<button class="sr done rate r-${G.rateKey(d.rating)}" data-l="rerate" ${at(k)} aria-label="Set ${k + 1}, change the answer">${body(d, 'ice')}<span>${ex.pattern === 'power' && d.left == null ? '✓' : G.setLabel(ex, d) || (ex.timed ? 'time left?' : 'reps left?')}</span></button>`;
     return `<div class="sr ${cur ? 'cur' : 'todo'}${warm ? ' warm' : ''}">${body(p, cur ? 'mid' : '')}<span>${cur ? 'now' : warm ? 'warm-up' : ''}</span></div>`;
   };
-  const p = here ? (n.warm ? it.warm[n.k] : it.plan[n.k]) : null, step = G.stepOf(ex, profile()), len = p ? String(p.w).length : 0;
+  const p = here ? (n.warm ? it.warm[n.k] : it.plan[n.k]) : null, step = G.stepOf(ex, livePlace()), len = p ? String(p.w).length : 0;
   const big = p ? `<div class="big">${ex.load === 'bw' ? '<div class="bw">Bodyweight</div>' : `<input class="${len > 4 ? 'xl' : len > 3 ? 'long' : ''}" style="width:${Math.max(len, 3)}ch" inputmode="decimal" data-f="w" ${at(n.k, n.warm)} value="${p.w}" aria-label="Weight in pounds">`}
       <div class="r"><span>×</span><input style="width:${String(p.reps).length}ch" inputmode="numeric" data-f="reps" ${at(n.k, n.warm)} value="${p.reps}" aria-label="${ex.timed ? 'Seconds' : 'Reps'}"></div></div>
     <div class="step2">${ex.load === 'bw' ? '<span></span>' : `<div class="stp"><button data-l="w-" ${at(n.k, n.warm)} aria-label="Lighter">−</button><button data-l="w+" ${at(n.k, n.warm)} aria-label="Heavier ${step} lb">+</button><span class="u">${ex.load === 'bwplus' ? 'lb added' : ex.load === 'db' ? 'lb each' : 'lb'}</span></div>`}
@@ -925,12 +948,12 @@ function onLiveClick(e) {
   if (a === 'rest-15') { live.restEnd -= 15000; saveLive(); return; }
   if (a === 'rest+30') { live.restEnd += 30000; live.restFor += 30; saveLive(); return; }
   if (a === 'rest-skip') { live.restEnd = null; saveLive(); tickLive(); return; }
-  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal, !!live.light)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
+  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), livePlace(), bodyLb(), live.goal, !!live.light)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
   const { b, it, ex, k, warm } = target(t);
   if (a === 'howto') { howToSheet(it.ex); return; }
   if (a === 'w-' || a === 'w+' || a === 'r-' || a === 'r+') {
     const p = warm ? it.warm[k] : it.plan[k];
-    if (a[0] === 'w') p.w = Math.max(0, G.bump(ex, p.w, profile(), a === 'w+' ? 1 : -1));
+    if (a[0] === 'w') p.w = Math.max(0, G.bump(ex, p.w, livePlace(), a === 'w+' ? 1 : -1));
     else p.reps = Math.max(1, p.reps + (a === 'r+' ? (ex.timed ? 5 : 1) : (ex.timed ? -5 : -1)));
     saveLive(); renderLive(); return;
   }
@@ -946,7 +969,7 @@ function onLiveClick(e) {
   if (a === 'dropset') { if (it.sets > it.done.length) { it.sets -= 1; it.plan.length = it.sets; } saveLive(); renderLive(); return; }
   if (a === 'swap') {
     const used = live.blocks.flatMap((x) => x.items.map((i) => i.ex));
-    const alts = G.alternatives(it.ex, profile(), prefsOf(profile()), used).slice(0, 20);
+    const alts = G.alternatives(it.ex, livePlace(), prefsOf(livePlace()), used).slice(0, 20);
     H.sheet(`<h2>Swap ${esc(ex.name)}</h2><div class="desc">Machine taken, something hurts, or just not feeling it? These do the same job${it.done.length ? ` — your ${it.done.length} finished set${it.done.length > 1 ? 's stay' : ' stays'} logged` : ''}:</div>
       <div class="list">${alts.map((x) => `<button class="card wcard" data-alt="${x.id}"><div class="name">${esc(x.name)}</div><div class="meta">${PATTERNS[x.pattern]} · ${Object.entries(x.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(', ')}</div></button>`).join('') || '<div class="empty">No other option with this equipment.</div>'}</div>
       <label class="row inline" style="margin-top:12px"><input type="checkbox" id="swap-never"> Don’t suggest ${esc(ex.name)} again</label>
@@ -954,10 +977,10 @@ function onLiveClick(e) {
       root.onclick = (ev) => {
         const x = ev.target.closest('[data-alt]'), skip = ev.target.closest('[data-skip]');
         if (!x && !skip) return;
-        if (root.querySelector('#swap-never')?.checked) neverAgain(it.ex, state.profiles.find((x) => x.id === live.profileId) || profile());
+        if (root.querySelector('#swap-never')?.checked) neverAgain(it.ex, livePlace());
         const idx = b.items.indexOf(it);
         const left = it.sets - it.done.length;
-        const repl = x ? G.makeItem(x.dataset.alt, { ...it, sets: left, warmup: false }, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal, !!live.light) : null;
+        const repl = x ? G.makeItem(x.dataset.alt, { ...it, sets: left, warmup: false }, G.exerciseStats(sessions(), bodyLb()), livePlace(), bodyLb(), live.goal, !!live.light) : null;
         if (it.done.length) { it.sets = it.done.length; it.plan.length = it.sets; if (repl) b.items.splice(idx + 1, 0, repl); }
         else if (repl) b.items[idx] = repl; else b.items.splice(idx, 1);
         if (!b.items.length) live.blocks.splice(live.blocks.indexOf(b), 1);
@@ -999,7 +1022,7 @@ function logSet(b, it, ex, k, ans, at = Date.now()) {
 // Remaining sets follow the last rated set (and anything you changed by hand).
 function reAdjust(it, ex, bi, ii) {
   const last = it.done[it.done.length - 1]; if (!last) return;
-  const nx = G.adjustAfter(ex, it, last, profile(), bodyLb());
+  const nx = G.adjustAfter(ex, it, last, livePlace(), bodyLb());
   for (let j = it.done.length; j < it.sets; j++) it.plan[j] = { w: nx.w, reps: nx.reps };
   live.notes[`${bi}.${ii}`] = it.done.length < it.sets && nx.note ? `Next set: ${nx.note}.` : '';
 }
@@ -1082,7 +1105,7 @@ export function mergeWatchSets(x) {
   if (!work.length || work.filter((id) => mine.some((i) => i.ex === id)).length < work.length / 2) return null;
   for (const id of new Set(work)) {
     const n = work.filter((y) => y === id).length, its = items().filter((i) => i.ex === id), room = its.reduce((t, i) => t + i.sets - (i.done || []).filter(Boolean).length, 0);
-    if (!its.length) { const it = { ...G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), profile(), bodyLb(), live.goal, !!live.light), sets: n, warmup: false }; it.plan = Array.from({ length: n }, () => ({ ...(it.plan[0] || { w: 0, reps: 8 }) })); live.blocks.push({ kind: 'single', rest: it.rest, items: [it] }); }
+    if (!its.length) { const it = { ...G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), livePlace(), bodyLb(), live.goal, !!live.light), sets: n, warmup: false }; it.plan = Array.from({ length: n }, () => ({ ...(it.plan[0] || { w: 0, reps: 8 }) })); live.blocks.push({ kind: 'single', rest: it.rest, items: [it] }); }
     else for (let k = room; k < n; k++) { const it = its[its.length - 1]; it.sets++; it.plan.push({ ...(it.plan[it.plan.length - 1] || { w: 0, reps: 8 }) }); }
   }
   uids();
