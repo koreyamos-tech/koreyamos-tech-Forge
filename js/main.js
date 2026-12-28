@@ -4853,6 +4853,7 @@ function headerClear() {
   $('#wolf').hidden = ui.view === 'body' || (ui.view === 'train' && $('#lib').hidden);   // those two have their own
 }
 window.addEventListener('scroll', headerClear, { passive: true });
+headerClear();   // from the first moment, not after the first scroll: his ears were cut off on opening
 function openTab(v) {
   if (v === 'lift') { openTab('train'); openLib('strength'); return; }
   if (v === 'settings' && ui.view !== 'settings') ui.backTo = ui.view;
