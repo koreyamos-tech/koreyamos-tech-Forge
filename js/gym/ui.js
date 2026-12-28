@@ -103,7 +103,7 @@ export function suggestion(pid, min = null) {
 // supersets/circuits round by round) with the default weight and reps and the rest that follows it. The watch shows
 // those defaults first; you can move weight and reps up or down, and the rest timer starts when you mark a set done.
 // The answer after a set (reps left 0–3, and the plan when he couldn't do it all), carried between watch and phone.
-const told = (x) => (x.left >= 0 && x.left <= 3 ? { left: Math.round(+x.left), ...(x.goal > 0 ? { goal: Math.round(+x.goal) } : {}) } : {});
+const told = (x) => (x.left != null && x.left >= 0 && x.left <= 3 ? { left: Math.round(+x.left), ...(x.goal > 0 ? { goal: Math.round(+x.goal) } : {}) } : {});
 // What the watch needs to work out the next set by itself (NextSet.swift): the weights there are, reps left wanted, bodyweight part.
 function ruleOf(ex, it, p, bw) {
   const o = G.weightsOf(ex, p);
@@ -698,7 +698,7 @@ export function watchLiftEvent(m) {
       const old = t.it.done[t.k];
       if (old && !old.inferred) {
         // Already here, but its answer got lost on the way (the watch's own record at the end has it).
-        if (old.watch && !old.ans && e.left >= 0) { Object.assign(old, { ans: true, rating: G.rateKey(e.rating), ...(e.goal > 0 && e.reps > 0 ? { reps: +e.reps } : {}) }, told(e)); reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true; }
+        if (old.watch && !old.ans && e.left != null && e.left >= 0) { Object.assign(old, { ans: true, rating: G.rateKey(e.rating), ...(e.goal > 0 && e.reps > 0 ? { reps: +e.reps } : {}) }, told(e)); reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true; }
         continue;
       }
       // An earlier set's message got lost (the phone app was reloading, or out of reach): fill it from the plan so the

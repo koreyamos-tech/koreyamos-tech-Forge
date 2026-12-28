@@ -103,7 +103,7 @@ export const leftKey = (x) => x.left ?? { max: 0, right: 2, easy: 3, xeasy: 3 }[
 export const leftIn = (x) => (x.left != null ? LEFT[x.left] ?? 2 : RIR[x.rating] ?? 2);      // reps left, for the estimated max
 export const missed = (x) => x.left === 0 && x.goal > x.reps;
 // A watch set he gave no answer for: counted as 2 left, but not shown as if he had said so.
-export const noAnswer = (x) => x.left == null && (!!x.na || (!!x.watch && !x.ans));
+export const noAnswer = (x) => x.left == null && (!!x.na || x.ans === false || (!!x.watch && !x.ans));
 export function setLabel(ex, x) {
   if (noAnswer(x)) return '';
   if (x.left == null) return rateLabel(x.rating);
@@ -115,6 +115,8 @@ const isXeasy = (x) => rateKey(x.rating) === 'xeasy';
 // With reps left known, the last (most tired) set at the working weight decides; older ratings count over all of them.
 const lastOf = (l) => l[l.length - 1];
 const heldUp = (l) => (lastOf(l).left != null ? !isMax(lastOf(l)) && !l.some(missed) : !l.some(isMax));
+// Reps to build on: the lowest of the sets — but when he went up from set to set, what he did last.
+const baseReps = (l) => { const z = lastOf(l), low = Math.min(...l.map((x) => x.reps)); return z.left != null && z.reps > l[0].reps ? z.reps - (z.left === 3 ? 0 : 1) : low; };
 const wasEasy = (l) => (lastOf(l).left != null ? isEasy(lastOf(l)) : l.some(isEasy));
 
 export const DEFAULT_EQUIP = ['dumbbells', 'bench', 'incline', 'barbell', 'rack', 'ghd', 'cable', 'pullup'];
@@ -275,7 +277,7 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
   if (ex.timed) {
     // The hardest-rated set decides: a hold that ran out on the second set isn't made longer or heavier.
     const last = s?.lastSets && (s.lastSets.find(isMax) || s.lastSets.find((x) => !isEasy(x)) || s.lastSets[0]);
-    if (last && isMax(last)) { const down = last.reps < lo && ex.load !== 'bw'; return { w: down ? bump(ex, last.w, profile, -1) : last.w || 0, reps: Math.max(Math.min(lo, 20), Math.min(hi, last.reps - (down ? 0 : 5))), why: 'down' }; }
+    if (last && isMax(last)) { const down = last.reps < lo && ex.load !== 'bw'; return { w: down ? bump(ex, last.w, profile, -1) : last.w || 0, reps: Math.max(Math.min(lo, 20), Math.min(hi, last.reps - (down || last.left != null ? 0 : 5))), why: 'down' }; }
     if (last && noPush) return { w: last.w || 0, reps: Math.min(last.reps, hi + 20), why: 'hold' };
     const dS = last ? (isXeasy(last) ? 20 : isEasy(last) ? 10 : 0) : 0;
     // Just right: 5 s longer each time; at the top, a loaded hold gets heavier and a bodyweight one keeps growing (to +20 s).
@@ -298,11 +300,11 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
   const recentEnough = Date.now() - s.lastT < 21 * DAY;
   if (last.length && recentEnough && ex.load !== 'bw') {
     const implied = loadFor(s.est, Math.round((lo + hi) / 2), rir) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0);
-    const sameRange = last[0].reps >= lo - 2 && last[0].reps <= hi + 3;
+    const sameRange = (last[0].reps >= lo - 2 || last[0].left != null) && last[0].reps <= hi + (last[0].left != null ? 8 : 3);
     if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / (ex.load === 'bwplus' ? effLoad(ex, lw, bodyLb) : lw) < 0.35)) {
       const ok = heldUp(last), xeasy = last.some(isXeasy), easy = wasEasy(last), told = lastOf(last).left != null;
       const topped = last.every((x) => x.reps >= hi);
-      const r0 = Math.min(...last.map((x) => x.reps));
+      const r0 = baseReps(last);
       // Bigger moves from the ratings: Super easy → 2–3 steps (or what the estimate says, up to +25%),
       // Easy → 1–2 steps, Just right at the top of the range → 1 step, otherwise one more rep.
       if (ok && (xeasy || easy || topped)) {
@@ -313,8 +315,10 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
         // 3+ on the last set too: the same rule as after a set — but rested, so a weight step is fine; more for each 3+ in a row.
         if (told && easy) {
           let run = 0; for (let k = last.length - 1; k >= 0 && last[k].left === 3; k--) run++;
-          const n = nextSet({ w: lw, reps: r0, left: 3, run, lo, hi, base: ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0, target: 2, o: weightsOf(ex, profile) });
-          return { w: n.w, reps: n.reps, why: n.why === 'up' ? 'up' : 'rep' };
+          const n = nextSet({ w: lw, reps: r0, left: 3, run: big > 1.1 ? run - 1 : run, lo, hi, base: ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0, target: 2, o: weightsOf(ex, profile) });
+          // No more reps to add and still 3+ three workouts running: the big step after all — except tiny cuff lifts (`tiny`), which stay light.
+          const ready = n.why === 'reps' && n.reps <= r0 && !ex.tiny && next > lw && (s.hist || []).slice(-3).filter((p) => p.sets.length && p.sets.every((x) => (x.w || 0) === lw && x.left === 3)).length === 3;
+          return ready ? { w: next, reps: lo, why: 'up' } : { w: n.w, reps: n.reps, why: n.why === 'up' ? 'up' : 'rep' };
         }
         if (lw > 0 && next <= lw) return { w: lw, reps: Math.min(hi + 5, r0 + (xeasy ? 3 : easy ? 2 : 1)), why: 'rep' };   // heaviest there is: more reps
         if (big > 1.3) {
@@ -332,14 +336,20 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
         if (w > lw && can >= lo - 1) return { w, reps: Math.max(lo, Math.min(hi, r0, can)), why: 'push', note: `${streak} session${streak > 1 ? 's' : ''} at ${lw} lb with reps left` };
       }
       if (ok) return { w: lw, reps: Math.max(lo, Math.min(hi, r0 + 1)), why: 'rep' };
-      if (r0 < lo) return { w: bump(ex, lw, profile, r0 < lo - 2 ? -2 : -1), reps: lo, why: 'down' };
+      // Under the range — with reps left known, only when the first set already was: a rep missed on a tired last set is no reason
+      // to go lighter next time (it went down a step and straight back up).
+      if (r0 < lo && told && last[0].reps < lo && last[0].left === 0) {
+        const n = nextSet({ w: lw, reps: last[0].reps, goal: last[0].goal || 0, left: 0, lo, hi, base: ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0, target: 2, o: weightsOf(ex, profile) });
+        return { w: n.w, reps: n.reps, why: 'down' };
+      }
+      if (r0 < lo && (!told || last[0].reps < lo)) return { w: bump(ex, lw, profile, r0 < lo - 2 ? -2 : -1), reps: lo, why: 'down' };
       // Reps missed at this weight two sessions running: a little lighter, then build again.
       const back = s.hist?.[s.hist.length - 2];
       if (last.some(missed) && back && s.lastT - back.t < 21 * DAY && back.sets.some((x) => (x.w || 0) === lw && missed(x)) && bump(ex, lw, profile, -1) < lw) {
         const w = Math.min(bump(ex, lw, profile, -1), roundW(ex, lw * 0.95, profile));
         return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir))), why: 'down' };
       }
-      return { w: lw, reps: Math.max(lo, Math.min(hi, r0)), why: 'hold' };
+      return { w: lw, reps: Math.max(lo, Math.min(hi, told && last.some(missed) ? Math.max(r0, last[0].reps - 1) : r0)), why: 'hold' };
     }
   }
   if (ex.load === 'bw' || ex.load === 'bwplus') {
@@ -349,7 +359,7 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
       const w = roundW(ex, loadFor(s.est, mid, rir) - base, profile, -1);
       return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, base + w, rir))) };
     }
-    const lastR = last.length && recentEnough ? Math.min(...last.map((x) => x.reps)) : null;
+    const lastR = last.length && recentEnough ? baseReps(last) : null;
     if (lastR != null && ex.load === 'bw') {
       const ok = heldUp(last), add = last.some(isXeasy) ? 4 : wasEasy(last) ? 2 : 1;
       // Jumps stay short and fast; other bodyweight lifts stop a little above the range (then it's time for a harder one).
@@ -369,12 +379,12 @@ export function adjustAfter(ex, item, set, profile, bodyLb) {
   if (ex.pattern === 'power') return { w: set.w || 0, reps: set.reps, note: '' };      // jumps stay short and fast
   const k = (item.done || []).indexOf(set), bw = ex.load === 'bw', w = set.w || 0;
   let run = rateKey(set.rating) === 'xeasy' ? 1 : 0; for (let j = k - 1; j >= 0 && item.done[j]?.left === 3; j--) run++;
-  const n = nextSet({ w, reps: set.reps, goal: set.goal || 0, left: leftKey(set), run, fresh: !!item.fresh, lo, hi,
+  const n = nextSet({ w, reps: set.reps, goal: set.goal || 0, left: leftKey(set), run, fresh: !!item.fresh && !(item.done || []).slice(0, Math.max(0, k)).some((x) => x?.left === 0), lo, hi,
     base: ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0, target: item.rir ?? 2, bw, timed: !!ex.timed, o: weightsOf(ex, profile) });
   const u = ex.timed ? ' s' : '', d = n.reps - set.reps, reps = (x) => (ex.timed ? `${x} s` : `${x} rep${x === 1 ? '' : 's'}`), left = ex.timed ? '15 s or more left' : '3 or more left';
   const got = n.miss ? `you got ${set.reps}${u} of ${set.goal}` : leftKey(set) === 0 ? 'nothing left on that one' : `you had ${leftKey(set)} left`;
   const note = n.why === 'up' ? `+${n.w - w} lb${n.reps < set.reps ? `, ${reps(n.reps)}` : ''} — ${leftKey(set) === 3 ? `you had ${left}` : 'you’re above the rep range'}`
-    : n.why === 'reps' ? (d > 0 ? `+${reps(d)} — you had ${left}${!bw && !ex.timed && w > 0 ? ', and the next weight up is too big a jump' : ''}` : '')
+    : n.why === 'reps' ? (d > 0 ? `+${reps(d)} — you had ${left}${!bw && !ex.timed && w > 0 ? (bump(ex, w, profile, 1) > w ? ', and the next weight up is too big a jump' : ', and there is no heavier one') : ''}` : '')
       : n.why === 'less' ? `${bw ? '' : 'same weight, '}${reps(n.reps)} — ${got}`
         : n.why === 'down' ? `−${w - n.w} lb${n.reps !== (set.goal || set.reps) ? `, ${reps(n.reps)}` : ''} — ${got}` : '';
   return { w: n.w, reps: n.reps, note };

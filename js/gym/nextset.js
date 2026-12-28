@@ -52,7 +52,7 @@ export function nextSet({ w = 0, reps, goal = 0, left, run = 0, fresh = false, l
     if (base > 0 && w === 0 && reps < hi) return more(hi);         // pull-ups: fill the range before hanging weight on
     const light = run > 0 || fresh, jump = L(w) > 0 ? (up - w) / L(w) : 0;
     if (jump > 0.05 + 1e-6 && !light && reps < hi) return { w, reps: reps + 1, why: 'reps', miss };
-    if (L(w) > 0 && can(up, 1) < lo && reps < hi + 3) return more(hi + 3);     // the next weight up is too big a jump: reps first, then take it
+    if (L(w) > 0 && can(up, 1) < lo) return more(hi + 5);          // the next weight up is too big a jump: reps until he can do it there
     // About 2.5% heavier (at least one step); 7.5%, 12.5% … when he keeps saying 3+, one more on a lift he has never done.
     const nw = L(w) > 0 ? Math.max(up, near(o, L(w) * (1.025 + 0.05 * (Math.min(2, run) + (fresh ? 1 : 0))) - base, -1)) : up;
     return { w: nw, reps: L(w) > 0 ? clamp(Math.min(reps, can(nw, 1))) : clamp(reps), why: 'up', miss };
@@ -70,6 +70,8 @@ export function nextSet({ w = 0, reps, goal = 0, left, run = 0, fresh = false, l
   if (aim >= lo && want - aim <= 3) return { w, reps: Math.min(hi, aim), why: 'less', miss };
   if (down >= w) return { w, reps: fewer(reps), why: 'less', miss };   // nothing lighter
   const cut = Math.min(0.2, 0.04 * (1 + Math.max(0, short))), ideal = L(w) * (1 - cut) - base, nw = Math.min(down, near(o, ideal));
-  // A big step down (small dumbbells): the reps make up for it.
-  return { w: nw, reps: L(nw) < L(ideal) * 0.95 ? clamp(Math.max(want, can(nw, 2))) : want, why: 'down', miss };
+  // A big step down (small dumbbells): the reps make up for it. Not far enough down (the empty bar, pull-ups without weight, more
+  // than 20% missed): only the reps he can do there.
+  const fit = Math.min(want, can(nw, 1)), low = bw || step(o, nw, -1) >= nw;
+  return { w: nw, reps: L(nw) < L(ideal) * 0.95 ? clamp(Math.max(want, can(nw, 2))) : L(nw) > L(ideal) + 1e-6 ? (low ? Math.max(1, fit) : clamp(fit)) : want, why: 'down', miss };
 }

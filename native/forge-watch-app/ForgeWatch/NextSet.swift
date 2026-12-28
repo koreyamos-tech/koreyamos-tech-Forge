@@ -61,7 +61,7 @@ struct NextSet: Equatable {
             if base > 0, w == 0, reps < hi { return more(hi) }
             let light = run > 0 || fresh, jump = L(w) > 0 ? (up - w) / L(w) : 0
             if jump > 0.05 + 1e-6, !light, reps < hi { return NextSet(w: w, reps: reps + 1, why: "reps") }
-            if L(w) > 0, can(up, 1) < lo, reps < hi + 3 { return more(hi + 3) }
+            if L(w) > 0, can(up, 1) < lo { return more(hi + 5) }
             guard L(w) > 0 else { return NextSet(w: up, reps: clamp(reps), why: "up") }
             let nw = max(up, o.near(L(w) * (1.025 + 0.05 * Double(min(2, run) + (fresh ? 1 : 0))) - base, -1))
             return NextSet(w: nw, reps: clamp(min(reps, can(nw, 1))), why: "up")
@@ -76,6 +76,8 @@ struct NextSet: Equatable {
         if aim >= lo, want - aim <= 3 { return NextSet(w: w, reps: min(hi, aim), why: "less") }
         if down >= w { return NextSet(w: w, reps: fewer(reps), why: "less") }
         let cut = min(0.2, 0.04 * Double(1 + max(0, short))), ideal = L(w) * (1 - cut) - base, nw = min(down, o.near(ideal))
-        return NextSet(w: nw, reps: L(nw) < L(ideal) * 0.95 ? clamp(max(want, can(nw, 2))) : want, why: "down")
+        let fit = min(want, can(nw, 1)), low = o.step(nw, -1) >= nw
+        let r = L(nw) < L(ideal) * 0.95 ? clamp(max(want, can(nw, 2))) : L(nw) > L(ideal) + 1e-6 ? (low ? max(1, fit) : clamp(fit)) : want
+        return NextSet(w: nw, reps: r, why: "down")
     }
 }

@@ -1087,7 +1087,7 @@ struct LeftRow: View {
             VStack(spacing: 2) {
                 Text(t ? "How much longer?" : "How many more could you do?").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 HStack(spacing: 3) {
-                    cell(d.goal.map { "\(d.reps)/\($0)" } ?? "Missed", on: d.goal != nil, .red, small: true) { wm.askMissed() }
+                    if (d.goal ?? d.reps) > (t ? 5 : 1) { cell(d.goal.map { "\(d.reps)/\($0)" } ?? "Missed", on: d.goal != nil, .red, small: true) { wm.askMissed() } }
                     ForEach(0..<4, id: \.self) { k in
                         cell((t ? ["0s", "5s", "10s", "15s+"] : ["0", "1", "2", "3+"])[k], on: d.goal == nil && d.left == k, [.orange, .green, .green, .blue][k], small: t) { wm.answer(k) }
                     }
@@ -1115,14 +1115,14 @@ struct MissedView: View {
     @FocusState private var focus: Bool
 
     private var by: Int { m.timed ? 5 : 1 }
-    private var most: Int { max(1, m.planned - by) }
-    private var n: Int { max(1, min(most, Int(got.rounded()))) }
+    private var most: Int { max(by, m.planned - by) }
+    private var n: Int { max(by, min(most, Int(got.rounded()))) }
 
     var body: some View {
         VStack(spacing: 4) {
             Text("How many did you get?").font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7)
             HStack(spacing: 8) {
-                Button { got = Double(max(1, n - by)) } label: { Image(systemName: "minus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
+                Button { got = Double(max(by, n - by)) } label: { Image(systemName: "minus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
                 VStack(spacing: -2) {
                     Text("\(n)").font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
                     Text("of \(m.planned)\(m.timed ? " s" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -1133,7 +1133,7 @@ struct MissedView: View {
             Button { wm.answer(0, got: n, for: m); wm.miss = nil } label: { Text("Save").font(.headline).frame(maxWidth: .infinity) }.tint(forgeOrange)
         }
         .focusable(true).focusEffectDisabled().focused($focus)
-        .digitalCrownRotation($got, from: 1, through: Double(most), by: Double(by), sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+        .digitalCrownRotation($got, from: Double(by), through: Double(max(most, 2 * by)), by: Double(by), sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
         .onAppear { got = Double(most); focus = true }
     }
 }

@@ -599,6 +599,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func end() {
         if holding { cancelHeld(); return }
         guard let s = session, let b = builder, let m = mode else { return }
+        miss = nil      // (a Save after the end would come too late for the summary)
         timer?.invalidate(); timer = nil
         let save = (m != .ride || feedSaves) && !discardNext   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
         if m == .swim {
@@ -1275,7 +1276,7 @@ extension WorkoutManager {
         let same = liftDone[..<di].filter { $0.e == d.e && !$0.warm }
         let run = same.reversed().prefix { $0.left == 3 }.count
         let n = back ? NextSet(w: d.w, reps: d.reps, why: "hold")
-            : NextSet.after(w: d.w, reps: d.reps, goal: d.goal ?? 0, left: k, run: run, fresh: ex.fresh ?? false, lo: ex.lo ?? 1, hi: ex.hi ?? 99,
+            : NextSet.after(w: d.w, reps: d.reps, goal: d.goal ?? 0, left: k, run: run, fresh: ex.fresh == true && !same.contains { $0.left == 0 }, lo: ex.lo ?? 1, hi: ex.hi ?? 99,
                             base: ex.body ?? 0, target: target, bw: ex.bw, timed: ex.timed, o: ex.weights)
         for j in liftSets.indices where liftSets[j].e == d.e && !liftSets[j].isWarm && liftSets[j].d == nil && j >= liftIdx { liftSets[j].w = n.w; liftSets[j].reps = n.reps }
         WKInterfaceDevice.current().play(.click)
