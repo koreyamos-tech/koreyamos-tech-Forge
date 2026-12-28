@@ -167,17 +167,19 @@ export function addWatchSession(x) {
   const id = 'gw' + Math.round(x.at);
   if (state.sessions.some((s) => s.id === id)) return null;
   const items = [], byEx = {};
+  // The rests the watch's timer used: from the plan it was sent (for his pace, paceOf).
+  const sent = safe(() => JSON.parse(localStorage.getItem(WATCH_PLAN) || 'null')), rests = sent && sent.id === x.id ? Object.fromEntries(sent.plan.blocks.flatMap((b) => b.items.map((i) => [i.ex, i.rest]))) : null;
   for (const st of x.sets || []) {
     if (st.warm) continue;
     const exd = x.exercises?.[st.e]; if (!exd || !byId[exd.id]) continue;
     let it = byEx[exd.id];
-    if (!it) { it = byEx[exd.id] = { ex: exd.id, sets: 0, lo: exd.lo || 6, hi: exd.hi || 12, rir: 2, rest: 90, plan: [], done: [] }; items.push(it); }
+    if (!it) { it = byEx[exd.id] = { ex: exd.id, sets: 0, lo: exd.lo || 6, hi: exd.hi || 12, rir: 2, rest: rests?.[exd.id] || 90, plan: [], done: [] }; items.push(it); }
     const set = { w: byId[exd.id].load === 'bw' ? 0 : +st.w || 0, reps: Math.max(1, Math.round(+st.reps || 0)), rating: G.rateKey(st.rating), t: st.t || x.at };
     it.done.push(set); it.plan.push({ w: set.w, reps: set.reps }); it.sets += 1;
   }
   if (!items.length) return null;
   const s = { id, name: x.name || 'Strength · Apple Watch', split: 'watch', goal: state.prefs.goal, profileId: state.activeProfile, startedAt: Math.round(x.start || x.at - (x.secs || 0) * 1000),
-    endedAt: Math.round(x.at), avgHr: x.avgHr || null, maxHr: x.maxHr || null, fromWatch: true, blocks: items.map((it) => ({ kind: 'single', rest: 90, items: [it] })) };
+    endedAt: Math.round(x.at), avgHr: x.avgHr || null, maxHr: x.maxHr || null, fromWatch: true, ...(rests && items.every((it) => rests[it.ex]) ? { rests: true } : {}), blocks: items.map((it) => ({ kind: 'single', rest: it.rest, items: [it] })) };
   s.summary = G.summarize(s, bodyLb(), sessions());
   state.sessions = [s, ...state.sessions];
   save();

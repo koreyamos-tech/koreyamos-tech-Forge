@@ -604,7 +604,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   if (est() < minutes * 57) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
   if (est() < minutes * 57 && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
   // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
-  for (let k = 0; k < (minutes >= 75 ? 6 : 3) && !easy && !isDeload && est() < minutes * (blocks.length > maxLifts ? 54 : 57); k++) {
+  // An easy day lasts its minutes too (Korey: strength "no shorter" than 30) — by small lifts, never more sets. Race week stays short.
+  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < minutes * (blocks.length > maxLifts && !easy ? 54 : 57); k++) {
     const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
     const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
@@ -613,8 +614,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     let put = false;
     for (const { ex } of add.slice(0, 8)) {
       const tier = ex.kind === 'compound' ? tiers.compound : tiers.iso, [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
-      const sug = suggest(ex, lo, hi, tier.rir, stats, profile, bodyLb, {});
-      blocks.push({ kind: 'single', rest: tier.rest, items: [{ ex: ex.id, sets: 2, lo, hi, rir: tier.rir, rest: tier.rest, warmup: false, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: false, plan: [0, 1].map(() => ({ w: sug.w, reps: sug.reps })), done: [] }] });
+      const rir = Math.min(3, tier.rir + (easy ? 1 : 0)), sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy });
+      blocks.push({ kind: 'single', rest: tier.rest, items: [{ ex: ex.id, sets: 2, lo, hi, rir, rest: tier.rest, warmup: false, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: false, plan: [0, 1].map(() => ({ w: sug.w, reps: sug.reps })), done: [] }] });
       if (est() > minutes * 60 + 90) { blocks.pop(); continue; }
       used.add(ex.id); for (const [m, v] of Object.entries(ex.muscles)) if (v >= 0.9) perSession[m] = (perSession[m] || 0) + 2;
       put = true; break;
@@ -661,15 +662,20 @@ export function paceOf(sessions, now = Date.now()) {
       const items = (b.items || []).map((it) => ({ it, ex: byId[it.ex], done: (it.done || []).filter((x) => x && !x.warmup && x.reps > 0) })).filter((x) => x.ex && x.done.length);
       if (items.length > 1) ok = false;      // (old supersets aren't timed)
       if (items.length !== 1) continue;
-      const { it, ex, done } = items[0], rest = s.fromWatch ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal);
+      const { it, ex, done } = items[0], rest = s.fromWatch && !s.rests ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal);
       // Sessions before Dec 26 2026 don't say if the warm-up was done: the one planned counts.
       if (it.warmDone ?? (it.warmup || (s.fromWatch && !sets.length && ex.kind !== 'iso'))) warm += warmSecs(ex, done[0].w, done[0].reps);
       for (const x of done) sets.push({ t: x.t || 0, work: workSecs(ex, x.reps), rest });
     }
     if (!ok || sets.length < 6 || sets.some((x) => !(x.t > s.startedAt))) continue;
     sets.sort((a, b) => a.t - b.t);
-    let took = 0, est = 0, at = s.startedAt;
-    sets.forEach((x, i) => { const need = x.work + (i ? sets[i - 1].rest : warm); est += need; took += Math.min((x.t - at) / 1000, 2 * need + (i ? 0 : 60)); at = x.t; });
+    let took = 0, est = 0, at = s.startedAt, need = 0, stamps = 0;
+    sets.forEach((x, i) => {
+      need += x.work + (i ? sets[i - 1].rest : warm);
+      if (sets[i + 1]?.t === x.t) return;      // sets filled in afterwards share the next one's time: timed together
+      est += need; took += Math.min((x.t - at) / 1000, 2 * need + (stamps ? 0 : 60)); at = x.t; need = 0; stamps++;
+    });
+    if (stamps < 4) continue;
     const x = took / est;
     if (x >= 0.6 && x <= 1.6) r.push(x);
   }
