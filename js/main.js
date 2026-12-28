@@ -3566,7 +3566,12 @@ const STRENGTH_WHY = {
 
 // The reason for a planned strength day, ending with what's coming up on this race's week (not always "the long ride").
 // A planned leg day that became upper body because he trained legs the day before (plan.js legsAgain).
-const didLegsTxt = (item) => (item.legsDid && item.auto && !P.legsItem(item) ? `You did legs ${item.legsDid === P.addDays(P.iso(), -1) ? 'yesterday' : `on ${P.parse(item.legsDid).toLocaleDateString([], { weekday: 'long' })}`}, so this leg day is upper body. ` : '');
+const didLegsTxt = (item) => (item.legsDid && item.auto && !P.legsItem(item) ? `You did legs ${item.legsDid === P.addDays(P.iso(), -1) ? 'yesterday' : `on ${P.parse(item.legsDid).toLocaleDateString([], { weekday: 'long' })}`}, so this leg day is upper body. ` : dealtTxt(item));
+// Swapped after a missed strength day: the freshest muscles go first (plan.js redeal).
+function dealtTxt(item) {
+  const d = P.dealtFor(gym.planState(), item);
+  return d ? `You missed strength on ${P.parse(d).toLocaleDateString([], { weekday: 'long' })}, so the plan changed: the freshest muscles go first. ` : '';
+}
 function strengthWhy(focus, date = P.iso()) {
   const base = STRENGTH_WHY[focus]; if (!base) return '';
   if (/^pull$/i.test(focus) && !T.raceOf(raceType()).sports.includes('swim')) return 'Pull + core: rows, pull-ups/pulldowns and core — a strong back keeps you upright when the race gets long.';
@@ -4398,6 +4403,14 @@ const matchDone = (items, acts) => P.matchDay(items, needHard(items, acts) ? mar
 const LEG_NAME = /\bleg|lower body|glute|squat/i;
 const legSets = (h) => ['Quads', 'Glutes', 'Hamstrings'].reduce((t, m) => t + (h.muscleSets?.[m] || 0), 0);
 const legDay = (h) => { const n = legSets(h), rest = Object.entries(h.muscleSets || {}).reduce((t, [m, v]) => t + (['Quads', 'Glutes', 'Hamstrings', 'Calves'].includes(m) ? 0 : v), 0); return n >= 4 && n >= rest; };
+// The groups a strength session trained ('legs', 'push', 'pull'), for dealing the week again after a missed day (P.redeal).
+const PUSH_M = ['Chest', 'Shoulders', 'Triceps'], PULL_M = ['Back', 'Biceps'];
+function trainedGroups(a) {
+  let m = a.kind === 'gym' ? a.h.muscleSets || {} : {};
+  if (a.kind === 'tonal') { const w = a.tonal || {}; m = Array.isArray(w.muscles) && w.muscles.length ? Object.fromEntries(w.muscles.map((x) => [x.group, x.value / 25])) : Object.fromEntries(fatigueMod.musclesOf(w).map((x) => [x, 4])); }
+  const sum = (l) => l.reduce((t, k) => t + (m[k] || 0), 0), v = { legs: sum(['Quads', 'Glutes', 'Hamstrings']) / 1.5, push: sum(PUSH_M), pull: sum(PULL_M) }, top = Math.max(...Object.values(v));
+  return Object.keys(v).filter((k) => v[k] >= 2 && v[k] >= top * 0.4);
+}
 const trainedLegs = (a) => (a.kind === 'gym' ? legDay(a.h) : a.kind === 'tonal' && LEG_NAME.test(`${a.tonal?.targetArea || ''} ${a.tonal?.name || ''}`));
 // Why the builder's Auto leaves the legs out today ('' = it may pick them): it used to look at tired muscles only.
 function noLegsWhy() {
@@ -4414,9 +4427,9 @@ function actsByDate(from, to) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike';
     const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
     const a = { kind, name: h.name, meta, h };
-    add(h.startedAt, kind === 'gym' ? { ...a, legs: trainedLegs(a) } : a);
+    add(h.startedAt, kind === 'gym' ? { ...a, legs: trainedLegs(a), groups: trainedGroups(a) } : a);
   }
-  for (const w of tonal.cached()?.workouts || []) add(Date.parse(w.start), { kind: 'tonal', name: w.name, meta: `${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, tonal: w, legs: trainedLegs({ kind: 'tonal', tonal: w }) });
+  for (const w of tonal.cached()?.workouts || []) add(Date.parse(w.start), { kind: 'tonal', name: w.name, meta: `${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, tonal: w, legs: trainedLegs({ kind: 'tonal', tonal: w }), groups: trainedGroups({ kind: 'tonal', tonal: w }) });
   return out;
 }
 

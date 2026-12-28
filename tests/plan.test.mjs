@@ -295,15 +295,16 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   // The make-up is missed too, but the app is opened after Thursday's training: nothing moves onto a day already trained.
   const sync = (plan, miss, today, now, o = {}) => P.compensate(plan, { today, fallback: 'home', phase: 'specific', minutesOf: (i) => (i.role === 'runL' ? 75 : null), acts: { ...doneAll(plan, '2027-01-25', P.addDays(today, -1), miss), ...now }, ...o });
   const thuDone = { '2027-02-04': P.itemsOn(tue.plan, '2027-02-04', 'home').map((i) => ({ kind: i.kind, name: 'x', int: INT(i) })) };
+  const cardio = (p) => W(p).map((x) => x.split('+').filter((y) => !/Legs|Push|Pull|lower|push|pull/.test(y)).join('+')).join('|');      // (strength is dealt again after a miss)
   const eve = sync(tue.plan, ['2027-02-02', '2027-02-03'], '2027-02-04', thuDone);
-  ok(W(eve.plan).join('|') === W(tue.plan).join('|') && !eve.notes.some((n) => /back on/.test(n)), `opened after training: the race-pace run stays on Friday (${W(eve.plan).join(' | ')})`);
+  ok(cardio(eve.plan) === cardio(tue.plan) && !eve.notes.some((n) => /back on/.test(n)), `opened after training: the race-pace run stays on Friday (${W(eve.plan).join(' | ')})`);
   const eve2 = P.compensate(tue.plan, { today: '2027-02-04', fallback: 'home', phase: 'specific', acts: { ...doneAll(hp, '2027-01-25', '2027-02-02'), ...thuDone } });
   ok(names(eve2.plan, '2027-02-05').startsWith('runQ') && names(eve2.plan, '2027-02-04') === names(tue.plan, '2027-02-04'), 'Tuesday turns up after Thursday\'s training: Friday keeps the race-pace run');
   // The make-up was done, its activity arrives later on Thursday: the race-pace run goes back to Friday (48 h).
   const wedDone = doneAll(tue.plan, '2027-01-25', '2027-02-03', ['2027-02-02']);
   ok(!P.turnedUp(thu.plan, { today: '2027-02-04', fallback: 'home', acts: doneAll(tue.plan, '2027-01-25', '2027-02-03', ['2027-02-02', '2027-02-03']) }) && P.turnedUp(thu.plan, { today: '2027-02-04', fallback: 'home', acts: wedDone }), 'a session that turns up makes today\'s check run again');
   const re = P.compensate(thu.plan, { today: '2027-02-04', fallback: 'home', phase: 'specific', acts: wedDone });
-  ok(W(re.plan).join('|') === W(tue.plan).join('|') && re.notes.some((n) => /turned up after all — the race-pace run is on tomorrow again/.test(n)) && !P.turnedUp(re.plan, { today: '2027-02-04', fallback: 'home', acts: wedDone }), `the make-up arrives late: back to 48 h (${re.notes})`);
+  ok(cardio(re.plan) === cardio(tue.plan) && re.notes.some((n) => /turned up after all — the race-pace run is on tomorrow again/.test(n)) && !P.turnedUp(re.plan, { today: '2027-02-04', fallback: 'home', acts: wedDone }), `the make-up arrives late: back to 48 h (${re.notes})`);
   // What he does to a shifted session himself stays when the week goes back.
   const gone = P.removeItem(tue.plan, sh, { today: '2027-02-03' }), backT = { acts: doneAll(hp, '2027-01-25', '2027-02-02') };
   ok(!P.itemsIn(go(gone, [], '2027-02-03', backT).plan, '2027-02-03', '2027-02-07', 'home').some((i) => i.role === 'runQ'), 'a shifted run you removed stays removed');
@@ -389,7 +390,7 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
     const s = { ...p, locOverride: undefined, edits: { '2026-12-20:runL': { date: '2026-12-25', madeUp: '2026-12-20', before: null }, '2026-12-25:runE': { removed: true, replacedBy: '2026-12-20:runL' } } };
     ok(runs(s, '2026-12-25').split('+').sort().join() === 'runL,runQ' && runs(s, '2026-12-24') === '', `the screenshot: long run and race-pace run on Friday, Thursday empty (${runs(s, '2026-12-25')})`);
     const f = P.compensate(s, o(acts));
-    ok(runs(f.plan, '2026-12-25') === 'runQ' && P.itemsOn(f.plan, '2026-12-25', 'hitch').find(isStr)?.focus === 'lowerB' && runs(f.plan, '2026-12-27') === 'runL', `fixed: the planned run and Legs B (${runs(f.plan, '2026-12-25')})`);
+    ok(runs(f.plan, '2026-12-25') === 'runQ' && P.itemsOn(f.plan, '2026-12-25', 'hitch').filter(isStr).map((i) => i.focus).join() === 'push' && runs(f.plan, '2026-12-27') === 'runL', `fixed: the planned run, and Thursday's missed Push goes first (${runs(f.plan, '2026-12-25')})`);
   }
   // Monday had an easy run and the race-pace run planned; the hard run he did is the race-pace one, not the easy one.
   const mon = P.matchDay(P.itemsOn(p, '2026-12-21', 'hitch'), acts['2026-12-21']).planned.filter((x) => !isStr(x.item));
@@ -622,9 +623,9 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
     let x = seed * 7919; const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
     let q = mk(rnd() < 0.5 ? { hitches: [{ id: 'h', start: '2027-01-13', end: '2027-01-26', shift: rnd() < 0.5 ? 'days' : 'nights' }] } : {}); const a = {};
     for (let d = '2027-01-04'; d < '2027-02-05'; d = P.addDays(d, 1)) {
-      const before = on(q, d).filter(S).length; q = step(q, d, a).plan; if (P.turnedUp(q, { today: d, fallback: 'home', acts: a })) loops++;
+      const before = on(q, d).filter(S).length, st = step(q, d, a); q = st.plan; if (P.turnedUp(q, { today: d, fallback: 'home', acts: a })) loops++;
       const y = P.addDays(d, -1); if ((a[y] || []).some((z) => z.legs) && on(q, d).some((i) => L(i) && i.auto)) bad.push(`${seed} ${d}`);
-      if (on(q, d).filter(S).length < before) lost++;
+      if (on(q, d).filter(S).length < before && !st.notes.some((n) => /comes off: the week has its four/.test(n))) lost++;
       a[d] = rnd() < 0.12 ? [] : doneOf(q, d); if (rnd() < 0.15 && !a[d].some((z) => z.legs)) a[d] = [...a[d], legs];
     }
   }
@@ -643,8 +644,8 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   for (const [name, d] of [['Mon', M], ['Tue', add(M, 1)], ['Thu', add(M, 3)], ['Fri', add(M, 4)]]) { const r = run(M, [d]); ok(total(r) === 4 && Math.max(...r.lifts) === 1, `home, ${name}'s strength missed: still 4 that week (${wk(r.p, M)}) ${r.notes[0] || ''}`); }
   const H = { hitches: [{ id: 'h', start: '2027-01-13', end: '2027-01-26', shift: 'days' }] }; for (const d of [M, add(M, 2), add(M, 3), add(M, 4)]) { const r = run(M, [d], H); if (!on(mk(H), d).some(S)) continue; ok(total(r) === 4 && r.lifts[1] === 0, `offshore, ${d.slice(5)} missed: still 4, nothing on the Tuesday off (${wk(r.p, M)})`); }
   // The make-up is missed too: another free day while the week has one, then it's let go.
-  const two = run(M, [add(M, 4), add(M, 5)]); ok(two.lifts[6] === 1 && two.notes.some((n) => /missed again — moved to today/.test(n)), `missed Friday and again Saturday: Sunday (${wk(two.p, M)})`);
-  const all = run(M, [add(M, 4), add(M, 5), add(M, 6)], {}, {}, 9); ok(all.lifts.slice(7).every((x) => x <= 1) && all.notes.some((n) => /let go/.test(n)), 'missed all weekend: let go, next week is a normal one');
+  const two = run(M, [add(M, 4), add(M, 5)]); ok(two.lifts[6] === 1 && two.notes.some((n) => /missed again — the plan adapts, freshest muscles first: Push today/.test(n)), `missed Friday and again Saturday: Sunday (${wk(two.p, M)})`);
+  const all = run(M, [add(M, 4), add(M, 5), add(M, 6)], {}, {}, 9); ok(all.lifts.slice(7).every((x) => x <= 1), `missed all weekend: next week still one a day (${all.notes.slice(-2).join(' / ')})`);
   // Four already with a session of his own; a leg day becomes upper body when the next one is near; it turns up late after all.
   const own = run(M, [add(M, 4)], {}, { [add(M, 2)]: [{ kind: 'gym', name: 'own', legs: false }] }); ok(total(own) === 4 && !P.itemsIn(own.p, add(M, 5), add(M, 6), 'home').some(S), `four that week anyway: nothing added (${wk(own.p, M)})`);
   const leg = run(M, [add(M, 4)], {}, {}, 6), x = P.itemsIn(leg.p, add(M, 5), add(M, 6), 'home').find((i) => i.madeUp); if (on(mk(), add(M, 4)).some(L)) ok(x && !L(x), 'legs missed close to the next leg day: made up as upper body');
@@ -656,6 +657,24 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
     ok(on(sun.plan, add(M, 6)).some(S) && P.turnedUp(sun.plan, o) && !on(step(sun.plan, add(M, 6), a).plan, add(M, 6)).some(S) && !P.turnedUp(step(sun.plan, add(M, 6), a).plan, o), 'Saturday\'s make-up syncs on Sunday: Sunday\'s comes off'); }
   { const t = run(M, [add(M, 1)], {}, {}, 2), W = add(M, 2), ride = { ...t.acts, [W]: [{ kind: 'bike', name: 'x', int: false }] }, wed = step(t.p, W, ride), x = P.itemsIn(wed.plan, W, add(M, 6), 'home').find((i) => S(i) && i.madeUp), a = { ...ride, [W]: [...ride[W], { kind: 'gym', name: 'own', legs: false }] }, after = step(wed.plan, W, a);
     ok(x && P.itemsIn(after.plan, add(M, 3), add(M, 6), 'home').filter(S).length === 2 && (x.date === W || after.notes.some((n) => /comes off: the week has its four/.test(n))), `his own session on Wednesday: the make-up comes off (${wk(after.plan, M)}) ${after.notes[0] || ''}`); }
+  // A make-up comes off because he lifted on his own: what's left goes by what he trained.
+  for (const [did, next] of [['pull', 'Push'], ['push', 'Pull']]) { const t = run(M, [add(M, 1)], {}, {}, 2), W = add(M, 2), ride = { ...t.acts, [W]: [{ kind: 'bike', name: 'x', int: false }] }, wed = step(t.p, W, ride), a = { ...ride, [W]: [...ride[W], { kind: 'gym', name: 'own', legs: false, groups: [did] }] }, after = step(wed.plan, W, a); ok(on(after.plan, add(M, 4)).find(S)?.focus === next && !P.turnedUp(after.plan, { today: W, fallback: 'home', acts: a }), `own ${did} on Wednesday: Friday is ${next} (${wk(after.plan, M)})`); }
+  // "If I miss upper body the following day should have upper body and vice versa for any other muscle group."
+  const first = (r, from) => { for (let x = from; x <= add(M, 6); x = add(x, 1)) { const y = on(r.p, x).find(S); if (y) return `${x.slice(8)} ${y.focus}`; } return '-'; }, F = (r) => wk(r.p, M);
+  ok(first(run(M, [add(M, 2)], H), add(M, 3)) === '21 pull', `offshore, Pull missed Wednesday: Thursday is Pull, Push moves on (${F(run(M, [add(M, 2)], H))})`);
+  ok(first(run(M, [M], H), add(M, 1)) === '20 lowerA' && run(M, [M], H).lifts[1] === 0, `offshore, legs missed Monday: Wednesday is legs, Tuesday stays off (${F(run(M, [M], H))})`);
+  ok(first(run(M, [add(M, 3)]), add(M, 4)) === '22 Legs', `home, legs missed Thursday: Friday is legs, Push Saturday (${F(run(M, [add(M, 3)]))})`);
+  ok(first(run(M, [add(M, 4)]), add(M, 5)) === '23 Push', 'home, Push missed Friday: Saturday is Push');
+  // Upper body goes first also when the next day was a leg day: one leg day less that week, and it says so. Legs wait only for a hard run or another leg day.
+  const pull = run(M, [M]); ok(first(pull, add(M, 1)) === '19 Pull' && total(pull) === 4 && P.itemsIn(pull.p, M, add(M, 6), 'home').filter(L).length === 1 && pull.notes.some((n) => /one leg day less this week/.test(n)), `home, Pull missed Monday: Tuesday is Pull (${F(pull)})`);
+  const pushT = run(M, [add(M, 3)], H); ok(first(pushT, add(M, 4)) === '22 push' && total(pushT) === 4, `offshore, Push missed Thursday: Friday is Push (${F(pushT)})`);
+  const legT = run(M, [add(M, 1)]); ok(!on(legT.p, add(M, 2)).some(L) && on(legT.p, add(M, 3)).some(L), `home, legs missed Tuesday: not the day before Thursday's race-pace run, but that Thursday (${F(legT)})`);
+  // What he really trained counts, not what was planned: Push done on a Pull day → Pull is next.
+  { const q = run(M, [], H, {}, 3), a = { ...q.acts, [add(M, 2)]: [{ kind: 'gym', name: 'x', legs: false, groups: ['push'] }], [add(M, 3)]: [] }, t = step(q.p, add(M, 4), a); ok(t.notes.some((n) => /Pull/.test(n)) || P.itemsIn(t.plan, add(M, 4), add(M, 6), 'home').some((i) => i.focus === 'pull'), `Push trained Wednesday, Thursday missed: Pull before another Push (${P.itemsIn(t.plan, add(M, 4), add(M, 6), 'home').filter(S).map((i) => i.date.slice(8) + ' ' + i.focus)})`); }
+  // Hands off what he chose, and it goes back when the session turns up before anything was trained.
+  { const q = run(M, [], H, {}, 2), own = P.changeItem(q.p, on(q.p, add(M, 3)).find(S), { focus: 'push' }), a = { ...q.acts, [add(M, 2)]: [] }, t = step(own, add(M, 3), a); ok(on(t.plan, add(M, 3)).find(S).focus === 'push', 'a day he picked himself keeps its focus'); }
+  { const q = run(M, [], H, {}, 2), a = { ...q.acts, [add(M, 2)]: doneOf(q.p, add(M, 2), false) }, t = step(q.p, add(M, 3), a), late = { ...a, [add(M, 2)]: doneOf(q.p, add(M, 2)) }, o = { today: add(M, 3), fallback: 'home', acts: late }, b = step(t.plan, add(M, 3), late); ok(on(t.plan, add(M, 3)).find(S).focus === 'pull' && P.turnedUp(t.plan, o) && wk(b.plan, M) === wk(q.p, M) && !P.turnedUp(b.plan, o), `turned up late: the week is back as it was (${wk(b.plan, M)})`); }
+  ok(P.dealtFor(run(M, [add(M, 2)], H, {}, 4).p, on(run(M, [add(M, 2)], H, {}, 4).p, add(M, 3)).find(S)) === add(M, 2), 'a changed day knows what it was changed for');
   // Random months: one strength a day, none on days off, never legs after legs, it settles, and a week with a free day left gets its four.
   let twice = 0, off = 0, legs = 0, loops = 0, short = [], weeks = 0;
   for (let seed = 1; seed <= 24; seed++) {
