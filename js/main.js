@@ -857,7 +857,7 @@ function renderRide() {
   $('#m-hr').textContent = s.live.hr || '–';
   // Which source it is (a strap and the watch can both be on: the strap wins — see HR_FRESH_MS in engine.js).
   const hrFrom = s.live.hr ? ({ watch: ' · watch', strap: ' · strap', trainer: ' · strap' })[s.live.hrSrc] || '' : '';
-  $('#m-hr-u').textContent = (s.live.hr && ui.hrMax ? `bpm · ${Math.round(s.live.hr / ui.hrMax * 100)}% max` : 'bpm') + hrFrom;
+  $('#m-hr-u').textContent = (s.live.hr && ui.hrMax ? `${Math.round(s.live.hr / ui.hrMax * 100)}% max` : 'bpm') + hrFrom;
   const tot = s.compiled.total;
   $('#m-el').textContent = fmtDur(Math.floor(s.elapsed));
   $('#m-el-u').textContent = `of ${fmtDur(tot)}`;
@@ -1133,7 +1133,7 @@ function showSummary(ride) {
     </tbody></table>` : ''}
     <div class="card" style="margin-top:14px">
       <h3>Strava</h3>
-      <div id="strava-state" style="color:#c9cace;margin:0 0 10px;font-size:14px">${ride.strava?.activityId
+      <div id="strava-state" style="color:var(--soft);margin:0 0 10px;font-size:14px">${ride.strava?.activityId
         ? `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${ride.strava.activityId}" target="_blank" rel="noopener">View on Strava</a>`
         : ride.strava?.duplicate ? 'Already on Strava ✓'
         : ui.stravaConnected ? '<button class="btn primary" id="strava-ride-up">Upload to Strava</button>'
@@ -1518,7 +1518,8 @@ function renderReady(err) {
   if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', String(err)); return; }
   // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
   const num = r.manual ? null : r.score;
-  const sub = err ? 'Saved data' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health') : r.noSleep ? 'No sleep recorded' : r.stale ? 'Not updated today' : '';
+  const sub = err ? 'Saved data' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health') : r.noSleep ? 'No sleep recorded last night'
+    : r.stale ? 'Not updated today' : r.pending ? 'Today’s sleep isn’t in yet' : / · next after /.test(r.note || '') ? `Next ${r.note.split(' · next ')[1]}` : '';   // whose sleep it is, when it isn't today's
   card.innerHTML = readyHtml(num, readySay(r), sub);
 }
 const readyHtml = (num, say, sub) => `<b>${num ?? '–'}</b><span>${esc(say)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}`;
@@ -2823,7 +2824,7 @@ function showRunLive(m) {
         <div class="btnrow"><button class="btn primary" data-rl="start">Start run</button></div>
         <div class="fine" style="margin:6px 0 0">Or tap Start on the watch.</div>`
       : `<div class="rl-top"><span>${esc(m.name || 'Run')}</span><span>${fmtDur(m.t || 0)}</span></div>
-        <div class="rl-p">Paused</div>
+        <div class="rl-p rl-word">Paused</div>
         <div class="rl-z">${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'} mi so far</div>
         <div class="btnrow"><button class="btn primary" data-rl="resume">Resume</button></div>`;
     runLiveT = setTimeout(() => { el.hidden = true; }, 20e3);
@@ -3707,9 +3708,12 @@ const raceDays = () => { const ev = cyc().plan.event; return ev ? P.dayNum(ev) -
 const raceCount = (days, rc) => (days >= 14 ? [Math.round(Math.max(0, rc.weeksToGo)), 'weeks to go'] : days === 0 ? ['Today', 'race day'] : [days, days === 1 ? 'day to go' : 'days to go']);
 function raceHero() {
   const p = cyc().plan, rc = raceCtx(), RT = rc.R, days = raceDays();
-  if (days == null || days < 0) return `<div class="race-hero"><div class="hero-name">${days == null ? 'Set your race' : 'Race done. Set your next one'}</div>
-      <p class="hero-sub">Pick the race and its date below. Every workout is then built toward it: base, build, race-specific, taper.</p></div>`;
   const { r, n } = triAnalysis();
+  const legs = n ? ['swim', 'bike', 'run'].filter((k) => RT.sports.includes(k) && r.ready[k] != null)
+    .map((k) => `<div class="hl"><div class="hl-h"><span>${k[0].toUpperCase() + k.slice(1)}</span><b>${r.ready[k]}%</b></div><div class="hl-bar"><i style="width:${Math.max(2, r.ready[k])}%"></i></div></div>`).join('') : '';
+  const ready = legs ? `<div class="hero-legs"><div class="hl-t">Race-ready <b>${r.ready.overall}%</b></div>${legs}</div>` : '<p class="hero-sub">Connect Strava in Settings to see how ready each leg is.</p>';
+  if (days == null || days < 0) return `<div class="race-hero"><div class="hero-name">${days == null ? 'Set your race' : 'Race done. Set your next one'}</div>
+      <p class="hero-sub">Pick the race and its date below. Every workout is then built toward it: base, build, race-specific, taper.</p>${ready}</div>`;
   const wk = Math.max(0, rc.weeksToGo);
   const [tp, sp, bd] = RT.weeks;
   const H = Math.max(bd + 6, Math.ceil(wk) + 2);
@@ -3720,8 +3724,6 @@ function raceHero() {
       ${segs.map(([k, a, b]) => `<i class="ht-${k}${k === rc.phase ? ' on' : ''}" style="width:${(((a - b) / H) * 100).toFixed(2)}%"></i>`).join('')}
       <b class="ht-now" style="left:${pos.toFixed(1)}%"></b></div>
     <div class="hero-tl-l">${segs.map(([k, a, b]) => `<span style="width:${(((a - b) / H) * 100).toFixed(2)}%"${k === rc.phase ? ' class="on"' : ''}>${(a - b) / H > 0.09 ? SHORT[k] : ''}</span>`).join('')}</div>`;
-  const legs = n ? ['swim', 'bike', 'run'].filter((k) => RT.sports.includes(k) && r.ready[k] != null)
-    .map((k) => `<div class="hl"><div class="hl-h"><span>${k[0].toUpperCase() + k.slice(1)}</span><b>${r.ready[k]}%</b></div><div class="hl-bar"><i style="width:${Math.max(2, r.ready[k])}%"></i></div></div>`).join('') : '';
   const top = n ? r.top.find((c) => whereNow() === 'home' || !c.homeOnly) : null, count = raceCount(days, rc);
   return `<div class="race-hero"><div class="hero-top">
       <div class="hero-id"><div class="hero-name">${esc(p.eventName || RT.label)}</div>
@@ -3730,7 +3732,7 @@ function raceHero() {
       <div class="hero-count"><b>${count[0]}</b><span>${count[1]}</span></div>
     </div>
     ${tl}
-    ${legs ? `<div class="hero-legs"><div class="hl-t">Race-ready <b>${r.ready.overall}%</b></div>${legs}</div>` : '<p class="hero-sub">Connect Strava in Settings to see how ready each leg is.</p>'}
+    ${ready}
     <div class="hero-focus"><span class="hf-k">This week’s focus</span><span class="hf-t">${top ? esc(top.title) : n ? 'No big gaps, keep the plan going' : 'Weak spots and targets come with your data'}</span></div></div>`;
 }
 function bindTri(root) {
@@ -4685,7 +4687,7 @@ function renderPlanSettings() {
   const nx = P.hitchOn(pl, today) || pl.hitches.find((h) => h.start > today);
   const fmt = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sw = (loc) => P.strengthOptions(pl, loc).map((k) => P.KIND_LABEL[k]).join(' + ') || 'off';
-  box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}${nx.swapAt ? ` → ${P.shiftOn(pl, nx.swapAt)}` : ''}` : 'No offshore dates entered — the plan uses the Home/Hitch switch on the Train tab.'}</p>`;
+  box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}${nx.swapAt ? ` → ${P.shiftOn(pl, nx.swapAt)}` : ''}` : 'No offshore dates entered — the plan uses the place picked at the top of Today.'}</p>`;
 }
 $('#plan-setup').onclick = () => setupSheet(calCtx);
 

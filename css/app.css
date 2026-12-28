@@ -208,7 +208,6 @@ svg.profile { display: block; }
 @media (orientation: landscape) and (min-width: 700px) {
   .ride-grid { grid-template-columns: 1.15fr 1fr; grid-template-rows: auto minmax(120px, 1fr) auto auto; }
   .hero { grid-column: 1; grid-row: 1 / span 2; display: flex; flex-direction: column; justify-content: center; }
-  .gauge-wrap { max-width: min(600px, 58vh); width: 100%; }
   .metrics { grid-column: 2; grid-row: 1; grid-template-columns: repeat(3, 1fr); align-content: start; }
   .metric .v { font-size: 34px; }
   .wk-row { grid-column: 2; grid-row: 2; }
@@ -223,7 +222,6 @@ svg.profile { display: block; }
   .ride-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 6px;
     padding: 6px max(10px, env(safe-area-inset-right)) calc(6px + var(--safe-b)) max(10px, env(safe-area-inset-left)); overflow: hidden; }
   .hero { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; justify-content: space-between; min-height: 0; padding-top: 2px; }
-  .gauge-wrap { width: 100%; max-width: min(100%, calc((100vh - 190px) * 1.2)); }
   .interval { padding: 4px 12px 8px; }
   .int-remain { font-size: clamp(30px, 9vh, 44px); }
   .int-next { font-size: 14px; }
@@ -240,11 +238,6 @@ svg.profile { display: block; }
   .mode-tip { display: none; }
 }
 #ride .ride-title > div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15.5px; }
-@media (max-height: 700px) and (orientation: portrait) {
-  .gauge-wrap { max-width: 36vh; }
-  .int-remain { font-size: 36px; }
-  .metric { padding: 6px 8px; } .metric .v { font-size: 21px; } .metric .u { display: none; }
-}
 
 /* Summary */
 .sum-body { flex: 1; overflow: auto; padding: 12px 20px calc(24px + var(--safe-b)); max-width: 760px; width: 100%; margin: 0 auto; }
@@ -1037,3 +1030,19 @@ main { position: relative; z-index: 1; }
 @media (orientation: landscape) and (max-height: 520px) { .ride > .wolf { display: none; } }
 .finish .fb svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .finish .fb button { display: grid; place-items: center; }
+/* PHONES: everything on one screen, the watts always on it. The app's own top and bottom bars take ~90 px of the height. */
+@media (max-height: 960px) and (orientation: portrait) {
+  .g-k { display: none; } .g-power { font-size: min(36cqw, 17vh); margin-top: 4px; } .g-bar { margin-top: 10px; height: 26px; } .g-bar b { height: 26px; } .g-bar::before { top: 12px; } .g-bar i { top: 8px; }
+  .interval { margin-top: 6px; padding: 8px 0 10px; } .int-remain { font-size: 54px; }
+  .metric .v { font-size: 30px; } .metric .u { font-size: 13px; line-height: 1.2; white-space: nowrap; } .metrics { row-gap: 6px; }
+  #ride .ctrls .btn.round { height: 44px; } #ride .ctrls .wide { min-height: 50px; } .mode-tip { display: none; }
+}
+@media (max-height: 740px) and (orientation: portrait) {
+  .ride-grid { gap: 6px; grid-template-rows: max-content max-content minmax(64px, 1fr) max-content max-content; }
+  .metric .u { display: none; } .int-remain { font-size: 46px; } .interval { padding: 4px 0 8px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .g-power { font-size: min(47cqw, 34vh); margin-top: 0; } .g-k { display: none; } .g-bar { margin-top: 8px; } .interval { margin-top: 4px; padding: 6px 0 8px; } .int-remain { font-size: 54px; }
+}
+.rl-p.rl-word { font-size: 84px; } .rl-box .btn, #run-live .btn { margin-top: 12px; }
+.cal-it .ci-n { white-space: normal; text-wrap: balance; }
