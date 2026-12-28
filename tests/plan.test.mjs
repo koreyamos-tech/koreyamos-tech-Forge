@@ -651,6 +651,11 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const r1 = run(M, [add(M, 4)], {}, {}, 5), a2 = { ...r1.acts }, sat = step(r1.p, add(M, 5), a2), mv = P.itemsIn(sat.plan, add(M, 5), add(M, 6), 'home').find((i) => S(i) && i.madeUp); a2[add(M, 4)] = [...a2[add(M, 4)], { kind: 'tonal', name: 'late', legs: false }];
   ok(mv && P.turnedUp(sat.plan, { today: add(M, 5), fallback: 'home', acts: a2 }) && !P.itemsIn(step(sat.plan, add(M, 5), a2).plan, add(M, 5), add(M, 6), 'home').some((i) => S(i) && i.madeUp), 'Friday\'s session turns up late: the make-up comes off');
   ok(!P.itemsIn(step(r1.p, add(M, 5), r1.acts, { raceDate: add(M, 7) }).plan, add(M, 5), add(M, 6), 'home').some((i) => i.madeUp), 'two days before a race: nothing made up');
+  // Fable: a make-up called missed syncs late; a session of his own after the make-up was placed. Never a fifth.
+  { const t = run(M, [add(M, 4), add(M, 5)], {}, {}, 6), sun = step(t.p, add(M, 6), t.acts), a = { ...t.acts, [add(M, 5)]: [...t.acts[add(M, 5)], { kind: 'tonal', name: 'late', legs: false }] }, o = { today: add(M, 6), fallback: 'home', acts: a };
+    ok(on(sun.plan, add(M, 6)).some(S) && P.turnedUp(sun.plan, o) && !on(step(sun.plan, add(M, 6), a).plan, add(M, 6)).some(S) && !P.turnedUp(step(sun.plan, add(M, 6), a).plan, o), 'Saturday\'s make-up syncs on Sunday: Sunday\'s comes off'); }
+  { const t = run(M, [add(M, 1)], {}, {}, 2), W = add(M, 2), ride = { ...t.acts, [W]: [{ kind: 'bike', name: 'x', int: false }] }, wed = step(t.p, W, ride), x = P.itemsIn(wed.plan, W, add(M, 6), 'home').find((i) => S(i) && i.madeUp), a = { ...ride, [W]: [...ride[W], { kind: 'gym', name: 'own', legs: false }] }, after = step(wed.plan, W, a);
+    ok(x && P.itemsIn(after.plan, add(M, 3), add(M, 6), 'home').filter(S).length === 2 && (x.date === W || after.notes.some((n) => /comes off: the week has its four/.test(n))), `his own session on Wednesday: the make-up comes off (${wk(after.plan, M)}) ${after.notes[0] || ''}`); }
   // Random months: one strength a day, none on days off, never legs after legs, it settles, and a week with a free day left gets its four.
   let twice = 0, off = 0, legs = 0, loops = 0, short = [], weeks = 0;
   for (let seed = 1; seed <= 24; seed++) {
