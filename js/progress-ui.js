@@ -3,7 +3,7 @@
 // value, and "Show as table" for every chart. Colours: the validated dark categorical slots (blue, orange, aqua).
 import * as G from './progress.js';
 
-const C = { blue: '#338ced', orange: '#e76624', aqua: '#00a888' };
+const C = { one: '#cbeff8', blue: '#338ced', orange: '#e76624', aqua: '#00a888' };   // one = a chart with a single series
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const dShort = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const NS = 'http://www.w3.org/2000/svg';
@@ -142,9 +142,9 @@ export function renderProgress(root, data, state = {}) {
   chart(root.querySelector('#pg-load'), { xs: P.map((d) => d.date), xFmt: pdate, label: 'Fitness and fatigue', series: [
     { name: 'Fitness', color: C.blue, ys: P.map((d) => d.ctl) }, { name: 'Fatigue', color: C.orange, ys: P.map((d) => d.atl) }], zero: true });
   chart(root.querySelector('#pg-form'), { xs: P.map((d) => d.date), xFmt: pdate, h: 110, ref: 0, label: 'Form', yFmt: (v, full) => (full && v > 0 ? '+' : '') + Math.round(v),
-    series: [{ name: 'Form', color: C.aqua, ys: P.map((d) => d.tsb) }] });
+    series: [{ name: 'Form', color: C.one, ys: P.map((d) => d.tsb) }] });
   if (lift) chart(root.querySelector('#pg-lift'), { xs: lift.series.map((x) => x.t), xFmt: (t, long) => (long ? `${dShort(t)} · ${lift.series.find((x) => x.t === t)?.w} lb × ${lift.series.find((x) => x.t === t)?.reps}` : dShort(t)),
-    yFmt: (v, full) => `${Math.round(v)}${full ? ' lb' : ''}`, label: `${lift.name} estimated max`, series: [{ name: 'Est. max', color: C.blue, ys: lift.series.map((x) => x.e1rm), dots: true }] });
+    yFmt: (v, full) => `${Math.round(v)}${full ? ' lb' : ''}`, label: `${lift.name} estimated max`, series: [{ name: 'Est. max', color: C.one, ys: lift.series.map((x) => x.e1rm), dots: true }] });
   const wk = (d, long) => `${long ? 'Week of ' : ''}${pdate(d)}`;
   chart(root.querySelector('#pg-vol'), { xs: vol.map((w) => w.week), xFmt: wk, label: 'Pounds lifted per week', empty: 'No strength sessions in the last 12 weeks.', yFmt: (v, full) => (full ? `${Math.round(v).toLocaleString()} lb` : v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)),
     series: [{ name: 'Gym', color: C.blue, kind: 'bar', ys: vol.map((w) => w.gym) }, { name: 'Tonal', color: C.aqua, kind: 'bar', ys: vol.map((w) => w.tonal) }] });
@@ -156,9 +156,9 @@ export function renderProgress(root, data, state = {}) {
   chart(root.querySelector('#pg-thr'), { xs: wkXs, xFmt: (t) => dShort(t), yFmt: (v, full) => `${Math.round(v)}${full ? ' W' : ''}`, label: 'FTP and CP',
     series: [{ name: 'FTP (bike)', color: C.blue, ys: wkXs.map((t) => valAt(ftpS, t)), step: true }, { name: 'CP (run)', color: C.orange, ys: wkXs.map((t) => valAt(cpS, t)), step: true }] });
   chart(root.querySelector('#pg-ride'), { xs: months.map((m) => m.label), yFmt: (v, full) => `${Math.round(v)}${full ? ' W' : ''}`, label: 'Best ride power by month', empty: 'No rides with power in the last 6 months yet.',
-    series: [{ name: 'Best 20+ min power', color: C.blue, kind: 'bar', ys: months.map((m) => m.ride) }] });
+    series: [{ name: 'Best 20+ min power', color: C.one, kind: 'bar', ys: months.map((m) => m.ride) }] });
   chart(root.querySelector('#pg-run'), { xs: months.map((m) => m.label), yFmt: (v) => (+v).toFixed(2), label: 'Run watts per heartbeat by month', empty: 'No runs with Stryd power and heart rate yet.',
-    series: [{ name: 'W per beat', color: C.aqua, ys: months.map((m) => m.runEf), dots: true }] });
+    series: [{ name: 'W per beat', color: C.one, ys: months.map((m) => m.runEf), dots: true }] });
   root.querySelector('#pg-range').onclick = (e) => { const b = e.target.closest('[data-range]'); if (b) { state.range = +b.dataset.range; renderProgress(root, data, state); } };
   const lb = root.querySelector('#pg-lifts');
   if (lb) lb.onclick = (e) => { const b = e.target.closest('[data-lift]'); if (b) { state.lift = b.dataset.lift; renderProgress(root, data, state); } };

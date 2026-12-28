@@ -5,7 +5,7 @@ import * as STM from './stress.js';
 
 const C = { // chart colours (validated categorical slots for the dark surface)
   blue: '#338ced', aqua: '#00a888', violet: '#9887ef', orange: '#e76624', red: '#eb6263',
-  load: '#ff6a2b', grid: '#2c2f36', surface: '#1f2126', mute: '#9a9ca3', text: '#f2f1ee', band: 'rgba(255,255,255,0.06)',
+  line: '#cbeff8', load: '#cbeff8', grid: '#20282b', surface: '#050606', mute: '#93a0a5', text: '#eef3f4', band: 'rgba(255,255,255,0.06)',
 };
 const STATUS = { green: ['var(--good)', 'Primed'], amber: ['var(--warn)', 'Normal'], red: ['var(--bad)', 'Run down'] };
 const STAGES = [['deep', 'Deep', C.blue], ['core', 'Core', C.aqua], ['rem', 'REM', C.violet], ['awake', 'Awake', C.orange]];
@@ -176,17 +176,17 @@ function drawPanel(p, days, all, w) {
     if (band) svg.append(el('rect', { x: PAD.l, width: f.pw, y: y(band.hi), height: Math.max(1, y(band.lo) - y(band.hi)), fill: C.band }));
     const avg = rolling(days, p.get);
     if (!p.sparse) {
-      svg.append(el('path', { d: linePath(vals.map((v, i) => (v == null ? null : [f.x(i), y(v)]))), fill: 'none', stroke: C.blue, 'stroke-opacity': 0.45, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-      svg.append(el('path', { d: linePath(avg.map((v, i) => (v == null ? null : [f.x(i), y(v)]))), fill: 'none', stroke: C.blue, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-      if (n <= 30) vals.forEach((v, i) => { if (v != null) svg.append(el('circle', { cx: f.x(i), cy: y(v), r: 2.5, fill: C.blue, 'fill-opacity': 0.7 })); });
+      svg.append(el('path', { d: linePath(vals.map((v, i) => (v == null ? null : [f.x(i), y(v)]))), fill: 'none', stroke: C.line, 'stroke-opacity': 0.45, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      svg.append(el('path', { d: linePath(avg.map((v, i) => (v == null ? null : [f.x(i), y(v)]))), fill: 'none', stroke: C.line, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      if (n <= 30) vals.forEach((v, i) => { if (v != null) svg.append(el('circle', { cx: f.x(i), cy: y(v), r: 2.5, fill: C.line, 'fill-opacity': 0.7 })); });
     } else {
       // Sparse measurements (VO2 max): join the readings that exist.
       const pts = vals.map((v, i) => (v == null ? null : [f.x(i), y(v)])).filter(Boolean);
-      svg.append(el('path', { d: linePath(pts), fill: 'none', stroke: C.blue, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
-      pts.forEach(([cx, cy]) => svg.append(el('circle', { cx, cy, r: 4, fill: C.blue, stroke: C.surface, 'stroke-width': 2 })));
+      svg.append(el('path', { d: linePath(pts), fill: 'none', stroke: C.line, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+      pts.forEach(([cx, cy]) => svg.append(el('circle', { cx, cy, r: 4, fill: C.line, stroke: C.surface, 'stroke-width': 2 })));
     }
     // End dot on the latest value.
-    for (let i = n - 1; i >= 0; i--) if (vals[i] != null) { svg.append(el('circle', { cx: f.x(i), cy: y(vals[i]), r: 4, fill: C.blue, stroke: C.surface, 'stroke-width': 2 })); break; }
+    for (let i = n - 1; i >= 0; i--) if (vals[i] != null) { svg.append(el('circle', { cx: f.x(i), cy: y(vals[i]), r: 4, fill: C.line, stroke: C.surface, 'stroke-width': 2 })); break; }
     info.avg = avg; info.band = band; info.y = y;
   } else if (p.kind === 'sleep') {
     const staged = days.some((d) => d.deep != null);
@@ -209,7 +209,7 @@ function drawPanel(p, days, all, w) {
           grp.append(last ? el('path', { d: colPath(f.x(i), f.bw, yb, yt), fill: col })
             : el('rect', { x: f.x(i) - f.bw / 2, width: f.bw, y: yt, height: yb - yt, fill: col }));
         });
-      } else grp.append(el('path', { d: colPath(f.x(i), f.bw, y(0), y(d.sleep)), fill: C.blue }));
+      } else grp.append(el('path', { d: colPath(f.x(i), f.bw, y(0), y(d.sleep)), fill: C.line }));
       g.append(grp);
     });
     svg.append(g);
@@ -224,7 +224,7 @@ function drawPanel(p, days, all, w) {
     const y = (m) => PAD.t + H_PLOT * ((m - lo) / span); // earlier at the top
     axes(svg, f, ticks, y, hourLabel, days);
     const g = el('g');
-    days.forEach((d, i) => { if (d.bed != null && d.wake != null) g.append(el('path', { d: pillPath(f.x(i), f.bw, y(d.bed), y(d.wake)), fill: C.blue, class: 'mark', 'data-i': i })); });
+    days.forEach((d, i) => { if (d.bed != null && d.wake != null) g.append(el('path', { d: pillPath(f.x(i), f.bw, y(d.bed), y(d.wake)), fill: C.line, class: 'mark', 'data-i': i })); });
     svg.append(g);
   } else if (p.kind === 'diverge') {
     const m = Math.max(1, ...present.map(Math.abs)) * 1.1;
@@ -253,8 +253,8 @@ function tipRows(p, d, i, info) {
   if (p.kind === 'status') return v == null ? [] : [[String(v), STATUS[d.status]?.[1] || '', STATUS[d.status]?.[0]]];
   if (p.kind === 'trend') {
     const rows = [];
-    if (v != null) rows.push([`${fix(v, p.dec)} ${p.unit}`, p.short || p.title, C.blue]);
-    if (info.avg?.[i] != null && !p.sparse) rows.push([`${fix(info.avg[i], p.dec)} ${p.unit}`, '7-day average', C.blue]);
+    if (v != null) rows.push([`${fix(v, p.dec)} ${p.unit}`, p.short || p.title, C.line]);
+    if (info.avg?.[i] != null && !p.sparse) rows.push([`${fix(info.avg[i], p.dec)} ${p.unit}`, '7-day average', C.line]);
     return rows;
   }
   if (p.kind === 'sleep') {
@@ -264,7 +264,7 @@ function tipRows(p, d, i, info) {
     if (d.deep != null) STAGES.forEach(([k, lab, col]) => d[k] != null && rows.push([hm(d[k]), lab, col]));
     return rows;
   }
-  if (p.kind === 'timing') return d.bed == null ? [] : [[clockOf(d.bed), 'Fell asleep', C.blue], [clockOf(d.wake), 'Woke up', C.blue]];
+  if (p.kind === 'timing') return d.bed == null ? [] : [[clockOf(d.bed), 'Fell asleep', C.line], [clockOf(d.wake), 'Woke up', C.line]];
   if (p.kind === 'diverge') return v == null ? [] : [[`${v > 0 ? '+' : ''}${v.toFixed(1)} °F`, 'vs your normal', v >= 0 ? C.red : C.blue]];
   if (p.kind === 'load') return v == null ? [[`0 TSS`, 'Rest day', null]] : [[`${v} TSS`, 'Training load', C.load]];
   return [];
@@ -309,7 +309,7 @@ function headline(p, days, all) {
 function legendFor(p, info) {
   const item = (key, label) => el('span', { class: 'lg' }, [key, label]);
   const sw = (col, shape) => el('i', { class: `k ${shape}`, style: `--c:${col}` });
-  if (p.kind === 'trend' && !p.sparse) return [item(sw(C.blue, 'line faint'), 'Daily'), item(sw(C.blue, 'line'), '7-day average'), info.band ? item(sw('rgba(255,255,255,.18)', 'box'), 'Your normal range') : null];
+  if (p.kind === 'trend' && !p.sparse) return [item(sw(C.line, 'line faint'), 'Daily'), item(sw(C.line, 'line'), '7-day average'), info.band ? item(sw('rgba(255,255,255,.18)', 'box'), 'Your normal range') : null];
   if (p.kind === 'sleep' && info.staged) return STAGES.map(([, lab, col]) => item(sw(col, 'box'), lab));
   if (p.kind === 'status') return Object.values(STATUS).map(([col, lab]) => item(sw(col, 'box'), lab));
   if (p.kind === 'diverge') return [item(sw(C.red, 'box'), 'Warmer'), item(sw(C.blue, 'box'), 'Cooler')];
@@ -340,7 +340,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   if (r) {
     const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
     head.append(
-      el('div', { class: 'ring', style: `--c:${color};--p:${r.manual ? 0 : r.score ?? 0}` }, [el('span', { text: r.manual ? '✋' : r.score ?? (r.none ? '–' : '…') })]),
+      el('div', { class: 'ring', style: `--c:${color};--p:${r.manual ? 0 : r.score ?? 0}` }, [el('span', { text: r.manual ? '–' : r.score ?? (r.none ? '–' : '…') })]),
       el('div', {}, [el('div', { class: 'r-title', text: `Readiness · ${r.date === localKey() ? 'today' : fmtDate(r.date)}${r.stale ? ' · not updated today' : ''}` }), el('div', { class: 'r-label', text: r.label }), ...(r.note ? [el('div', { class: 'r-from', text: r.note })] : [])]),
       el('div', { class: 'r-reasons' }, (r.reasons || []).map((x) => el('div', { text: x }))));
   } else {

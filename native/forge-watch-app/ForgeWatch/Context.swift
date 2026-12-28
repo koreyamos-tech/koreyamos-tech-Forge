@@ -196,11 +196,11 @@ enum Zones {
     // Same bands as Forge's run zones (js/workouts.js zoneColor): Easy < 80 % CP, Moderate < 90, Threshold < 100,
     // Interval < 115, Repetition above.
     static func of(_ pct: Double) -> Zone {
-        if pct < 0.80 { return Zone(n: 1, name: "Easy", color: Color(red: 0.25, green: 0.55, blue: 0.95)) }
-        if pct < 0.90 { return Zone(n: 2, name: "Moderate", color: Color(red: 0.20, green: 0.75, blue: 0.40)) }
-        if pct < 1.00 { return Zone(n: 3, name: "Threshold", color: Color(red: 0.95, green: 0.78, blue: 0.15)) }
-        if pct < 1.15 { return Zone(n: 4, name: "Interval", color: Color(red: 0.98, green: 0.50, blue: 0.15)) }
-        return Zone(n: 5, name: "Repetition", color: Color(red: 0.92, green: 0.22, blue: 0.25))
+        if pct < 0.80 { return Zone(n: 1, name: "Easy", color: Color(red: 0.42, green: 0.50, blue: 0.53)) }
+        if pct < 0.90 { return Zone(n: 2, name: "Moderate", color: Color(red: 0.53, green: 0.63, blue: 0.66)) }
+        if pct < 1.00 { return Zone(n: 3, name: "Threshold", color: Color(red: 0.66, green: 0.78, blue: 0.82)) }
+        if pct < 1.15 { return Zone(n: 4, name: "Interval", color: Color(red: 0.796, green: 0.937, blue: 0.973)) }
+        return Zone(n: 5, name: "Repetition", color: Color.white)
     }
 }
 

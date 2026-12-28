@@ -1,9 +1,13 @@
 // Calendar tab: last week plus the coming weeks, offshore days shaded, every planned and finished workout.
 // Tap a workout to start, move, change or remove it; "+" adds one to a day.
 import * as P from './plan.js';
+import { stone } from './stones.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmtDay = (s, o) => P.parse(s).toLocaleDateString([], o);
+// "Gym · Offshore days" → "Gym, Offshore days"; a gym session's name without the place it was done in.
+const plain = (t) => esc(String(t || '').replace(/ · /g, ', '));
+const actName = (a) => esc(a.kind === 'gym' ? String(a.name).split(/ · |, /)[0] : a.name);
 const ui = { weeks: 5 };
 let C;   // context from main.js
 
@@ -19,27 +23,32 @@ export function renderCalendar(root, ctx) {
   const acts = C.acts(from, today);
   const byDate = {}, ghosts = {};
   for (const it of items) { (byDate[it.date] ||= []).push(it); if (it.madeUp && it.madeUp !== it.date) (ghosts[it.madeUp] ||= []).push(it); }
+  let load = {}; try { load = C.loads?.(from, to) || {}; } catch (e) { console.warn(e); }
+  const top = Math.max(90, ...Object.values(load)), bar = (d) => stone(8 + 54 * ((load[d] || 0) / top), d === today ? 'ice' : '');
   const weeks = [];
   for (let w = 0; w < ui.weeks; w++) {
     const mon = P.addDays(from, w * 7);
     const days = [];
-    for (let d = 0; d < 7; d++) days.push(dayHTML(P.addDays(mon, d), today, byDate, acts, plan, ghosts));
+    for (let d = 0; d < 7; d++) days.push(dayHTML(P.addDays(mon, d), today, byDate, acts, plan, ghosts, bar));
     const sun = P.addDays(mon, 6);
     const off = [mon, P.addDays(mon, 3), sun].some((d) => P.locationOn(plan, d, C.fallback()) === 'hitch');
-    weeks.push(`<div class="cal-week"><div class="cal-wh"><b>${fmtDay(mon, { month: 'short', day: 'numeric' })} – ${fmtDay(sun, { month: P.parse(sun).getMonth() === P.parse(mon).getMonth() ? undefined : 'short', day: 'numeric' })}</b>${weekNote(plan, mon, sun, off)}</div>${days.join('')}</div>`);
+    const when = w === 0 ? 'Last week' : w === 1 ? 'This week' : w === 2 ? 'Next week' : '';
+    const html = `<div class="cal-week"><div class="cal-wh"><b>${when && w ? when : ''}</b><span>${fmtDay(mon, { month: 'short', day: 'numeric' })} – ${fmtDay(sun, { month: P.parse(sun).getMonth() === P.parse(mon).getMonth() ? undefined : 'short', day: 'numeric' })}${weekNote(plan, mon, sun, off)}</span></div>${days.join('')}</div>`;
+    weeks.push(w ? html : `<details class="cal-last" ${ui.last ? 'open' : ''}><summary>Last week<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></summary>${html}</details>`);
   }
   const loc = P.locationOn(plan, today, C.fallback());
   const opts = P.strengthOptions(plan, loc);
   root.innerHTML = `
-    <div class="card cal-top">
-      <div><b>${loc === 'hitch' ? 'Offshore' : 'Home'}</b> today · strength: ${opts.length ? opts.map((k) => P.KIND_LABEL[k]).join(' + ') : 'off'}
+    <div class="cal-top">
+      <div><b>${loc === 'hitch' ? 'Offshore' : 'Home'}</b> today, strength: ${opts.length ? opts.map((k) => P.KIND_LABEL[k]).join(' + ') : 'off'}
         <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
-      <button class="btn ghost small" data-c="setup">Offshore dates &amp; equipment</button>
+      <button class="linkbtn" data-c="setup">Offshore dates and equipment</button>
     </div>
     ${compCard(plan, today)}
     ${weeks.join('')}
     <div class="btnrow cal-foot"><button class="btn ghost" data-c="more">Show ${ui.weeks < 13 ? '4 more weeks' : 'fewer weeks'}</button><button class="btn ghost" data-c="reset">Undo my changes from today on</button></div>
     <p class="fine">Strength days follow your switches: ${['home', 'hitch'].map((l) => `${l === 'home' ? 'home' : 'offshore'} → ${P.strengthOptions(plan, l).map((k) => P.KIND_LABEL[k]).join(' + ') || 'none'}`).join(', ')}. Today’s ride adjusts to your readiness; Stryd still plans your runs.</p>`;
+  root.querySelector('.cal-last')?.addEventListener('toggle', (e) => { ui.last = e.target.open; });
   root.onclick = (e) => {
     const t = e.target.closest('[data-c]'); if (!t) return;
     const c = t.dataset.c;
@@ -58,7 +67,7 @@ function save(p) { C.setPlan(p); C.onChange(); }
 // What a schedule change just moved (P.compensate's new notes), for the toast.
 function moved(seen) {
   const n = (C.plan().comp?.log || []).filter((x) => /^New schedule: /.test(x.text) && !seen.has(x.text)).map((x) => x.text.replace(/^New schedule: /, ''));
-  return n.length ? `. ${n[0]}${n.length > 1 ? ` (+${n.length - 1} more on the Calendar)` : ''}` : '';
+  return n.length ? `. ${n[0]}${n.length > 1 ? ` (+${n.length - 1} more under Plan)` : ''}` : '';
 }
 
 // What the plan changed by itself for missed sessions (P.compensate), the last week of it.
@@ -67,7 +76,7 @@ function compCard(plan, today) {
   if (!log.length) return '';
   const moved = log.filter((x) => P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
   const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
-  return `<div class="card cal-comp"><b>Plan adjusted${log.some((x) => /^(New schedule|Plan fixed)/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
+  return `<div class="cal-comp"><b>Plan adjusted${log.some((x) => /^(New schedule|Plan fixed)/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
     ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
 }
 const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');
@@ -86,17 +95,17 @@ function weekNote(plan, mon, sun, off) {
   const h = plan.hitches.find((x) => x.start <= sun && x.end >= mon);
   if (!off || !h) return '';
   const a = P.shiftOn(plan, h.start > mon ? h.start : mon), b = P.shiftOn(plan, h.end < sun ? h.end : sun);
-  return `<span class="cal-off">Offshore · ${a === b ? shiftName(a) : `${shiftName(a)} → ${shiftName(b)}`}</span>`;
+  return `, offshore ${a === b ? shiftName(a) : `${shiftName(a)}, then ${shiftName(b)}`}`;
 }
 function nextHitchText(plan, today) {
   const cur = P.hitchOn(plan, today);
-  if (cur) return `On hitch until ${fmtDay(cur.end, { weekday: 'short', month: 'short', day: 'numeric' })} · ${P.shiftOn(plan, today) === 'nights' ? 'night' : 'day'} shift${cur.swapAt > today ? `, ${shiftName(P.shiftOn(plan, cur.swapAt))} from ${fmtDay(cur.swapAt, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}`;
+  if (cur) return `${P.shiftOn(plan, today) === 'nights' ? 'Night' : 'Day'} shift${cur.swapAt > today ? `, ${shiftName(P.shiftOn(plan, cur.swapAt))} from ${fmtDay(cur.swapAt, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}`;
   const nx = plan.hitches.find((h) => h.start > today);
   return nx ? `Next hitch ${fmtDay(nx.start, { weekday: 'short', month: 'short', day: 'numeric' })} – ${fmtDay(nx.end, { month: 'short', day: 'numeric' })}` : 'No upcoming hitch entered.';
 }
 
 const isStrength = (it) => it.kind === 'gym' || it.kind === 'tonal';
-function dayHTML(date, today, byDate, acts, plan, ghosts) {
+function dayHTML(date, today, byDate, acts, plan, ghosts, bar) {
   const past = date < today, isToday = date === today;
   const off = P.locationOn(plan, date, C.fallback()) === 'hitch';
   const nogo = P.isNoGo(plan, date, C.fallback());
@@ -112,20 +121,20 @@ function dayHTML(date, today, byDate, acts, plan, ghosts) {
     const d = C.describe(item);
     const state = act ? 'done' : past ? 'missed' : '';
     return `<button class="cal-it k-${item.kind} ${state}" data-c="item" data-id="${esc(item.id)}">
-      <span class="ci-k">${esc(d.kind)}</span><span class="ci-n">${esc(d.name)}</span>
-      <span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${esc(act.name)}` : `✓ ${esc(act.name)}`) : past ? 'missed' : esc(d.meta)}${item.rest && !past && !act ? (item.kind === 'gym' || item.kind === 'tonal' ? ' · legs rest after the race' : ' · easy after the race') : ''}${item.madeUp && item.madeUp !== item.date ? ` · ${item.madeUp < today ? 'made up' : 'moved'} from ${wd(item.madeUp)}` : P.dealtFor(plan, item) ? ' · changed: freshest first' : item.added ? ' · added' : item.moved ? ' · moved' : item.noGoFrom ? ` · moved off ${wd(item.noGoFrom)}` : item.noGoSwap ? ' · run first' : item.noGoSpace ? ' · moved for spacing' : ''}</span></button>`;
+      <span class="ci-n">${esc(d.name)}</span><span class="ci-k">${plain(d.kind)}</span><span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${actName(act)}` : `✓ ${actName(act)}`) : past ? 'missed' : plain(d.meta)}${item.rest && !past && !act ? (item.kind === 'gym' || item.kind === 'tonal' ? ', legs rest after the race' : ', easy after the race') : ''}${item.madeUp && item.madeUp !== item.date ? `, ${item.madeUp < today ? 'made up' : 'moved'} from ${wd(item.madeUp)}` : P.dealtFor(plan, item) ? ', changed: freshest first' : item.added ? ', added' : item.moved ? ', moved' : item.noGoFrom ? `, moved off ${wd(item.noGoFrom)}` : item.noGoSwap ? ', run first' : item.noGoSpace ? ', moved for spacing' : ''}</span></button>`;
   });
-  if (race) rows.unshift(`<div class="cal-it k-run"><span class="ci-k">Race day</span><span class="ci-n">★ ${esc(race.name)}</span></div>`);
+  if (race) rows.unshift(`<div class="cal-it k-run"><span class="ci-n">★ ${esc(race.name)}</span><span class="ci-k">Race day</span></div>`);
   const extras = extra.map((a) => `<button class="cal-it k-${a.kind} done extra" data-c="act" data-date="${date}" data-i="${(acts[date] || []).indexOf(a)}">
-      <span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-n">✓ ${esc(a.name)}</span><span class="ci-m">${esc(a.meta || '')}</span></button>`);
+      <span class="ci-n">✓ ${actName(a)}</span><span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-m">${plain(a.meta)}</span></button>`);
   // A missed session the plan moved: a faded line where it was.
-  const gone = (ghosts[date] || []).filter((it) => !planned.some((x) => x.item.id === it.id)).map((it) => `<div class="cal-it ghost"><span class="ci-k">${esc(P.KIND_LABEL[(isStrength(it) ? P.itemThen(plan, it, C.fallback()) : it).kind] || '')}</span><span class="ci-n">${esc(isStrength(it) ? P.nameThen(plan, it, C.fallback()) : P.sessionName(it))}</span><span class="ci-m">${date < today ? 'missed → ' : ''}moved to ${wd(it.date)}</span></div>`);
-  const empty = nogo && !rows.length ? `<div class="cal-rest nogo">${esc(noGoWhy(plan, date))} · no training planned${past ? '' : ' — + adds one if you have time'}</div>`
+  const gone = (ghosts[date] || []).filter((it) => !planned.some((x) => x.item.id === it.id)).map((it) => `<div class="cal-it ghost"><span class="ci-n">${esc(isStrength(it) ? P.nameThen(plan, it, C.fallback()) : P.sessionName(it))}</span><span class="ci-k">${esc(P.KIND_LABEL[(isStrength(it) ? P.itemThen(plan, it, C.fallback()) : it).kind] || '')}</span><span class="ci-m">${date < today ? 'missed → ' : ''}moved to ${wd(it.date)}</span></div>`);
+  const empty = nogo && !rows.length ? `<div class="cal-rest nogo">${esc(noGoWhy(plan, date))}, no training planned${past ? '' : '. + adds one if you have time'}</div>`
     : !rows.length && !extras.length && !gone.length ? `<div class="cal-rest">${past ? '—' : 'Rest'}</div>` : '';
   return `<div class="cal-day ${off ? 'off' : ''} ${nogo ? 'nogo' : ''} ${isToday ? 'today' : ''} ${past ? 'past' : ''}">
-    <div class="cal-d"><span>${fmtDay(date, { weekday: 'short' })}</span><b>${P.parse(date).getDate()}</b>${isToday ? '<em>Today</em>' : ''}</div>
+    <div class="cal-d"><b>${P.parse(date).getDate()}</b><span>${isToday ? 'Today' : fmtDay(date, { weekday: 'short' })}</span></div>
     <div class="cal-its">${rows.join('')}${gone.join('')}${extras.join('')}${empty}</div>
-    ${past ? '' : `<button class="cal-add" data-c="add" data-date="${date}" aria-label="Add a workout on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}">+</button>`}
+    ${past ? '<span></span>' : `<button class="cal-add" data-c="add" data-date="${date}" aria-label="Add a workout on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}">+</button>`}
+    <div class="cal-bar">${bar(date)}</div>
   </div>`;
 }
 
@@ -146,7 +155,7 @@ function itemSheet(item) {
   const loc = P.locationOn(C.plan(), item.date, C.fallback());
   const opts = C.options(item.kind, loc, item.date);
   const canStart = item.date <= P.addDays(today, 0) && item.date >= P.addDays(today, -1);
-  C.sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${esc(d.kind)} · ${fmtDay(item.date, { weekday: 'long', month: 'short', day: 'numeric' })}${loc === 'hitch' ? ' · offshore' : ''}</div>
+  C.sheet(`<div class="tag">${esc(d.kind)} · ${fmtDay(item.date, { weekday: 'long', month: 'short', day: 'numeric' })}${loc === 'hitch' ? ' · offshore' : ''}</div>
     <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}${item.madeUp && item.madeUp !== item.date ? `<br>Made up for the session you missed on ${fmtDay(item.madeUp, { weekday: 'long' })}.` : item.noGoFrom && !item.moved && P.isNoGo(C.plan(), item.noGoFrom, C.fallback()) ? `<br>Moved off ${fmtDay(item.noGoFrom, { weekday: 'long' })} (${esc(noGoWhy(C.plan(), item.noGoFrom).toLowerCase())}).` : item.noGoSwap && !item.moved && P.isNoGo(C.plan(), item.noGoSwap, C.fallback()) ? `<br>Moved a day earlier: with ${fmtDay(item.noGoSwap, { weekday: 'long' })} off, the run goes first on fresh legs and the quality ride the day after.` : item.noGoSpace && !item.moved && P.isNoGo(C.plan(), item.noGoSpace, C.fallback()) ? `<br>Moved later in the week: with ${fmtDay(item.noGoSpace, { weekday: 'long' })} off, the run intervals moved up a day, so this run moves too — two hard runs back to back would cost both.` : ''}</div>
     ${item.date >= today ? `<div class="btnrow">${canStart || item.date === today ? `<button class="btn primary" data-s="start">${item.kind === 'tonal' ? 'Show on Today' : 'Start'}</button>` : ''}<button class="btn" data-s="today" ${item.date === today ? 'hidden' : ''}>Do it today</button></div>
     <div class="gym-l">Move to</div><div class="chips wrap cal-days">${dayChoices(item.date)}</div>
@@ -219,7 +228,7 @@ export function setupSheet(ctx) {
       <div class="chips" id="cal-nogo">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => `<button type="button" class="chip ${P.noGoDays(plan).includes(i) ? 'on' : ''}" data-nogo="${i}">${n}</button>`).join('')}</div>
       <div class="desc">Nothing is planned on these days while offshore, or on the travel day before / after a hitch when it falls on one. Their sessions move to the best other day that week. At home they're normal days. You can still add a workout with +.</div>
       <div class="btnrow" style="margin-top:12px"><button class="btn primary" data-addh>Add hitch</button><button class="btn" data-close>Done</button></div>
-      <p class="fine">Offshore days use your gym (“Offshore · days” or “· nights”, set up on Train → Strength) and the BikeErg. Days outside a hitch are home days.</p>`;
+      <p class="fine">Offshore days use your gym (Offshore days or Offshore nights, set up under Lift) and the BikeErg. Days outside a hitch are home days.</p>`;
   };
   let len = 14, shift = 'days';
   C.sheet(draw(), (root) => {

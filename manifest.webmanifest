@@ -1,15 +1,14 @@
 {
   "name": "Forge",
   "short_name": "Forge",
-  "description": "Personal bike, BikeErg and Stryd workout player",
+  "description": "Ride, run, lift: a training plan that adapts to you",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#121316",
-  "theme_color": "#121316",
+  "background_color": "#050606",
+  "theme_color": "#050606",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }

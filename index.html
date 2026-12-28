@@ -3,80 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#121316">
+<meta name="theme-color" content="#050606">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Forge">
 <title>Forge</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preload" href="fonts/sofia-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/sofia-sans-extra-condensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 <div id="app">
-  <header class="top">
-    <div class="brand"><img src="icons/icon.svg" alt="" width="26" height="26"><span>Forge</span></div>
+  <img class="wolf" id="wolf" src="img/face.webp" alt="" hidden>
+  <header class="top" id="top">
+    <button class="brand" data-go="train" aria-label="Forge, Today"><img src="icons/wolf.webp" alt="" width="36" height="40"></button>
     <div class="pills" id="pills"></div>
+    <button class="where-b" id="where-b" aria-expanded="false" aria-controls="where-seg"><span></span><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
     <button class="gear" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    <div class="where" id="where-seg" role="group" aria-label="Where are you" hidden>
+      <button data-v="home">Home</button><button data-v="days">Offshore days</button><button data-v="nights">Offshore nights</button>
+    </div>
   </header>
 
   <main>
     <section id="view-train" class="view active">
-      <div id="bt-banner" class="banner" hidden></div>
       <div id="home">
-        <div class="seg where" id="where-seg" role="group" aria-label="Where are you">
-          <button data-v="home">Home</button><button data-v="days">Offshore · days</button><button data-v="nights">Offshore · nights</button>
+        <div class="th">
+          <img src="img/stare.webp" alt="" fetchpriority="high">
+          <div id="ready-card" class="th-ready" role="button" tabindex="0" aria-label="Readiness, open Health" hidden></div>
+          <button id="week-chart" class="th-week" aria-label="This week, open the plan"></button>
         </div>
         <div id="resume-banner" class="banner warn" hidden></div>
-        <div id="focus" class="card race-hero" hidden></div>
-        <div class="kpis">
-          <div id="ready-card" class="card kpi ready" role="button" tabindex="0" aria-label="Readiness — open Health" hidden></div>
-          <div id="strain-card" class="card kpi strain" role="button" tabindex="0" aria-label="Strain today — details" hidden></div>
-        </div>
         <div id="today" class="today" hidden></div>
+        <button id="today-go" class="go" hidden></button>
         <div id="rate-card" class="card fb-card" hidden></div>
-        <div class="home-more card">
-          <button class="hm-row" data-open-lib="bike"><span class="hm-n">Browse workouts</span><span class="hm-d">Ride library, cycling levels, connections</span><span class="hm-go">›</span></button>
-          <button class="hm-row" data-open-lib="strength"><span class="hm-n">Strength builder</span><span class="hm-d">A gym session from your equipment</span><span class="hm-go">›</span></button>
-          <button class="hm-row" data-add-strength><span class="hm-n">Add a strength session</span><span class="hm-d">Pick a day, gym or Tonal, focus and length</span><span class="hm-go">›</span></button>
+        <div id="strain-card" class="lrow" role="button" tabindex="0" aria-label="Strain today, details" hidden></div>
+        <div id="focus" class="lrow" role="button" tabindex="0" hidden></div>
+        <div class="home-more">
+          <button class="lrow" data-go="run"><div><b>Run something else</b><span>Treadmill, outdoor or a free run</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
+          <button class="lrow" data-open-lib="bike"><div><b>Ride something else</b><span>Ride library, cycling levels, connections</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
+          <button class="lrow" data-add-strength><div><b>Add a strength session</b><span>Pick a day, gym or Tonal, focus and length</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
         </div>
       </div>
       <div id="lib" hidden>
-        <div class="lib-top"><button class="lib-back" id="lib-back" aria-label="Back to Today">‹ Today</button><h2 class="lib-title">Workouts</h2></div>
-        <div class="seg" id="sport-seg">
-          <button data-v="bike" class="on">Bike</button>
-          <button data-v="strength">Strength</button>
+        <div id="lib-ride"><div class="back"><button data-go="train" aria-label="Back to Today"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5 6 10l6.5 6.5"/></svg></button><h2>Ride</h2></div>
+          <div id="bt-banner" class="banner" hidden></div>
+          <div id="conn-card" class="card conn" hidden></div>
+          <div id="cyc-card" class="card cyc-card" hidden></div>
+          <h3 class="lib-h">All rides</h3>
+          <div class="chips" id="chips"></div>
+          <div id="list" class="list"></div>
         </div>
-        <div id="conn-card" class="card conn" hidden></div>
-        <div id="cyc-card" class="card cyc-card" hidden></div>
-        <div class="chips" id="chips"></div>
-        <div id="list" class="list"></div>
         <div id="gym-panel" class="gym-panel" hidden></div>
       </div>
     </section>
     <section id="view-race" class="view">
-      <h2 class="h">70.3</h2>
+      <nav class="subnav" aria-label="Plan"><button data-go="calendar">Week</button><button data-go="race" data-race class="on" aria-current="page">70.3</button></nav>
       <div id="race"></div>
     </section>
 
     <section id="view-run" class="view">
-      <h2 class="h">Run</h2>
+      <div class="back"><button data-go="train" aria-label="Back to Today"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5 6 10l6.5 6.5"/></svg></button><h2>Run</h2></div>
       <div id="run-live" class="card run-live" hidden></div>
       <div class="run-modes">
-        <button class="run-mode" data-mode="treadmill"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="4" r="1.8"/><path d="M8 11.5l3-3.5 3 2 2.5 2.5M11 8l-1.5 5 3 2.5-1 4M9.5 13l-3 1.5"/><path d="M3 21h15l3-3"/></svg><b>Treadmill</b><span id="rm-tread">On your watch or this phone</span></button>
-        <button class="run-mode" data-mode="outdoor"><svg viewBox="0 0 24 24"><circle cx="14" cy="4" r="1.8"/><path d="M9 11l3-3.5 3 2 2.5 2.5M12 7.5l-1.5 5 3 2.5-1 5M10.5 12.5l-3.5 1.5"/><path d="M3 20.5c3-1.5 5-1.5 8 0s5 1.5 8 0"/></svg><b>Outdoor run</b><span id="rm-out">On your Apple Watch · GPS + Stryd</span></button>
-        <button class="run-mode" data-mode="free"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg><b>Free run</b><span>Live power zones, no plan</span></button>
+        <button class="run-mode" data-mode="treadmill"><b>Treadmill</b><span id="rm-tread">On your watch or this phone</span></button>
+        <button class="run-mode" data-mode="outdoor"><b>Outdoor run</b><span id="rm-out">On your Apple Watch, with GPS and Stryd</span></button>
+        <button class="run-mode" data-mode="free"><b>Free run</b><span>Live power zones, no plan</span></button>
       </div>
       <div id="run-info"></div>
     </section>
 
     <section id="view-body" class="view">
-      <div class="body-head">
-        <h2 class="h">Body</h2>
-        <div class="seg small when" id="when-seg">
-          <button data-h="0" class="on">Now</button><button data-h="12">+12 h</button><button data-h="24">+24 h</button><button data-h="48">+48 h</button>
-        </div>
+      <div class="bh">
+        <img src="img/face.webp" alt="" loading="lazy">
+        <nav class="subnav" aria-label="Body"><button data-go="body" class="on" aria-current="page">Body</button><button data-go="health">Health</button><button data-go="history">History</button></nav>
+        <div class="bh-n" id="body-ready"></div>
+        <div class="bh-cols" id="body-cols"></div>
+      </div>
+      <div class="bh-l" id="body-lines"></div>
+      <div class="seg small" id="when-seg" role="group" aria-label="Fatigue now or later">
+        <button data-h="0" class="on">Now</button><button data-h="12">In 12 h</button><button data-h="24">In 24 h</button><button data-h="48">In 48 h</button>
       </div>
       <div class="card body3d">
         <canvas id="body-canvas" aria-label="3D body colored by muscle fatigue"></canvas>
@@ -90,33 +99,29 @@
       <div id="tonal-card" class="card tonal" hidden></div>
       <div class="card"><h3>Recovery by muscle</h3><div id="muscle-list" class="mlist"></div></div>
       <div class="card"><h3>Ready for</h3><div id="ready-for" class="readyfor"></div></div>
-      <div class="card"><h3>Recent work · last 4 days</h3><div id="recent-work" class="rwork"></div></div>
+      <div class="card"><h3>Last 4 days</h3><div id="recent-work" class="rwork"></div></div>
       <p class="fine">Strength fatigue comes from Tonal’s muscle readiness and the gym sets you log in Forge. Bike and run fatigue is Forge’s estimate from your ride and run stress. Projections assume normal rest and fade over about two days.<br>3D anatomy: Z-Anatomy (CC BY-SA 4.0), based on BodyParts3D © DBCLS (CC BY-SA 2.1 JP).</p>
     </section>
 
     <section id="view-health" class="view">
-      <h2 class="h">Health</h2>
+      <nav class="subnav" aria-label="Body"><button data-go="body">Body</button><button data-go="health" class="on" aria-current="page">Health</button><button data-go="history">History</button></nav>
       <div id="health"></div>
     </section>
 
     <section id="view-calendar" class="view">
-      <div class="body-head">
-        <h2 class="h">Calendar</h2>
-      </div>
+      <nav class="subnav" aria-label="Plan"><button data-go="calendar" class="on" aria-current="page">Week</button><button data-go="race" data-race>70.3</button></nav>
       <div id="calendar"></div>
     </section>
 
     <section id="view-history" class="view">
-      <div class="body-head">
-        <h2 class="h">History</h2>
-        <div class="seg small when" id="hist-seg"><button data-v="list" class="on">Workouts</button><button data-v="progress">Progress</button></div>
-      </div>
+      <nav class="subnav" aria-label="Body"><button data-go="body">Body</button><button data-go="health">Health</button><button data-go="history" class="on" aria-current="page">History</button></nav>
+      <div class="seg small" id="hist-seg"><button data-v="list" class="on">Workouts</button><button data-v="progress">Progress</button></div>
       <div id="history" class="list"></div>
       <div id="progress" hidden></div>
     </section>
 
     <section id="view-settings" class="view">
-      <h2 class="h">Settings</h2>
+      <div class="back"><button data-go="train" aria-label="Back to Today"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5 6 10l6.5 6.5"/></svg></button><h2>Settings</h2></div>
       <form id="settings" class="form" onsubmit="return false">
         <label>Bike FTP <span class="unit">watts</span><input name="ftp" type="number" inputmode="numeric" min="50" max="600"></label>
         <label>Run Critical Power <span class="unit">watts · from Stryd</span><input name="cp" type="number" inputmode="numeric" min="50" max="700"></label>
@@ -215,19 +220,12 @@
           <label class="btn ghost">Import backup<input type="file" id="import-data" accept="application/json" hidden></label>
         </div>
       </div>
-      <p class="fine">Forge · Phase 1 workout player</p>
     </section>
   </main>
 
-  <nav class="tabs" id="tabs">
-    <button data-view="train" class="on"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>Train</button>
-    <button data-view="race"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg>70.3</button>
-    <button data-view="run"><svg viewBox="0 0 24 24"><circle cx="14" cy="4" r="1.9"/><path d="M8.5 11.5l3.2-3.7 3.2 2.2 2.6 2.6M11.7 7.8l-1.6 5.3 3.2 2.6-1 5.3M10.1 13.1l-3.6 1.6"/></svg>Run</button>
-    <button data-view="body"><svg viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M7 8.5h10M12 8.5v6M12 14.5l-3 6.5M12 14.5l3 6.5M7 8.5l-1.5 6M17 8.5l1.5 6"/></svg>Body</button>
-    <button data-view="health"><svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.2-9.4C1.6 7.6 3.7 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.5 0 5.6 3.6 4.4 7.1-.3.8-.7 1.6-1.2 2.4"/><path d="M3.5 12.5h4l1.8-3 2.6 6 1.8-3h3"/></svg>Health</button>
-    <button data-view="calendar"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/></svg>Calendar</button>
-    <button data-view="history"><svg viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>History</button>
-    <button data-view="settings" class="tab-hidden"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</button>
+  <nav class="tabs" id="tabs" aria-label="Main">
+    <button data-view="train" class="on" aria-current="page">Today</button><button data-view="calendar">Plan</button><button data-view="body">Body</button><button data-view="lift">Lift</button>
+    <button data-view="race" class="tab-hidden"></button><button data-view="run" class="tab-hidden"></button><button data-view="health" class="tab-hidden"></button><button data-view="history" class="tab-hidden"></button><button data-view="settings" class="tab-hidden"></button>
   </nav>
 </div>
 
@@ -239,6 +237,7 @@
 
 <!-- Ride screen -->
 <section id="ride" class="ride" hidden>
+  <img class="wolf" src="img/face.webp" alt="">
   <div class="ride-top">
     <button class="icon" id="ride-end" aria-label="End workout">✕</button>
     <div class="ride-title"><div id="ride-name"></div><div class="sub"><span id="ride-elapsed">0:00</span> / <span id="ride-total"></span></div></div>
@@ -246,44 +245,26 @@
   </div>
   <div class="ride-grid">
     <div class="hero" id="hero" data-z="free">
-      <div class="gauge-wrap">
-        <svg class="gauge" id="gauge" viewBox="0 0 240 200" aria-hidden="true">
-          <defs>
-            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-            <linearGradient id="g-under" x1="0" x2="1"><stop offset="0" stop-color="#f5c542" stop-opacity=".55"/><stop offset="1" stop-color="#f5c542" stop-opacity=".08"/></linearGradient>
-            <linearGradient id="g-over" x1="0" x2="1"><stop offset="0" stop-color="#ff5a52" stop-opacity=".08"/><stop offset="1" stop-color="#ff5a52" stop-opacity=".6"/></linearGradient>
-          </defs>
-          <path id="g-track-u" fill="none" stroke="url(#g-under)" stroke-width="12" stroke-linecap="round"/>
-          <path id="g-track-o" fill="none" stroke="url(#g-over)" stroke-width="12" stroke-linecap="round"/>
-          <g id="g-ticks"></g>
-          <path id="g-band" fill="none" stroke="#35d07f" stroke-width="20" filter="url(#glow)"/>
-          <path id="g-dev" fill="none" stroke-width="5" stroke-linecap="round"/>
-          <g id="g-needle"><path d="M0,-102 L-7,-82 L7,-82 Z"/><circle r="4.5" cy="-72"/></g>
-          <text id="g-lo" class="g-end" text-anchor="middle"></text><text id="g-hi" class="g-end" text-anchor="middle"></text>
-        </svg>
-        <div class="g-center">
-          <div class="g-k">Watts <span>3 s</span></div>
-          <div class="g-power" id="m-power">0</div>
-          <div class="g-status" id="g-status">–</div>
-          <div class="g-target">Target <b id="m-target">0</b> W <span class="g-tol">±15</span></div>
-        </div>
-      </div>
+      <div class="g-k">Watts now</div>
+      <div class="g-power" id="m-power">0</div>
+      <div class="g-bar" id="g-bar" aria-hidden="true"><i id="g-band"></i><b id="g-needle"></b></div>
+      <div class="g-row"><span class="g-target">Target <b id="m-target">0</b> W <span class="g-tol">±15</span></span><span class="g-status" id="g-status"></span></div>
       <div class="interval" id="interval">
         <div class="int-top"><span class="int-label" id="int-label">Warm-up</span><span class="int-zone" id="int-zone"></span></div>
-        <div class="int-remain"><span id="int-remain">0:00</span><small>left in interval</small></div>
         <div class="int-next" id="int-next"></div>
+        <div class="int-remain"><span id="int-remain">0:00</span><small>left in interval</small></div>
         <div class="int-bar"><i id="int-bar"></i></div>
       </div>
     </div>
     <div class="metrics">
-      <div class="metric hr"><div class="k">♥ Heart rate</div><div class="v" id="m-hr">–</div><div class="u" id="m-hr-u">bpm</div></div>
+      <div class="metric hr"><div class="k">Heart rate</div><div class="v" id="m-hr">–</div><div class="u" id="m-hr-u">bpm</div></div>
       <div class="metric"><div class="k">Elapsed</div><div class="v" id="m-el">0:00</div><div class="u" id="m-el-u">of 0:00</div></div>
       <div class="metric"><div class="k">Remaining</div><div class="v" id="m-left">0:00</div><div class="u" id="m-left-u">to go</div></div>
       <div class="metric"><div class="k" id="m-cad-k">Cadence</div><div class="v" id="m-cad">–</div><div class="u" id="m-cad-u">rpm</div></div>
       <div class="metric"><div class="k" id="m-x-k">Distance</div><div class="v" id="m-x">–</div><div class="u" id="m-x-u">mi</div></div>
       <div class="metric"><div class="k">In zone</div><div class="v" id="m-comp">–</div><div class="u">of work</div></div>
     </div>
-    <div class="wk-row"><div class="graph card"><canvas id="graph"></canvas></div><div class="wsteps card" id="ride-steps" aria-label="Workout steps"></div></div>
+    <div class="wk-row"><div class="graph"><canvas id="graph"></canvas></div><div class="wsteps" id="ride-steps" aria-label="Workout steps"></div></div>
     <div class="ctrls">
       <div class="seg mode" id="mode-seg" hidden><button data-m="erg" class="on">ERG</button><button data-m="slope">Slope</button></div>
       <div class="grade" id="grade-ctl" hidden>

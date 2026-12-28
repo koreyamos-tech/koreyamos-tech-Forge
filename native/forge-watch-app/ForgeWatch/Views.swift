@@ -1,7 +1,42 @@
 import SwiftUI
 import WatchKit
 
-let forgeOrange = Color(red: 1.0, green: 0.42, blue: 0.13)
+// The Alpha look, the same as the phone (css/app.css): black, ice as the one accent, basalt columns, tall condensed
+// numerals. A colour only where it means something: amber = under the range or a heads-up, coral = over it, heart rate, missed.
+let ice = Color(red: 0.796, green: 0.937, blue: 0.973)
+let onIce = Color(red: 0.024, green: 0.063, blue: 0.078)
+let stone = Color(red: 0.42, green: 0.50, blue: 0.53)
+let amber = Color(red: 0.94, green: 0.78, blue: 0.38)
+let coral = Color(red: 1.0, green: 0.44, blue: 0.38)
+func num(_ size: CGFloat) -> Font { Font.system(size: size, weight: .semibold).width(.compressed).monospacedDigit() }
+
+// The one thing to do on a screen: solid ice, dark label.
+struct IceButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).foregroundStyle(onIce).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(Capsule().fill(ice.opacity(configuration.isPressed ? 0.7 : 1)))
+    }
+}
+// Start before the Stryd is there: possible, but quieter.
+struct StartButton: ButtonStyle {
+    let ready: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).foregroundStyle(ready ? onIce : Color.white).lineLimit(1).minimumScaleFactor(0.6)
+            .frame(maxWidth: .infinity, minHeight: 42).padding(.horizontal, 4)
+            .background(Capsule().fill((ready ? ice : stone.opacity(0.45)).opacity(configuration.isPressed ? 0.7 : 1)))
+    }
+}
+// A basalt column cropped to its height: ice when it's the one, stone otherwise.
+struct StoneBar: View {
+    let height: CGFloat
+    let lit: Bool
+    var body: some View {
+        Color.clear.frame(height: height)
+            .overlay(alignment: .top) { Image(lit ? "Ice" : "Rock").resizable().scaledToFill() }
+            .clipped()
+    }
+}
 
 extension View {
     // Double Tap (pinch twice, watchOS 11 on Series 9 / Ultra 2 and later) presses this button.
@@ -48,10 +83,11 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
+                Color.clear.frame(height: 54).listRowBackground(Color.clear)   // his face
                 if link.waiting > 0 {
                     Button { link.pushOutbox(force: true); WKInterfaceDevice.current().play(.click) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(link.waiting) WORKOUT\(link.waiting == 1 ? "" : "S") NOT ON IPHONE YET").font(.caption2).foregroundStyle(.yellow)
+                            Text("\(link.waiting) workout\(link.waiting == 1 ? "" : "s") not on iPhone yet").font(.caption2).foregroundStyle(amber)
                             Text("Send now").font(.headline)
                             Text(link.reachable ? "Saved here. Tap to send." : "Saved here. Goes when your iPhone is near.").font(.caption2).foregroundStyle(.secondary)
                             if let p = link.problem { Text("Last try: \(p)").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(3) }
@@ -61,7 +97,7 @@ struct HomeView: View {
                 if let t = ctx.todayWorkout {
                     NavigationLink { StartView(workout: t) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(ctx.runDoneToday ? "TODAY · DONE ✓" : "TODAY").font(.caption2).foregroundStyle(ctx.runDoneToday ? .green : forgeOrange)
+                            Text(ctx.runDoneToday ? "Today, done ✓" : "Today").font(.caption2).foregroundStyle(ctx.runDoneToday ? ice : ice)
                             Text(t.name).font(.headline)
                             Text("\(t.mins) min · \(t.cat)").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -71,7 +107,7 @@ struct HomeView: View {
                     let today = r.date == localDay()
                     NavigationLink { RaceStart(race: r) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(today ? "RACE DAY" : "RACE PACER").font(.caption2).foregroundStyle(forgeOrange)
+                            Text(today ? "Race day" : "Race pacer").font(.caption2).foregroundStyle(ice)
                             Text(r.name).font(.headline)
                             Text("Goal \(fmtTime(r.goal))").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -84,13 +120,13 @@ struct HomeView: View {
                 if let l = ctx.ctx.lift {
                     NavigationLink { ConfirmLift(lift: l) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("STRENGTH · TODAY").font(.caption2).foregroundStyle(forgeOrange)
+                            Text("Strength today").font(.caption2).foregroundStyle(ice)
                             Text(l.name).font(.headline).lineLimit(2)
                             Text("\(l.exercises.count) exercises · ~\(l.mins) min").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                 } else {
-                    Label("Strength: tap “Do it on Apple Watch” on the iPhone’s Strength screen", systemImage: "dumbbell.fill")
+                    Label("Strength: tap Start under Lift on your iPhone", systemImage: "dumbbell.fill")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Button { wm.startRide() } label: { Label("Ride HR", systemImage: "heart.fill") }
@@ -100,10 +136,14 @@ struct HomeView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                     if let age = ctx.planAgeDays, age >= 6 {
                         Text("Plan from \(age) days ago — open Forge on the iPhone when you can to load the next week. Runs still work.")
-                            .font(.caption2).foregroundStyle(.yellow)
+                            .font(.caption2).foregroundStyle(amber)
                     }
                 }
-                if let e = wm.error { Text(e).font(.caption2).foregroundStyle(.red) }
+                if let e = wm.error { Text(e).font(.caption2).foregroundStyle(coral) }
+            }
+            .scrollContentBackground(.hidden)
+            .background(alignment: .top) {
+                Image("Wolf").resizable().scaledToFit().mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)).ignoresSafeArea()
             }
             .navigationTitle("Forge")
         }
@@ -140,8 +180,8 @@ struct StrydRow: View {
     }
     var color: Color {
         switch stryd.state {
-        case .connected: return .green
-        case .connecting, .searching: return .yellow
+        case .connected: return ice
+        case .connecting, .searching: return amber
         default: return .gray
         }
     }
@@ -157,7 +197,7 @@ struct RunPicker: View {
             if let t = ctx.todayWorkout {
                 NavigationLink { ConfirmRun(workout: t, outdoor: outdoor) } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("TODAY").font(.caption2).foregroundStyle(forgeOrange)
+                        Text("Today").font(.caption2).foregroundStyle(ice)
                         Text(t.name).font(.headline)
                         Text("\(t.mins) min · \(t.cat)").font(.caption2).foregroundStyle(.secondary)
                     }
@@ -194,14 +234,14 @@ struct ConfirmRun: View {
         ScrollView {
             VStack(spacing: 8) {
                 Text(workout?.name ?? "Just run").font(.headline)
-                Text(outdoor ? "Outdoor · GPS + Stryd" : "Treadmill · Stryd pace").font(.caption2).foregroundStyle(forgeOrange)
+                Text(outdoor ? "Outdoor · GPS + Stryd" : "Treadmill · Stryd pace").font(.caption2).foregroundStyle(ice)
                 if let w = workout {
                     Text("\(w.mins) min · \(w.cat)").font(.caption2).foregroundStyle(.secondary)
                     if !w.desc.isEmpty { Text(w.desc).font(.caption2).multilineTextAlignment(.center) }
                 }
                 StrydRow().padding(.vertical, 2)
                 Button { wm.startRun(workout, outdoor: outdoor) } label: { Label("Start", systemImage: "play.fill") }
-                    .tint(forgeOrange)
+                    .buttonStyle(IceButton())
             }
         }
         .onAppear { Stryd.shared.start() }
@@ -224,7 +264,7 @@ struct StartView: View {
                 }
                 StrydRow().padding(.vertical, 2)
                 Button { wm.startRun(workout, outdoor: true) } label: { Label("Outdoor", systemImage: "sun.max.fill") }
-                    .tint(forgeOrange)
+                    .buttonStyle(IceButton())
                 Button { wm.startRun(workout, outdoor: false) } label: { Label("Treadmill", systemImage: "figure.run.treadmill") }
             }
         }
@@ -263,7 +303,7 @@ struct RaceStart: View {
                 Text(race.name).font(.headline)
                 Text("Goal \(fmtTime(race.goal)) · \(fmtPace(race.dist / race.goal)) /mi · about \(watts) W").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 StrydRow().padding(.vertical, 2)
-                Button { wm.startRun(nil, outdoor: true, race: race) } label: { Label("Race", systemImage: "flag.checkered") }.tint(forgeOrange)
+                Button { wm.startRun(nil, outdoor: true, race: race) } label: { Label("Race", systemImage: "flag.checkered") }.buttonStyle(IceButton())
                 Text("Practice 2 miles at race pace").font(.caption2).foregroundStyle(.secondary)
                 HStack {
                     Button { wm.startRun(nil, outdoor: false, race: practice) } label: { Image(systemName: "figure.run.treadmill") }.accessibilityLabel("Practice on the treadmill")
@@ -291,23 +331,23 @@ struct RaceMetrics: View {
                 VStack(alignment: .leading, spacing: -2) {
                     Text(o?.done == true ? "TIME" : "FINISH").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                     Text(fmtTime(o?.done == true ? (wm.raceFinish ?? 0) : Double(o?.proj ?? Int(wm.race?.goal ?? 0))))
-                        .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                        .font(num(26)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 2)
                 VStack(alignment: .trailing, spacing: -2) {
                     let g = o?.gap ?? 0
                     Text(g >= 0 ? "AHEAD" : "BEHIND").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                    Text(fmtGap(g)).font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(g >= -3 ? Color.green : g >= -20 ? Color.yellow : forgeOrange).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(fmtGap(g)).font(num(26))
+                        .foregroundStyle(g >= -3 ? ice : g >= -20 ? amber : ice).lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(color.opacity(0.28))
-                RoundedRectangle(cornerRadius: 14).stroke(color, lineWidth: 3)
+                RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.28))
+                RoundedRectangle(cornerRadius: 4).stroke(color, lineWidth: 3)
                 VStack(spacing: 0) {
-                    Text(wm.raceNote ?? word).font(.system(size: 15, weight: .heavy)).foregroundStyle(wm.raceNote == nil ? color : .yellow)
+                    Text(wm.raceNote ?? word).font(.system(size: 15, weight: .heavy)).foregroundStyle(wm.raceNote == nil ? color : amber)
                         .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 6)
-                    Text(p.map(String.init) ?? "--").font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit()).minimumScaleFactor(0.6)
+                    Text(p.map(String.init) ?? "--").font(num(52)).minimumScaleFactor(0.6)
                         .accessibilityLabel("\(p.map(String.init) ?? "no") watts")
                     if let o = o, !o.done {
                         Text("\(o.lo)–\(o.hi) W").font(.system(size: 15, weight: .semibold).monospacedDigit())
@@ -318,7 +358,7 @@ struct RaceMetrics: View {
             }
             .frame(maxHeight: .infinity)
             HStack(spacing: 2) {
-                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
+                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: coral)
                 Metric(value: fmtPace(wm.paceSpeed), unit: "/mi", color: .primary)
                 Metric(value: String(format: "%.2f", (o?.left ?? wm.race?.dist ?? 0) / wm.raceUnit), unit: wm.raceUnit > 1500 ? "mi left" : "km left", color: .primary)
                 Button { wm.atMarker() } label: {
@@ -326,7 +366,7 @@ struct RaceMetrics: View {
                         Image(systemName: "flag.fill").font(.system(size: 13, weight: .bold))
                         Text(wm.nearMark.map { "\(wm.raceUnitName) \($0)" } ?? "–").font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .frame(width: 44, height: 34).background(RoundedRectangle(cornerRadius: 9).fill(forgeOrange.opacity(wm.nearMark == nil ? 0.15 : 0.45)))
+                    .frame(width: 44, height: 34).background(RoundedRectangle(cornerRadius: 4).fill(ice.opacity(wm.nearMark == nil ? 0.15 : 0.45)))
                 }
                 .buttonStyle(.plain).doubleTapAction()
                 .accessibilityLabel("At the marker")
@@ -341,7 +381,7 @@ struct RaceMetrics: View {
         return o.state == "push" ? "▲ PUSH" : o.state == "ease" ? "▼ EASE OFF" : "HOLD"
     }
     var color: Color {
-        switch wm.pace?.state ?? "hold" { case "push": return Color(red: 0.25, green: 0.55, blue: 0.95); case "ease": return forgeOrange; default: return .green }
+        switch wm.pace?.state ?? "hold" { case "push": return amber; case "ease": return coral; default: return ice }
     }
     func fmtGap(_ g: Int) -> String { let a = abs(g); return a >= 60 ? String(format: "%d:%02d", a / 60, a % 60) : "\(a) s" }
 }
@@ -361,14 +401,14 @@ struct StrydCheck: View {
                     Text(wm.race.map { "\($0.name) · goal \(fmtTime($0.goal))" } ?? wm.workout?.name ?? "Free run").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     Image(systemName: ok ? "checkmark.circle.fill" : bad ? "exclamationmark.triangle.fill" : "antenna.radiowaves.left.and.right")
                         .font(.system(size: 34))
-                        .foregroundStyle(ok ? Color.green : bad ? Color.red : Color.yellow)
+                        .foregroundStyle(ok ? ice : bad ? coral : amber)
                         .symbolEffect(.pulse, isActive: !ok && !bad)
                     Text(title(ok)).font(.headline).multilineTextAlignment(.center)
                     Text(detail(ok)).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button { wm.startHeld() } label: {
                         Label(wm.race != nil ? (ok ? "Start race" : "Start without Stryd") : ok ? "Start run" : "Start without Stryd", systemImage: "play.fill")
                     }
-                    .tint(ok ? forgeOrange : .gray)
+                    .buttonStyle(StartButton(ready: ok))
                     .doubleTapAction()
                     Button("Cancel") { wm.cancelHeld() }.font(.caption2)
                 }
@@ -418,9 +458,9 @@ struct RunMetrics: View {
                 if !wm.paused {   // the paused screen has Resume (and the Double Tap) instead
                     Button { wm.pause() } label: {
                         Image(systemName: "pause.fill").font(.system(size: 11, weight: .bold))
-                            .frame(width: 30, height: 20).background(Capsule().fill(Color.yellow.opacity(0.3)))
+                            .frame(width: 30, height: 20).background(Capsule().fill(amber.opacity(0.3)))
                     }
-                    .buttonStyle(.plain).foregroundStyle(.yellow)
+                    .buttonStyle(.plain).foregroundStyle(amber)
                     .doubleTapAction()
                     .accessibilityLabel("Pause run")
                 }
@@ -429,12 +469,12 @@ struct RunMetrics: View {
                     // interval on watch screen") its time left, yellow in the last 10 s; swipe left for the list.
                     let left = max(0, s.start + s.d - wm.elapsed)
                     VStack(alignment: .leading, spacing: -1) {
-                        Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(forgeOrange)
+                        Text("\(wm.stepIndex + 1)/\(wm.steps.count)").font(.system(size: 11, weight: .bold).monospacedDigit()).foregroundStyle(ice)
                         Text(s.label.isEmpty ? "Step" : s.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
                     }
                     Spacer(minLength: 2)
-                    Text(fmtTime(left)).font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(left <= 10 ? Color.yellow : Color.primary)
+                    Text(fmtTime(left)).font(num(28))
+                        .foregroundStyle(left <= 10 ? amber : Color.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .accessibilityLabel("\(fmtTime(left)) left in this interval")
                 } else {
@@ -443,24 +483,24 @@ struct RunMetrics: View {
                 }
             }
             ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(band.opacity(0.28))
-                RoundedRectangle(cornerRadius: 14).stroke(band, lineWidth: 3)
+                RoundedRectangle(cornerRadius: 4).fill(band.opacity(0.28))
+                RoundedRectangle(cornerRadius: 4).stroke(band, lineWidth: 3)
                 VStack(spacing: 0) {
                     if let n = upcoming {
                         // Last 10 s of a step: what's next and its range, so you can match it the moment it starts.
                         Text("NEXT \(Int((n.from * (1 - runBand)).rounded()))–\(Int((n.from * (1 + runBand)).rounded())) W")
-                            .font(.system(size: 13, weight: .heavy).monospacedDigit()).foregroundStyle(.yellow)
+                            .font(.system(size: 13, weight: .heavy).monospacedDigit()).foregroundStyle(amber)
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .accessibilityLabel("Next interval \(n.label), \(Int(n.from.rounded())) watts")
                     } else if let c = wm.cue, wm.target != nil {
                         // A ramp's speed change (warm-up building, cool-down easing off): 4 s, with the wrist tap.
-                        Text(c).font(.system(size: 13, weight: .heavy)).foregroundStyle(.yellow)
+                        Text(c).font(.system(size: 13, weight: .heavy)).foregroundStyle(amber)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     } else if wm.target != nil {
                         Text(stateText).font(.system(size: 13, weight: .heavy)).foregroundStyle(band)
                     }
                     // Tap the number: live / 5 s / 10 s average (shown after the range).
-                    Text(p.map(String.init) ?? "--").font(.system(size: 50, weight: .bold, design: .rounded).monospacedDigit())
+                    Text(p.map(String.init) ?? "--").font(num(60))
                         .minimumScaleFactor(0.6)
                         .contentShape(Rectangle()).onTapGesture { wm.cyclePowerWindow() }
                         .accessibilityLabel("\(p.map(String.init) ?? "no") watts, \(wm.powerWindow <= 1 ? "live" : "\(wm.powerWindow) second average")")
@@ -477,7 +517,7 @@ struct RunMetrics: View {
             }
             .frame(maxHeight: .infinity)
             HStack {
-                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
+                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: coral)
                 Metric(value: fmtPace(wm.paceSpeed), unit: "/mi", color: .primary)
                 Metric(value: fmtMiles(wm.distance), unit: "mi", color: .primary)
             }
@@ -497,7 +537,7 @@ struct RunMetrics: View {
         switch wm.targetState { case .inZone: return "IN ZONE"; case .under: return "▲ PUSH"; case .over: return "▼ EASE OFF" }
     }
     var stateColor: Color {
-        switch wm.targetState { case .inZone: return .green; case .under: return Color(red: 0.25, green: 0.55, blue: 0.95); case .over: return forgeOrange }
+        switch wm.targetState { case .inZone: return ice; case .under: return amber; case .over: return coral }
     }
 }
 
@@ -515,7 +555,7 @@ struct RunStepsView: View {
                     ForEach(Array(wm.steps.enumerated()), id: \.offset) { i, s in
                         StepRow(step: s, index: i, current: i == cur, done: i < cur, left: s.start + s.d - wm.elapsed)
                             .id(i)
-                            .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(i == cur ? forgeOrange.opacity(0.35) : Color(white: 0.13)))
+                            .listRowBackground(RoundedRectangle(cornerRadius: 4).fill(i == cur ? ice.opacity(0.35) : Color(white: 0.13)))
                     }
                 }
             }
@@ -541,7 +581,7 @@ struct StepRow: View {
             }
             Spacer(minLength: 2)
             Text(current ? fmtTime(left) : fmtTime(step.d)).font((current ? Font.body.bold() : Font.caption).monospacedDigit())
-            if done { Image(systemName: "checkmark").font(.caption2).foregroundStyle(.green) }
+            if done { Image(systemName: "checkmark").font(.caption2).foregroundStyle(ice) }
         }
         .opacity(done ? 0.45 : 1)
     }
@@ -553,10 +593,10 @@ struct PausedOverlay: View {
     @State private var confirm = false
     var body: some View {
         VStack(spacing: 6) {
-            Text("PAUSED").font(.headline).foregroundStyle(.yellow)
+            Text("PAUSED").font(.headline).foregroundStyle(amber)
             Text(fmtTime(wm.elapsed)).font(.title3.monospacedDigit())
-            Button { wm.resume() } label: { Label("Resume", systemImage: "play.fill").font(.headline) }
-                .tint(.green)
+            Button { wm.resume() } label: { Label("Resume", systemImage: "play.fill") }
+                .buttonStyle(IceButton())
                 .doubleTapAction()
             Button("End run", role: .destructive) { confirm = true }.font(.caption2)
         }
@@ -579,7 +619,7 @@ struct BandBar: View {
             let x = { (v: Double) -> Double in min(w, max(0, (v / self.target - 0.8) / 0.4 * w)) }
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.15))
-                Capsule().fill(Color.green.opacity(0.55)).frame(width: x(target * (1 + runBand)) - x(target * (1 - runBand))).offset(x: x(target * (1 - runBand)))
+                Capsule().fill(ice.opacity(0.55)).frame(width: x(target * (1 + runBand)) - x(target * (1 - runBand))).offset(x: x(target * (1 - runBand)))
                 Rectangle().fill(Color.white.opacity(0.8)).frame(width: 1).offset(x: x(target))
                 if let p = power {
                     Circle().fill(Color.white).frame(width: 12, height: 12).offset(x: x(p) - 6)
@@ -611,7 +651,7 @@ struct ControlsView: View {
             Button { wm.paused ? wm.resume() : wm.pause() } label: {
                 Label(wm.paused ? "Resume" : "Pause", systemImage: wm.paused ? "play.fill" : "pause.fill")
             }
-            .tint(.yellow)
+            .tint(amber)
             Button(role: .destructive) { confirm = true } label: { Label("End", systemImage: "xmark") }
             StrydRow()
         }
@@ -631,13 +671,13 @@ struct RideView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text(wm.feedLabel).font(.caption2.bold()).foregroundStyle(forgeOrange)
+            Text(wm.feedLabel).font(.caption2.bold()).foregroundStyle(ice)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(wm.hr.map(String.init) ?? "--").font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
-                Image(systemName: "heart.fill").foregroundStyle(.red)
+                Text(wm.hr.map(String.init) ?? "--").font(num(64))
+                Image(systemName: "heart.fill").foregroundStyle(coral)
             }
             Text(link.reachable ? "Sending to iPhone" : "Open Forge on iPhone").lineLimit(1).minimumScaleFactor(0.7)
-                .font(.caption2).foregroundStyle(link.reachable ? .green : .yellow)
+                .font(.caption2).foregroundStyle(link.reachable ? ice : amber)
             Text(fmtTime(wm.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Button(role: .destructive) { confirm = true } label: { Text("Stop") }
         }
@@ -668,19 +708,19 @@ struct SummaryView: View {
                     }
                     GridRow { tile(String(format: "%.2f", s.miles), "miles"); tile(fmtPace(s.speed), "/mi pace") }
                     GridRow { tile(s.avgPower.map(String.init) ?? "--", "avg W"); tile(s.avgHr.map(String.init) ?? "--", "avg ♥") }
-                    GridRow { SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: .orange); tile(fmtTime(s.time), "time") }
+                    GridRow { SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: amber); tile(fmtTime(s.time), "time") }
                 }
                 HStack(spacing: 14) {
                     Button { trash = true } label: { Image(systemName: "trash.fill").font(.title3) }
-                        .tint(.red).accessibilityLabel("Discard run")
-                    Button { wm.keepRun(true) } label: { Image(systemName: "checkmark").font(.title3.bold()) }
-                        .tint(.green).accessibilityLabel("Save run")
+                        .tint(coral).accessibilityLabel("Discard run")
+                    Button { wm.keepRun(true) } label: { Image(systemName: "checkmark") }
+                        .buttonStyle(IceButton()).accessibilityLabel("Save run")
                 }
                 .padding(.top, 2)
                 if let at = wm.autoSaveAt {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         Text("Saves by itself in \(fmtTime(max(0, at.timeIntervalSince(ctx.date))))")
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.green)
+                            .font(.caption2.monospacedDigit()).foregroundStyle(ice)
                     }
                 }
                 Text("✓ saves to Apple Health and sends it to Forge on your iPhone").font(.system(size: 10))
@@ -692,7 +732,7 @@ struct SummaryView: View {
                     Text("PROGRESS").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
                     ForEach(prog.indices, id: \.self) { i in
                         Text(prog[i].0).font(.caption2.bold())
-                            .foregroundStyle(prog[i].1 == true ? .green : prog[i].1 == false ? .orange : .secondary)
+                            .foregroundStyle(prog[i].1 == true ? ice : prog[i].1 == false ? amber : .secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -708,11 +748,11 @@ struct SummaryView: View {
 
     func tile(_ v: String, _ k: String) -> some View {
         VStack(spacing: 0) {
-            Text(v).font(.system(.title3, design: .rounded).bold().monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
+            Text(v).font(num(26)).minimumScaleFactor(0.6).lineLimit(1)
             Text(k).font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
+        .background(RoundedRectangle(cornerRadius: 4).fill(Color(white: 0.14)))
     }
 
     func row(_ k: String, _ v: String) -> some View {
@@ -751,7 +791,7 @@ struct SwimRow: View {
     let today: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if today { Text("TODAY").font(.caption2).foregroundStyle(forgeOrange) }
+            if today { Text("Today").font(.caption2).foregroundStyle(ice) }
             Text(w.name).font(.headline)
             Text("\(Int(w.meters)) · ~\(w.mins) min").font(.caption2).foregroundStyle(.secondary)
         }
@@ -781,7 +821,7 @@ struct ConfirmSwim: View {
                 Text("The watch counts your lengths and measures the distance. Water Lock turns on — turn the Digital Crown to unlock.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button { wm.startSwim(swim, pool: pool) } label: { Label("Start", systemImage: "play.fill") }
-                    .tint(forgeOrange)
+                    .buttonStyle(IceButton())
             }
         }
     }
@@ -827,14 +867,14 @@ struct SwimMetrics: View {
                     Text("\(min(wm.swimStepsDone + (s.isRest ? 0 : 1), wm.swimSwimSteps))/\(wm.swimSwimSteps)").font(.caption2.monospacedDigit())
                 }
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14).fill((s.isRest ? Color.blue : forgeOrange).opacity(0.25))
+                    RoundedRectangle(cornerRadius: 4).fill((s.isRest ? stone : ice).opacity(0.25))
                     VStack(spacing: 0) {
                         if s.isRest {
-                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit())
+                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(num(52))
                             Text("then \(nextLabel)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         } else {
                             let left = max(0, wm.swimNeed(s) - (wm.swimDist - wm.swimStepStartDist))
-                            Text("\(Int(left))").font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit())
+                            Text("\(Int(left))").font(num(52))
                             Text("\(unit) to go of \(Int(wm.swimNeed(s)))").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
@@ -846,7 +886,7 @@ struct SwimMetrics: View {
                     Spacer()
                 }
                 VStack(spacing: 0) {
-                    Text("\(Int(wm.swimDist))").font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("\(Int(wm.swimDist))").font(num(60))
                     Text("\(unit) · \(lengths) lengths").font(.caption2).foregroundStyle(.secondary)
                 }
                 .frame(maxHeight: .infinity)
@@ -854,7 +894,7 @@ struct SwimMetrics: View {
             HStack {
                 Metric(value: "\(Int(wm.swimDist))", unit: unit, color: .primary)
                 Metric(value: fmtTime(wm.elapsed), unit: "time", color: .primary)
-                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: .red)
+                Metric(value: wm.hr.map(String.init) ?? "--", unit: "♥", color: coral)
             }
             Text("pace \(fmtSwimPace(pace)) /100\(unit)").font(.system(size: 10)).foregroundStyle(.secondary)
         }
@@ -874,12 +914,12 @@ struct SwimControls: View {
     var body: some View {
         VStack(spacing: 8) {
             if wm.swimStep != nil {
-                Button { wm.nextSwimStep() } label: { Label("Next step", systemImage: "forward.fill") }.tint(forgeOrange)
+                Button { wm.nextSwimStep() } label: { Label("Next step", systemImage: "forward.fill") }.tint(ice)
             }
             Button { wm.paused ? wm.resume() : wm.pause() } label: {
                 Label(wm.paused ? "Resume" : "Pause", systemImage: wm.paused ? "play.fill" : "pause.fill")
             }
-            .tint(.yellow)
+            .tint(amber)
             Button { WKInterfaceDevice.current().enableWaterLock() } label: { Label("Water Lock", systemImage: "drop.fill") }
             Button(role: .destructive) { confirm = true } label: { Label("End", systemImage: "xmark") }
         }
@@ -887,16 +927,6 @@ struct SwimControls: View {
             Button("End and save", role: .destructive) { wm.end() }
             Button("Keep going", role: .cancel) {}
         }
-    }
-}
-
-func feelColor(_ k: String) -> Color {
-    switch k {
-    case "easy": return Color.blue
-    case "xeasy": return Color.purple
-    case "good", "right": return Color.green
-    case "hard": return Color.orange
-    default: return Color.red
     }
 }
 
@@ -915,7 +945,7 @@ struct SwimSummaryView: View {
                 if s.stepsTotal > 0 { row("Set", "\(s.stepsDone) of \(s.stepsTotal)") }
                 Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
                 ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
-                    Button(t) { wm.sendSwim(s, feel: k) }.tint(feelColor(k))
+                    Button(t) { wm.sendSwim(s, feel: k) }.tint(stone)
                 }
                 Text("Saved to Apple Health. Forge on your iPhone moves your swim level from this.").font(.caption2).foregroundStyle(.secondary)
                 Button("Skip") { wm.sendSwim(s, feel: nil) }.font(.caption2)
@@ -953,7 +983,7 @@ struct ConfirmLift: View {
                     }
                 }
                 Button { wm.startLift(lift) } label: { Label("Start", systemImage: "play.fill") }
-                    .tint(forgeOrange).padding(.top, 4)
+                    .buttonStyle(IceButton()).padding(.top, 4)
             }
         }
     }
@@ -982,12 +1012,12 @@ struct LiftMain: View {
             SetPanel(s: s, ex: ex)
         } else {
             VStack(spacing: 5) {
-                LiftHeader(label: "Done", color: .green)
+                LiftHeader(label: "Done", color: ice)
                 Label("All \(wm.liftDone.filter { !$0.warm }.count) sets done", systemImage: "checkmark.circle.fill")
-                    .font(.footnote.bold()).foregroundStyle(.green).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.footnote.bold()).foregroundStyle(ice).frame(maxWidth: .infinity, alignment: .leading)
                 LeftRow()
                 Spacer(minLength: 0)
-                Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered").frame(maxWidth: .infinity) }.tint(forgeOrange)
+                Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered") }.buttonStyle(IceButton())
             }
         }
     }
@@ -1009,7 +1039,7 @@ struct LiftHeader: View {
                     Text(fmtTime(wm.liftClock(at: ctx.date))).monospacedDigit()
                 }
                 .font(.caption2.bold()).foregroundStyle(.white)
-                Text(wm.hr.map { "♥\($0)" } ?? "♥--").font(.caption2.monospacedDigit()).foregroundStyle(.red)
+                Text(wm.hr.map { "♥\($0)" } ?? "♥--").font(.caption2.monospacedDigit()).foregroundStyle(coral)
             }
         }
     }
@@ -1030,10 +1060,10 @@ struct SetPanel: View {
     var body: some View {
         let f: Field = ex.bw ? .reps : field
         VStack(spacing: 4) {
-            LiftHeader(label: wm.setLabel(wm.liftIdx), color: s.isWarm ? .yellow : forgeOrange)
+            LiftHeader(label: wm.setLabel(wm.liftIdx), color: s.isWarm ? amber : ice)
             Text(ex.name).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
             if s.isWarm, let t = wm.workingTarget(s) {
-                Text("Light — working sets \(ex.bw ? "" : "\(fmtW(t.w)) × ")\(t.reps)").font(.system(size: 10)).foregroundStyle(.yellow)
+                Text("Light — working sets \(ex.bw ? "" : "\(fmtW(t.w)) × ")\(t.reps)").font(.system(size: 10)).foregroundStyle(amber)
                     .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 5) {
@@ -1041,8 +1071,8 @@ struct SetPanel: View {
                 tile("\(s.reps)", ex.timed ? "sec" : "reps", on: f == .reps) { field = .reps; crownFocus = true }
             }
             Text(ex.bw ? "Turn the crown to change" : "Tap one, turn the crown").font(.system(size: 10)).foregroundStyle(.secondary)
-            Button { wm.completeSet() } label: { Label("Done", systemImage: "checkmark").font(.headline).frame(maxWidth: .infinity) }
-                .tint(.green)
+            Button { wm.completeSet() } label: { Label("Done", systemImage: "checkmark") }
+                .buttonStyle(IceButton())
         }
         .padding(.horizontal, 2)
         .focusable(true)
@@ -1064,12 +1094,12 @@ struct SetPanel: View {
     private func tile(_ v: String, _ unit: String, on: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(spacing: -2) {
-                Text(v).font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit()).minimumScaleFactor(0.5).lineLimit(1)
-                Text(unit).font(.system(size: 10)).foregroundStyle(on ? forgeOrange : .secondary)
+                Text(v).font(num(40)).minimumScaleFactor(0.5).lineLimit(1)
+                Text(unit).font(.system(size: 10)).foregroundStyle(on ? ice : .secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(RoundedRectangle(cornerRadius: 10).fill(on ? forgeOrange.opacity(0.2) : Color.white.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? forgeOrange : Color.clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: 4).fill(on ? ice.opacity(0.2) : Color.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? ice : Color.clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
     }
@@ -1086,22 +1116,23 @@ struct LeftRow: View {
             let t = wm.askTimed
             VStack(spacing: 2) {
                 Text(t ? "How much longer?" : "How many more could you do?").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                HStack(spacing: 3) {
-                    if (d.goal ?? d.reps) > (t ? 5 : 1) { cell(d.goal.map { "\(d.reps)/\($0)" } ?? "Missed", on: d.goal != nil, .red, small: true) { wm.askMissed() } }
+                HStack(alignment: .bottom, spacing: 3) {
+                    if (d.goal ?? d.reps) > (t ? 5 : 1) { cell(d.goal.map { "\(d.reps)/\($0)" } ?? "Missed", on: d.goal != nil, step: 0, small: true) { wm.askMissed() } }
                     ForEach(0..<4, id: \.self) { k in
-                        cell((t ? ["0s", "5s", "10s", "15s+"] : ["0", "1", "2", "3+"])[k], on: d.goal == nil && d.left == k, [.orange, .green, .green, .blue][k], small: t) { wm.answer(k) }
+                        cell((t ? ["0s", "5s", "10s", "15s+"] : ["0", "1", "2", "3+"])[k], on: d.goal == nil && d.left == k, step: k + 1, small: t) { wm.answer(k) }
                     }
                 }
             }
         }
     }
 
-    private func cell(_ s: String, on: Bool, _ c: Color, small: Bool, tap: @escaping () -> Void) -> some View {
+    private func cell(_ s: String, on: Bool, step: Int, small: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
-            Text(s).font(.system(size: small ? 11 : 16, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
-                .foregroundStyle(on ? .black : .white)
-                .padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 34)
-                .background(RoundedRectangle(cornerRadius: 9).fill(on ? c : Color.white.opacity(0.14)))
+            VStack(spacing: 1) {
+                Text(s).font(small ? .system(size: 11, weight: .semibold) : num(20)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(on ? ice : .white)
+                StoneBar(height: CGFloat(5 + step * 5), lit: on)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42, alignment: .bottom).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -1124,13 +1155,13 @@ struct MissedView: View {
             HStack(spacing: 8) {
                 Button { got = Double(max(by, n - by)) } label: { Image(systemName: "minus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
                 VStack(spacing: -2) {
-                    Text("\(n)").font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("\(n)").font(num(46))
                     Text("of \(m.planned)\(m.timed ? " s" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 Button { got = Double(min(most, n + by)) } label: { Image(systemName: "plus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
             }
-            Button { wm.answer(0, got: n, for: m); wm.miss = nil } label: { Text("Save").font(.headline).frame(maxWidth: .infinity) }.tint(forgeOrange)
+            Button { wm.answer(0, got: n, for: m); wm.miss = nil } label: { Text("Save") }.buttonStyle(IceButton())
         }
         .focusable(true).focusEffectDisabled().focused($focus)
         .digitalCrownRotation($got, from: Double(by), through: Double(max(most, 2 * by)), by: Double(by), sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
@@ -1147,16 +1178,16 @@ struct RestPanel: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
             let left = max(0, end.timeIntervalSince(ctx.date))
             VStack(spacing: 3) {
-                LiftHeader(label: "Rest", color: .blue)
+                LiftHeader(label: "Rest", color: ice)
                 HStack(alignment: .center, spacing: 4) {
                     Button { wm.addRest(30) } label: { Text("+30s").font(.system(size: 12, weight: .semibold)) }
-                        .buttonStyle(.borderless).foregroundStyle(.blue).frame(width: 40)
-                    Text(fmtTime(left)).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                        .buttonStyle(.borderless).foregroundStyle(ice).frame(width: 40)
+                    Text(fmtTime(left)).font(num(42))
                         .frame(maxWidth: .infinity).minimumScaleFactor(0.7)
                     Button { wm.skipRest() } label: { Text("Skip").font(.system(size: 12, weight: .semibold)) }
-                        .buttonStyle(.borderless).foregroundStyle(forgeOrange).frame(width: 40)
+                        .buttonStyle(.borderless).foregroundStyle(ice).frame(width: 40)
                 }
-                ProgressView(value: wm.restFor > 0 ? min(1, max(0, 1 - left / wm.restFor)) : 1).tint(.blue)
+                ProgressView(value: wm.restFor > 0 ? min(1, max(0, 1 - left / wm.restFor)) : 1).tint(ice)
                 if let n = wm.liftSet, let ex = wm.liftExercise(n) {
                     Text("Next: \(ex.name)\(ex.bw ? "" : " · \(fmtW(n.w))") × \(n.reps)").font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                 }
@@ -1177,7 +1208,7 @@ struct LiftControls: View {
             Button { wm.paused ? wm.resume() : wm.pause() } label: {
                 Label(wm.paused ? "Resume" : "Pause", systemImage: wm.paused ? "play.fill" : "pause.fill")
             }
-            .tint(.yellow)
+            .tint(amber)
             Button(role: .destructive) { confirm = true } label: { Label("End", systemImage: "xmark") }
         }
         .confirmationDialog("End this workout?", isPresented: $confirm) {
@@ -1198,9 +1229,9 @@ struct LiftSummaryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(s.lift.name).font(.headline).lineLimit(2)
                 Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-                    GridRow { SumTile(v: fmtTime(s.time), k: "time"); SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: .orange) }
+                    GridRow { SumTile(v: fmtTime(s.time), k: "time"); SumTile(v: s.kcal.map(String.init) ?? "--", k: "kcal", c: amber) }
                     GridRow { SumTile(v: "\(s.sets)", k: "sets"); SumTile(v: Int(s.volume).formatted(), k: "lb lifted") }
-                    GridRow { SumTile(v: s.avgHr.map(String.init) ?? "--", k: "avg ♥", c: .red); SumTile(v: s.maxHr.map(String.init) ?? "--", k: "max ♥", c: .red) }
+                    GridRow { SumTile(v: s.avgHr.map(String.init) ?? "--", k: "avg ♥", c: coral); SumTile(v: s.maxHr.map(String.init) ?? "--", k: "max ♥", c: coral) }
                 }
                 if !s.rows.isEmpty { Text("PROGRESS").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary).padding(.top, 4) }
                 ForEach(s.rows) { r in
@@ -1208,7 +1239,7 @@ struct LiftSummaryView: View {
                         Text(r.name).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.8)
                         Text(r.sets).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
                         if let p = r.progress {
-                            Text(p).font(.caption2.bold()).foregroundStyle(r.up == true ? .green : r.up == false ? .orange : .secondary)
+                            Text(p).font(.caption2.bold()).foregroundStyle(r.up == true ? ice : r.up == false ? amber : .secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -1216,7 +1247,7 @@ struct LiftSummaryView: View {
                 }
                 Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
                 ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
-                    Button(t) { wm.sendLiftFeel(s, feel: k) }.tint(feelColor(k))
+                    Button(t) { wm.sendLiftFeel(s, feel: k) }.tint(stone)
                 }
                 Text("Saved to Apple Health and sent to Forge on your iPhone (sets, Today, Body, strain).").font(.caption2).foregroundStyle(.secondary)
                 Button("Done") { wm.sendLiftFeel(s, feel: nil) }.font(.caption2)
@@ -1244,10 +1275,10 @@ struct SumTile: View {
     var c: Color = .primary
     var body: some View {
         VStack(spacing: 0) {
-            Text(v).font(.system(.title3, design: .rounded).bold().monospacedDigit()).foregroundStyle(c).minimumScaleFactor(0.6).lineLimit(1)
+            Text(v).font(num(26)).foregroundStyle(c).minimumScaleFactor(0.6).lineLimit(1)
             Text(k).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
+        .background(RoundedRectangle(cornerRadius: 4).fill(Color(white: 0.14)))
     }
 }

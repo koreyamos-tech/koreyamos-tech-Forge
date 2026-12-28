@@ -5,6 +5,7 @@ import { DirconDevice, nativeWifi } from './dircon.js';
 const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Connect) — native iPhone app only
 import { SimDevice } from './sim.js';
 import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './workouts.js';
+import { stone, workoutStones, drawColumns } from './stones.js';
 import { Session } from './engine.js';
 import { summarize, toTCX, trackTCX, trackFIT, toBase64, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
 import * as C from './cycling.js';
@@ -183,7 +184,7 @@ function pill(role, compact) {
 const shortName = (d) => (d.name || '').replace(' (simulated)', ' ·sim').slice(0, 16);
 
 function renderPills() {
-  const roles = ui.view === 'run' ? ['stryd', 'hr'] : ui.sport === 'strength' && !$('#lib')?.hidden ? [] : ui.sport === 'run' ? ['stryd', 'hr'] : ['trainer', 'hr'];
+  const roles = ui.view === 'run' ? ['stryd', 'hr'] : ui.view === 'train' && !$('#lib').hidden && ui.sport === 'bike' ? ['trainer', 'hr'] : [];
   $('#pills').innerHTML = roles.map((r) => pill(r)).join('');
   if (session) $('#ride-dev').innerHTML = [session.sport === 'run' ? 'stryd' : 'trainer', ...(session.sport === 'bike' && devices.cad ? ['cad'] : []), 'hr'].map((r) => pill(r, true)).join('');
   renderConn();
@@ -589,22 +590,13 @@ async function rateRide(ride, rating, quiet, label = null, gaveUp = false) {
 // ---------------------------------------------------------------- library
 function refFor(sport) { return sport === 'run' ? settings.cp : settings.ftp; }
 
-function profileSVG(w, cls = 'profile') {
-  const ref = refFor(w.sport);
-  const c = compile(w, ref);
-  const maxP = Math.max(1.35, ...c.steps.map((s) => Math.max(s.pct, s.pct2))) * 1.05;
-  const y = (p) => (100 - (p / maxP) * 100).toFixed(1);
-  const x = (t) => ((t / c.total) * 1000).toFixed(1);
-  const polys = c.steps.map((s) =>
-    `<polygon fill="${zoneColor((s.pct + s.pct2) / 2, w.sport)}" points="${x(s.start)},100 ${x(s.start)},${y(s.pct)} ${x(s.start + s.d)},${y(s.pct2)} ${x(s.start + s.d)},100"/>`).join('');
-  const ftpLine = `<line x1="0" x2="1000" y1="${y(1)}" y2="${y(1)}" stroke="rgba(255,255,255,.25)" stroke-dasharray="6 6" vector-effect="non-scaling-stroke"/>`;
-  return `<svg class="${cls}" viewBox="0 0 1000 100" preserveAspectRatio="none">${polys}${ftpLine}</svg>`;
-}
+// A workout as basalt columns: height = power, ice = sweet spot and harder.
+const profileHtml = (w, h = 44) => workoutStones(compile(w, refFor(w.sport)), w.sport, { h, label: `${w.name} as columns, higher is harder` });
+const CHEV = '<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg>';
 
 function renderList() {
   const strength = ui.sport === 'strength';
-  $('#gym-panel').hidden = !strength;
-  $('#chips').hidden = strength; $('#list').hidden = strength;
+  $('#gym-panel').hidden = !strength; $('#lib-ride').hidden = strength;
   if (strength) { renderCycCard(); gym.setRaceDate(cyc().plan.event); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
   const items = LIBRARY.filter((w) => w.sport === ui.sport)
     .filter((w) => ui.cat === 'All' || (ui.cat === '≤45 min' ? compile(w, 1).total <= 45 * 60 : w.cat === ui.cat));
@@ -618,7 +610,7 @@ function renderList() {
     const short = total <= 45 * 60 && w.sport === 'bike' && !w.test;
     return `<button class="card wcard" data-id="${w.id}">
       <div class="row1"><span class="tag">${w.cat}${short ? ' · fits a hitch day' : ''}</span><span class="meta">${fmtDur(total)} · ${L.TSS} TSS</span></div>
-      <div class="name">${w.name} ${levelBadge(w)}</div>${profileSVG(w)}</button>`;
+      <div class="name">${w.name} ${levelBadge(w)}</div>${profileHtml(w)}</button>`;
   }).join('') : '<div class="empty">No workouts in this filter yet.</div>';
   renderCycCard();
   renderPills();
@@ -660,7 +652,7 @@ function openWorkout(w, opts = {}) {
   const stepsHtml = wStepsHtml(w, c);
   const needLbl = w.sport === 'run' ? 'Stryd' : ROLE_LABEL().trainer;
   sheet(`
-    <div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">${w.cat} · ${w.sport === 'run' ? 'Run · % of CP' : 'Bike · % of FTP'}</div>
+    <div class="tag">${w.cat} · ${w.sport === 'run' ? 'Run · % of CP' : 'Bike · % of FTP'}</div>
     <h2>${w.name}</h2>
     ${(() => { const d = w.sport === 'bike' && !w.test && C.difficultyFor(cyc().levels, w); return d ? `<div class="lvl-line">${levelBadge(w)} <span class="mute">your ${d.zone} level is ${d.mine.toFixed(1)}</span></div>` : ''; })()}
     <div class="stats">
@@ -669,7 +661,7 @@ function openWorkout(w, opts = {}) {
       <div class="stat"><div class="k">IF</div><div class="v">${L.IF.toFixed(2)}</div></div>
       <div class="stat"><div class="k">${w.sport === 'run' ? 'CP' : 'FTP'}</div><div class="v">${ref}</div></div>
     </div>
-    ${profileSVG(w, 'profile lg')}
+    ${profileHtml(w, 120)}
     <p class="desc">${w.desc}</p>
     ${whyBlock(opts.why, w.why || ZONE_WHY[w.cat])}
     <div class="steps">${stepsHtml}</div>
@@ -715,12 +707,12 @@ function toast(msg, act) {
 function showToast(msg, act) {
   ui.toastActUntil = act ? Date.now() + 8000 : 0;
   let t = $('#toast');
-  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.style.cssText = 'position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#2a2d33;border:1px solid #3a3d44;color:#f2f1ee;padding:10px 14px;border-radius:12px;z-index:60;max-width:90vw;font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.4)'; document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
   t.textContent = msg; t.hidden = false;
   t.style.pointerEvents = act ? '' : 'none';   // the buttons under it still work
   const done = () => { clearTimeout(toastT); t.hidden = true; ui.toastActUntil = 0; const n = toastQ.shift(); if (n) showToast(n.msg, n.act); };
   if (act) {
-    const b = document.createElement('button'); b.className = 'chip'; b.style.marginLeft = '10px'; b.textContent = act.label;
+    const b = document.createElement('button'); b.className = 'linkbtn'; b.textContent = act.label;
     // the button's own action first (it may show its own toast, e.g. "back to 230 W"); waiting toasts follow it
     b.onclick = () => { clearTimeout(toastT); t.hidden = true; ui.toastActUntil = 0; act.fn(); if (t.hidden) done(); }; t.appendChild(b);
   }
@@ -786,35 +778,12 @@ function startRide(w, live) {
 
 const fmtPace = (mps) => { if (!mps || mps < 0.5) return '–'; const s = Math.round(1609.34 / mps); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-// Target-centred gauge: 0° = target (12 o'clock), ±120° = ±range watts.
-const G = { cx: 120, cy: 118, r: 92, sweep: 120 };
-const polar = (deg, r = G.r) => { const a = (deg - 90) * Math.PI / 180; return [G.cx + r * Math.cos(a), G.cy + r * Math.sin(a)]; };
-const arc = (d0, d1, r = G.r) => {
-  if (Math.abs(d1 - d0) < 0.01) return '';
-  const [x0, y0] = polar(d0, r), [x1, y1] = polar(d1, r);
-  return `M${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${Math.abs(d1 - d0) > 180 ? 1 : 0} ${d1 > d0 ? 1 : 0} ${x1.toFixed(2)},${y1.toFixed(2)}`;
-};
+// The range to hold, target in the middle: the ice block is the band, the mark is the power now.
 const gaugeRange = (target, ref) => Math.max(45, Math.round(Math.max(target, ref * 0.5) * 0.3 / 5) * 5);
-function drawGauge(power, target, ref, judged, tol = IN_ZONE_W) {
-  const range = Math.max(gaugeRange(target, ref), Math.round(tol * 1.8));
-  const deg = (w) => Math.max(-G.sweep, Math.min(G.sweep, (w / range) * G.sweep));
-  if (ui.gaugeKey !== range + ':' + tol) {
-    ui.gaugeKey = range + ':' + tol;
-    $('#g-track-u').setAttribute('d', arc(-G.sweep, 0));
-    $('#g-track-o').setAttribute('d', arc(0, G.sweep));
-    $('#g-band').setAttribute('d', arc(deg(-tol), deg(tol)));
-    $('#g-ticks').innerHTML = [-1, -0.5, 0.5, 1].map((f) => {
-      const d = f * G.sweep, [x0, y0] = polar(d, G.r - 12), [x1, y1] = polar(d, G.r - 21);
-      return `<line class="${Math.abs(f) === 1 ? 'major' : ''}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
-    }).join('');
-    const [lx, ly] = polar(-G.sweep, G.r), [hx, hy] = polar(G.sweep, G.r);
-    const lo = $('#g-lo'), hi = $('#g-hi');
-    lo.setAttribute('x', lx); lo.setAttribute('y', ly + 20); lo.textContent = `−${range} W`;
-    hi.setAttribute('x', hx); hi.setAttribute('y', hy + 20); hi.textContent = `+${range} W`;
-  }
-  const d = deg(power - target);
-  $('#g-dev').setAttribute('d', judged ? arc(Math.min(0, d), Math.max(0, d), G.r - 17) : '');
-  $('#g-needle').setAttribute('transform', `translate(${G.cx} ${G.cy}) rotate(${d.toFixed(1)})`);
+function drawGauge(power, target, ref, tol = IN_ZONE_W) {
+  const range = Math.max(gaugeRange(target, ref), Math.round(tol * 1.8)), at = (w) => 50 + (Math.max(-range, Math.min(range, w)) / range) * 50;
+  const band = $('#g-band'); band.style.left = `${at(-tol)}%`; band.style.width = `${at(tol) - at(-tol)}%`;
+  $('#g-needle').style.left = `${at(power - target)}%`;
 }
 
 // Every step of the workout beside the graph (Zwift-style): time and target for each, the current one lit with its
@@ -859,15 +828,13 @@ function renderRide() {
   $('#int-label').textContent = step.label || 'Interval';
   const iz = $('#int-zone');
   iz.textContent = s.workout.test ? '' : `${Math.round(((step.pct + step.pct2) / 2) * 100)}% ${s.sport === 'run' ? 'CP' : 'FTP'}`;
-  iz.style.background = zoneColor((step.pct + step.pct2) / 2, s.sport);
   if (s.workout.free) {
     const fp = s.power3();
     iz.textContent = fp ? runZone(fp / s.ref) : 'Zones';
-    iz.style.background = fp ? zoneColor(fp / s.ref, 'run') : 'var(--line)';
   }
   $('#int-remain').textContent = fmtDur(Math.ceil(Math.max(0, remain)));
   $('#int-next').innerHTML = next
-    ? `Up next · ${next.label || ''} <b>${fmtDur(next.d)}</b> at <b>${Math.round(next.from * scale)}${next.to !== next.from ? `→${Math.round(next.to * scale)}` : ''} W</b>`
+    ? `Next: ${esc(next.label || '')} <b>${fmtDur(next.d)}</b> at <b>${Math.round(next.from * scale)}${next.to !== next.from ? `→${Math.round(next.to * scale)}` : ''} W</b>`
     : 'Last interval — finish strong';
   $('#int-bar').style.width = `${Math.min(100, ((s.elapsed - step.start) / step.d) * 100)}%`;
   renderSteps(s, step, scale);
@@ -883,13 +850,10 @@ function renderRide() {
   const diff = p - watts;
   $('#g-status').textContent = z === 'in' ? 'In the zone' : z === 'under' ? `Push +${-diff} W` : z === 'over' ? `Ease off ${diff} W`
     : s.state === 'running' ? (s.sport === 'run' ? 'Run power' : 'Easy spin') : s.state === 'paused' ? 'Paused' : 'Ready';
-  drawGauge(p, watts, s.ref, judged, tol);
+  drawGauge(p, watts, s.ref, tol);
   // Runs: "Target 200 W ±8% · 184–216" so the range to stay in is readable at a glance.
   const gt = $('.g-tol');
-  const runBand = s.sport === 'run' && judged;
-  gt.textContent = s.sport === 'run' ? (judged ? `· stay ${watts - tol}–${watts + tol}` : `±${RUN_PCT}%`) : `±${IN_ZONE_W}`;
-  gt.classList.toggle('run', runBand);
-  $('#hero').classList.toggle('run-band', runBand);
+  gt.textContent = s.sport === 'run' ? (judged ? `, hold ${watts - tol}–${watts + tol}` : `±${RUN_PCT}%`) : `±${IN_ZONE_W}`;
   $('#m-hr').textContent = s.live.hr || '–';
   // Which source it is (a strap and the watch can both be on: the strap wins — see HR_FRESH_MS in engine.js).
   const hrFrom = s.live.hr ? ({ watch: ' · watch', strap: ' · strap', trainer: ' · strap' })[s.live.hrSrc] || '' : '';
@@ -961,7 +925,7 @@ $('#ride-end').onclick = () => {
   msg.innerHTML = `End workout?<div class="sub">${fmtDur(session.elapsed)} ridden</div>
     <div class="btnrow" style="justify-content:center;margin-top:12px">
       <button class="btn primary" data-a="save">Finish</button><button class="btn" data-a="keep">Keep going</button></div>
-    <div class="sub" style="margin-top:8px">Next: ✓ to save, 🗑 to discard</div>`;
+    <div class="sub" style="margin-top:8px">Next you save it or discard it</div>`;
   msg.onclick = (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
@@ -1015,7 +979,7 @@ function finishOverview(ride) {
       <div><b>${s.tss || '–'}</b><span>training load (TSS)</span></div>
     </div>
     ${prog.length ? `<div class="fp"><h3>Progress</h3>${prog.map((p) => `<p class="${p.up === true ? 'up' : p.up === false ? 'dn' : ''}">${esc(p.text)}</p>`).join('')}</div>` : ''}
-    <div class="fb"><button class="trash" data-f="drop" aria-label="Discard">🗑</button><button class="keep" data-f="keep" aria-label="${up ? 'Save and upload to Strava' : 'Save'}">✓</button></div>
+    <div class="fb"><button class="trash" data-f="drop" aria-label="Discard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button class="keep" data-f="keep" aria-label="${up ? 'Save and upload to Strava' : 'Save'}">✓</button></div>
     <div class="fl"><span data-fl="drop">Discard</span><span>${up ? 'Save &amp; upload' : 'Save'}</span></div>
     <div class="fine" id="fin-auto" style="margin-top:14px"></div>`;
   el.hidden = false;
@@ -1080,7 +1044,6 @@ async function uploadToStrava(ride, auto) {
 }
 
 // ---------------------------------------------------------------- graph
-const cssVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v.replace(/var\((.*)\)/, '$1')).trim();
 // band > 0: draw the ±15 W "in zone" band around the (intensity-scaled) target on work steps.
 function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
   const dpr = window.devicePixelRatio || 1;
@@ -1094,14 +1057,9 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
   const maxW = Math.max(ref * 1.4, ...compiled.steps.map((s) => Math.max(s.from, s.to)), ...samples.map((s) => s.power || 0)) * 1.05;
   const x = (t) => (t / total) * W;
   const y = (w) => H - (w / maxW) * H;
-  for (const s of compiled.steps) {
-    g.fillStyle = cssVar(zoneColor((s.pct + s.pct2) / 2, sport));
-    g.globalAlpha = 0.55;
-    g.beginPath(); g.moveTo(x(s.start), H); g.lineTo(x(s.start), y(s.from)); g.lineTo(x(s.start + s.d), y(s.to)); g.lineTo(x(s.start + s.d), H); g.closePath(); g.fill();
-  }
-  g.globalAlpha = 1;
+  drawColumns(g, compiled, sport, { W, H, y, now: cursor });
   if (band) {
-    g.fillStyle = 'rgba(53,208,127,.28)';
+    g.fillStyle = 'rgba(5,6,6,.34)';
     for (const s of compiled.steps) {
       if (s.from < ref * 0.6 && s.to < ref * 0.6) continue;
       const a = s.from * band, b = s.to * band;
@@ -1109,9 +1067,10 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
       g.beginPath(); g.moveTo(x(s.start), y(a + ta)); g.lineTo(x(s.start + s.d), y(b + tb)); g.lineTo(x(s.start + s.d), y(b - tb)); g.lineTo(x(s.start), y(a - ta)); g.closePath(); g.fill();
     }
   }
-  g.strokeStyle = 'rgba(255,255,255,.25)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, y(ref)); g.lineTo(W, y(ref)); g.stroke(); g.setLineDash([]);
   if (samples.length) {
-    g.strokeStyle = '#ffffff'; g.lineWidth = 1.6; g.beginPath();
+    // Lines get a dark edge: they cross both stone and ice.
+    const line = (color, w) => { g.lineJoin = 'round'; g.strokeStyle = '#050606'; g.lineWidth = w + 3; g.stroke(); g.strokeStyle = color; g.lineWidth = w; g.stroke(); };
+    g.beginPath();
     const stride = Math.max(1, Math.floor(samples.length / (W * 1.5)));
     for (let i = 0; i < samples.length; i += stride) {
       // light 5 s smoothing for readability
@@ -1119,27 +1078,27 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
       const px = x(samples[i].t), py = y(a / n);
       i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
     }
-    g.stroke();
+    line('#ffffff', 1.8);
     // Heart rate against the workout: red line on its own scale (60–200 bpm), live bpm at its end.
     const hrs = samples.filter((s) => s.hr);
     if (hrs.length > 2) {
       const hy = (b) => H - ((Math.max(60, Math.min(200, b)) - 60) / 140) * (H - 4) - 2;
-      g.strokeStyle = '#ff5a52'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+      g.beginPath();
       const hstride = Math.max(1, Math.floor(hrs.length / (W * 1.5)));
       for (let i = 0; i < hrs.length; i += hstride) { const px = x(hrs[i].t), py = hy(hrs[i].hr); i ? g.lineTo(px, py) : g.moveTo(px, py); }
-      g.stroke();
+      line('#ff7060', 1.8);
       const last = hrs.at(-1), lx = x(last.t), ly = hy(last.hr);
-      g.fillStyle = '#ff5a52'; g.beginPath(); g.arc(lx, ly, 3.5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#ff7060'; g.beginPath(); g.arc(lx, ly, 3.5, 0, Math.PI * 2); g.fill();
       if (cursor != null) {
-        g.font = '600 11px -apple-system, system-ui, sans-serif'; g.textBaseline = 'middle';
+        g.font = '600 13px "Sofia Sans", system-ui, sans-serif'; g.textBaseline = 'middle';
         const label = `♥ ${last.hr}`, tw = g.measureText(label).width;
         const tx = Math.min(W - tw - 4, lx + 7), ty = Math.max(9, Math.min(H - 9, ly));
-        g.fillStyle = 'rgba(18,19,22,.75)'; g.fillRect(tx - 3, ty - 8, tw + 6, 16);
-        g.fillStyle = '#ff7a72'; g.fillText(label, tx, ty);
+        g.fillStyle = 'rgba(5,6,6,.82)'; g.fillRect(tx - 3, ty - 9, tw + 6, 18);
+        g.fillStyle = '#ff7060'; g.fillText(label, tx, ty);
       }
     }
   }
-  if (cursor != null) { g.fillStyle = cssVar('--ember'); g.fillRect(x(cursor) - 1, 0, 2, H); }
+  if (cursor != null) { g.fillStyle = '#eef3f4'; g.fillRect(x(cursor) - 1, 0, 2, H); }
 }
 
 // ---------------------------------------------------------------- summary
@@ -1315,23 +1274,22 @@ const infoHtml = (I) => `${I.desc ? `<div class="h-desc">${esc(I.desc)}</div>` :
 function doneSheet(a, I, stats) {
   const w = I.w, r = I.run;
   const hw = a?.h ? howForAct(a.h, I) : '';
-  sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Done${I.fromPlan ? ' · the workout planned for this day' : ''}</div>
+  sheet(`<div class="tag">Done${I.fromPlan ? ' · the workout planned for this day' : ''}</div>
     <h2>${esc(I.name)}</h2><div class="meta">${stats}</div>
     ${I.desc ? `<p class="desc">${esc(I.desc)}</p>` : ''}
     ${w?.sport === 'swim' ? `${swimSVG(w, 'profile lg')}<ol class="swim-sets">${(w.sets || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`
-      : w && !w.free ? `${profileSVG(w, 'profile lg')}<div class="steps">${wStepsHtml(w)}</div>`
+      : w && !w.free ? `${profileHtml(w, 120)}<div class="steps">${wStepsHtml(w)}</div>`
       : I.steps ? `<p class="fine">${esc(I.steps)}</p>` : ''}
     ${r ? runCheckHtml({ comp: r.comp, under: r.under, over: r.over, drift: r.drift, avgHr: r.avgHr, avgPower: r.avgPower, cp: settings.cp }, !!hw) : ''}
     ${hw}
     ${!I.desc && !I.steps && !w ? '<p class="fine">Forge has no more detail for this one.</p>' : ''}
     ${a?.h?.source === 'watch-run' ? stravaRowHtml({ run: +a.h.id.slice(2) }) : a?.h?.source === 'forge-swim' ? stravaRowHtml({ swim: +a.h.id.slice(2) }) : ''}`);
 }
-const HIST_ICON = { bike: '🚴', run: '🏃', swim: '🏊', gym: '🏋️', tonal: '🏋️' };
 function histStats(h) {
   const s = h.summary || {};
   if (h.source === 'gym') return `<span class="gym-tag">Gym</span> ${fmtDur(s.secs)} · ${s.sets} sets · ${s.volume >= 1000 ? (s.volume / 1000).toFixed(1) + 'k' : s.volume} lb lifted${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
   if (h.source === 'forge-swim') return `Swim · ${fmtDur(s.secs)}${s.distance ? ` · ${s.distance.toLocaleString()} m` : ''}`;
-  if (h.source === 'watch-run') return `⌚ Run · ${fmtDur(s.secs)}${s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : ''}${s.avgPower ? ` · ${s.avgPower} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
+  if (h.source === 'watch-run') return `Watch run · ${fmtDur(s.secs)}${s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : ''}${s.avgPower ? ` · ${s.avgPower} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
   if (h.source === 'strava') {
     const mi = s.distance ? ` · ${(s.distance / 1609.34).toFixed(2)} mi` : '', pw = s.np || s.avgPower;
     return `<span class="strava-tag">Strava</span>${h.alsoOn ? ` <span class="dup-tag" title="Duplicate copies merged">+${h.alsoOn.length} merged</span>` : ''} ${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(s.secs)}${h.sport === 'swim' && s.distance ? ` · ${s.distance.toLocaleString()} m` : mi}${pw ? ` · ${pw} W` : ''}${s.avgHr ? ` · ${s.avgHr} bpm` : ''}`;
@@ -1400,7 +1358,7 @@ function renderHistory() {
       : r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}${I.fromPlan ? ' <span class="h-from">· name and description from your plan</span>' : ''}</div>` : '<div class="h-plan extra">Extra session</div>';
     const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}` : ''}</div>` : '';
     const prs = r.prs.length ? `<div class="h-pr">★ ${r.prs.slice(0, 3).map(esc).join(' · ')}</div>` : '';
-    return `<${tag} class="card hcard"${attr}><div class="row1"><b>${HIST_ICON[r.a.kind] || '•'} ${esc(I.name)}</b><span class="meta">${time}</span></div>
+    return `<${tag} class="card hcard"${attr}><div class="row1"><b>${esc(I.name)}</b><span class="meta">${time}</span></div>
       <div class="meta">${stats}</div>${infoHtml(I)}${plan}<div class="h-eff"><b>${esc(r.effect.label)}</b> — ${esc(r.effect.why)}</div>${gain}${prs}</${tag}>`;
   };
   ui.histRows = [];
@@ -1480,6 +1438,7 @@ $('#relay-show').onclick = () => {
 // All strength, whatever it was done on. (Korey, offshore: "it's only getting tonal data when I'm doing strength offshore …
 // why is it saying tonal": the card was Tonal's alone — "0 sessions, legs 100% fresh" the morning after a leg day.)
 function renderTonal(err) {
+  if (ui.view === 'body') try { renderBodyTop(); } catch (e) { console.warn(e); }
   try { renderToday(); } catch (e) { console.warn(e); }      // a Tonal session that just arrived ticks off today's
   try { strengthCard(err); } catch (e) { console.warn('strength card', e); }      // (never in the way of the daily plan check)
 }
@@ -1502,7 +1461,7 @@ function strengthCard(err = ui.tonalErr) {
         : rs === 'amber' ? ['easy', `Legs are fresh (${ready}%). Readiness is normal — train as planned.`] : ['go', `Legs are fresh (${ready}%) — ready for a hard run or a leg day.`];
   const home = whereNow() === 'home', c = tonal.cached(), age = c?.readinessAt ? (Date.now() - Date.parse(c.readinessAt)) / 3600e3 : 0;
   card.innerHTML = `
-    <div class="t-head"><span class="t-title">Strength · last 7 days</span>${relay ? `<button class="t-refresh" id="tonal-refresh">${err ? '⚠ retry' : ins?.fetchedAt ? `updated ${tonal.ago(ins.fetchedAt)} ↻` : '↻'}</button>` : ''}</div>
+    <div class="t-head"><span class="t-title">Strength, last 7 days</span>${relay ? `<button class="t-refresh" id="tonal-refresh">${err ? 'Try again' : ins?.fetchedAt ? `updated ${tonal.ago(ins.fetchedAt)} ↻` : '↻'}</button>` : ''}</div>
     <div class="t-row">
       <div class="t-stat"><div class="k">Sessions</div><div class="v">${week.length}</div></div>
       <div class="t-stat"><div class="k">Volume lb</div><div class="v">${lb >= 1000 ? `${(lb / 1000).toFixed(1)}k` : Math.round(lb)}</div></div>
@@ -1556,27 +1515,23 @@ function renderReady(err) {
   if (!settings.relayUrl || (!r && !err)) { card.hidden = true; return; }
   card.hidden = false;
   scheduleGate();
-  if (!r) { card.innerHTML = kpiHTML({ k: 'Readiness', v: '–', pct: 0, color: 'var(--mute)', s: 'Not loaded', f: String(err) }); return; }
-  const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
-  const short = r.manual ? `You picked ${r.manual}` : r.ill ? 'Possible illness' : r.status === 'building' ? 'Building baseline' : r.none ? 'No data yet' : String(r.label || '').split(' — ')[0];
-  const plain = (x) => String(x || '').replace(/<[^>]+>/g, '');
-  const sub = err ? 'Showing saved data' : r.manual ? 'No Health data — your pick sets today' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health')
-    : r.noSleep ? 'No sleep recorded — HRV and resting HR only' : r.stale ? 'Not updated today' : plain(r.reasons?.[0]);
+  if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', String(err)); return; }
   // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
   const num = r.manual ? null : r.score;
-  card.innerHTML = kpiHTML({ k: 'Readiness', v: r.manual ? '✋' : num ?? '–', u: num != null ? '/100' : '', pct: num ?? 0, color, s: short, f: sub, n: plain(r.note) });
+  const sub = err ? 'Saved data' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health') : r.noSleep ? 'No sleep recorded' : r.stale ? 'Not updated today' : '';
+  card.innerHTML = readyHtml(num, readySay(r), sub);
 }
-// A home-screen tile (readiness, strain): label, big number, a thin meter (optional target band), status and one line.
-function kpiHTML({ k, v, u = '', pct = 0, color, s, f, band, n }) {
-  const cl = (x) => Math.max(0, Math.min(100, x));
-  return `<div class="kpi-k">${k}<span class="kpi-go" aria-hidden="true">›</span></div>
-    <div class="kpi-v">${v}<small>${u}</small></div>
-    <div class="kpi-bar">${band ? `<i class="kb-band" style="left:${cl(band[0])}%;width:${cl(band[1]) - cl(band[0])}%"></i>` : ''}<i class="kb-fill" style="width:${cl(pct)}%;background:${color}"></i></div>
-    <div class="kpi-s" style="color:${color}">${esc(s)}</div>
-    ${f ? `<div class="kpi-f">${esc(f)}</div>` : ''}${n ? `<div class="kpi-f kpi-n">${esc(n)}</div>` : ''}`;
+const readyHtml = (num, say, sub) => `<b>${num ?? '–'}</b><span>${esc(say)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}`;
+// What readiness means for today, in a few words.
+function readySay(r) {
+  if (r.manual) return `You picked ${r.manual}`;
+  if (r.ill) return 'Possible illness, go easy';
+  if (r.none) return 'No data yet';
+  if (r.status === 'building') return 'Learning your normal';
+  return r.status === 'green' ? 'Go hard today' : r.status === 'amber' ? 'Full targets today' : rundown(r) ? 'Easy day' : 'Still train, low end of the range';
 }
-$('#ready-card')?.addEventListener('click', () => $('#tabs [data-view=health]').click());
-$('#ready-card')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#tabs [data-view=health]').click(); } });
+$('#ready-card').addEventListener('click', () => openTab('health'));
+$('#ready-card').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTab('health'); } });
 
 // ---------------------------------------------------------------- Health tab
 function renderHealthTab(err) {
@@ -1588,7 +1543,7 @@ function renderHealthTab(err) {
     stress: { x: dayExtras(), native: nativeHealth(), connected: !!lastHealthSync(), at: dayH?.at || null, err: ui.dayHErr || null },
     onSync: () => syncHealth(),
     onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
-    onSetup: () => { $('#tabs [data-view=settings]').click(); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
+    onSetup: () => { openTab('settings'); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
   });
 }
 function renderHealthSettings() {
@@ -1716,7 +1671,7 @@ async function renderOffline(st) {
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
   const appOk = st.shell === st.shellTotal;
   box.innerHTML = `<p class="help-p">${appOk ? '✓' : '○'} App: ${appOk ? 'saved for offline' : `${st.shell} of ${st.shellTotal} files saved`}<br>
-    ${st.model ? '✓' : '○'} 3D anatomy (exercise demos and Body tab, 4 MB): ${st.model ? 'saved' : 'not downloaded yet'}<br>
+    ${st.model ? '✓' : '○'} 3D anatomy (exercise demos and the body map, 4 MB): ${st.model ? 'saved' : 'not downloaded yet'}<br>
     ${appOk && st.model ? '<b>Ready for offshore.</b> Workouts, the gym planner and the 3D demos work with no internet. Tonal, Strava and Apple Health catch up when you’re back online.' : 'Tap the button on good Wi-Fi before you leave.'}
     ${persisted ? '' : '<br><span style="color:var(--mute)">Tip: add Forge to your Home Screen from Safari so iPhone doesn’t clear the saved copy when storage runs low.</span>'}</p>`;
   btn.hidden = false; btn.disabled = false; btn.className = `btn ${appOk && st.model ? 'ghost' : 'primary'}`; btn.textContent = appOk && st.model ? 'Download again (check for updates)' : 'Download everything for offshore';
@@ -2654,7 +2609,7 @@ function renderRunTab() {
   $('#rm-out').textContent = onWatch() ? 'On your Apple Watch · GPS + Stryd' : 'Needs Forge on Apple Watch — or use this phone with your Stryd';
   const tw = ui.todayRunId && workoutById(ui.todayRunId);
   el.innerHTML = `
-    ${tw ? `<h3 class="lib-h">Today</h3><button class="card wcard" data-run-today><div class="row1"><span class="tag">${tw.cat} · ${ui.todaySlot?.run && ui.todayRes[ui.todaySlot.run.itemId]?.swapped ? 'changed by you' : 'from your calendar'}</span><span class="meta">${fmtDur(compile(tw, 1).total)}</span></div><div class="name">${tw.name}</div>${profileSVG(tw)}</button>` : ''}
+    ${tw ? `<h3 class="lib-h">Today</h3><button class="card wcard" data-run-today><div class="row1"><span class="tag">${tw.cat} · ${ui.todaySlot?.run && ui.todayRes[ui.todaySlot.run.itemId]?.swapped ? 'changed by you' : 'from your calendar'}</span><span class="meta">${fmtDur(compile(tw, 1).total)}</span></div><div class="name">${tw.name}</div>${profileHtml(tw)}</button>` : ''}
     <div class="card wk-pick" id="run-pick"></div>
     <div class="run-zones">${RUN_ZONES.map(([n, lo, hi]) => `<div style="border-top-color:${zoneColor(lo + 0.001, 'run')}"><b>${n}</b>${!lo ? `<${Math.round(hi * cp)}` : hi >= 1.3 ? `${Math.round(lo * cp)}+` : `${Math.round(lo * cp)}–${Math.round(hi * cp)}`} W</div>`).join('')}</div>
     <p class="fine">Zones from your CP of <b>${cp} W</b>. Runs on the watch save to Apple Health.</p>
@@ -2708,7 +2663,7 @@ function renderPicker(sport, el) {
   let g = ui.guard;
   if (!g) { try { g = guardCtx(tonal.cachedReadiness()?.readiness || null); } catch (e) { console.warn(e); } }
   const gchk = g && GD.check({ ...g, kind: 'int', sport });
-  const heads = (w) => (gchk && gchk.act !== 'ok' && GD.classify(plannedShape(w), g.ref).int ? `<div class="fine wp-guard">⚠ Heads-up for today: ${esc(gchk.why)}</div>` : '');
+  const heads = (w) => (gchk && gchk.act !== 'ok' && GD.classify(plannedShape(w), g.ref).int ? `<div class="fine wp-guard">Heads-up for today: ${esc(gchk.why)}</div>` : '');
   el.innerHTML = `
     <div class="k">${slot ? `Change today’s ${what}` : `Suggest a ${what}`}</div>
     ${cur ? `<div class="wp-now">${res.swapped ? `Today: <b>${esc(cur.name)}</b> — you changed it. <button class="linkbtn" data-wp-undo>Back to the plan</button>` : `Today’s plan: <b>${esc(cur.name)}</b>`}</div>` : ''}
@@ -2717,7 +2672,7 @@ function renderPicker(sport, el) {
     ${st.type === 'sweetspot' ? `<div class="fine">Sweet Spot = ${sport === 'bike' ? '88–94% FTP' : '88–92% CP'}: hard enough to lift threshold, easy enough to do a lot of it.</div>` : ''}
     <div class="wp-out">${opts.map(({ label, w }) => `<div class="card wcard gen" role="button" tabindex="0" data-wp-open="${w.id}">
       <div class="row1"><span class="tag">${label}</span><span class="meta">${w.level ? `Lvl ${w.level.toFixed(1)} · ` : ''}${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, ref).TSS} ${sport === 'run' ? 'RSS' : 'TSS'}</span></div>
-      <div class="name">${esc(w.name)}</div>${profileSVG(w)}${heads(w)}
+      <div class="name">${esc(w.name)}</div>${profileHtml(w)}${heads(w)}
       ${slot ? `<button class="btn small" data-wp-use="${w.id}">${res?.ref === w.id ? '✓ Today’s ' + what : 'Use for today'}</button>` : ''}</div>`).join('')}</div>`;
   el.onclick = (e) => {
     const t = e.target.closest('[data-t]'), m = e.target.closest('[data-m]');
@@ -2749,7 +2704,7 @@ $('#view-run').addEventListener('click', (e) => {
 function runPicker(mode) {
   const tw = ui.todayRunId && workoutById(ui.todayRunId);
   const runs = LIBRARY.filter((w) => w.sport === 'run' && w.id !== tw?.id);
-  const card = (w, tag) => `<button class="card wcard" data-run="${w.id}"><div class="row1"><span class="tag">${tag || w.cat}</span><span class="meta">${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, settings.cp).TSS} RSS</span></div><div class="name">${w.name}</div>${profileSVG(w)}</button>`;
+  const card = (w, tag) => `<button class="card wcard" data-run="${w.id}"><div class="row1"><span class="tag">${tag || w.cat}</span><span class="meta">${fmtDur(compile(w, 1).total)} · ${plannedLoad(w, settings.cp).TSS} RSS</span></div><div class="name">${w.name}</div>${profileHtml(w)}</button>`;
   sheet(`<h2>${mode === 'outdoor' ? 'Outdoor run' : 'Treadmill'}</h2>
     <div class="run-pick">
       ${tw ? card(tw, `Today · ${tw.cat}`) : ''}
@@ -2815,9 +2770,10 @@ async function goWatch(w, outdoor) {
 let runLiveT;
 // The run's steps under the live numbers — the one the watch is on lit with its time left (m.si / m.left), done ones
 // faded. Uses the workout the phone sent; a run started from the watch itself is found by name.
-function runLiveSteps(box, m) {
+function runLiveSteps(el, m) {
+  const box = el.querySelector('.rl-steps'), pic = el.querySelector('.rl-stones');
   const w = [ui.watchRunW, ...LIBRARY.filter((x) => x.sport === 'run')].find((x) => x && x.name === m.name);
-  if (!w || m.waiting || m.si == null) { if (!m.waiting) box.hidden = true; if (m.waiting && w) ui.rlSteps = null; return; }
+  if (!w || m.waiting || m.si == null) { if (!m.waiting) { box.hidden = true; pic.innerHTML = ''; } if (m.waiting && w) ui.rlSteps = null; return; }
   const c = compile(w, settings.cp);
   if (c.steps.length < 2) { box.hidden = true; return; }
   box.hidden = false;
@@ -2828,6 +2784,7 @@ function runLiveSteps(box, m) {
   }
   if (ui.rlAt !== m.si) {
     ui.rlAt = m.si;
+    pic.innerHTML = workoutStones(c, 'run', { h: 112, now: m.si, cls: '' });
     box.querySelectorAll('.st').forEach((r) => { const i = +r.dataset.i; r.classList.toggle('done', i < m.si); r.classList.toggle('now', i === m.si); if (i !== m.si) r.querySelector('.t').textContent = fmtDur(+r.querySelector('.t').dataset.d); });
     box.querySelector('.rl-sn').textContent = `Step ${m.si + 1} of ${c.steps.length} · ${c.steps.length - m.si - 1} to go`;
     const row = box.querySelector(`.st[data-i="${Math.max(0, m.si - 1)}"]`);
@@ -2836,6 +2793,7 @@ function runLiveSteps(box, m) {
   const t = box.querySelector('.st.now .t');
   if (t && m.left != null) t.textContent = fmtDur(Math.max(0, m.left));
 }
+const RL_BOX = '<div class="rl-main"></div><div class="rl-stones"></div><div class="wsteps rl-steps" hidden></div><div class="rl-act"></div>';
 const STRYD_SAY = { ok: 'Stryd connected ✓', connected: 'Stryd connected — take a few steps', connecting: 'Connecting to Stryd…',
   searching: 'Looking for your Stryd — tap the pod', bluetoothOff: 'Bluetooth is off on the watch', off: 'Stryd not found yet' };
 // Pause / Resume / Start on the live card go to the watch (only while it's in reach).
@@ -2856,35 +2814,38 @@ function showRunLive(m) {
   if (m.hold || m.paused) {
     // Stryd check before the run, or paused: the watch says so once a second.
     el.hidden = false;
-    el.style.borderColor = m.hold ? (m.stryd === 'ok' ? 'var(--good)' : 'var(--warn)') : 'var(--warn)';
-    if (!el.querySelector('.rl-main')) el.innerHTML = '<div class="rl-main"></div><div class="wsteps rl-steps" hidden></div>';
-    if (m.hold) el.querySelector('.rl-steps').hidden = true;
+    if (!el.querySelector('.rl-main')) el.innerHTML = RL_BOX;
+    if (m.hold) { el.querySelector('.rl-steps').hidden = true; el.querySelector('.rl-stones').innerHTML = ''; }
+    el.querySelector('.rl-act').innerHTML = '';
     el.querySelector('.rl-main').innerHTML = m.hold
-      ? `<div class="rl-top"><span>⌚ ${esc(m.name || 'Run')}</span><span>ready</span></div>
-        <div class="rl-z" style="margin:10px 0">${STRYD_SAY[m.stryd] || 'Checking Stryd…'}${m.stryd === 'ok' && m.power != null ? ` · ${m.power} W` : ''}</div>
+      ? `<div class="rl-top"><span>${esc(m.name || 'Run')}</span><span>ready on your watch</span></div>
+        <h3>${STRYD_SAY[m.stryd] || 'Checking Stryd…'}${m.stryd === 'ok' && m.power != null ? `, ${m.power} W` : ''}</h3>
         <div class="btnrow"><button class="btn primary" data-rl="start">Start run</button></div>
         <div class="fine" style="margin:6px 0 0">Or tap Start on the watch.</div>`
-      : `<div class="rl-top"><span>⌚ ${esc(m.name || 'Run')}</span><span>${fmtDur(m.t || 0)}</span></div>
-        <div class="rl-p" style="color:var(--warn)">Paused</div>
+      : `<div class="rl-top"><span>${esc(m.name || 'Run')}</span><span>${fmtDur(m.t || 0)}</span></div>
+        <div class="rl-p">Paused</div>
         <div class="rl-z">${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'} mi so far</div>
-        <div class="btnrow"><button class="btn primary" data-rl="resume">▶ Resume</button></div>`;
+        <div class="btnrow"><button class="btn primary" data-rl="resume">Resume</button></div>`;
     runLiveT = setTimeout(() => { el.hidden = true; }, 20e3);
     return;
   }
   ui.lastWatchRun = { t: m.t, name: m.name };
   const cp = settings.cp, p = m.power;
-  const zc = p ? zoneColor(p / cp, 'run') : 'var(--line)';
-  const tgt = m.target ? `${Math.round(m.target * (1 - RUN_BAND))}–${Math.round(m.target * (1 + RUN_BAND))} W` : '';
+  const tgt = m.target ? [Math.round(m.target * (1 - RUN_BAND)), Math.round(m.target * (1 + RUN_BAND))] : null;
+  const off = tgt && p ? (p < tgt[0] ? 'Push' : p > tgt[1] ? 'Ease off' : 'Right on it') : '';
   el.hidden = false;
-  el.style.borderColor = zc;
-  if (!el.querySelector('.rl-main')) el.innerHTML = '<div class="rl-main"></div><div class="wsteps rl-steps" hidden></div>';
-  runLiveSteps(el.querySelector('.rl-steps'), m);
-  el.querySelector('.rl-main').innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><div class="rl-z" style="margin:10px 0">${m.name}</div><div class="fine" style="margin:0">Open Forge on the watch if it doesn’t start in a few seconds.</div>`
-    : `<div class="rl-top"><span>⌚ ${esc(m.name || 'Run')}${m.si != null && m.sn ? ` · step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` · ${m.step}` : ''}</span><span>${fmtDur(m.t || 0)}${m.left != null ? ` · ${fmtDur(m.left)} left` : ''}</span></div>
-      <div class="rl-p" style="color:${zc}">${p ?? '–'}<small style="font-size:18px"> W</small></div>
-      <div class="rl-z">${m.proj ? `Finish ${fmtRace(m.proj)} · ${Math.abs(m.gap) >= 60 ? fmtRace(Math.abs(m.gap)) : `${Math.abs(m.gap)} s`} ${m.gap >= 0 ? 'ahead' : 'behind'}${m.target ? ` · hold ${m.target} W` : ''}` : `${p ? runZone(p / cp) : 'Waiting for Stryd'}${tgt ? ` · target ${tgt}` : ''}`}</div>
-      <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>bpm</span></div><div><b>${fmtPace(m.speed)}</b><span>/mi</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>mi</span></div></div>
-      <div class="btnrow" style="margin-top:8px"><button class="btn" data-rl="pause">⏸ Pause</button></div>`;
+  if (!el.querySelector('.rl-main')) el.innerHTML = RL_BOX;
+  runLiveSteps(el, m);
+  // The bar spans the target ±20%; the ice block is the ±8% to stay in.
+  const at = (w) => Math.max(0, Math.min(100, 50 + ((w - m.target) / m.target) * 250));
+  el.querySelector('.rl-main').innerHTML = m.waiting ? `<div class="rl-top"><span>On your watch</span><span>starting…</span></div><h3>${esc(m.name)}</h3><p class="fine">Open Forge on the watch if it doesn’t start in a few seconds.</p>`
+    : `<div class="rl-top"><span>${esc(m.name || 'Run')}${m.si != null && m.sn ? `, step ${m.si + 1} of ${m.sn}` : ''}${m.step ? ` ${esc(m.step)}` : ''}</span><span>${fmtDur(m.t || 0)}</span></div>
+      <div class="rl-p">${p ?? '–'}<small>W</small></div>
+      ${tgt ? `<div class="g-bar"><i style="left:${at(tgt[0])}%;width:${at(tgt[1]) - at(tgt[0])}%"></i>${p ? `<b style="left:${at(p)}%"></b>` : ''}</div>` : ''}
+      <div class="rl-z"><span>${m.proj ? `Finish ${fmtRace(m.proj)}${m.target ? `, hold ${m.target} W` : ''}` : tgt ? `Hold ${tgt[0]}–${tgt[1]}` : p ? 'Free run' : ''}</span><b>${m.proj ? `${Math.abs(m.gap) >= 60 ? fmtRace(Math.abs(m.gap)) : `${Math.abs(m.gap)} s`} ${m.gap >= 0 ? 'ahead' : 'behind'}` : off || (p ? runZone(p / cp) : 'Waiting for Stryd')}</b></div>
+      <div class="rl-m"><div><b>${m.hr ?? '–'}</b><span>heart rate</span></div><div><b>${fmtPace(m.speed)}</b><span>per mile</span></div><div><b>${m.dist ? (m.dist / 1609.34).toFixed(2) : '0.00'}</b><span>miles</span></div></div>
+      ${m.left != null ? `<div class="rl-top"><b>${esc(m.step || 'Step')}</b><span>${fmtDur(m.left)} left</span></div>` : ''}`;
+  el.querySelector('.rl-act').innerHTML = m.waiting ? '' : '<div class="btnrow"><button class="btn" data-rl="pause">Pause</button></div>';
   // No word from the watch for 20 s (phone locked, out of range): hide until it talks again.
   runLiveT = setTimeout(() => { el.hidden = true; }, m.waiting ? 45e3 : 20e3);
 }
@@ -2994,8 +2955,9 @@ function watchRunDone(x) {
 // ---------------------------------------------------------------- Where you are: Home / Offshore · days / Offshore · nights
 // Home has the KICKR, Tonal and a pool; offshore has the BikeErg, a treadmill and the gym (days and nights are separate gyms).
 const whereNow = () => (settings.location === 'hitch' ? (settings.shift === 'nights' ? 'nights' : 'days') : 'home');
-const WHERE_LABEL = { home: 'Home', days: 'Offshore · days', nights: 'Offshore · nights' };
-function markWhere() { $$('#where-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === whereNow())); }
+const WHERE_LABEL = { home: 'Home', days: 'Offshore days', nights: 'Offshore nights' };
+function markWhere() { $$('#where-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === whereNow())); $('#where-b span').textContent = WHERE_LABEL[whereNow()]; }
+function openWhere(on) { $('#where-seg').hidden = !on; $('#where-b').setAttribute('aria-expanded', on); headerClear(); }
 let planPull = null;   // the plan pull on its way (pullPlan)
 function setWhere(v) {
   settings.location = v === 'home' ? 'home' : 'hitch';
@@ -3376,12 +3338,9 @@ function renderStrain() {
   const unrated = day.rows.filter((r) => !r.feel && (r.secs || 0) >= 300);
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
   ui.strainX = x;
-  const col = day.standing.state === 'in' ? 'var(--good)' : day.standing.state === 'over' ? 'var(--bad)' : 'var(--ember2)';
-  const t = day.target;
-  el.innerHTML = kpiHTML({ k: 'Strain', v: day.strain.toFixed(1), u: '/21', pct: (day.strain / SX.MAX) * 100, color: col,
-    band: [(t.lo / SX.MAX) * 100, (t.hi / SX.MAX) * 100],
-    s: day.standing.state === 'under' ? `${(t.lo - day.strain).toFixed(1)} to target` : day.standing.state === 'in' ? 'In your target' : 'Past target',
-    f: `Target ${t.lo.toFixed(1)}–${t.hi.toFixed(1)}${unrated.length ? ` · ${unrated.length} to rate` : ''}` });
+  const t = day.target, at = (v) => Math.max(0, Math.min(100, (v / SX.MAX) * 100));
+  el.innerHTML = `<div><b>Strain</b><span>${day.standing.state === 'under' ? `${(t.lo - day.strain).toFixed(1)} to target` : day.standing.state === 'in' ? 'In your target' : 'Past target'}, ${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
+    <div class="ln-n">${day.strain.toFixed(1)}</div><div class="ln-bar"><i class="band" style="left:${at(t.lo)}%;width:${at(t.hi) - at(t.lo)}%"></i><i class="fill" style="width:${at(day.strain)}%"></i></div>`;
   if (!$('#sheet').hidden && $('#sheet-body .strain-detail')) strainSheet();   // keep an open detail sheet live
 }
 // The full strain picture (was the big Train-tab card): gauge, target and why, every workout's share, feel buttons.
@@ -3399,7 +3358,7 @@ function strainSheet() {
     <p class="fine">Strain runs 0–21: today’s training load from power, heart rate, sets × weight and how it felt${x ? ', plus everyday movement and stress from Apple Health' : ''}. The target comes from today’s plan and your readiness.${x ? '' : nativeHealth() && lastHealthSync() ? '' : ' In the Forge iPhone app it also builds through the day from your active calories and stress.'}</p>
     <div class="btnrow"><button class="btn ghost" data-close>Done</button></div></div>`, (b) => {
     bindFeel(b);
-    b.querySelector('[data-go-health]')?.addEventListener('click', () => { closeSheet(); $('#tabs [data-view=health]').click(); });
+    b.querySelector('[data-go-health]')?.addEventListener('click', () => { closeSheet(); openTab('health'); });
   });
 }
 $('#strain-card')?.addEventListener('click', () => strainSheet());
@@ -3731,26 +3690,25 @@ function checkHTML(c, full) {
     ${coverHTML(c)}
   </div>`;
 }
-// Slider-style bars: how ready each leg is for the race (0–100%).
-function readyBars(r) {
-  const bar = (k, label) => `<div class="tb"><span class="tb-n">${label}</span><div class="tb-track" role="meter" aria-label="${label} ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${r.ready[k]}"><i style="width:${r.ready[k]}%;--w:${Math.max(1, r.ready[k])}"></i><b style="left:${r.ready[k]}%"></b></div><span class="tb-v">${r.ready[k]}%</span></div>`;
-  return `<div class="tri-ready"><div class="tr-h"><span>${esc(r.raceInfo?.short || '70.3')} ready</span><b>${r.ready.overall}%</b></div>${['swim', 'bike', 'run'].filter((k) => r.ready[k] != null).map((k) => bar(k, k[0].toUpperCase() + k.slice(1))).join('')}</div>`;
-}
-// Home-screen hero (Korey: "make the Home Screen more professional"): the race this training is for, the countdown,
-// where you are in its phases, how ready each leg is and this week's top focus. The full analysis is on the race tab.
+// The race this training is for: one line on Today, and at the top of Plan → race the countdown, where you are in its
+// phases, how ready each leg is and this week's top focus.
 function renderFocus() {
   renderRateCard();
-  const el = $('#focus'); if (!el) return;
-  const p = cyc().plan, rc = raceCtx(), RT = rc.R;
+  const el = $('#focus'), p = cyc().plan, rc = raceCtx(), days = raceDays();
   el.hidden = false;
-  const days = p.event ? P.dayNum(p.event) - P.dayNum(P.iso()) : null;   // calendar days, 0 = race day
-  if (days == null || days < 0) {
-    el.innerHTML = `<div class="hero-k">${days == null ? 'Race target' : 'Race done'}</div>
-      <div class="hero-name">${days == null ? 'Set your race' : 'Set your next race'}</div>
-      <p class="hero-sub">Pick the race and its date. Every workout on Today is then built toward it — base, build, race-specific, taper.</p>
-      <div class="btnrow"><button class="btn primary sm" data-tri-go="race">Set race target</button></div>`;
-    bindTri(el); return;
-  }
+  const c = raceCount(days, rc);
+  el.innerHTML = days == null || days < 0 ? `<div><b>${days == null ? 'Set your race' : 'Set your next race'}</b><span>Every workout is then built toward it</span></div>${CHEV}`
+    : `<div><b>${esc(p.eventName || rc.R.label)}</b><span>${P.parse(p.event).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${T.PHASE_LABEL[rc.phase].toLowerCase()}${rc.phase === 'race' ? '' : ' phase'}</span></div><div class="ln-n">${c[0]}<small>${c[1]}</small></div>`;
+  if ($('#view-race').classList.contains('active')) { const h = $('#race .race-hero'); if (h) h.outerHTML = raceHero(); }
+}
+$('#focus').addEventListener('click', () => openTab('race'));
+$('#focus').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTab('race'); } });
+const raceDays = () => { const ev = cyc().plan.event; return ev ? P.dayNum(ev) - P.dayNum(P.iso()) : null; };   // calendar days, 0 = race day
+const raceCount = (days, rc) => (days >= 14 ? [Math.round(Math.max(0, rc.weeksToGo)), 'weeks to go'] : days === 0 ? ['Today', 'race day'] : [days, days === 1 ? 'day to go' : 'days to go']);
+function raceHero() {
+  const p = cyc().plan, rc = raceCtx(), RT = rc.R, days = raceDays();
+  if (days == null || days < 0) return `<div class="race-hero"><div class="hero-name">${days == null ? 'Set your race' : 'Race done. Set your next one'}</div>
+      <p class="hero-sub">Pick the race and its date below. Every workout is then built toward it: base, build, race-specific, taper.</p></div>`;
   const { r, n } = triAnalysis();
   const wk = Math.max(0, rc.weeksToGo);
   const [tp, sp, bd] = RT.weeks;
@@ -3764,19 +3722,16 @@ function renderFocus() {
     <div class="hero-tl-l">${segs.map(([k, a, b]) => `<span style="width:${(((a - b) / H) * 100).toFixed(2)}%"${k === rc.phase ? ' class="on"' : ''}>${(a - b) / H > 0.09 ? SHORT[k] : ''}</span>`).join('')}</div>`;
   const legs = n ? ['swim', 'bike', 'run'].filter((k) => RT.sports.includes(k) && r.ready[k] != null)
     .map((k) => `<div class="hl"><div class="hl-h"><span>${k[0].toUpperCase() + k.slice(1)}</span><b>${r.ready[k]}%</b></div><div class="hl-bar"><i style="width:${Math.max(2, r.ready[k])}%"></i></div></div>`).join('') : '';
-  const top = n ? r.top.find((c) => whereNow() === 'home' || !c.homeOnly) : null;
-  const count = days >= 14 ? [Math.round(wk), 'weeks to go'] : days === 0 ? ['Today', 'race day'] : [days, days === 1 ? 'day to go' : 'days to go'];
-  el.innerHTML = `<div class="hero-top">
-      <div class="hero-id"><div class="hero-k">${esc(RT.short)} · ${T.PHASE_LABEL[rc.phase]}${rc.phase === 'race' ? '' : ' phase'}</div>
-        <div class="hero-name">${esc(p.eventName || RT.label)}</div>
-        <div class="hero-date">${P.parse(p.event).toLocaleDateString([], { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}</div></div>
+  const top = n ? r.top.find((c) => whereNow() === 'home' || !c.homeOnly) : null, count = raceCount(days, rc);
+  return `<div class="race-hero"><div class="hero-top">
+      <div class="hero-id"><div class="hero-name">${esc(p.eventName || RT.label)}</div>
+        <div class="hero-date">${P.parse(p.event).toLocaleDateString([], { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}</div>
+        <div class="hero-k">${T.PHASE_LABEL[rc.phase]}${rc.phase === 'race' ? '' : ' phase'}</div></div>
       <div class="hero-count"><b>${count[0]}</b><span>${count[1]}</span></div>
     </div>
     ${tl}
     ${legs ? `<div class="hero-legs"><div class="hl-t">Race-ready <b>${r.ready.overall}%</b></div>${legs}</div>` : '<p class="hero-sub">Connect Strava in Settings to see how ready each leg is.</p>'}
-    ${top ? `<button class="hero-focus" data-tri-go="race"><span class="hf-k">This week’s focus</span><span class="hf-t">${esc(top.title)}</span><span class="hm-go">›</span></button>`
-      : `<button class="hero-focus" data-tri-go="race"><span class="hf-k">Race plan</span><span class="hf-t">${n ? 'No big gaps — keep the plan going' : 'Weak spots and targets'}</span><span class="hm-go">›</span></button>`}`;
-  bindTri(el);
+    <div class="hero-focus"><span class="hf-k">This week’s focus</span><span class="hf-t">${top ? esc(top.title) : n ? 'No big gaps, keep the plan going' : 'Weak spots and targets come with your data'}</span></div></div>`;
 }
 function bindTri(root) {
   root.onclick = (e) => {
@@ -3818,7 +3773,7 @@ function logSwim(x) {
   st.log.push({ at: x.at, name: x.name, id: x.id, ...(x.watch ? { watch: true } : {}), wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
   st.log = st.log.slice(-200);
   if (x.feel) recordFeel({ key: 'sw' + x.at, sport: 'swim', name: x.name, feel: x.feel, done: x.done ?? 1, at: x.at });
-  else { saveCyc(); renderFocus(); toast('Swim saved — tell Forge how it felt on the Train tab'); }
+  else { saveCyc(); renderFocus(); toast('Swim saved — tell Forge how it felt on Today'); }
   renderHistory?.();
   if (x.watch) pushStravaSoon();   // its 20 min wait starts now
 }
@@ -3922,12 +3877,7 @@ function addStrengthSheet() {
   });
 }
 // The Race tab's button shows the race type (70.3, Marathon, …).
-function raceTabLabel() {
-  const b = document.querySelector('[data-view="race"]'); if (!b) return;
-  const t = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-  if (t) t.textContent = T.raceOf(raceType()).short;
-  const h = document.querySelector('#view-race > h2.h'); if (h) h.textContent = T.raceOf(raceType()).short;
-}
+function raceTabLabel() { $$('[data-race]').forEach((b) => { b.textContent = T.raceOf(raceType()).short; }); }
 // ---------------------------------------------------------------- race pacer (js/racepace.js)
 // Korey: "a race pace live pace controller during the race. Referencing my training. Putting in a goal and figuring out
 // the best pacing throughout the race". Run races only. The goal (cyc.plan.goal, seconds) and the course's markers
@@ -4011,21 +3961,19 @@ function renderRaceTab() {
   const [tpW, spW, bdW] = RT.weeks, wkTxt = (x) => `${x} wk`;
   const distTxt = ['swim', 'bike', 'run'].filter(has).map((k) => `${k[0].toUpperCase() + k.slice(1)} ${RT.dist[k] >= 1000 ? `${+(RT.dist[k] / 1000).toFixed(1)} km` : `${RT.dist[k]} m`}`).join(' · ');
   const sm = (ph, key) => T.strengthMinutes(60, { type: raceType(), phase: ph, keyDay: key });
-  root.innerHTML = `
-    <div class="card">
-      <div class="fc-head"><span class="fc-title">Race</span><span class="meta">${r.weeksToGo != null ? `${r.weeksToGo} weeks · ${T.PHASE_LABEL[r.phase]}` : 'No date yet · Base'}</span></div>
+  root.innerHTML = `${raceHero()}
+    <details class="card" id="race-form" ${raceDays() >= 0 && raceDays() != null ? '' : 'open'}><summary class="fc-title">Race, name and date${CHEV}</summary>
       <label class="field"><span>Race type</span><select id="race-type">${Object.entries(T.RACES).map(([k, x]) => `<option value="${k}" ${k === raceType() ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
       <label class="field"><span>Race name</span><input id="race-name" value="${esc(p.eventName || '')}" placeholder="e.g. ${RT === T.RACES[703] ? 'IRONMAN 70.3 Gulf Coast' : esc(RT.label)}"></label>
       <label class="field"><span>Race date</span><input id="race-date" type="date" value="${p.event || ''}"></label>
       <div class="btnrow"><button class="btn primary" id="race-save">Save</button>${p.event ? '<button class="btn ghost" id="race-clear">Remove date</button>' : ''}</div>
       <p class="fine">${esc(RT.label)}: ${distTxt}. Forge counts back from race day: Base → Build (${wkTxt(bdW)} out) → Race-specific (${wkTxt(spW)}) → Taper (${tpW < 1.5 ? 'last week' : wkTxt(tpW)}) → Race week. Long sessions shrink in the taper; intensity stays. Your cycling plan uses the same date.</p>
       <p class="fine"><b>Strength</b> stays 4× a week all the way to race day. Late in the build it gets shorter on key cardio days so the race sessions get your best legs: ${sm('build', true) < 60 ? `about ${sm('build', true)} min in Build, ` : ''}${sm('specific', true)} min in Race-specific, ${sm('taper', false)} min in the taper — <b>never under 30, never dropped</b>. Lighter lifting (fewer sets) only in the last 7 days.</p>
-    </div>
+    </details>
     ${racePacerCard()}
     ${n ? `<div class="card">
       <div class="fc-head"><span class="fc-title">This week</span><span class="meta">${WHERE_LABEL[whereNow()]}</span></div>
       <p class="fc-para">${esc(weekParagraph(r))}</p>
-      ${readyBars(r)}
       <div class="fc-head" style="margin-top:12px"><span class="fc-title">Last 6 weeks vs ${T.PHASE_LABEL[r.phase === 'taper' || r.phase === 'race' ? 'specific' : r.phase].toLowerCase()} targets</span></div>
       ${has('swim') ? row('swim', 'Swim', `${D.swim.perWk}× a week · longest ${D.swim.longM ? D.swim.longM.toLocaleString() + ' m' : '—'}`, Math.min(D.swim.perWk / Tg.swim.n, D.swim.longM / Tg.swim.long), 1, `Target ${Tg.swim.n}× a week · ${Tg.swim.long.toLocaleString()} m continuous${home ? '' : ' · pool at home only'}`) : ''}
       ${has('bike') ? row('bike', 'Bike', `${D.bike.perWk}× a week · ${D.bike.hrsWk} h · longest ${T.fmtMin(D.bike.longMin)}`, Math.min(D.bike.perWk / Tg.bike.n, D.bike.longMin / Tg.bike.long), 1, `Target ${Tg.bike.n}× a week · long ride ${T.fmtMin(Tg.bike.long)}`) : ''}
@@ -4055,8 +4003,8 @@ function renderRaceTab() {
       <p class="fine" id="push-desc"><b>${esc(GD.PUSH_MODES.find(([k]) => k === pushSetting())[1])}:</b> ${esc(GD.PUSH_MODES.find(([k]) => k === pushSetting())[2])}</p>
       <p class="fine">Whatever the setting, some things never change: nothing hard the same day as, or within 18 h of, another hard session, no hard sessions in the same sport on back-to-back days, never 3 hard days in a row, low readiness or possible illness, and the taper. The long-run cap holds on Conservative and Standard; Aggressive only warns.</p>
     </div>
-    <div class="card">
-      <div class="fc-title">How Forge picks your rides and runs</div>
+    <details class="card">
+      <summary class="fc-title">How Forge picks your rides and runs${CHEV}</summary>
       <ul class="why-list">
         <li><b>The week</b> is fixed so the key sessions land fresh: ${wk === 'run' ? 'intervals Tue, race-pace run Thu, long run Sun, easy runs Mon and Fri, and the bike on the days without a run (Wed and Sat), so there’s cardio almost every day' : wk === 'bike' ? 'quality rides Tue and Thu, long ride Sat, steady rides Mon and Wed, an easy run Sun' : `quality ride Tue, race-power run Thu, long ride + brick run Sat, long run Sun${wk === 'du' ? ', easy runs where the swims would be' : ''} (offshore, with Tuesday off: the race-power run Wed on fresh legs, the quality ride Thu)`}; heavy legs Tue and Thu (after the endurance session, 48 h before the weekend), pull Mon, push Fri. Strength 4× a week.</li>
         ${wk === 'run' ? `<li><b>Rides</b> on a ${esc(RT.short)} week support the running${home ? '' : ' (BikeErg offshore)'}: riding builds the same heart and lungs without the pounding, but it can’t replace race-specific running — so the intervals, race-pace run and long run always stay runs. The day before or after a hard run the ride is easy. With no hard run on either side and <b>green recovery</b>, it’s ${supportZone(raceType(), r.phase === 'race' || r.phase === 'taper' ? 'specific' : r.phase).toLowerCase()} work, once a week at most — ${home ? 'usually Saturday. It never takes anything off your key runs' : 'at home. Offshore the Saturday ride follows Friday’s race-pace run, so it stays easy'}. Amber is a steady ride, red a 40-min spin, and race week only easy spins.</li>
@@ -4070,7 +4018,7 @@ function renderRaceTab() {
         <li><b>Quality runs move on</b> as you handle them: each step adds 1% power (half that on VO2 repeats), and from step 2 one more rep — up to ${RP.MAX_STEP[pushSetting()]} step${RP.MAX_STEP[pushSetting()] === 1 ? '' : 's'} on your setting. Forge goes by your answer and by your heart rate on the work intervals, not the whole-run average. A struggle takes one step back, and a new CP starts the steps again. Rate your runs: an unrated one doesn’t count.</li>
         <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%${RT.run ? `, ${RT.short} race power ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}%` : ''}.${has('bike') && has('run') ? ' Bricks are two separate workouts — ride, change, then start the run.' : ''}</li>
       </ul>
-    </div>
+    </details>
     ${p.event && p.event >= P.iso() ? '' : `<div class="card"><label class="toggle"><input type="checkbox" id="tri-week" ${gym.planState().tri !== false ? 'checked' : ''}> <span>Calendar follows the ${esc(RT.short)} week</span></label>
       <p class="fine">Off goes back to the plain cycling + strength week. With a race date set, the calendar always follows the race.</p></div>`}
     <p class="fine">From Strava (Stryd runs, Zwift/TrainerRoad rides, swims), Forge rides and swims on your watch, merged so each workout counts once. FTP and CP come from Settings.</p>`;
@@ -4101,25 +4049,21 @@ function renderRaceTab() {
 const raceName = () => cyc().plan.eventName || T.raceOf(raceType()).label;
 function raceCard() {
   const run = runWeek(gym.planState()), r = raceSpec();
-  return `<div class="slot"><div class="num">★</div><div><div class="kind">Race day</div><div class="name">${esc(raceName())}</div>
-    <div class="meta">Nothing else is planned today.</div><div class="why">${run ? 'Warm up 10–15 min easy with 3 or 4 short pick-ups, start a touch slower than you want to, then race.' : 'A short, easy warm-up, start a touch slower than you want to, then race.'}${r?.goal ? ` Goal <b>${fmtRace(r.goal)}</b>: start Race pacer on your watch.` : ''}</div></div></div>`;
+  return `<div class="slot plain"><span class="sl-n">★</span><span><span class="name">${esc(raceName())}</span><span class="kind">Race day. Nothing else is planned today.</span></span></div>
+    <div class="note">${run ? 'Warm up 10–15 min easy with 3 or 4 short pick-ups, start a touch slower than you want to, then race.' : 'A short, easy warm-up, start a touch slower than you want to, then race.'}${r?.goal ? ` Goal <b>${fmtRace(r.goal)}</b>: start Race pacer on your watch.` : ''}</div>`;
 }
 // `eased`: what the hard-session guard did to today's key run ('easy' | 'notch'); toRace: days to the race.
 function todayPlanLine(rd, { eased = null, toRace = null } = {}) {
   const bits = [];
   if (toRace === 0) return '';
   const rr = !rundown(rd) && raceRest(P.iso());
-  if (rr) return `<div class="td-plan">Day ${rr.k} after your ${esc(rr.name)} → <b>easy</b>, back to normal ${esc(rr.back)}</div>`;
+  if (rr) return `<div class="td-plan">Day ${rr.k} after your ${esc(rr.name)} : <b>easy</b>, back to normal ${esc(rr.back)}</div>`;
   if (rd?.score != null && !rundown(rd) && (toRace != null && toRace > 0 && toRace <= 2 || eased)) {
-    const how = rd.manual ? `you picked ${rd.manual}` : rd.status === 'green' ? 'readiness good' : rd.status === 'amber' ? 'readiness OK' : 'readiness low';
-    bits.push(toRace > 0 && toRace <= 2 ? `${how} → race in ${toRace} day${toRace > 1 ? 's' : ''}: fresh legs come first` : eased === 'easy' ? `${how} → <b>easy run</b>: your last hard sessions need a day` : `${how} → today’s run a notch easier`);
-  } else if (rd?.score != null) {
-    bits.push(rundown(rd) ? `${rd.manual ? 'you picked easy' : rd.ill ? 'possible illness' : 'very low readiness'} → easy versions today`
-      : rd.status === 'green' ? `${rd.manual ? 'you picked hard' : 'readiness good'} → <b>pushing</b>: stretch targets`
-      : rd.status === 'amber' ? `${rd.manual ? 'you picked normal' : 'readiness OK'} → full targets`
-      : 'readiness low → still the full session, at the bottom of each range');
+    bits.push(toRace > 0 && toRace <= 2 ? `Race in ${toRace} day${toRace > 1 ? 's' : ''}: fresh legs come first` : eased === 'easy' ? '<b>Easy run</b> today: your last hard sessions need a day' : 'Today’s run is a notch easier');
+  } else if (rd?.score != null && rundown(rd)) {
+    bits.push(`${rd.manual ? 'You picked easy' : rd.ill ? 'Possible illness' : 'Very low readiness'}: easy versions today`);
   }
-  return bits.length ? `<div class="td-plan">${bits.join(' · ')}</div>` : '';
+  return bits.length ? `<div class="td-plan">${bits.join('. ')}</div>` : '';
 }
 // One line on each of Today's workouts: what it does for the race (Korey: "today's workouts should be working towards
 // target race"). From the slot's role in the race week; nothing without a race date.
@@ -4162,22 +4106,39 @@ function racePurpose(item) {
 // on the card used to open on Auto, which can't even pick Legs A or B.
 const gymToday = () => todayContext().planned.find(({ item, act }) => item.kind === 'gym' && !act)?.item || null;
 function prepareGym(item) {
-  gym.prepare({ profile: item.profile, split: item.auto && !item.fixedFocus ? 'auto' : ui.todayRes?.[item.id]?.focus || item.focus, minutes: ui.todayRes?.[item.id]?.minutes || strengthMins(gym.profiles().find((p) => p.id === item.profile)?.minutes || 45, item) });
+  gym.prepare({ planned: true, profile: item.profile, split: item.auto && !item.fixedFocus ? 'auto' : ui.todayRes?.[item.id]?.focus || item.focus, minutes: ui.todayRes?.[item.id]?.minutes || strengthMins(gym.profiles().find((p) => p.id === item.profile)?.minutes || 45, item) });
 }
-// Once per planned session: a focus or time he picks there himself stays when he comes back to it the same day.
+// Lift opens where he is: today's planned gym session, else the shift's gym offshore or the Tonal at home, with what
+// that place has saved. Once per situation: a focus, time or place he picks there himself stays when he comes back to it.
 function openGym() {
-  const it = gymToday(), r = it && ui.todayRes[it.id], key = [P.iso(), it?.id, r?.focus || it?.focus, r?.minutes, it?.profile].join('|');
-  if (ui.gymFor !== key) { ui.gymFor = key; if (it) prepareGym(it); else gym.prepare({ split: 'auto' }); } else if (!it) gym.focusAuto();
+  const it = gymToday(), r = it && ui.todayRes[it.id], at = whereNow(), key = [P.iso(), at, it?.id, r?.focus || it?.focus, r?.minutes, it?.profile].join('|');
+  if (ui.gymFor === key) return;
+  ui.gymFor = key;
+  if (it) prepareGym(it); else gym.prepare({ profile: at === 'home' ? null : at, tonal: at === 'home' && homeTonal() });
+}
+const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');
+// The Tonal as a place on the Lift screen: classes for a focus and length, the plan's own for today first.
+function tonalClasses(focus, minutes) {
+  const { plan, planned } = todayContext(), it = planned.find(({ item, act }) => item.kind === 'tonal' && !act)?.item, res = it && ui.todayRes[it.id];
+  const auto = focus === 'auto', group = auto ? res?.focus || plan.strength.group : focus;
+  const done = [...(tonal.cached()?.workouts || []), ...gym.asTonalLike()];
+  const list = pickTonalList(ui.lib?.[group], done, auto && plan.strength.light, { seen: settings.tonalSeen || {}, day: P.iso(), minMin: Math.max(20, minutes - 12), maxMin: minutes + 5 });
+  const first = auto && res?.pick;
+  return { focus: group, why: String((auto && (res?.why || plan.strength.reason)) || '').replace(/<[^>]+>/g, ''), list: [...(first ? [first] : []), ...list.filter((w) => w.id !== first?.id)].slice(0, 6), loading: !!ui.libLoading };
+}
+function classSheet(w) {
+  sheet(`<h2>${esc(w.title)}</h2><div class="desc">Tonal, ${w.min} min${w.level ? `, ${esc(w.level.toLowerCase())}` : ''}</div>
+    ${w.desc ? `<p class="desc">${esc(w.desc)}</p>` : ''}${w.regions?.length ? `<p class="fine">Works ${esc(w.regions.join(', '))}.</p>` : ''}
+    <p class="desc">Open the Tonal app and search “${esc(w.title)}”.</p><div class="btnrow"><button class="btn" data-close>Done</button></div>`);
 }
 function openLib(sport) {
   $('#home').hidden = true; $('#lib').hidden = false;
   if (sport) { if (sport === 'strength') openGym(); setSport(sport); }
-  renderPills(); window.scrollTo(0, 0);
+  renderPills(); markTabs(); window.scrollTo(0, 0);
 }
-function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; renderPills(); window.scrollTo(0, 0); }
+function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; renderPills(); markTabs(); window.scrollTo(0, 0); }
 $$('[data-open-lib]').forEach((b) => (b.onclick = () => openLib(b.dataset.openLib)));
-$('#lib-back').onclick = closeLib;
-$('#home .home-more [data-add-strength]').onclick = () => addStrengthSheet();
+$('#home [data-add-strength]').onclick = () => addStrengthSheet();
 const EXTRA_KIND = { gym: 'Strength', tonal: 'Tonal', run: 'Run', bike: 'Ride', swim: 'Swim' };
 function renderToday() {
   const el = $('#today');
@@ -4187,53 +4148,41 @@ function renderToday() {
   const pLoad = plannedStrainLoad(planned);
   if (pLoad !== ui.strainPlanned) { ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); } }
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
+  // Each session is one line (minutes, name, what it is) that opens for why, the graph and the buttons.
+  const CAL = '<button class="linkbtn" data-today-cal>Move or change</button>', more = (id) => `<button class="linkbtn" data-open="${id}">Details</button>`;
   const slots = planned.map(({ item, act }) => {
     const r = ui.todayRes[item.id] || {};
-    if (act) { const I = actInfo(act, item); return { legs: false, act, info: I, html: `<div class="kind">${standIn(act, item) ? `${EXTRA_KIND[act.kind] || 'Workout'} · done · instead of ${esc(P.sessionName(item))}` : `${P.KIND_LABEL[item.kind]} · done`}</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${act.meta ? `<div class="meta">${esc(act.meta)}</div>` : ''}${infoHtml(I)}` }; }
-    const tap = `<span class="td-more">Details ›</span>`;
+    if (act) { const I = actInfo(act, item); return { legs: false, act, info: I, name: I.name, kind: standIn(act, item) ? `${EXTRA_KIND[act.kind] || 'Workout'} done instead of ${esc(P.sessionName(item))}` : `${P.KIND_LABEL[item.kind]} done` }; }
     if (item.kind === 'bike' || item.kind === 'run') {
       const cw = workoutById(r.ref);
       if (!cw) return null;
-      const L = plannedLoad(cw, refFor(cw.sport));
-      return { legs: false, html: `<div class="kind">${cw.sport === 'run' ? 'Run' : trainer} · ${cw.cat}</div>
-        <div class="name">${cw.name} ${tap}</div>
-        <div class="meta">${fmtDur(compile(cw, 1).total)} · ${L.TSS} ${cw.sport === 'run' ? 'RSS' : 'TSS'}</div>
-        <!--race--><div class="why">${r.why}</div>
-        ${profileSVG(cw)}
-        <div class="actions"><button class="btn primary" data-today-start="${cw.id}">Start ${cw.sport === 'run' ? 'run' : 'ride'}</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
+      const L = plannedLoad(cw, refFor(cw.sport)), run = cw.sport === 'run';
+      return { legs: false, min: compile(cw, 1).total / 60, name: cw.name, kind: `${run ? 'Run' : trainer}, ${cw.cat}`, meta: `${fmtDur(compile(cw, 1).total)}, ${L.TSS} ${run ? 'RSS' : 'TSS'}`, why: r.why, pic: profileHtml(cw, 72),
+        go: `Start the ${run ? 'run' : 'ride'}`, btn: `data-today-start="${cw.id}"` };
     }
     if (item.kind === 'swim') {
       const sw = workoutById(item.ref);
       if (!sw) return null;
-      return { legs: false, html: `<div class="kind">Swim · level ${sw.level}</div><div class="name">${sw.name} ${tap}</div>
-        <div class="meta">${sw.meters.toLocaleString()} m · about ${sw.minutes} min · freestyle, breaststroke, sidestroke</div><!--race-->
-        ${swimSVG(sw)}
-        <div class="actions"><button class="btn primary" data-today-swim="${sw.id}">See the set</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
+      return { legs: false, min: sw.minutes, name: sw.name, kind: `Swim, level ${sw.level}`, meta: `${sw.meters.toLocaleString()} m, about ${sw.minutes} min: freestyle, breaststroke, sidestroke`, pic: swimSVG(sw), go: 'See the swim set', btn: `data-today-swim="${sw.id}"` };
     }
     if (item.kind === 'gym') {
-      return { legs: /^lower/.test(r.focus || ''), html: `<div class="kind">Gym · ${r.profileName}</div>
-        <div class="name">${gym.splitLabel(r.focus)} ${tap}</div>
-        <div class="meta">${r.minutes} min · built from your equipment and last weights</div>
-        <!--race--><div class="why">${r.why}</div>
-        <div class="actions"><button class="btn primary" data-today-gym="${item.id}">Build workout</button><button class="btn ghost" data-today-cal>Move or change</button></div>` };
+      return { legs: /^lower/.test(r.focus || ''), min: r.minutes, name: gym.splitLabel(r.focus), kind: `Gym, ${gym.placeName(r.profileName)}`, meta: `${r.minutes} min, built from your equipment and last weights`, why: r.why, go: `Build ${gym.splitLabel(r.focus)}`, btn: `data-today-gym="${item.id}"` };
     }
     if (item.kind === 'tonal') {
       const pk = r.pick;
-      return { legs: r.focus === 'Legs', html: `<div class="kind">Tonal · ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}</div>
-        <div class="name">${pk ? esc(pk.title) : `${r.focus} session`} ${tap}</div>
-        <div class="meta">${pk ? `${pk.min} min · ${pk.level ? pk.level[0] + pk.level.slice(1).toLowerCase() : ''} · ${pk.regions.slice(0, 4).join(', ')}` : (ui.libLoading ? 'Finding a Tonal workout…' : 'Pick any ' + r.focus.toLowerCase() + ' workout on Tonal')}</div>
-        <!--race--><div class="why">${r.why}</div>
-        <div class="actions"><button class="btn primary" data-today-tonal="${item.id}">${pk ? 'Class details' : 'Find a class'}</button>${r.alts?.length > 1 ? `<button class="btn ghost" data-today-tonal="${item.id}">${r.alts.length - 1} other classes</button>` : ''}</div>` };
+      return { legs: r.focus === 'Legs', min: pk?.min || item.minutes || 40, name: pk ? esc(pk.title) : `${r.focus} session`, kind: `Tonal, ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}`,
+        meta: pk ? `${pk.min} min${pk.level ? `, ${pk.level.toLowerCase()}` : ''}: ${pk.regions.slice(0, 4).join(', ')}` : ui.libLoading ? 'Finding a Tonal workout…' : `Pick any ${r.focus.toLowerCase()} workout on Tonal`, why: r.why,
+        go: pk ? 'Open the Tonal class' : 'Find a Tonal class', btn: `data-today-tonal="${item.id}"`, alt: r.alts?.length > 1 ? `<button class="linkbtn" data-today-tonal="${item.id}">${r.alts.length - 1} other classes</button>` : '' };
     }
     return null;
   }).map((x, i) => x && { ...x, item: planned[i].item, done: !!planned[i].act }).filter(Boolean);
   // A make-up, or a session the app moved to fit one: say where it came from.
   const wdOf = (d) => P.parse(d).toLocaleDateString([], { weekday: 'long' });
-  for (const x of slots) { const t = x.done ? '' : x.item.madeUp && x.item.madeUp !== P.iso() ? `made up from ${wdOf(x.item.madeUp)}` : x.item.shiftedBy && x.item.from !== P.iso() ? `moved from ${wdOf(x.item.from)}` : ''; if (t) x.html = x.html.replace(/(<div class="kind">[^<]*)/, `$1 · ${t}`); }
+  for (const x of slots) { const t = x.done ? '' : x.item.madeUp && x.item.madeUp !== P.iso() ? `made up from ${wdOf(x.item.madeUp)}` : x.item.shiftedBy && x.item.from !== P.iso() ? `moved from ${wdOf(x.item.from)}` : ''; if (t) x.kind += `, ${t}`; }
   // Workouts done today that the plan didn't have (a strength session on a ride day, an extra run): shown done too, so
   // everything you did today is on Today (Korey: "didn't show today's workouts completed").
   for (const a of extra) { const I = actInfo(a, null); slots.push({ legs: false, done: true, extra: true, act: a, info: I, item: { id: 'x' + slots.length, kind: a.kind },
-    html: `<div class="kind">${EXTRA_KIND[a.kind] || 'Workout'} · done · extra</div><div class="name">✓ ${esc(I.name)} <span class="td-more">Details ›</span></div>${a.meta ? `<div class="meta">${esc(a.meta)}</div>` : ''}${infoHtml(I)}` }); }
+    name: I.name, kind: `${EXTRA_KIND[a.kind] || 'Workout'} done, extra` }); }
   const triWeek = pl.tri !== false;
   if (!triWeek) slots.sort((a, b) => b.legs - a.legs);
   const strengthOn = P.strengthOptions(pl, loc).length > 0;
@@ -4247,25 +4196,37 @@ function renderToday() {
   const CARD = (k) => k === 'bike' || k === 'run' || k === 'swim';
   const noCardio = !raceDay && !nogo && !P.isNoGo(pl, P.iso(), settings.location) && runWeek(pl) && !planned.some(({ item }) => CARD(item.kind)) && !extra.some((a) => CARD(a.kind));
   const sug = nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
-  if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day on your plan — recovery is when the training sinks in. Feeling great? Add something from the Calendar.';
+  if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under Plan.';
   else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? 'Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most for the race.' : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
-  if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon && !raceRest(P.iso())?.legs) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today in the Calendar.`;
+  if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon && !raceRest(P.iso())?.legs) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today under Plan.`;
   el.hidden = false;
+  const plain = (n, name, kind, rest = '') => `<div class="slot plain"><span class="sl-n">${n}</span><span><span class="name">${name}</span><span class="kind">${kind}</span></span></div>${rest}`;
+  const sugs = () => sug.map((o, i) => `<button class="sug" data-nogo-add="${i}"><span class="name">${esc(o.name)}</span><span class="kind">${esc(o.meta)}</span></button>`).join('');
+  const first = slots.find((x) => !x.done);
   el.innerHTML = `
-    <div class="td-head"><span class="td-title">Today${loc === 'hitch' ? ' · offshore' : ''}</span><span class="td-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
-    ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today — how hard? <em>(optional)</em></span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
+    ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today. How hard? (optional)</span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
     ${todayPlanLine(rd, { eased: planned.map(({ item, act }) => !act && ui.todayRes[item.id]?.eased).find(Boolean) || null, toRace })}
     ${raceDay && !extra.some((a) => a.kind !== 'gym' && a.kind !== 'tonal' && (a.h?.summary?.secs || 0) >= 900) ? raceCard() : ''}
-    ${slots.map((x, i) => { const rp = x.done ? '' : racePurpose(x.item); return `<div class="slot${x.done ? ' done' : ''}${x.done && !x.act ? '' : ' tappable'}" ${x.done ? (x.act ? `data-done="${i}"` : '') : `data-open="${x.item.id}"`}><div class="num">${x.done ? '✓' : i + 1}</div><div>${x.html.replace('<!--race-->', rp ? `<div class="race-why"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg><span>${esc(rp)}</span></div>` : '')}</div></div>`; }).join('')}
-    ${nogo ? `<div class="slot rest today-nogo"><div class="num">–</div><div><div class="kind">No-go day · ${esc(noGoWhy(pl, P.iso(), settings.location))}</div><div class="name">No training planned</div>
-      <div class="meta">This week's sessions are on the other days. If you do have time, these fit best:</div>
-      ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
-    : sug.length ? `<div class="slot rest today-cardio"><div class="num">+</div><div><div class="kind">No cardio today</div><div class="name">${rundown(rd) && !rd.manual ? 'Rest, or an easy spin' : sug.length > 1 ? 'Room for one of these' : 'Room for a ride'}</div>
-      ${sug.map((o, i) => `<button class="card wcard sug" data-nogo-add="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta)}</div></button>`).join('')}</div></div>`
-    : slots.length || raceDay ? '' : '<div class="slot rest"><div class="num">–</div><div><div class="kind">Rest</div><div class="name">Nothing planned</div></div></div>'}
+    ${slots.map((x, i) => {
+      if (x.done) return `<${x.act ? `button data-done="${i}"` : 'div'} class="slot done"><span class="sl-n">✓</span><span><span class="name">${esc(x.name)}</span><span class="kind">${x.kind}${x.act?.meta ? `, ${esc(x.act.meta.replace(/ · /g, ', '))}` : ''}</span></span></${x.act ? 'button' : 'div'}>`;
+      const rp = racePurpose(x.item);
+      return `<details class="slot" data-slot="${esc(x.item.id)}" ${ui.todayOpen?.has(x.item.id) ? 'open' : ''}><summary><span class="sl-n">${Math.round(x.min)}<small>min</small></span><span><span class="name">${x.name}</span><span class="kind">${x.kind}</span></span>${CHEV}</summary>
+        <div class="sl-b">${rp ? `<div class="race-why">${esc(rp)}</div>` : ''}${x.why ? `<div class="why">${x.why}</div>` : ''}<div class="meta">${x.meta}</div>${x.pic || ''}
+          <div class="actions">${x === first ? '' : `<button class="btn primary" ${x.btn}>${x.go}</button>`}${more(x.item.id)}${CAL}${x.alt || ''}</div></div></details>`;
+    }).join('')}
+    ${nogo ? `<div class="today-nogo">${plain('–', 'No training planned', `Day off: ${esc(noGoWhy(pl, P.iso(), settings.location)).toLowerCase()}. This week’s sessions are on the other days. If you do have time, these fit best:`, sugs())}</div>`
+    : sug.length ? `<div class="today-cardio">${plain('+', rundown(rd) && !rd.manual ? 'Rest, or an easy spin' : sug.length > 1 ? 'Room for one of these' : 'Room for a ride', 'No cardio today', sugs())}</div>`
+    : slots.length || raceDay ? '' : plain('–', 'Nothing planned', 'Rest')}
     ${note ? `<div class="note">${note}</div>` : ''}`;
+  // The next thing to do, always in reach.
+  const go = $('#today-go');
+  go.hidden = !first || raceDay;
+  if (first) { go.innerHTML = first.go; go.onclick = () => begin(first); }
+  el.querySelectorAll('details[data-slot]').forEach((d) => d.addEventListener('toggle', () => { ui.todayOpen ||= new Set(); if (d.open) ui.todayOpen.add(d.dataset.slot); else ui.todayOpen.delete(d.dataset.slot); }));
+  const begin = (x) => { if (x.item.kind === 'tonal') tonalSheet(x.item); else if (x.item.kind === 'gym') startPlanned(x.item); else if (x.item.kind === 'swim') swimSheet(workoutById(x.item.ref)); else { const w = workoutById(ui.todayRes[x.item.id]?.ref); if (w?.sport === 'run') chooseWhere(w, null); else if (w) openWorkout(w); } };
+  renderWeek();
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
   el.querySelectorAll('[data-feel]').forEach((b) => (b.onclick = (e) => {
@@ -4282,17 +4243,42 @@ function renderToday() {
   el.querySelectorAll('[data-today-gym]').forEach((b) => (b.onclick = () => startPlanned(planned.find(({ item }) => item.id === b.dataset.todayGym).item)));
   el.querySelectorAll('[data-today-tonal]').forEach((b) => (b.onclick = () => tonalSheet(planned.find(({ item }) => item.id === b.dataset.todayTonal).item)));
   // A finished workout: what it was (name, description, steps / sets) and its numbers.
-  el.querySelectorAll('.slot[data-done]').forEach((x) => (x.onclick = () => {
+  el.querySelectorAll('[data-done]').forEach((x) => (x.onclick = () => {
     const sl = slots[+x.dataset.done]; if (!sl?.act) return;
     if (sl.act.h?.source === 'gym') gym.openSessionById(sl.act.h.id); else doneSheet(sl.act, sl.info, esc(sl.act.meta || ''));
   }));
-  // Tap anywhere on a workout (not its buttons): graph, description and why.
-  el.querySelectorAll('.slot[data-open]').forEach((x) => (x.onclick = (e) => {
-    if (e.target.closest('button')) return;
-    const it = planned.find(({ item }) => item.id === x.dataset.open)?.item;
-    if (it) workoutDetails(it);
-  }));
+  // Details: graph, description and why.
+  el.querySelectorAll('[data-open]').forEach((x) => (x.onclick = () => { const it = planned.find(({ item }) => item.id === x.dataset.open)?.item; if (it) workoutDetails(it); }));
 }
+
+// ---------------------------------------------------------------- the week as basalt columns (Today and Plan)
+// Load per day in the strain meter's units: what was done, and for today and the days ahead what the plan holds.
+const itemLoads = new Map();
+function itemLoad(item) {
+  const today = item.date === P.iso(), key = [P.iso(), item.id, item.date, item.kind, item.ref, item.focus, item.extend, item.minutes, item.rest, settings.ftp, settings.cp, today && ui.todayRes?.[item.id]?.ref].join('|');
+  if (itemLoads.has(key)) return itemLoads.get(key);
+  let L = 40;
+  if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(planWorkoutId(item)); if (w) L = plannedLoad(w, refFor(w.sport)).TSS; }
+  else if (item.kind === 'swim') L = (workoutById(item.ref)?.minutes || 30) * 0.9;
+  else if (item.kind === 'gym') L = (today && ui.todayRes?.[item.id]?.minutes || strengthMins(45, item)) * 1.15;
+  else L = (item.minutes || 40) * 1.2;
+  if (itemLoads.size > 400) itemLoads.clear();
+  itemLoads.set(key, L);
+  return L;
+}
+function loadsBetween(from, to) {
+  const today = P.iso(), out = {}, hb = hrBounds();
+  if (from <= today) for (const [d, list] of Object.entries(strainByDay(Date.parse(from + 'T00:00:00')))) out[d] = list.reduce((a, w) => a + SX.workoutLoad(w, hb).load, 0);
+  if (to >= today) { const ahead = {}; for (const it of P.itemsIn(gym.planState(), today, to, settings.location)) ahead[it.date] = (ahead[it.date] || 0) + itemLoad(it); for (const [d, L] of Object.entries(ahead)) out[d] = Math.max(out[d] || 0, L); }
+  return out;
+}
+function renderWeek() {
+  const el = $('#week-chart'), today = P.iso(), mon = P.mondayOf(today), days = Array.from({ length: 7 }, (_, i) => P.addDays(mon, i));
+  let L = {}; try { L = loadsBetween(mon, days[6]); } catch (e) { console.warn(e); }
+  const top = Math.max(90, ...Object.values(L));
+  el.innerHTML = `<span class="week">${days.map((d) => `<span${d === today ? ' class="on"' : ''}>${stone(12 + 116 * ((L[d] || 0) / top), d === today ? 'ice' : '')}<em>${P.parse(d).toLocaleDateString([], { weekday: 'short' })}</em></span>`).join('')}</span>`;
+}
+$('#week-chart').addEventListener('click', () => openTab('calendar'));
 
 // ---------------------------------------------------------------- workout details: graph, description, why
 function workoutDetails(item) {
@@ -4314,7 +4300,7 @@ const ZONE_WHY = {
 };
 const whyBlock = (today, purpose) => (today || purpose ? `<div class="why-box"><div class="fc-title">Why this workout</div>${today ? `<p>${esc(today)}</p>` : ''}${purpose && purpose !== today ? `<p>${esc(purpose)}</p>` : ''}</div>` : '');
 // A swim set as a picture: one bar per length block (width = time, colour = stroke), gaps are rests.
-const STROKE_COLOR = { free: '#ff7a2f', breast: '#4ea1ff', side: '#41c27a' };
+const STROKE_COLOR = { free: '#cbeff8', breast: '#7c9097', side: '#46555b' };
 function swimSVG(w, cls = 'profile') {
   const pace = (T.SWIM_LEVELS[w.level] || T.SWIM_LEVELS[1]).pace;
   const parts = w.steps.map((s) => ({ s, d: s.k === 'rest' ? s.s : s.m * pace / 100 * ({ breast: 1.15, side: 1.2 }[s.k] || 1) }));
@@ -4325,7 +4311,7 @@ function swimSVG(w, cls = 'profile') {
     const x0 = (x / total) * 1000; x += d;
     if (s.k === 'rest') return '';
     const wdt = Math.max(2, (d / total) * 1000 - 2);
-    return `<rect x="${x0.toFixed(1)}" y="${100 - H[s.k]}" width="${wdt.toFixed(1)}" height="${H[s.k]}" rx="3" fill="${STROKE_COLOR[s.k]}"><title>${s.m} m ${esc(s.label)}</title></rect>`;
+    return `<rect x="${x0.toFixed(1)}" y="${100 - H[s.k]}" width="${wdt.toFixed(1)}" height="${H[s.k]}" fill="${STROKE_COLOR[s.k]}"><title>${s.m} m ${esc(s.label)}</title></rect>`;
   }).join('');
   return `<svg class="${cls}" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Swim set">${rects}</svg>
     <div class="swim-key"><span><i style="background:${STROKE_COLOR.free}"></i>Freestyle</span><span><i style="background:${STROKE_COLOR.breast}"></i>Breaststroke</span><span><i style="background:${STROKE_COLOR.side}"></i>Sidestroke</span><span>gaps = rest</span></div>`;
@@ -4334,7 +4320,7 @@ function tonalSheet(item) {
   const r = ui.todayRes[item.id] || {}, pk = r.pick;
   const lvl = (x) => (x ? x[0] + x.slice(1).toLowerCase() : '');
   const alts = (r.alts || []).filter((w) => w.id !== pk?.id);
-  sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Tonal · ${esc(r.focus || '')}</div>
+  sheet(`<div class="tag">Tonal · ${esc(r.focus || '')}</div>
     <h2>${pk ? esc(pk.title) : `${esc(r.focus || 'Strength')} session`}</h2>
     ${pk ? `<div class="stats compact"><div class="stat"><div class="k">Time</div><div class="v">${pk.min} min</div></div><div class="stat"><div class="k">Level</div><div class="v">${lvl(pk.level) || '—'}</div></div><div class="stat"><div class="k">Type</div><div class="v">${esc(pk.type || 'Class')}</div></div></div>
       ${pk.desc ? `<p class="desc">${esc(pk.desc)}</p>` : ''}
@@ -4355,7 +4341,7 @@ function tonalSheet(item) {
 function gymSheet(item) {
   const r = ui.todayRes[item.id] || {};
   const tri = gym.planState().tri !== false;
-  sheet(`<div class="tag" style="color:var(--ember2);font-size:12px;letter-spacing:.06em;text-transform:uppercase">Gym · ${esc(r.profileName || '')}</div>
+  sheet(`<div class="tag">Gym · ${esc(r.profileName || '')}</div>
     <h2>${esc(gym.splitLabel(r.focus))}</h2>
     <div class="stats"><div class="stat"><div class="k">Time</div><div class="v">${r.minutes} min</div></div><div class="stat"><div class="k">Big lifts</div><div class="v">${tri ? '3 × 4–6' : '3 × 6–10'}</div></div><div class="stat"><div class="k">Others</div><div class="v">${tri ? '3 × 6–10' : '3 × 8–12'}</div></div></div>
     <p class="desc">Built from the equipment in this gym and your last weights. Each set you rate (easy / good / hard / failed) sets the next weight. Leave about 2 reps in the tank.</p>
@@ -4365,8 +4351,7 @@ function gymSheet(item) {
   });
 }
 
-function openTab(v) { $(`#tabs [data-view=${v}]`).click(); }
-function setSport(v) { ui.sport = v; $$('#sport-seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); renderList(); }
+function setSport(v) { ui.sport = v; renderList(); }
 // Start (or open) a calendar item.
 function startPlanned(item) {
   const r = ui.todayRes[item.id] || {};
@@ -4374,7 +4359,7 @@ function startPlanned(item) {
   if (item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) chooseWhere(w, null); return; }
   if (item.kind === 'bike') { const w = workoutById(r.ref || (item.auto && item.quality ? adaptiveRide(item, null).id : item.ref)); if (w) openWorkout(w); return; }
   if (item.kind === 'gym') {
-    openTab('train'); openLib('strength'); prepareGym(item); gym.renderBuilder($('#gym-panel'));
+    openTab('lift'); prepareGym(item); gym.renderBuilder($('#gym-panel'));
     return;
   }
   openTab('train'); closeLib(); setTimeout(() => $('#today').scrollIntoView({ behavior: 'smooth' }), 50);
@@ -4468,7 +4453,7 @@ function describe(item) {
   }
   if (item.kind === 'gym') {
     const prof = gym.profiles().find((p) => p.id === item.profile) || gym.profiles()[0];
-    return { kind: `Gym · ${prof?.name || 'gym'}`, name: gym.splitLabel(r.focus || item.focus), meta: `${r.minutes || strengthMins(prof?.minutes || 45, item)} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
+    return { kind: `Gym · ${gym.placeName(prof?.name || 'gym')}`, name: gym.splitLabel(r.focus || item.focus), meta: `${r.minutes || strengthMins(prof?.minutes || 45, item)} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
   }
   const focus = r.focus || item.focus;
   return { kind: 'Tonal', name: r.pick ? r.pick.title : `${focus} session`, meta: r.pick ? `${r.pick.min} min · ${focus}` : `${focus}${item.minutes ? ` · about ${item.minutes} min` : ''} · coach-led class picked on the day`, why: r.why };
@@ -4587,7 +4572,7 @@ function runCompensate() {
   gym.setPlan(r.plan);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);
-    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more on the Calendar)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
+    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more under Plan)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
     renderToday(); renderCalendarTab();
   }
 }
@@ -4598,6 +4583,7 @@ const calCtx = {
   fallback: () => settings.location,
   race: () => (cyc().plan.event ? { date: cyc().plan.event, name: raceName() } : null),
   doneToday: () => (actsByDate(P.iso(), P.iso())[P.iso()] || []).length > 0,
+  loads: loadsBetween,
   acts: doneByDate,
   describe,
   options: (kind, loc, date) => planOptions(kind, loc, date),
@@ -4710,6 +4696,7 @@ async function loadToday() {
   ui.libErr = '';
   try { ui.lib = await loadLibrary(settings); } catch (e) { ui.libErr = e.message || 'no connection'; }
   ui.libLoading = false; renderToday();
+  if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') gym.renderBuilder($('#gym-panel'));
 }
 
 // ---------------------------------------------------------------- Body tab
@@ -4722,6 +4709,20 @@ const whenLabel = (h) => {
   const sameDay = d.toDateString() === new Date().toDateString();
   return (sameDay ? 'today ' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: 'numeric' }).replace(':00', '');
 };
+
+// Top of the Body tab: readiness, how recovered legs / pull / push / core are (the body map's own fatigue) and the night's
+// three numbers, each opening Health.
+const GROUPS = { Legs: ['Quads', 'Glutes', 'Hamstrings'], Pull: ['Back', 'Biceps'], Push: ['Chest', 'Shoulders', 'Triceps'], Core: ['Abs', 'Obliques'] };
+function renderBodyTop() {
+  const data = tonal.cachedReadiness(), rd = data?.readiness || null, days = data?.days || [];
+  $('#body-ready').innerHTML = rd ? `<b>${rd.manual ? '–' : rd.score ?? '–'}</b>${esc(readySay(rd))}` : '';
+  const f = fatigueMod.project(fatigueMod.fatigueNow(tonal.cached(), fatigueActs()).f, bodyHours);
+  const cols = Object.entries(GROUPS).map(([n, ms]) => [n, Math.round(100 - ms.reduce((t, m) => t + (f[m] || 0), 0) / ms.length)]), best = cols.reduce((a, c) => (c[1] > a[1] ? c : a))[0];
+  $('#body-cols').innerHTML = `<div class="cols" role="img" aria-label="Recovered: ${cols.map(([n, v]) => `${n} ${v}%`).join(', ')}">${cols.map(([n, v]) => `<div class="${n === best ? 'on' : ''}"><b>${v}</b>${stone(12 + v * 1.3, n === best ? 'ice' : '')}<em>${n}</em></div>`).join('')}</div>`;
+  const day = days.find((d) => d.date === rd?.target) || days[days.length - 1] || {}, hm = (h) => `${Math.floor(h + 1 / 120)} h ${Math.round((h % 1) * 60) % 60} min`;
+  $('#body-lines').innerHTML = [['Sleep', day.sleep ? hm(day.sleep) + (day.nap ? `, nap ${hm(day.nap)}` : '') : null], ['Resting heart rate', day.rhr ? Math.round(day.rhr) : null], ['Heart rate variability', day.hrv ? `${Math.round(day.hrv)} ms` : null]]
+    .filter(([, v]) => v != null).map(([k, v]) => `<button data-go="health"><span>${k}</span><b>${v}</b></button>`).join('');
+}
 
 async function openBody() {
   try {
@@ -4759,7 +4760,7 @@ function renderBody() {
     msg.innerHTML = !settings.relayUrl || !settings.relayKey
       ? 'This browser doesn’t have your Tonal connection yet. <button class="chip" id="body-go-settings">Open Settings</button>'
       : (ui.bodyTonalErr ? `Couldn’t reach Tonal: ${ui.bodyTonalErr}` : 'Loading your Tonal data…');
-    $('#body-go-settings')?.addEventListener('click', () => $('#tabs [data-view=settings]').click());
+    $('#body-go-settings')?.addEventListener('click', () => openTab('settings'));
   }
   else msg.hidden = true;
 
@@ -4802,18 +4803,18 @@ function renderBody() {
     ...(tc?.workouts || []).filter((w) => Date.parse(w.start) >= cutoff).map((w) => ({ t: Date.parse(w.start), name: w.name, meta: `Tonal · ${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, ms: musclesOf(w) })),
     ...allActivities().filter((h) => h.startedAt >= cutoff).map((h) => (h.source === 'gym'
       ? { t: h.startedAt, name: h.name, meta: `Gym · ${fmtDur(h.summary.secs)} · ${h.summary.sets} sets`, ms: Object.entries(h.muscleSets || {}).sort((a, b) => b[1] - a[1]).map(([m]) => m) }
-      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : h.source === 'watch-run' ? '⌚ ' : ''}${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}`,
+      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : h.source === 'watch-run' ? 'Watch · ' : ''}${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}`,
         ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
   ].sort((a, b) => b.t - a.t);
   $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${i.name}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
-    <div style="color:var(--mute);font-size:12.5px">${i.meta}</div>
+    <div class="mute">${i.meta}</div>
     <div class="chips2">${i.ms.slice(0, 5).map((m) => `<em style="border-color:${fatigueCSS(Math.max(35, now[m]))}">${m}</em>`).join('')}</div></div>`).join('')
-    : '<div style="color:var(--mute);font-size:14px">No workouts in the last 4 days.</div>';
+    : '<div class="mute">No workouts in the last 4 days.</div>';
 }
 
 $('#when-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-h]'); if (!b) return;
-  bodyHours = +b.dataset.h; $$('#when-seg button').forEach((x) => x.classList.toggle('on', x === b)); renderBody();
+  bodyHours = +b.dataset.h; $$('#when-seg button').forEach((x) => x.classList.toggle('on', x === b)); renderBody(); renderBodyTop();
 });
 $('.body-ctrls').addEventListener('click', (e) => {
   const s = e.target.closest('[data-side]')?.dataset.side;
@@ -4826,28 +4827,40 @@ $('#muscle-list').addEventListener('click', (e) => {
 });
 
 // ---------------------------------------------------------------- nav + banners
-$('#tabs').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-view]'); if (!b) return;
-  if (b.dataset.view === 'train' && ui.view === 'train') closeLib();
-  $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${b.dataset.view}`));
-  window.scrollTo(0, 0);
-  ui.view = b.dataset.view;
-  if (ui.view === 'run') renderRunTab();
+// Four tabs (Korey picked it with the Alpha design, Dec 28 2026): Today, Plan (week, race), Body (body, health, history)
+// and Lift. Runs, rides and settings open from Today.
+const TAB_OF = { race: 'calendar', run: 'train', health: 'body', history: 'body', settings: null };
+function markTabs() {
+  const on = ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength' ? 'lift' : ui.view in TAB_OF ? TAB_OF[ui.view] : ui.view;
+  $$('#tabs button').forEach((x) => { const y = x.dataset.view === on; x.classList.toggle('on', y); if (y) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
+  headerClear();
+}
+// Korey, Dec 28 2026: "The wolf is hidden". He's on every screen, beside the title, and nothing covers him. Scrolled to
+// the top the header has no ground of its own.
+function headerClear() {
+  $('#top').classList.toggle('clear', window.scrollY < 30 && $('#where-seg').hidden);
+  $('#wolf').hidden = ui.view === 'body' || (ui.view === 'train' && $('#lib').hidden);   // those two have their own
+}
+window.addEventListener('scroll', headerClear, { passive: true });
+function openTab(v) {
+  if (v === 'lift') { openTab('train'); openLib('strength'); return; }
+  if (v === 'train') closeLib();
+  ui.view = v;
+  $$('.view').forEach((x) => x.classList.toggle('active', x.id === `view-${v}`));
+  openWhere(false); markTabs(); window.scrollTo(0, 0);
+  if (v === 'run') renderRunTab();
   renderPills();
-  if (b.dataset.view === 'body') openBody(); else body3d?.pause();
-  if (b.dataset.view === 'health') { renderHealthTab(); refreshDay(); }
-  if (b.dataset.view === 'calendar') renderCalendarTab();
-  if (b.dataset.view === 'history') { if (ui.histView === 'progress') renderProgressTab(); else renderHistory(); }
-  if (b.dataset.view === 'race') renderRaceTab();
-  if (b.dataset.view === 'settings') { renderOffline(); renderStravaNote(); renderStravaSend(); }
-});
-$('#sport-seg').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-v]'); if (!b) return;
-  if (b.dataset.v === 'strength') gym.focusAuto();
-  setSport(b.dataset.v);
-});
-$('#where-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) setWhere(b.dataset.v); });
+  if (v === 'body') { renderBodyTop(); openBody(); } else body3d?.pause();
+  if (v === 'health') { renderHealthTab(); refreshDay(); }
+  if (v === 'calendar') renderCalendarTab();
+  if (v === 'history') { if (ui.histView === 'progress') renderProgressTab(); else renderHistory(); }
+  if (v === 'race') renderRaceTab();
+  if (v === 'settings') { renderOffline(); renderStravaNote(); renderStravaSend(); }
+}
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) openTab(b.dataset.view); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) openTab(b.dataset.go); else if (!e.target.closest('.top')) openWhere(false); });
+$('#where-b').addEventListener('click', () => openWhere($('#where-seg').hidden));
+$('#where-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { openWhere(false); setWhere(b.dataset.v); } });
 $('#gear').addEventListener('click', () => openTab('settings'));
 $('#chips').addEventListener('click', (e) => { const c = e.target.closest('[data-cat]'); if (c) { ui.cat = c.dataset.cat; renderList(); } });
 $('#list').addEventListener('click', (e) => { const c = e.target.closest('[data-id]'); if (c) openWorkout(workoutById(c.dataset.id)); });
@@ -4915,15 +4928,12 @@ gym.init({
   feelAsk: (meta) => { ui.feelMeta = { ...(ui.feelMeta || {}), [meta.key]: meta }; return fbState().some((f) => f.key === meta.key) ? '' : `<div class="card survey"><h3>How did that feel?</h3><p class="fine" style="margin-top:0">It adds to today’s strain and shapes what Forge gives you next.</p>${feelButtons(meta.key)}</div>`; },
   bindFeel: (root, after) => bindFeel(root, after),
   watchLink: () => watchLink(),
+  raceShort: () => T.raceOf(raceType()).short,
+  // A place's settings changed on the Lift screen: today's card and the plan's minutes follow.
+  onPlace: () => { try { renderToday(); renderCalendarTab(); } catch (e) { console.warn(e); } },
+  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet } : null; },
   // A session started on the phone opens on the watch too and stays in step with it (native app only).
   mirrorLift: watchLink() ? { start: (state) => startWatchLift(state), sync: (state) => syncWatchLift(state) } : null,
-  startLiftOnWatch: async (lift) => {
-    try { await startWatchLift(lift); toast(`Sent to your watch — ${lift.name}`); }
-    catch (e) {
-      const msg = e.message || '';
-      toast(/locked|passcode/i.test(msg) ? 'Unlock your Apple Watch (enter its passcode), then tap again' : msg || 'Couldn’t start it on the watch');
-    }
-  },
   onChange: () => {
     pushStravaSoon();
     renderHistory(); renderResume(); renderToday(); renderCalendarTab(); renderPlanSettings(); renderRateCard();
@@ -4949,7 +4959,7 @@ loadToday();
 renderStrava().then(() => loadStrava());
 if (/strava=connected/.test(location.search) || location.hash === '#settings') {
   if (/strava=connected/.test(location.search)) { toast('Strava connected ✓'); window.history.replaceState(null, '', location.pathname); }
-  $('#tabs [data-view=settings]').click();
+  openTab('settings');
 }
 async function pullSync() {
   const r = await sync.pull(settings, history);
@@ -4984,10 +4994,10 @@ function pullPlan() {
   return (planPull = p);
 }
 refreshDay();
-if (location.hash === '#health') $('#tabs [data-view=health]').click();
+if (location.hash === '#health') openTab('health');
 if (location.hash === '#calendar') openTab('calendar');
-if (location.hash === '#strength') openLib('strength');
+if (location.hash === '#strength') openTab('lift');
 renderHealthSettings();
-try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); $('#tabs [data-view=body]').click(); } } catch (e) {}
+try { if (sessionStorage.getItem('forge.openBody')) { sessionStorage.removeItem('forge.openBody'); openTab('body'); } } catch (e) {}
 if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__forge = { get session() { return session; }, devices, settings, gym, P };
