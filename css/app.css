@@ -1069,3 +1069,7 @@ main { position: relative; z-index: 1; }
 .rpe-w { display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px; color: var(--mute); } .rpe-no { min-height: 44px; margin-top: 4px; }
 .wolf-pic { display: block; width: 100%; max-width: 380px; height: auto; margin: 6px auto 14px; -webkit-touch-callout: default; }
 a.btn { color: inherit; text-decoration: none; }
+.cp-sig { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 4px; }
+.cp-sig dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 12px; margin: 6px 0; }
+.cp-sig dl > div { border-top: 3px solid var(--line2); padding-top: 8px; } .cp-sig dl > div.on { border-top-color: var(--ember); }
+.cp-sig dt { color: var(--soft); font-size: 13px; } .cp-sig dd { margin: 0; font-weight: 600; font-size: 17px; line-height: 1.25; } .cp-sig dd.fine { font-weight: 400; font-size: 13px; text-align: left; }

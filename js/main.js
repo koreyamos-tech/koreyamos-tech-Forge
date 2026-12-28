@@ -26,6 +26,7 @@ import * as P from './plan.js';
 import * as T from './tri.js';
 import * as RX from './runs.js';
 import * as RP from './runpush.js';
+import * as CPS from './cpsignal.js';
 import * as RCP from './runcp.js';
 import * as RPC from './racepace.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -2450,8 +2451,8 @@ const onWatch = () => watchLink();
 
 // ---------------------------------------------------------------- run CP, kept current from training (js/runcp.js)
 // Korey's Stryd CP only moves after near-maximal efforts, so Forge keeps track itself: a CP test / hard efforts measure
-// it, heart rate vs power on ordinary runs follows it (≤ 3% per change, ≥ 5 days apart), a long steady effort proves a
-// floor. Forge only SUGGESTS: the Run tab card says "Forge thinks your CP is now X W" with Use it / Not now (like FTP),
+// it, a long steady effort proves a floor, and between those his hard runs do when watts, heart rate and effort (1–10)
+// agree (js/cpsignal.js: +2%, at most every 4 weeks). Heart rate alone only asks for a test. Forge only SUGGESTS: the Run tab card says "Forge thinks your CP is now X W" with Use it / Not now (like FTP),
 // and a one-time toast points there. Accepted changes can be undone and go to Progress.
 // Data: each Stryd run on Strava (relay app-8 `/strava/streams`, read once, kept per run) and each watch run's own record.
 const RUNPW = 'forge.runpw.v2', RUNCP = 'forge.runcp.v2';
@@ -2541,15 +2542,25 @@ function noteTrackFacts(x) {
 // intervals of 4 min+ with heart rate.
 function repsAt(at, store = runPwStore()) {
   const x = Object.values(store).filter((r) => r.reps?.length && Math.abs(r.at - at) < 30 * 60e3).sort((a, b) => b.reps.length - a.reps.length)[0];
-  return x ? RP.roomOf(x.reps, { cp: settings.cp, hrMax: hrBounds().max }) : null;
+  return x ? RP.roomOf(x.reps, { cp: settings.cp, hrMax: hrBounds().max, own: CPS.ownUsual(Object.values(store), { before: x.at - 36e5, cp: settings.cp }) }) : null;
+}
+// CP's own history: when it last changed, when it last went up, and the steps carried over that change.
+function cpChanges() {
+  const log = settings.fitLog || []; let since = 0, up = 0, start = 0;
+  for (let i = 1; i < log.length; i++) if (log[i].cp !== log[i - 1].cp) { since = log[i].at; start = log[i].carry || 0; if (log[i].cp > log[i - 1].cp) up = log[i].at; }
+  return { since, up, start };
 }
 // The steps his last quality runs have earned. They start again when CP changes: that already moves every target.
 function runStepNow() {
-  const log = settings.fitLog || [];
-  let since = 0;
-  for (let i = 1; i < log.length; i++) if (log[i].cp !== log[i - 1].cp) since = log[i].at;
-  const store = runPwStore();
-  return RP.runStep(fbState(), { since, mode: pushSetting(), numbers: HW.numbersOf, room: (e) => e.room ?? repsAt(e.at, store)?.room ?? null });
+  const { since, start } = cpChanges(), store = runPwStore();
+  // The room is worked out again from the run itself when it's here: a kept one may be from before his own usual was used.
+  return RP.runStep(fbState(), { since, start, mode: pushSetting(), numbers: HW.numbersOf, room: (e) => { const r = repsAt(e.at, store); return r ? r.room : e.room ?? null; } });
+}
+// What his hard runs say about CP: watts, heart rate and effort together (js/cpsignal.js).
+function runSigNow(trend = null) {
+  const rc = raceCtx(), { since, up } = cpChanges(), store = runPwStore(), st = runCpState(), raced = (settings.runLog || []).filter((r) => r.race && !r.race.rehearsal);
+  const fb = fbState().filter((e) => e.sport === 'run').slice(-40).map((e) => { const r = repsAt(e.at, store); return { ...e, how: HW.numbersOf({ ...e, room: null, ...(r?.misread ? { reVs: null, drift: null } : {}) }).how, race: raced.some((x) => Math.abs(x.start - e.at) < 30 * 60e3) }; });
+  return CPS.runSignal({ runs: Object.values(store).filter((r) => r.reps?.length && r.stryd !== false), fb, cp: settings.cp, since: Math.max(since, st.since || 0), lastUp: up, summed: CPS.summedUp(st.log), trend, hold: rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 && /^(taper|race)$/.test(rc.phase || '') });
 }
 function runTestDue() {
   const st = runCpState(), runs = runCpRuns(), store = runPwStore();
@@ -2561,7 +2572,7 @@ function runTestDue() {
     const r = repsAt(x.at, store); if (r) rooms.push({ at: x.at, ...r });
   }
   const rc = raceCtx();
-  return RP.testDue({ tests, rooms, phase: rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 ? rc.phase : null });
+  return RP.testDue({ tests, rooms, phase: rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 ? rc.phase : null, signal: ui.runSig || null, trend: ui.runCpRes?.trend || null });
 }
 // The runs as the estimate wants them; a watch run's name is looked up now (its record can arrive before the result).
 function runCpRuns() {
@@ -2578,7 +2589,8 @@ function updateRunCp() {
   const st0 = runCpState();
   if (st0.cpSeen != null && st0.cpSeen !== settings.cp) runCpSetByYou(st0.cpSeen);
   const st = runCpState(); st.cpSeen = settings.cp;
-  const res = RCP.estimateCp(runCpRuns(), { ...st, cp: settings.cp }, { kg: settings.weight || 80 });
+  const est = RCP.estimateCp(runCpRuns(), { ...st, cp: settings.cp }, { kg: settings.weight || 80 }), sig = ui.runSig = runSigNow(est.trend);
+  const res = CPS.withSignal(est, sig, settings.cp);
   ui.runCpRes = res;
   if (res.anchor) st.anchor = res.anchor;
   if (res.re) st.re = res.re;
@@ -2600,9 +2612,13 @@ function acceptRunCp() {
   if (!RCP.shouldSuggest(st, res, settings.cp)) return;
   const next = RCP.acceptEstimate(st, res, settings.cp);
   if (!next) return;
+  const step = runStepNow(); next.log[0].stepV = step.v;
   const before = { ftp: settings.ftp, cp: settings.cp };
   setRunCp({ ...next, cpSeen: res.cp }); settings.cp = res.cp;
-  noteFitness(before); saveCyc(); fillSettings();
+  noteFitness(before);
+  // Raised by the runs themselves: the steps they had earned carry on from the new number.
+  if (res.method === 'runs' && res.change > 0) settings.fitLog[settings.fitLog.length - 1].carry = CPS.carryStep(step.v, res.change / before.cp, pushSetting());
+  triCache.at = 0; saveCyc(); fillSettings();
   const at = next.log[0].at;
   toast(`Run CP ${before.cp} → ${settings.cp} W`, { label: 'Undo', fn: () => undoRunCp(at) });
   updateRunCp(); renderToday();
@@ -2619,7 +2635,8 @@ function undoRunCp(at) {
   if (!u) return;
   const before = { ftp: settings.ftp, cp: settings.cp };
   setRunCp({ ...u.state, cpSeen: u.cp }); settings.cp = u.cp;
-  noteFitness(before); saveCyc(); fillSettings();
+  noteFitness(before); { const v = (st.log || []).find((l) => l.at === last)?.stepV; if (v) settings.fitLog[settings.fitLog.length - 1].carry = v; }   // the steps come back with it
+  triCache.at = 0; saveCyc(); fillSettings();
   toast(`Run CP back to ${settings.cp} W`);
   updateRunCp(); renderToday(); renderRunTab();
 }
@@ -2628,8 +2645,19 @@ function runCpSetByYou(from) {
   setRunCp({ ...RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes), cpSeen: settings.cp });
 }
 const fmtRace = (t) => (t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
-const runCpHow = (m, conf) => (m === 'test' ? (conf >= 0.9 ? 'from your CP test' : 'from your hard efforts') : m === 'hr' ? 'from heart rate vs power on your runs'
+const runCpHow = (m, conf) => (m === 'test' ? (conf >= 0.9 ? 'from your CP test' : 'from your hard efforts') : m === 'runs' ? 'from your hard runs' : m === 'hr' ? 'from heart rate vs power on your runs'
   : m === 'floor' ? 'from a long steady effort' : m === 'you' ? 'set by you' : '');
+// Where his hard runs stand on moving CP: the three readings, side by side.
+function runSigBox(s) {
+  if (!s) return '';
+  const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }), ok = s.list.filter((x) => !x.miss), av = (k) => ok.reduce((t, x) => t + x[k], 0) / ok.length;
+  const rows = ok.length ? [['Watts', `${Math.round(av('pct') * 100)}% of CP`, s.miss ? `${s.miss} fell short` : 'all on target', !s.miss],
+    ['Effort', `${Math.round(av('rpe') * 10) / 10} of 10`, `${Math.round((av('rpe') - s.effort) * 10) / 10} is right for that`, s.effort <= CPS.RULE.effort],
+    ['Heart rate', s.hr == null ? '–' : `${Math.round(Math.abs(s.hr)) || 'At'} ${Math.round(s.hr) ? `beat${Math.round(Math.abs(s.hr)) === 1 ? '' : 's'} ${s.hr < 0 ? 'under' : 'over'}` : ''}`.trim(), s.hr == null ? (s.usual ? 'not enough of it' : 'learning your usual') : 'your usual', s.hr != null && s.hr <= CPS.RULE.hr]] : [];
+  const left = Math.max(0, s.need - s.n), foot = s.dir === 'tired' ? esc(s.why) : s.wait ? `They say it’s higher. Your CP went up less than 4 weeks ago, so Forge looks again on ${day(s.wait)}.`
+    : left ? `${s.n ? `${s.n} hard run${s.n === 1 ? '' : 's'} near CP in the last 4 weeks; ${left} more to go.` : 'None near CP yet since it was last set.'} When watts, effort and heart rate all agree, Forge raises your CP 2%.` : `From ${s.n} hard runs near CP in the last 4 weeks. When all three agree, Forge raises your CP 2%.`;
+  return `<div class="cp-sig" id="cp-sig"><h3 class="lib-h">Is it time to go up?</h3>${rows.length ? `<dl>${rows.map(([k, v, w, good]) => `<div class="${good ? 'on' : ''}"><dt>${k}</dt><dd>${v}</dd><dd class="fine">${w}</dd></div>`).join('')}</dl>` : ''}<p class="fine">${foot}</p></div>`;
+}
 function runCpCard() {
   const res = ui.runCpRes, st = runCpState(), cp = settings.cp;
   const log = (st.log || []).slice(0, 4);
@@ -2645,9 +2673,10 @@ function runCpCard() {
     : ui.stravaConnected === undefined && !have ? (ui.stravaStatusFailed ? 'Couldn’t reach Strava just now — Forge checks your runs again next time.' : 'Checking your runs…') 
     : ui.stravaConnected && !ui.stravaStreams && !have ? 'Your relay needs its update (Cloudflare → forge-relay, version app-8) before Forge can read your runs’ power.'
     : !res ? 'Checking your runs…'
-    : res.waitUntil ? `Heart rate suggests ${res.cp} W — Forge waits until ${dt(res.waitUntil)} (5 days after the last change) before suggesting it.`
     : res.need ? res.need
     : res.ready && st.dismiss ? `You turned down ${st.dismiss.cp} W on ${dt(st.dismiss.at)} — Forge asks again if the estimate moves or after 2 weeks.`
+    : res.method === 'hr' && res.trend?.real ? (res.trend.pct > 0 ? `Your easy runs make ${Math.round(res.trend.pct * 100)}% more power at the same heart rate than when this CP was set. Heart rate alone doesn’t move it: your hard runs have to agree, or a test.` : `Your easy runs make ${Math.round(-res.trend.pct * 100)}% less power at the same heart rate than when this CP was set. Heat, tiredness or time off do that too, so your CP stays unless your hard runs fall short.`)
+    : res.method === 'hr' ? 'Your CP looks right.'
     : res.method ? `Your CP looks right — ${res.basis}.`
     : 'Your CP looks right.';
   const up = sugg && res.change > 0;
@@ -2660,7 +2689,8 @@ function runCpCard() {
     ${due ? `<div class="callout ftp-ai" id="cp-due" style="margin-top:8px"><div class="ftp-ai-h">${due.strong ? 'Your runs may be too easy — test your CP' : 'Time for a CP test'}</div>
       <div class="sub">${esc(due.why)} Do it in place of your next intervals or race-pace run, on a day your legs are fresh (about 50 min). Skip it if anything hurts or you’re ill.</div>
       <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="cp-test">Set up the CP test</button></div></div>` : ''}
-    ${status && !(due?.strong && /^Your CP looks right/.test(status)) ? `<p class="fine" style="text-align:left">${esc(status)}${have ? ` From ${res.withPower} run${res.withPower === 1 ? '' : 's'} with Stryd power in the last 4 months${res.stale ? ' — none in 3 weeks' : ''}.` : ''}</p>` : ''}
+    ${have && !sugg ? runSigBox(ui.runSig) : ''}
+    ${status && !((due?.strong || ui.runSig?.dir === 'tired') && /^Your CP looks right/.test(status)) && !(res?.need && ui.runSig?.list.length) ? `<p class="fine" style="text-align:left">${esc(status)}${have ? ` From ${res.withPower} run${res.withPower === 1 ? '' : 's'} with Stryd power in the last 4 months${res.stale ? ' — none in 3 weeks' : ''}.` : ''}</p>` : ''}
     ${log.length ? `<div class="fine" style="margin-top:6px;text-align:left">${log.map((l) => `${dt(l.at)}: ${l.from} → ${l.to} W · ${runCpHow(l.method, l.method === 'test' ? 0.8 : 0)}${l.undone ? ' (undone)' : ''}`).join('<br>')}</div>` : ''}
     ${preds ? `<h3 class="lib-h" style="margin-top:12px">Race times at this CP</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px">${preds}</div><p class="fine" style="text-align:left">From your CP, weight (${Math.round(kg * LB)} lb) and how far each watt takes you on your runs. Flat course, a good day.</p>` : ''}</div>`;
 }
@@ -2930,7 +2960,7 @@ if (watchLink()) onWatchSwim(kept((x) => logSwim({ ...x, watch: true }))).catch(
 if (watchLink()) onWatchRunDone(kept((x) => watchRunDone(x))).catch(() => {});
 if (watchLink()) onWatchRunTrack((x) => { saveTrack(x); noteTrackFacts(x); }, trackState).catch(() => {});
 try { pruneTracks(); } catch (e) { console.warn('tracks', e); }
-try { updateRunCp(); } catch (e) { console.warn('run cp', e); }      // from what's stored, before Strava answers
+setTimeout(() => { try { updateRunCp(); } catch (e) { console.warn('run cp', e); } });      // from what's stored, before Strava answers (once everything here is loaded: it reads the effort answers)
 if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
 if (watchLink()) onWatchGym(kept((x) => watchGymDone(x), true)).catch(() => {});
 if (watchLink()) onWatchLift((m) => gym.watchLiftEvent(m)).catch(() => {});
@@ -3122,6 +3152,7 @@ function recordFeel(f, quiet) {
   const entry = { key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '', ...(f.said ? { said: f.said } : {}),
     ...(comp != null ? { comp, under: f.under ?? hw.under ?? null, over: f.over ?? hw.over ?? null } : {}), ...(drift != null ? { drift } : {}), ...effortFields(f),
     ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}), ...(hw.rep ? { room: hw.rep.room } : {}) };
+  if (hw.rep?.misread) for (const k of ['room', 're', 'reRatio', 'reIf', 'reVs', 'drift']) delete entry[k];   // heart rate the watch misread
   const an = f.how && f.feel !== 'skip' ? howAnalysis(f.how, { reVs: entry.reVs }) : null;
   if (an?.intended) entry.int = an.intended;
   if (EF.valid(f.rpe)) {
@@ -3148,6 +3179,7 @@ function recordFeel(f, quiet) {
   }
   triCache.at = 0;
   saveCyc();
+  if (f.sport === 'run') setTimeout(updateRunCp);   // its effort may be the one that moves CP
   if (!quiet) toast(msg || (f.feel === 'skip' ? 'Skipped' : entry.rpe ? `Effort ${entry.rpe} noted` : `Thanks — ${FEEL_LABEL[f.feel].toLowerCase()} noted`));
   renderFocus(); if (ui.view === 'race') renderRaceTab();
 }

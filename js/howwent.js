@@ -148,6 +148,7 @@ function effectWords(v, st, sport, feel) {
 //      notCompleted? (feel 'fail' set by the zone-ride level rules, not by his answer — feelLabel is the rating he gave) }
 export function analyse(x = {}) {
   const sport = x.sport === 'run' ? 'run' : 'bike';
+  if (x.rep?.misread) x = { ...x, reVs: null, drift: null, avgHr: null };   // the watch misread the heart rate: none of it counts
   const m = measuredInt({ ...x, sport });
   const cat = x.cat || x.zone || null;
   let intended = CAT_INT[cat] || (x.test ? 'hard' : null), from = intended ? 'workout' : null;
@@ -172,7 +173,7 @@ export function analyse(x = {}) {
     + (!known && m ? ` — ${m.int === 'easy' ? 'an easy' : m.int === 'mod' ? 'a moderate' : 'a hard'} effort${m.from === 'heart rate' ? ' by heart rate' : ''}` : '');
   lines.push(what + '.');
   // What the work itself cost: the average above has the warm-up and the easy jogs in it.
-  if (rep) lines.push(`Work intervals: ${rep.p} W (${rep.pct}% of CP) at ${rep.hr} bpm once settled${rep.room >= 10 ? ` — about ${rep.room} beats below what that power usually costs, so there’s room to push` : rep.room <= -10 ? ` — about ${-rep.room} beats above what that power usually costs` : ' — about what that power should cost'}.`);
+  if (rep) lines.push(`Work intervals: ${rep.p} W (${rep.pct}% of CP) at ${rep.hr} bpm once settled${rep.misread ? ` — ${rep.misread} beats below your usual for that power, too far to be real: the watch likely misread it, so it doesn’t count` : rep.room >= 10 ? ` — about ${rep.room} beats below what that power usually costs, so there’s room to push` : rep.room <= -10 ? ` — about ${-rep.room} beats above what that power usually costs` : ' — about what that power should cost'}.`);
   const parts = [];
   const under_ = n.flags.includes('under');
   if (comp != null) {

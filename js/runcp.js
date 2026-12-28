@@ -4,9 +4,9 @@
 // Why: Stryd's auto-CP mostly moves when you do near-maximal efforts, so between tests it goes stale. Forge combines:
 //   1. Hard efforts (the gold standard): the 2-parameter model  work = CP·t + W′  fitted to your best 3–20 min powers
 //      (Monod & Scherrer; Jones & Vanhatalo). Used only when the curve shows real hard efforts, or a run is a CP test.
-//   2. Heart-rate trend (keeps it current between tests): on steady stretches of ordinary runs, the power you produce
-//      at the same heart rate rises as you get fitter and falls when you lose fitness. CP moves with that ratio from the
-//      last solid anchor (a test or your own setting), a little at a time.
+//   2. Heart-rate trend: on steady stretches of ordinary runs, the power you produce at the same heart rate rises as you
+//      get fitter. It only backs up or questions what the hard runs say (js/cpsignal.js) — on its own it moves nothing
+//      (Dec 28 2026, the research Korey asked for: his heart rate wanders 5 beats run to run and shifted 10 for weeks).
 //   3. A floor: holding P for d seconds proves CP ≥ P − W′/d, so long steady efforts can only push CP up.
 // Old efforts count less after 6 weeks (like Stryd's depreciation) and drop out after 120 days.
 
@@ -212,7 +212,7 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
     else if (rec) { newAnchor = anchor = { ...A0, prefAt: now, pref: rec, ...ref }; AW = R; }   // set with no runs to compare: from now
   } else if (rec) { newAnchor = anchor = { cp: cp0, at: now, prefAt: now, pref: rec, ...ref, why: 'start' }; AW = R; }
 
-  let est = null, method = null, basis = '', confidence = 0, evidenceAt = null;
+  let est = null, method = null, basis = '', confidence = 0, evidenceAt = null, trend = null;
   if (hard) {
     est = hard.cp; method = 'test'; basis = hard.basis; confidence = hard.test ? 0.9 : 0.8; evidenceAt = hard.at;
   } else if (rec && anchor?.pref) {
@@ -224,9 +224,8 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
     const sd = Math.max(R.sd, AW?.sd ?? 0, 0.02 * anchor.pref), nA = AW?.n ?? R.n;
     const noise = 2.5 * 1.25 * sd * Math.sqrt(1 / R.n + 1 / nA);
     const real = recN >= 5 && Math.abs(rec - anchor.pref) >= Math.max(0.03 * anchor.pref, noise);
-    // …and the new number must also be clearly away from today's CP (else it would follow every wobble after a change)
-    const moved = Math.abs(anchor.cp * ratio - cp0) >= Math.max(0.02 * cp0, (noise * anchor.cp) / anchor.pref);
-    est = real && moved ? anchor.cp * ratio : cp0; method = 'hr'; confidence = 0.6;
+    trend = { real, pct: ratio - 1 };
+    est = cp0; method = 'hr'; confidence = 0.6;
     basis = `heart rate vs power on your last ${recN} runs: at ${Math.round(ref.refHr)} bpm you now hold ${Math.round(rec)} W vs ${Math.round(anchor.pref)} W ${anchor.why === 'test' ? 'after your last hard efforts' : 'when this CP was set'} (${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).toFixed(1)}%${real ? '' : recN < 5 ? ', needs 5 runs in 3 weeks to count' : ', within day-to-day scatter'})`;
   }
   // 3) Floor from long steady efforts newer than the last change (assumes a generous W′ of 90 s × CP): only raises CP.
@@ -245,21 +244,18 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
 
   const lastRun = runs.length ? runs[runs.length - 1].at : null;
   const out = { from: cp0, cp: cp0, change: 0, ready: false, method, basis, confidence, anchor: newAnchor, rec: rec && Math.round(rec), re, tau: Math.round(tau),
-    refHr: ref && Math.round(ref.refHr), evidenceAt,
+    refHr: ref && Math.round(ref.refHr), evidenceAt, trend,
     // for a new anchor (you accept, or set CP yourself): a fresh heart-rate reference and the power at that reference
     // around the evidence (a test's own days) and now
     fresh: fresh && { ...fresh, rec: freshRec, atEvidence: evidenceAt ? win(freshRuns, evidenceAt)?.m ?? freshRec : freshRec },
     runs: runs.length, withPower: runs.filter((r) => r.mmp && Object.keys(r.mmp).length).length, lastRun,
     stale: !lastRun || now - lastRun > 21 * DAY, curve: DURS.map((d) => best(d)).filter(Boolean).map((b) => ({ d: b.d, w: Math.round(b.w), at: b.at })) };
   if (est == null) { out.need = runs.length ? 'A few more runs with your Stryd and a heart-rate strap or watch (3 in the last 3 weeks), or a CP test.' : 'Runs with your Stryd on Strava (power + heart rate).'; return out; }
-  // Heart-rate changes move CP at most 3% per update; tests and floors move it all the way (within 15%).
-  const cap = method === 'hr' ? 0.03 : 0.15;
+  // Tests, all-out efforts and floors move it all the way (within 15%).
+  const cap = 0.15;
   const next = Math.round(clamp(est, cp0 * (1 - cap), cp0 * (1 + cap)));
   out.cp = next; out.change = next - cp0;
   out.ready = Math.abs(out.change) >= Math.max(2, cp0 * 0.01);
-  // Heart-rate changes at least 5 days apart (after any change).
-  const last = (state.log || []).find((l) => !l.undone && l.method !== 'you');
-  if (out.ready && method === 'hr' && last && now - last.at < 5 * DAY) { out.ready = false; out.waitUntil = last.at + 5 * DAY; }
   return out;
 }
 

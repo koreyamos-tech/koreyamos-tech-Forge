@@ -1,5 +1,6 @@
 // node tests/runcp.test.mjs — run CP kept current from training (js/runcp.js).
 import assert from 'node:assert/strict';
+import { withSignal } from '../js/cpsignal.js';
 import * as R from '../js/runcp.js';
 const DAY = 864e5, NOW = Date.UTC(2026, 11, 20, 12);
 const CP = 250, TAU = 60;
@@ -41,7 +42,7 @@ assert.ok(tf.blocks.length >= 1 && Math.abs(tf.blocks[0].v - 3) < 0.01, 'speed f
   assert.equal(res.method, 'test'); assert.equal(res.confidence, 0.9);
   assert.ok(/CP test/.test(res.basis), res.basis);
 }
-// 3) Heart-rate trend: same heart rate, more power than at the anchor → up, at most 3% per update; suggested, not applied.
+// 3) Heart-rate trend: same heart rate, more power than at the anchor → reported (`trend`), and never moves CP by itself.
 const base = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + p * 0.25 });
 const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15) * 0.25 });   // ~15 W more at the same HR
 {
@@ -53,26 +54,24 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   const runs = [...old, fitter(2), fitter(5), fitter(8), fitter(11), fitter(14)];
   const res = R.estimateCp(runs, { cp: 240, ...st }, { now: NOW });
   assert.equal(res.method, 'hr');
-  assert.ok(res.change > 0 && res.cp <= Math.round(240 * 1.03), 'hr: capped at +3%: ' + res.cp);
+  assert.ok(res.trend.real && res.trend.pct > 0.03, 'trend: ' + JSON.stringify(res.trend));
+  assert.ok(!res.ready && res.change === 0 && res.cp === 240, 'heart rate alone moves nothing: ' + res.cp);
   assert.ok(res.rec > 190, 'rec exposed: ' + res.rec);
-  assert.ok(R.shouldSuggest(st, res, 240, NOW));
-  // Accepted: logged, anchor kept (heart-rate changes don't re-base), and no second one within 5 days.
-  const a = R.acceptEstimate(st, res, 240, NOW);
-  assert.equal(a.log[0].to, res.cp); assert.equal(a.anchor.at, start.anchor.at); assert.equal(a.since, NOW);
-  const res2 = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW + DAY });
-  assert.equal(res2.ready, false, 'no second heart-rate change within 5 days');
-  // After 5 days the rest of the gap (capped again) may come; it measures from the same anchor, so it doesn't overshoot.
-  const res3 = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW + 6 * DAY });
-  assert.ok(res3.cp <= Math.round(240 * 1.08) + 1, 'never past the anchor × 1.08: ' + res3.cp);
-  // Undo: CP, anchor and since back; that number set aside for 14 days.
-  const u = R.undoChange(a, a.log[0].at, res.cp, NOW + 60e3);
+  assert.equal(R.shouldSuggest(st, res, 240, NOW), false); assert.equal(R.acceptEstimate(st, res, 240, NOW), null);
+  // A raise from the hard runs (js/cpsignal.js): logged, undone whole, and set aside for 14 days.
+  const up = withSignal(res, { dir: 'up', pct: 0.02, why: 'x' }, 240);
+  assert.ok(up.ready && up.cp === 245 && up.method === 'runs' && R.shouldSuggest(st, up, 240, NOW));
+  const a = R.acceptEstimate(st, up, 240, NOW);
+  assert.equal(a.log[0].to, 245); assert.equal(a.anchor.at, NOW); assert.equal(a.since, NOW);
+  assert.equal(R.estimateCp(runs, { cp: 245, ...a }, { now: NOW + DAY }).trend.real, false, 'the trend starts again from the raise');
+  const u = R.undoChange(a, a.log[0].at, 245, NOW + 60e3);
   assert.equal(u.cp, 240); assert.equal(u.state.since, undefined); assert.equal(u.state.anchor.at, start.anchor.at);
-  assert.equal(R.shouldSuggest(u.state, R.estimateCp(runs, { cp: 240, ...u.state }, { now: NOW + 2 * DAY }), 240, NOW + 2 * DAY), false, 'undo sticks');
+  assert.equal(R.shouldSuggest(u.state, up, 240, NOW + 2 * DAY), false, 'undo sticks');
   assert.equal(R.undoChange(u.state, a.log[0].at, 240, NOW), null, 'undo twice does nothing');
   // Reading more runs later (backfill) doesn't move it: both sides use the anchor's own reference.
   const more = [...runs, base(43, 230), base(47, 170), fitter(4, 230), fitter(8, 170)];
   const res4 = R.estimateCp(more, { cp: 240, ...st }, { now: NOW });
-  assert.ok(Math.abs(res4.cp - res.cp) <= 2, `backfill: ${res.cp} → ${res4.cp}`);
+  assert.ok(Math.abs(res4.trend.pct - res.trend.pct) <= 0.01, `backfill: ${res.trend.pct} → ${res4.trend.pct}`);
 }
 // 4) Not enough data → says what it needs, no change.
 {
@@ -158,11 +157,10 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   for (let k = 0; k < trials; k++) {
     const runs = []; for (let d = 80; d >= 0; d -= 3) { const hr = Math.round(150 + 3 * gauss()); runs.push({ id: 'r' + d, at: NOW - d * DAY, secs: 2700, mmp: {}, blocks: Array.from({ length: 6 }, () => ({ p: 200, hr, v: 2.7 })) }); }
     let st = {}, any = false;
-    for (let day = 50; day >= 0; day--) { const now = NOW - day * DAY, res = R.estimateCp(runs.filter((r) => r.at <= now), { cp: 250, ...st }, { now }); if (res.anchor) st.anchor = res.anchor; if (R.shouldSuggest(st, res, 250, now)) any = true; }
+    for (let day = 50; day >= 0; day--) { const now = NOW - day * DAY, res = R.estimateCp(runs.filter((r) => r.at <= now), { cp: 250, ...st }, { now }); if (res.anchor) st.anchor = res.anchor; assert.equal(R.shouldSuggest(st, res, 250, now), false, 'no change from heart rate'); if (res.trend?.real && res.trend.pct >= 0.06) any = true; }
     if (any) shown++;
   }
-  // (3 bpm day-to-day scatter, a check every day for 50 days: about one stray suggestion a year is the price of noticing ~5% changes)
-  assert.ok(shown / trials <= 0.2, `noise alone suggested a change in ${shown}% of trials`);
+  assert.ok(shown / trials <= 0.05, `noise alone asked for a test in ${shown}% of trials`);
 }
 // A test accepted later keeps the heart-rate power from the test's own days, so fitness gained since still shows.
 {
@@ -175,6 +173,6 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   const a = R.acceptEstimate({}, res, 235, NOW - 26 * DAY);
   assert.equal(a.anchor.prefAt, t.at, 'anchor measured at the test');
   const later = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW });
-  assert.equal(later.method, 'hr'); assert.ok(later.ready && later.change > 0, 'gain since the test suggested: ' + later.basis);
+  assert.equal(later.method, 'hr'); assert.ok(!later.ready && later.trend.real && later.trend.pct > 0, 'gain since the test noticed: ' + later.basis);
 }
 console.log('runcp tests passed');

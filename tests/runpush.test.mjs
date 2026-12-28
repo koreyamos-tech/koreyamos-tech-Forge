@@ -79,9 +79,15 @@ const facts = runFacts({ time: tp.map((_, i) => i), watts: tp, hr: tp.map(() => 
 const est = estimateCp([{ id: 'a', at: now - 3600e3, name: 'CP test 3/9', secs: tp.length, stryd: true, ...facts }], { cp: 209 }, { now });
 ok(est.method === 'test' && est.cp > 215 && est.ready, `a real test moves CP: 209 → ${est.cp} (${est.basis})`);
 const R = (d, rm) => ({ at: now - d * DAY, p: 209, pct: 100, hr: 160 - rm, room: rm });
-ok(RP.testDue({ now, rooms: [R(0, 29), R(11, 2)] })?.strong, 'one very cheap session → test asked for');
+ok(!RP.testDue({ now, rooms: [R(0, 29), R(11, 2)] })?.strong, 'one very cheap session says nothing: the watch misreads too');
 ok(!RP.testDue({ now, rooms: [R(0, 12), R(3, 2)], tests: [now - 60 * DAY] })?.strong && RP.testDue({ now, rooms: [R(0, 12), R(3, 14)] }).strong, 'a small gap needs a second session');
-ok(RP.testDue({ now, tests: [now - 20 * DAY], rooms: [] }) === null && /6|7|8|9/.test(RP.testDue({ now, tests: [now - 50 * DAY] }).why), 'six weeks after the last test it’s due again');
+ok(RP.testDue({ now, tests: [now - 50 * DAY], rooms: [] }) === null && /8 weeks/.test(RP.testDue({ now, tests: [now - 57 * DAY] }).why), 'eight weeks after the last test it’s due again');
+ok(RP.testDue({ now, tests: [now - 5 * DAY], signal: { dir: 'test', why: 'abc' } })?.why === 'abc', 'the hard runs ask for one: told why');
+ok(/7% more power/.test(RP.testDue({ now, tests: [now - 9 * DAY], trend: { real: true, pct: 0.07 } })?.why) && !RP.testDue({ now, tests: [now - 9 * DAY], trend: { real: true, pct: 0.07 }, signal: { dir: 'tired' } }) && !RP.testDue({ now, tests: [now - 9 * DAY], trend: { real: true, pct: 0.04 } }), 'a big gain on easy runs asks for one; a small one, or a tired runner, doesn’t');
+ok(!RP.testDue({ now, tests: [now - 9 * DAY], rooms: [R(0, 12), R(3, 14)], signal: { usual: true } }), 'his own usual heart rate is known: the textbook one is left out');
+{ const own = { at: (w) => 154 + 0.4 * (w - 212) }, a = RP.roomOf(reps, { cp: 209, hrMax: 180, own }), b = RP.roomOf(reps.map((x) => ({ ...x, hr: 143 })), { cp: 209, hrMax: 180, own }); ok(a.room === null && a.misread >= 20 && b.room >= 9 && b.room <= 12, `Dec 21 again, against his own usual: ${a.misread} beats under is a misread, 10 under is room`);
+  const t = analyse({ sport: 'run', cat: 'Threshold', secs: 3610, power: 174, ref: 209, avgHr: 118, hrMax: 180, comp: 95, under: 3, over: 2, drift: 3.2, reVs: 0.6, rep: a, feel: 'good', state: { net: 1, bias: 0 } }); ok(/likely misread/.test(t.text) && !/lower than usual/.test(t.text + t.matchText) && t.vote <= 0.5, 'and it earns nothing: ' + t.text.slice(-150)); }
+ok(step([e(4, 'good')], { since: now - 5 * DAY, start: 3 }).step === 3 && step([], { since: now - 20 * DAY, start: 3 }).step === 2 && step([], { since: now - 5 * DAY, start: 3, mode: 'standard' }).step === 2, 'steps carried over a raise count on, fade after two weeks off, and keep to the Push setting');
 ok(RP.testDue({ now, rooms: [R(0, 29)], phase: 'taper' }) === null, 'never in the taper');
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

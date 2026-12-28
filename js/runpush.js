@@ -35,13 +35,16 @@ export function repsOf(p, hr, cp, v = null) {
 
 // Settled heart rate usually sits near 89% of max at CP and falls about 6 points of max per 10% less power. Only reps
 // of 4 min or more settle, 10 min of them in all. → { hr, p, pct, usual, room } or null.
-export function roomOf(reps, { cp, hrMax } = {}) {
+// own: his usual heart rate at a power, from his own earlier runs (cpsignal.js ownUsual) — used when there is one. 18+
+// beats under that isn't fitness, it's the watch misreading (Dec 21 2026: 130 bpm, four days later 154 for the same run).
+export function roomOf(reps, { cp, hrMax, own = null } = {}) {
   const l = (reps || []).filter((r) => r.secs >= 240 && r.hr);
   const secs = l.reduce((t, r) => t + r.secs, 0);
   if (secs < 600 || !(cp > 0) || !(hrMax > 0)) return null;
   const avg = (k) => l.reduce((t, r) => t + r[k] * r.secs, 0) / secs;
-  const p = avg('p'), hr = avg('hr'), x = p / cp, usual = hrMax * (0.89 - 0.62 * (1 - Math.min(1.05, x)));
-  return { hr: Math.round(hr), p: Math.round(p), pct: Math.round(x * 100), usual: Math.round(usual), room: Math.round(usual - hr) };
+  const p = avg('p'), hr = avg('hr'), x = p / cp, usual = own ? own.at(p) : hrMax * (0.89 - 0.62 * (1 - Math.min(1.05, x)));
+  const out = { hr: Math.round(hr), p: Math.round(p), pct: Math.round(x * 100), usual: Math.round(usual), room: Math.round(usual - hr), ...(own ? { own: true } : {}) };
+  return own && out.room >= 18 ? { ...out, room: null, misread: out.room } : out;
 }
 export const ROOM = 10;   // beats: less than this is day-to-day noise
 
@@ -58,11 +61,12 @@ export function stepVote(e, n, room = null) {
   return e.feel === 'hard' && e.int === 'hard' ? 0.5 : 0;
 }
 // since = when CP last changed: a new CP already moves every target, so the steps start again from it.
-export function runStep(fb, { now = Date.now(), since = 0, mode = 'aggressive', numbers, room = () => null } = {}) {
+// start: steps carried over a new CP that those same runs earned (cpsignal.js carryStep).
+export function runStep(fb, { now = Date.now(), since = 0, start = 0, mode = 'aggressive', numbers, room = () => null } = {}) {
   const max = MAX_STEP[mode] ?? 2;
   const l = (fb || []).filter((e) => e && e.sport === 'run' && (e.int === 'mod' || e.int === 'hard') && e.feel && e.feel !== 'skip'
     && !isCpTest(e.name) && e.at > since && e.at <= now && now - e.at < 42 * DAY).sort((a, b) => a.at - b.at);
-  let v = 0, last = null;
+  let v = Math.min(max, start || 0), last = start ? since : null;
   for (const e of l) {
     if (last && e.at - last > 14 * DAY) v = Math.max(0, v - 1);   // two weeks without a quality run
     v = Math.max(0, Math.min(max, v + stepVote(e, numbers(e), room(e))));
@@ -74,15 +78,21 @@ export function runStep(fb, { now = Date.now(), since = 0, mode = 'aggressive', 
 
 // Is a CP test due? Every target hangs off CP, and nothing but a hard effort can show it's set too low.
 // tests = times of tests / hard efforts; rooms = [{ at, room, hr, p, pct }] newest first. → { why, strong } or null.
-export function testDue({ now = Date.now(), tests = [], rooms = [], phase = null } = {}) {
+// signal, trend: what the hard runs (cpsignal.js) and the easy ones (runcp.js) say; with those, rooms (the textbook usual) is
+// left out. Every 8 weeks otherwise.
+export function testDue({ now = Date.now(), tests = [], rooms = [], phase = null, signal = null, trend = null } = {}) {
   if (phase === 'taper' || phase === 'race') return null;
+  if (signal?.dir === 'test') return { strong: true, why: signal.why };
+  if (signal?.dir === 'tired') return null;   // legs first, test later
+  if (trend?.real && trend.pct >= 0.06) return { strong: true, why: `On your easy runs you now make ${Math.round(trend.pct * 100)}% more power at the same heart rate than when this CP was set. Heart rate alone can’t prove it: heat, sleep and the watch move it too. A test can.` };
+  if (signal?.usual) rooms = [];
   const last = Math.max(0, ...tests), recent = rooms.filter((r) => r.at > last && now - r.at < 28 * DAY);
   const spare = recent.filter((r) => r.room >= ROOM), r = spare[0];
-  // One very cheap session, or two in the last three: a single 10-beat day can be cool air or a wrist sensor.
-  if (r && (r.room >= 20 || recent.slice(0, 3).filter((x) => x.room >= ROOM).length >= 2)) {
+  // Two in the last three: a single day, however cheap, can be cool air or a watch that misreads.
+  if (r && recent.slice(0, 3).filter((x) => x.room >= ROOM).length >= 2) {
     return { strong: true, why: `Your last work intervals at ${r.p} W (${r.pct}% of CP) settled at ${r.hr} bpm — about ${r.room} beats below what that power usually costs. Either your CP is set too low, or the watch read your heart rate low. A test settles it.` };
   }
   const days = last ? Math.floor((now - last) / DAY) : null;
-  if (days != null && days < 42) return null;
+  if (days != null && days < 56) return null;
   return { strong: false, why: `${days ? `Your last hard effort was ${Math.round(days / 7)} weeks ago` : 'Forge has no all-out running effort on record'}. Every run target comes from CP, and steady running can’t show it has gone up.` };
 }
