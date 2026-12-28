@@ -746,14 +746,15 @@ summary.fc-title { min-height: 48px; }
 .rate-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; align-items: end; margin: 14px 0 8px; }
 
 /* ---------------------------------------------------------------- Today */
-.th { --h: clamp(396px, 58vh, 506px); position: relative; height: calc(var(--h) + var(--safe-t)); margin: calc(-66px - var(--safe-t)) -20px 0; }
-.th > img { position: absolute; left: -36px; top: -6px; width: calc(100% + 10px); height: calc(var(--h) - 6px + var(--safe-t)); object-fit: cover; object-position: 50% 30%; }
+.th { --h: clamp(396px, 58vh, 506px); --up: calc(66px + var(--safe-t)); position: relative; height: calc(var(--h) - 66px + var(--up)); margin: calc(0px - var(--up)) -20px 0; }
+.banner:not([hidden]) + .th { --up: 0px; margin-top: 10px; }   /* an unfinished workout comes first; he starts under it */
+.th > img { position: absolute; left: -36px; top: -6px; width: calc(100% + 10px); height: calc(var(--h) - 72px + var(--up)); object-fit: cover; object-position: 50% 30%; }
 .th-week .stone { opacity: .62; }
 .th-week .stone.ice { opacity: .88; }
 .th::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(rgba(5,6,6,.6) 0, rgba(5,6,6,0) 120px, rgba(5,6,6,0) 54%, var(--bg) 97%), linear-gradient(90deg, rgba(5,6,6,0) calc(100% - 90px), var(--bg) calc(100% - 28px)); }
 .th > button, .th > .th-ready { position: absolute; z-index: 1; }
 .top.clear { background: none; }
-.th-ready { right: 20px; top: calc(92px + var(--safe-t)); width: 128px; text-align: right; cursor: pointer; line-height: 1.3; text-shadow: 0 1px 12px var(--bg); }
+.th-ready { right: 20px; top: calc(26px + var(--up)); width: 128px; text-align: right; cursor: pointer; line-height: 1.3; text-shadow: 0 1px 12px var(--bg); }
 .th-ready b { display: block; font: 600 104px/0.8 var(--num); margin-bottom: 14px; }
 .th-ready span { display: block; }
 .th-ready small { display: block; font-size: 14px; color: var(--soft); margin-top: 4px; }

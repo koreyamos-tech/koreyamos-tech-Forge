@@ -458,7 +458,7 @@ function renderCycCard() {
   const ph = ridePhase(P.iso());
   const f = ftpCheck();
   const ev = cyc().plan.event;
-  const phaseTxt = ph.phase === 'Race week' ? `Race week — ${cyc().plan.eventName || 'event'}` :
+  const phaseTxt = ph.phase === 'Race week' ? `Race week: ${esc(cyc().plan.eventName || 'event')}` :
     `${ph.race ? T.PHASE_LABEL[ph.race] : ph.phase}${ph.week ? ` · week ${ph.week}` : ''}${ph.recovery ? ' · recovery week' : ''}${ev && ph.weeksToGo != null ? ` · ${ph.weeksToGo} wk to ${cyc().plan.eventName || 'your event'}` : ''}`;
   el.hidden = false;
   el.innerHTML = `
@@ -751,7 +751,6 @@ function startRide(w, live) {
   $('#m-cad-u').textContent = w.sport === 'run' ? 'spm' : 'rpm';
   $('#m-x-k').textContent = w.sport === 'run' ? 'Pace' : 'Distance';
   $('#m-x-u').textContent = w.sport === 'run' ? '/mi' : 'mi';
-  ui.gaugeKey = null;
   $('.bias').hidden = !!w.test;
   renderPills();
   keepAwake();
@@ -1518,8 +1517,11 @@ function renderReady(err) {
   if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', String(err)); return; }
   // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
   const num = r.manual ? null : r.score;
+  // A short night that holds the score down comes first; then whose sleep it is.
+  const short = /sleep/i.test(r.reasons?.[0] || '') && /^(Only|Averaging)/.test(r.reasons[0]) ? r.reasons[0].replace(/<[^>]+>/g, '').split(' — ')[0].replace(/^Averaging (.*?) h of sleep this week.*/, '$1 h of sleep a night this week') : '';
+  const ended = (r.note || '').match(/^From the sleep that ended today (.+?)(?: ·|$)/)?.[1];
   const sub = err ? 'Saved data' : r.none ? (r.pending ? 'Waiting for this morning’s sleep' : 'Sync Apple Health') : r.noSleep ? 'No sleep recorded last night'
-    : r.stale ? 'Not updated today' : r.pending ? 'Today’s sleep isn’t in yet' : / · next after /.test(r.note || '') ? `Next ${r.note.split(' · next ')[1]}` : '';   // whose sleep it is, when it isn't today's
+    : r.stale ? 'Not updated today' : r.pending ? 'Today’s sleep isn’t in yet' : short || (/ · next after /.test(r.note || '') ? `Next ${r.note.split(' · next ')[1]}` : ended ? `Sleep until ${ended}` : '');
   card.innerHTML = readyHtml(num, readySay(r), sub);
 }
 const readyHtml = (num, say, sub) => `<b>${num ?? '–'}</b><span>${esc(say)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}`;
@@ -2749,6 +2751,7 @@ async function goWatch(w, outdoor) {
     await startWatchRun({ workout: w && !w.free ? w : null, outdoor, cp: settings.cp });
     ui.watchRunW = w && !w.free ? w : null;
     toast(`Starting on your watch — ${w && !w.free ? w.name : 'free run'}${outdoor ? ' (outdoor)' : ' (treadmill)'}`);
+    openTab('run'); ui.liveShown = true;
     showRunLive({ name: w && !w.free ? w.name : 'Free run', waiting: true });
   } catch (e) {
     const msg = e.message || '';
@@ -2776,7 +2779,7 @@ let runLiveT;
 function runLiveSteps(el, m) {
   const box = el.querySelector('.rl-steps'), pic = el.querySelector('.rl-stones');
   const w = [ui.watchRunW, ...LIBRARY.filter((x) => x.sport === 'run')].find((x) => x && x.name === m.name);
-  if (!w || m.waiting || m.si == null) { if (!m.waiting) { box.hidden = true; pic.innerHTML = ''; } if (m.waiting && w) ui.rlSteps = null; return; }
+  if (!w || m.waiting || m.si == null) { if (!m.waiting) { box.hidden = true; pic.innerHTML = ''; ui.rlAt = -1; } if (m.waiting && w) ui.rlSteps = null; return; }
   const c = compile(w, settings.cp);
   if (c.steps.length < 2) { box.hidden = true; return; }
   box.hidden = false;
@@ -2809,16 +2812,20 @@ function showRunLive(m) {
   if (!el) return;
   clearTimeout(runLiveT);
   if (m.ended) {
-    el.hidden = true;
+    el.hidden = true; ui.liveShown = false; ui.liveT = 0;
     toast(m.cancelled ? 'Run cancelled on the watch' : 'Run finished — ✓ on the watch saves it (it saves by itself in 3 min)');
     return;
   }
+  // The live numbers are on the Run page: a run that starts on the watch while Today is up opens it, once.
+  if ((m.t || 0) < (ui.liveT || 0) - 5) ui.liveShown = false;   // another run (the last one's end never arrived)
+  ui.liveT = m.t || 0;
+  if (!ui.liveShown && !m.waiting) { ui.liveShown = true; if (ui.view === 'train' && !$('#home').hidden && ['#sheet', '#ride', '#lift', '#finish'].every((x) => !$(x) || $(x).hidden)) openTab('run'); }
   if (!el.onclick) el.onclick = (e) => { const c = e.target.closest('[data-rl]')?.dataset.rl; if (c) runCtl(c); };
   if (m.hold || m.paused) {
     // Stryd check before the run, or paused: the watch says so once a second.
     el.hidden = false;
     if (!el.querySelector('.rl-main')) el.innerHTML = RL_BOX;
-    if (m.hold) { el.querySelector('.rl-steps').hidden = true; el.querySelector('.rl-stones').innerHTML = ''; }
+    if (m.hold) { el.querySelector('.rl-steps').hidden = true; el.querySelector('.rl-stones').innerHTML = ''; ui.rlAt = -1; }
     el.querySelector('.rl-act').innerHTML = '';
     el.querySelector('.rl-main').innerHTML = m.hold
       ? `<div class="rl-top"><span>${esc(m.name || 'Run')}</span><span>ready on your watch</span></div>
@@ -2976,7 +2983,7 @@ function setWhere(v) {
   markWhere(); ui.gymFor = null;
   if (devices.trainer && devices.trainer.state !== 'connected') devices.trainer = null;
   if (settings.simulate && devices.trainer) { devices.trainer.disconnect(); devices.trainer = null; }
-  checkPlan(); renderList(); renderToday(); showLift();
+  checkPlan(); renderList(); renderToday(); renderCalendarTab(); showLift();
   if ($('#view-race').classList.contains('active')) renderRaceTab();
 }
 
@@ -3737,16 +3744,10 @@ function raceHero() {
 }
 function bindTri(root) {
   root.onclick = (e) => {
-    const s = e.target.closest('[data-tri-start]'); if (s) { startTri(s.dataset.triStart); return; }
     const inf = e.target.closest('[data-tri-info]'); if (inf) { const w = workoutById(inf.dataset.triInfo); if (w?.sport === 'swim') swimSheet(w); else if (w) openWorkout(w); return; }
     const c = e.target.closest('[data-tri-cal]'); if (c) { calendarSheet(c.dataset.triCal.split(',')); return; }
     if (e.target.closest('[data-add-strength]')) { addStrengthSheet(); return; }
-    const g = e.target.closest('[data-tri-go]'); if (g) openTab(g.dataset.triGo);
   };
-}
-function startTri(id) {
-  const w = workoutById(id); if (!w) return;
-  if (w.sport === 'swim') swimSheet(w); else if (w.sport === 'run') chooseWhere(w, null); else openWorkout(w);
 }
 function swimSheet(w, whyToday) {
   if (!w) return;
@@ -3963,8 +3964,10 @@ function renderRaceTab() {
   const [tpW, spW, bdW] = RT.weeks, wkTxt = (x) => `${x} wk`;
   const distTxt = ['swim', 'bike', 'run'].filter(has).map((k) => `${k[0].toUpperCase() + k.slice(1)} ${RT.dist[k] >= 1000 ? `${+(RT.dist[k] / 1000).toFixed(1)} km` : `${RT.dist[k]} m`}`).join(' · ');
   const sm = (ph, key) => T.strengthMinutes(60, { type: raceType(), phase: ph, keyDay: key });
+  // What he opened stays open when the page is drawn again (another race type, Strava arriving).
+  const formOpen = $('#race-form') ? $('#race-form').open : !(raceDays() >= 0 && raceDays() != null), howOpen = !!$('#race-how')?.open;
   root.innerHTML = `${raceHero()}
-    <details class="card" id="race-form" ${raceDays() >= 0 && raceDays() != null ? '' : 'open'}><summary class="fc-title">Race, name and date${CHEV}</summary>
+    <details class="card" id="race-form" ${formOpen ? 'open' : ''}><summary class="fc-title">Race, name and date${CHEV}</summary>
       <label class="field"><span>Race type</span><select id="race-type">${Object.entries(T.RACES).map(([k, x]) => `<option value="${k}" ${k === raceType() ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
       <label class="field"><span>Race name</span><input id="race-name" value="${esc(p.eventName || '')}" placeholder="e.g. ${RT === T.RACES[703] ? 'IRONMAN 70.3 Gulf Coast' : esc(RT.label)}"></label>
       <label class="field"><span>Race date</span><input id="race-date" type="date" value="${p.event || ''}"></label>
@@ -4005,7 +4008,7 @@ function renderRaceTab() {
       <p class="fine" id="push-desc"><b>${esc(GD.PUSH_MODES.find(([k]) => k === pushSetting())[1])}:</b> ${esc(GD.PUSH_MODES.find(([k]) => k === pushSetting())[2])}</p>
       <p class="fine">Whatever the setting, some things never change: nothing hard the same day as, or within 18 h of, another hard session, no hard sessions in the same sport on back-to-back days, never 3 hard days in a row, low readiness or possible illness, and the taper. The long-run cap holds on Conservative and Standard; Aggressive only warns.</p>
     </div>
-    <details class="card">
+    <details class="card" id="race-how" ${howOpen ? 'open' : ''}>
       <summary class="fc-title">How Forge picks your rides and runs${CHEV}</summary>
       <ul class="why-list">
         <li><b>The week</b> is fixed so the key sessions land fresh: ${wk === 'run' ? 'intervals Tue, race-pace run Thu, long run Sun, easy runs Mon and Fri, and the bike on the days without a run (Wed and Sat), so there’s cardio almost every day' : wk === 'bike' ? 'quality rides Tue and Thu, long ride Sat, steady rides Mon and Wed, an easy run Sun' : `quality ride Tue, race-power run Thu, long ride + brick run Sat, long run Sun${wk === 'du' ? ', easy runs where the swims would be' : ''} (offshore, with Tuesday off: the race-power run Wed on fresh legs, the quality ride Thu)`}; heavy legs Tue and Thu (after the endurance session, 48 h before the weekend), pull Mon, push Fri. Strength 4× a week.</li>
@@ -4059,7 +4062,7 @@ function todayPlanLine(rd, { eased = null, toRace = null } = {}) {
   const bits = [];
   if (toRace === 0) return '';
   const rr = !rundown(rd) && raceRest(P.iso());
-  if (rr) return `<div class="td-plan">Day ${rr.k} after your ${esc(rr.name)} : <b>easy</b>, back to normal ${esc(rr.back)}</div>`;
+  if (rr) return `<div class="td-plan">Day ${rr.k} after your ${esc(rr.name)}: <b>easy</b>, back to normal ${esc(rr.back)}</div>`;
   if (rd?.score != null && !rundown(rd) && (toRace != null && toRace > 0 && toRace <= 2 || eased)) {
     bits.push(toRace > 0 && toRace <= 2 ? `Race in ${toRace} day${toRace > 1 ? 's' : ''}: fresh legs come first` : eased === 'easy' ? '<b>Easy run</b> today: your last hard sessions need a day' : 'Today’s run is a notch easier');
   } else if (rd?.score != null && rundown(rd)) {
@@ -4578,7 +4581,7 @@ function runCompensate() {
   gym.setPlan(r.plan);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);
-    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more under Plan)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go — see the Calendar`);
+    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more under Plan)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go, see Plan`);
     renderToday(); renderCalendarTab();
   }
 }
@@ -4720,12 +4723,13 @@ const whenLabel = (h) => {
 // three numbers, each opening Health.
 const GROUPS = { Legs: ['Quads', 'Glutes', 'Hamstrings'], Pull: ['Back', 'Biceps'], Push: ['Chest', 'Shoulders', 'Triceps'], Core: ['Abs', 'Obliques'] };
 function renderBodyTop() {
-  const data = tonal.cachedReadiness(), rd = data?.readiness || null, days = data?.days || [];
+  const data = tonal.cachedReadiness(), rd = data?.readiness || null, row = rd?.today || {};
   $('#body-ready').innerHTML = rd ? `<b>${rd.manual ? '–' : rd.score ?? '–'}</b>${esc(readySay(rd))}` : '';
   const f = fatigueMod.project(fatigueMod.fatigueNow(tonal.cached(), fatigueActs()).f, bodyHours);
   const cols = Object.entries(GROUPS).map(([n, ms]) => [n, Math.round(100 - ms.reduce((t, m) => t + (f[m] || 0), 0) / ms.length)]), best = cols.reduce((a, c) => (c[1] > a[1] ? c : a))[0];
   $('#body-cols').innerHTML = `<div class="cols" role="img" aria-label="Recovered: ${cols.map(([n, v]) => `${n} ${v}%`).join(', ')}">${cols.map(([n, v]) => `<div class="${n === best ? 'on' : ''}"><b>${v}</b>${stone(12 + v * 1.3, n === best ? 'ice' : '')}<em>${n}</em></div>`).join('')}</div>`;
-  const day = days.find((d) => d.date === rd?.target) || days[days.length - 1] || {}, hm = (h) => `${Math.floor(h + 1 / 120)} h ${Math.round((h % 1) * 60) % 60} min`;
+  // The night readiness was scored from; nothing when there is none, never an older night's numbers.
+  const day = row, hm = (h) => `${Math.floor(h + 1 / 120)} h ${Math.round((h % 1) * 60) % 60} min`;
   $('#body-lines').innerHTML = [['Sleep', day.sleep ? hm(day.sleep) + (day.nap ? `, nap ${hm(day.nap)}` : '') : null], ['Resting heart rate', day.rhr ? Math.round(day.rhr) : null], ['Heart rate variability', day.hrv ? `${Math.round(day.hrv)} ms` : null]]
     .filter(([, v]) => v != null).map(([k, v]) => `<button data-go="health"><span>${k}</span><b>${v}</b></button>`).join('');
 }
@@ -4812,7 +4816,7 @@ function renderBody() {
       : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : h.source === 'watch-run' ? 'Watch · ' : ''}${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : 'Ride'} · ${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}`,
         ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
   ].sort((a, b) => b.t - a.t);
-  $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${i.name}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
+  $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${esc(i.name)}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
     <div class="mute">${i.meta}</div>
     <div class="chips2">${i.ms.slice(0, 5).map((m) => `<em style="border-color:${fatigueCSS(Math.max(35, now[m]))}">${m}</em>`).join('')}</div></div>`).join('')
     : '<div class="mute">No workouts in the last 4 days.</div>';
@@ -4851,6 +4855,7 @@ function headerClear() {
 window.addEventListener('scroll', headerClear, { passive: true });
 function openTab(v) {
   if (v === 'lift') { openTab('train'); openLib('strength'); return; }
+  if (v === 'settings' && ui.view !== 'settings') ui.backTo = ui.view;
   if (v === 'train') closeLib();
   ui.view = v;
   $$('.view').forEach((x) => x.classList.toggle('active', x.id === `view-${v}`));
@@ -4865,7 +4870,7 @@ function openTab(v) {
   if (v === 'settings') { renderOffline(); renderStravaNote(); renderStravaSend(); }
 }
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) openTab(b.dataset.view); });
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) openTab(b.dataset.go); else if (!e.target.closest('.top')) openWhere(false); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) openTab(b.dataset.go === 'back' ? ui.backTo || 'train' : b.dataset.go); else if (!e.target.closest('.top')) openWhere(false); });
 $('#where-b').addEventListener('click', () => openWhere($('#where-seg').hidden));
 $('#where-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { openWhere(false); setWhere(b.dataset.v); } });
 $('#gear').addEventListener('click', () => openTab('settings'));

@@ -788,7 +788,7 @@ function settle(p, { today, fallback, acts, raceDate }) {
     if (Object.keys(rest).length) p.edits[id] = rest; else delete p.edits[id];
     back.set(id, { d: madeUp, was: date, mine: true });
   }
-  for (const a of p.added) if (!a.removed && off(a.date)) notes.push(newSchedule(`${cap(dayName(a.date, today))} is now a day off. The ${sessionName(a)} you added is still there — move or remove it on the Calendar.`));
+  for (const a of p.added) if (!a.removed && off(a.date)) notes.push(newSchedule(`${cap(dayName(a.date, today))} is now a day off. The ${sessionName(a)} you added is still there: move or remove it under Plan.`));
   // 3. Where everything is now. Was one that came back to a day that's over done there after all (not by another's workout)?
   const there = (y) => matchDay([y], matchDay(itemsOn(p, y.date, fallback).filter((z) => z.id !== y.id && !back.has(z.id)), acts[y.date] || []).extra).planned[0].act;
   for (const y of itemsIn(p, addDays(start, -7), end, fallback)) {

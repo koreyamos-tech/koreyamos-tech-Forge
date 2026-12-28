@@ -210,7 +210,7 @@ export function setupSheet(ctx) {
     const plan = C.plan();
     const today = P.iso();
     const sw = (loc, k) => `<label class="row inline"><input type="checkbox" data-mode="${loc}.${k}" ${plan.modes[loc][k] ? 'checked' : ''}> ${P.KIND_LABEL[k]}</label>`;
-    return `<h2>Offshore dates &amp; equipment</h2>
+    return `<h2>Offshore dates and equipment</h2>
       <div class="gym-l">Strength the plan can use</div>
       <div class="cal-modes"><div><b>At home</b>${sw('home', 'tonal')}${sw('home', 'gym')}</div><div><b>Offshore</b>${sw('hitch', 'tonal')}${sw('hitch', 'gym')}</div></div>
       <div class="desc">Switch one off and the calendar stops planning it there. Both on: they alternate.</div>
