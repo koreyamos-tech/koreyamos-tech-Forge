@@ -104,7 +104,8 @@ export function voteOf(f) {
   // Hard
   if (n.how === 'struggle' || f.int === 'easy') return -1;
   if (n.how === 'costly') return f.int === 'hard' ? -0.5 : -1;
-  return f.int === 'hard' ? 0 : -0.5;
+  // A 9 or 10 of 10 (js/effort.js) is more than intervals should take — a test aside, which is meant to be that.
+  return f.int === 'hard' ? (f.rpe >= 9 && !f.test ? -0.5 : 0) : -0.5;
 }
 
 // ---------------------------------------------------------------- words
@@ -203,7 +204,7 @@ export function analyse(x = {}) {
 
   // ---- how the answer lines up with the numbers
   const feel = x.feel, L = x.feelLabel || FEEL_WORD[feel], same = x.levels ? 'nothing else changes' : 'nothing changes';
-  const vote = voteOf({ sport, feel, int: intended, comp, under, over, drift, reVs, done, lowered, room: rep?.room ?? null });
+  const vote = voteOf({ sport, feel, int: intended, comp, under, over, drift, reVs, done, lowered, room: rep?.room ?? null, rpe: x.rpe ?? null, test: !!x.test || cat === 'Test' });
   const eff = effectWords(vote, x.state, sport, feel);
   const onT = comp != null && comp >= 75, steady = drift != null && drift <= 5, lowHr = reVs != null && reVs <= 0.9;
   const cheap = rep?.room >= 10;
@@ -240,6 +241,7 @@ export function analyse(x = {}) {
       match = 'agree';
       mt = n.how === 'costly'
         ? `You said ${L} on ${kind} — it should feel hard, but ${hrUp}, so it counts a little toward easing; ${eff}.`
+        : x.rpe >= 9 && !x.test && cat !== 'Test' ? `You said ${L} on ${kind}${goodClause ? ` where ${goodClause}` : ''}. That’s more than it should take (about 7 or 8), so it leans a little toward easing; ${eff}.`
         : `You said ${L} and it was ${kind}${goodClause ? ` where ${goodClause}` : ''} — that’s what a hard session should feel like. On plan; ${same}.`;
     } else if (intended === 'mod') {
       match = n.how === 'costly' ? 'agree' : 'harder';

@@ -64,9 +64,13 @@ export function workoutLoad(w, { rest = 55, max = 185 } = {}) {
   else if (w.powerTss) { load = w.powerTss; how = 'power'; }
   else if (hr) { load = hr; how = 'heart rate'; }
   else if (w.effort) { load = w.effort; how = 'Strava effort'; }
+  else if (w.rpe) { load = mins * 0.2 * w.rpe; how = 'time and effort'; }   // session RPE × minutes (Foster), in TSS units
   else { load = mins * (w.sport === 'swim' ? 0.9 : 0.75); how = 'time'; }
-  const x = FEEL_X[w.feel] ?? 1;
-  if (w.feel && FEEL_X[w.feel]) how += ` · felt ${w.feel === 'fail' ? 'too much' : w.feel === 'easy' ? 'easy' : w.feel}`;
+  // How it felt scales what was measured: with an effort of 1–10, by the points off what the session should feel like.
+  const off = w.rpe && w.exp ? (w.rpe > w.exp[1] ? w.rpe - w.exp[1] : w.rpe < w.exp[0] ? w.rpe - w.exp[0] : 0) : null;
+  const x = how === 'time and effort' ? 1 : off != null ? Math.max(0.85, Math.min(1.2, 1 + 0.06 * off)) * (w.feel === 'fail' ? 1.1 : 1) : FEEL_X[w.feel] ?? 1;
+  if (w.rpe) how += ` · effort ${w.rpe}`;
+  else if (w.feel && FEEL_X[w.feel]) how += ` · felt ${w.feel === 'fail' ? 'too much' : w.feel === 'easy' ? 'easy' : w.feel}`;
   return { load: Math.round(load * x * 10) / 10, how };
 }
 

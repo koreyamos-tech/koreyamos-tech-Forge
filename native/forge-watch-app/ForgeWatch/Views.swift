@@ -68,6 +68,7 @@ struct RootView: View {
             else if let s = wm.liftSummary { LiftSummaryView(s: s) }
             else if let s = wm.swimSummary { SwimSummaryView(s: s) }
             else if let s = wm.summary { SummaryView(s: s) }
+            else if let a = wm.runAsk { EffortPicker(name: a.name) { wm.sendRunEffort(a, $0) } }
             else { HomeView() }
         }
         .task {
@@ -730,7 +731,7 @@ struct SummaryView: View {
                 HStack(spacing: 14) {
                     Button { trash = true } label: { Image(systemName: "trash.fill").font(.title3) }
                         .tint(coral).accessibilityLabel("Discard run")
-                    Button { wm.keepRun(true) } label: { Image(systemName: "checkmark") }
+                    Button { wm.keepRun(true, ask: true) } label: { Image(systemName: "checkmark") }
                         .buttonStyle(IceButton()).accessibilityLabel("Save run")
                 }
                 .padding(.top, 2)
@@ -947,9 +948,48 @@ struct SwimControls: View {
     }
 }
 
+// How hard the whole session was, 1–10: turn the crown (or − / +), then Save.
+struct EffortPicker: View {
+    let name: String
+    let done: (Effort?) -> Void
+    @State private var v = 6.0
+    @FocusState private var crown: Bool
+    static let words = ["", "Barely moving", "Very easy", "Easy", "Comfortable", "Some work", "Working", "Hard", "Very hard", "Nearly all out", "Everything I had"]
+
+    var body: some View {
+        let n = max(1, min(10, Int(v.rounded())))
+        VStack(spacing: 3) {
+            Text("How hard was it?").font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            HStack(spacing: 0) {
+                step("minus", "Easier") { v = Double(max(1, n - 1)) }
+                Text("\(n)").font(num(64)).padding(.vertical, -9).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
+                step("plus", "Harder") { v = Double(min(10, n + 1)) }
+            }
+            Text(EffortPicker.words[n]).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            HStack(alignment: .bottom, spacing: 2) { ForEach(1...10, id: \.self) { i in StoneBar(height: CGFloat(3 + i * 2), lit: i <= n) } }
+                .accessibilityHidden(true)
+            Button { done(.rpe(n)) } label: { Text("Save") }.buttonStyle(IceButton()).doubleTapAction()
+            HStack {
+                Button("Couldn’t finish") { done(.failed) }
+                Spacer(minLength: 4)
+                Button("Skip") { done(nil) }
+            }
+            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+        .focusable().focused($crown)
+        .digitalCrownRotation($v, from: 1, through: 10, by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+        .onAppear { crown = true }
+        .accessibilityElement(children: .contain).accessibilityLabel("Effort \(n) of 10, \(EffortPicker.words[n])")
+    }
+    private func step(_ icon: String, _ label: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: icon).font(.title3).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain).foregroundStyle(ice).accessibilityLabel(label)
+    }
+}
+
 struct SwimSummaryView: View {
     let s: SwimSummary
     @ObservedObject var wm = WorkoutManager.shared
+    @State private var ask = false
 
     var body: some View {
         ScrollView {
@@ -960,14 +1000,12 @@ struct SwimSummaryView: View {
                 if s.distance > 0 { row("Pace", "\(fmtSwimPace(s.time / s.distance * 100)) /100\(s.unit)") }
                 if let h = s.avgHr { row("Avg HR", "\(h) bpm") }
                 if s.stepsTotal > 0 { row("Set", "\(s.stepsDone) of \(s.stepsTotal)") }
-                Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
-                ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
-                    Button(t) { wm.sendSwim(s, feel: k) }.tint(stone)
-                }
-                Text("Saved to Apple Health. Forge on your iPhone moves your swim level from this.").font(.caption2).foregroundStyle(.secondary)
-                Button("Skip") { wm.sendSwim(s, feel: nil) }.font(.caption2)
+                Button { ask = true } label: { Text("How hard was it?") }.buttonStyle(IceButton()).padding(.top, 4)
+                Text("Saved to Apple Health. Forge on your iPhone moves your swim level from your answer.").font(.caption2).foregroundStyle(.secondary)
+                Button("Skip") { wm.sendSwim(s, effort: nil) }.font(.caption2)
             }
         }
+        .sheet(isPresented: $ask) { EffortPicker(name: s.name) { e in ask = false; if let e = e { wm.sendSwim(s, effort: e) } } }
     }
 
     func row(_ k: String, _ v: String) -> some View {
@@ -1238,6 +1276,7 @@ struct LiftControls: View {
 struct LiftSummaryView: View {
     let s: LiftSummary
     @ObservedObject var wm = WorkoutManager.shared
+    @State private var ask = false
 
     // Korey: "at the end of the workout I want a workout overview screen that shows everything and calories burned and
     // progress": time, calories, sets, pounds, heart rate, then every exercise's sets and how it compares with last time.
@@ -1250,6 +1289,7 @@ struct LiftSummaryView: View {
                     GridRow { SumTile(v: "\(s.sets)", k: "sets"); SumTile(v: Int(s.volume).formatted(), k: "lb lifted") }
                     GridRow { SumTile(v: s.avgHr.map(String.init) ?? "--", k: "avg ♥", c: coral); SumTile(v: s.maxHr.map(String.init) ?? "--", k: "max ♥", c: coral) }
                 }
+                Button { ask = true } label: { Text("How hard was it?") }.buttonStyle(IceButton()).padding(.top, 2)
                 if !s.rows.isEmpty { Text("PROGRESS").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary).padding(.top, 4) }
                 ForEach(s.rows) { r in
                     VStack(alignment: .leading, spacing: 1) {
@@ -1262,15 +1302,12 @@ struct LiftSummaryView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                Text("How did that feel?").font(.footnote.bold()).padding(.top, 4)
-                ForEach([("easy", "Too easy"), ("good", "Good"), ("hard", "Hard"), ("fail", "Couldn’t finish")], id: \.0) { k, t in
-                    Button(t) { wm.sendLiftFeel(s, feel: k) }.tint(stone)
-                }
                 Text("Saved to Apple Health and sent to Forge on your iPhone (sets, Today, Body, strain).").font(.caption2).foregroundStyle(.secondary)
-                Button("Done") { wm.sendLiftFeel(s, feel: nil) }.font(.caption2)
+                Button("Done") { wm.sendLiftFeel(s, effort: nil) }.font(.caption2)
             }
         }
         .defaultScrollAnchor(demoAnchor)
+        .sheet(isPresented: $ask) { EffortPicker(name: s.lift.name) { e in ask = false; if let e = e { wm.sendLiftFeel(s, effort: e) } } }
     }
 }
 

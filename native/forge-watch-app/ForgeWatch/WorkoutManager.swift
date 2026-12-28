@@ -188,6 +188,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // a watch reads a course a little long, so that comes before the real line.
     @Published private(set) var raceFinish: Double?
     @Published var summary: RunSummary?
+    @Published var runAsk: RunAsk?            // the run just saved, while the watch asks how hard it was
     @Published var error: String?
     // Swim
     @Published var swim: SwimWorkout?
@@ -468,7 +469,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     private func reset() {
         elapsed = 0; hr = nil; hrAt = nil; hrStats = HrStats(); power3 = nil; paceSpeed = nil; distance = 0; stepIndex = 0; target = nil; targetState = .inZone
-        finishedPlan = false; summary = nil; error = nil; paused = false; holding = false
+        finishedPlan = false; summary = nil; runAsk = nil; error = nil; paused = false; holding = false
         swimIdx = 0; swimDist = 0; swimStepStartT = 0; swimStepStartDist = 0; swimSummary = nil; restWarned = false
         lastTick = nil; builderDistance = 0; strydDistance = 0; podSpeed = 0; podBase = nil; gapSinceBase = false; gapAt = nil; gapWristAt = nil; gapWrist = nil; strydHealth = false; healthDist = 0; speedSince = nil; answered = []
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
@@ -570,11 +571,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     // ✓ or 🗑 on the finish screen of a run.
-    func keepRun(_ save: Bool) {
+    // `ask`: he tapped ✓ himself, so the watch asks how hard it was next (saved by itself, Forge on the iPhone asks).
+    func keepRun(_ save: Bool, ask: Bool = false) {
         guard let sum = summary, runChoice == nil else { return }
         runChoice = save
         autoSaveTimer?.invalidate(); autoSaveTimer = nil; autoSaveAt = nil
-        if save { sendRun(sum); WKInterfaceDevice.current().play(.success) }
+        if save { let at = sendRun(sum); WKInterfaceDevice.current().play(.success); if ask { runAsk = RunAsk(at: at, name: sum.name) } }
         summary = nil
         let route = RunTrack.shared.takeRoute()
         guard let s = runSession, let b = runBuilder else { route?.discard(); return }
@@ -897,11 +899,11 @@ struct HrStats {
 extension WorkoutManager {
     // "How did that feel?" from the swim summary → Forge on the phone (queued until the phone app opens), which
     // moves the swim level and logs the swim.
-    func sendSwim(_ s: SwimSummary, feel: String?) {
+    func sendSwim(_ s: SwimSummary, effort: Effort?) {
         let m = pool.yards ? s.distance * 0.9144 : s.distance
         var d: [String: Any] = ["at": s.at, "name": s.name, "level": s.level, "meters": Int(m.rounded()), "secs": Int(s.time.rounded()), "done": s.done]
         if let id = s.id { d["id"] = id }
-        if let f = feel { d["feel"] = f }
+        effort?.add(to: &d)
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["swimDone": json])
         }
@@ -921,7 +923,7 @@ extension WorkoutManager {
     }
 
     // The run's numbers → Forge on the phone (queued until the phone app opens): it shows a run check and asks how it felt.
-    func sendRun(_ s: RunSummary) {
+    @discardableResult func sendRun(_ s: RunSummary) -> Double {
         let at = (Date().timeIntervalSince1970 * 1000).rounded()
         var d: [String: Any] = ["at": at, "start": runStart.timeIntervalSince1970 * 1000,
                                 "name": s.name, "secs": Int(s.time.rounded()), "miles": (s.miles * 100).rounded() / 100]
@@ -961,6 +963,17 @@ extension WorkoutManager {
         }
         if s.time >= 600 { ContextStore.shared.noteRunDone() }
         RunHistory.add(s, at: at / 1000)
+        return at
+    }
+    // How hard the run just saved was: follows it to the phone on its own, like a strength session's.
+    func sendRunEffort(_ a: RunAsk, _ effort: Effort?) {
+        runAsk = nil
+        guard let f = effort else { return }
+        var d: [String: Any] = ["feelOnly": true, "at": a.at]
+        f.add(to: &d)
+        if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
+            PhoneLink.shared.sendInfo(["runDone": json])
+        }
     }
 }
 
@@ -1102,6 +1115,7 @@ extension WorkoutManager {
         var sets = [LiftSet(e: 0, w: 95, reps: 8, rest: 60, warm: true), LiftSet(e: 0, w: 140, reps: 5, rest: 60, warm: true)]
         for _ in 0..<3 { sets.append(LiftSet(e: 0, w: 185, reps: 5, rest: 150, warm: false)) }
         for _ in 0..<3 { sets.append(LiftSet(e: 1, w: 0, reps: 8, rest: 90, warm: false)) }
+        if screen == "effort" { runAsk = RunAsk(at: 0, name: "Threshold 3×8"); return }
         if screen.hasPrefix("race") {   // race | racepush | racemark | racelast | racedone | racesum
             let r = RacePlan(name: "River 10K", dist: 10000, goal: 4140, eff: 0.01165, cp: 212, tau: 60, hrMax: 185, date: nil, unit: 1609.344)
             if screen == "racestart" { demoStart = r; return }
@@ -1315,10 +1329,11 @@ extension WorkoutManager {
 
     // The finished workout → Forge on the phone (queued until the phone app opens): logged as a gym session.
     // The answer to "How did that feel?" for a session already sent (sendLift at the end).
-    func sendLiftFeel(_ s: LiftSummary, feel: String?) {
+    func sendLiftFeel(_ s: LiftSummary, effort: Effort?) {
         defer { liftSummary = nil }
-        guard let f = feel else { return }
-        var d: [String: Any] = ["feelOnly": true, "at": s.at, "start": s.start, "id": s.lift.id, "feel": f]
+        guard let f = effort else { return }
+        var d: [String: Any] = ["feelOnly": true, "at": s.at, "start": s.start, "id": s.lift.id]
+        f.add(to: &d)
         if s.lift.mirror == true { d["mirror"] = true }
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["gymDone": json])
@@ -1455,3 +1470,13 @@ final class RunTrack: NSObject, CLLocationManagerDelegate {
     }
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
 }
+
+// How hard a workout was: 1–10, or not finished (Korey, Dec 28 2026: "add perceived effort from 1-10 after each workout").
+// The phone reads the number against what the session should feel like (js/effort.js).
+enum Effort {
+    case rpe(Int), failed
+    func add(to d: inout [String: Any]) {
+        switch self { case .rpe(let n): d["rpe"] = n; case .failed: d["feel"] = "fail" }
+    }
+}
+struct RunAsk: Equatable { let at: Double; let name: String }

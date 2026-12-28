@@ -36,6 +36,7 @@ import * as H from './history.js';
 import * as GD from './guard.js';
 import { supportRide, supportZone } from './support.js';
 import * as HW from './howwent.js';
+import * as EF from './effort.js';
 import { byId as EX_BY_ID } from './gym/exercises.js';
 import { workingSets as gymWorkingSetsList } from './gym/engine.js';
 const gymWorkingSets = (x) => gymWorkingSetsList(x).length;
@@ -465,7 +466,7 @@ function renderCycCard() {
     <div class="cyc-h"><h3>Your cycling</h3><button class="chip" id="cyc-plan">${fitMode() ? 'Ride length' : ev ? 'Event' : 'Set event'}</button></div>
     <div class="cyc-phase"><span class="ph ph-${ph.phase.split(' ')[0].toLowerCase()}">${phaseTxt}</span><span class="mute">FTP ${settings.ftp} W</span></div>
     <div class="cyc-levels">${C.ZONES.map((z) => `<div class="lv"><div class="lv-bar"><i style="height:${(lv[z] / 10) * 100}%;background:${zoneColor(z === 'Endurance' ? 0.65 : z === 'Tempo' ? 0.82 : z === 'Sweet Spot' ? 0.9 : z === 'Threshold' ? 1 : z === 'VO2 Max' ? 1.15 : 1.4, 'bike')}"></i></div><b>${lv[z].toFixed(1)}</b><span>${z === 'Sweet Spot' ? 'Sweet Sp.' : z === 'VO2 Max' ? 'VO2' : z === 'Anaerobic' ? 'Anaer.' : z}</span></div>`).join('')}</div>
-    <div class="fine" style="margin:2px 0 8px">Levels (1–10) are your fitness in each zone. They move after every ride when you answer “How did that feel?”.</div>
+    <div class="fine" style="margin:2px 0 8px">Levels (1–10) are your fitness in each zone. They move after every ride when you say how hard it was.</div>
     ${f?.ready && !f.dismissed ? ftpCard(f, 'cyc-ftp') : `<div class="fine">${f?.ready ? `FTP check: you dismissed ${f.ftp} W — it’ll ask again if the evidence grows.` : `FTP check: ${f?.need || 'no change — your rides match your FTP.'}`}</div>`}
     <div class="cyc-build wk-pick" id="bike-pick"></div>`;
   renderPicker('bike', $('#bike-pick'));
@@ -558,29 +559,29 @@ function surveyHtml(ride) {
     const ch = c.change;
     const lvl = `<div class="lvl-move">${c.zone} level <b>${ch ? ch.from.toFixed(1) : '–'}</b> → <b class="${ch && ch.to > ch.from ? 'up' : ch && ch.to < ch.from ? 'down' : ''}">${ch ? ch.to.toFixed(1) : '–'}</b></div>
       <div class="fine">${!c.completed ? 'Counted as not completed (held under 70% in the zone, ended early or lowered the intensity) — the next one will be a touch easier.' : ch && ch.to > ch.from ? 'Nice — the next workouts in this zone will step up.' : 'Level holds — repeat work at this level before stepping up.'}</div>`;
-    const lab = c.gaveUp ? FEEL_LABEL.fail : ratingLabel(c.rating);
-    return howCardHtml(had?.an ? null : howAnalysis({ ...how, levels: true, ...(!c.completed && !c.gaveUp ? { notCompleted: true } : {}) }, { eff, feel: had?.feel, label: lab }), { entry: had, eff, title: `Felt ${(C.RATINGS.find((r) => r[0] === c.rating)?.[1] || c.rating).toLowerCase()}`, extra: lvl });
+    const lab = c.gaveUp ? FEEL_LABEL.fail : c.rpe ? `${c.rpe} of 10` : ratingLabel(c.rating);
+    return howCardHtml(had?.an ? null : howAnalysis({ ...how, levels: true, ...(!c.completed && !c.gaveUp ? { notCompleted: true } : {}) }, { eff, feel: had?.feel, label: lab }), { entry: had, eff, title: c.gaveUp ? 'Couldn’t finish' : c.rpe ? `Effort ${c.rpe} of 10` : `Felt ${(C.RATINGS.find((r) => r[0] === c.rating)?.[1] || c.rating).toLowerCase()}`, extra: lvl });
   }
-  const ask = `<h3 class="hw-q">How did that feel?</h3><p class="fine" style="margin-top:0">This workout was <b>${c.zone} level ${c.level.toFixed(1)}</b>. Your answer moves your level (now ${C.currentLevels(cyc().levels)[c.zone].toFixed(1)}) — it’s how Forge picks what’s next.</p>
-    <div class="cyc-rate">${C.RATINGS.map(([k, t, sub], i) => `<button class="cyc-rb r${i}" data-rate="${k}"><b>${t}</b><span>${sub}</span></button>`).join('')}</div>`;
+  ui.feelMeta = { ...(ui.feelMeta || {}), [key]: { ...meta, id: ride.id, zoneRide: true } };
+  const ask = `<h3 class="hw-q">${HOW_HARD}</h3><p class="fine" style="margin-top:0">The whole ride, not the hardest minute. This was <b>${c.zone} level ${c.level.toFixed(1)}</b>, and your answer moves your level (now ${C.currentLevels(cyc().levels)[c.zone].toFixed(1)}).</p>${feelButtons(key)}`;
   return howCardHtml(howAnalysis(how, { eff }), { eff, ask, id: 'survey' });
 }
 // What a zone-ride rating is called in "How it went" (its own words, not the Too easy / Good / Hard it counts as).
 const ratingLabel = (rating) => (rating === 'hard' ? 'Hard (just right)' : C.RATINGS.find((r) => r[0] === rating)?.[1] || null);
 // gaveUp = he answered "Couldn't finish" (Train-tab card); otherwise "not completed" comes from the ride's numbers
 // (under 70% in the zone, stopped before 90% of the work, intensity turned down) and is worded from them.
-async function rateRide(ride, rating, quiet, label = null, gaveUp = false) {
+async function rateRide(ride, rating, quiet, label = null, gaveUp = false, rpe = null) {
   const s = ride.summary, c = s.cyc;
   const done = howOfRide(ride).done;
   const completed = !gaveUp && (done ?? 1) >= 0.9 && (s.compliance == null || s.compliance >= 70) && (c.bias ?? 100) >= 97;
   const u = C.updateLevels(cyc().levels, { zone: c.zone, level: c.level, rating, completed });
   cyc().levels = u.levels; saveCyc();
-  Object.assign(c, { rating, completed, change: u.change, ...(gaveUp ? { gaveUp: true } : {}) });
+  Object.assign(c, { rating, completed, change: u.change, ...(rpe ? { rpe } : {}), ...(gaveUp ? { gaveUp: true } : {}) });
   await store.putRide(ride); sync.pushRide(settings, ride);
   history = history.map((h) => (h.id === ride.id ? { ...h, summary: { ...h.summary, cyc: c } } : h));
   store.saveHistory(history);
   const feel = !completed ? 'fail' : { easy: 'easy', moderate: 'good', hard: 'good', 'very-hard': 'hard', 'all-out': 'hard' }[rating] || 'good';
-  recordFeel({ key: 'f' + ride.id, sport: 'bike', name: ride.name, feel, at: ride.startedAt, secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null,
+  recordFeel({ key: 'f' + ride.id, sport: 'bike', name: ride.name, ...(rpe ? { rpe, feel: completed ? null : 'fail' } : { feel }), at: ride.startedAt, secs: s.secs, avgHr: s.avgHr, powerTss: s.np || s.avgPower ? s.tss : null,
     how: { ...howOfRide(ride), levels: true, ...(!completed && !gaveUp ? { notCompleted: true } : {}) },
     feelLabel: gaveUp ? FEEL_LABEL.fail : label || ratingLabel(rating), ...(!completed && !gaveUp ? { said: label || ratingLabel(rating) } : {}) }, true);
   if (!quiet) showSummary(ride);
@@ -1153,8 +1154,8 @@ function showSummary(ride) {
     $('#summary').hidden = true;
   };
   $('#set-ftp')?.addEventListener('click', () => applyFtp(Math.round(s.best1 * 0.75), 'ramp test'));
-  $$('[data-rate]', $('#sum-body')).forEach((b) => (b.onclick = () => rateRide(ride, b.dataset.rate)));
-  bindFeel($('#sum-body'), () => showSummary(ride));
+  // The stored copy is the one that gets the rating: show that.
+  bindFeel($('#sum-body'), async () => showSummary((await store.getRide(ride.id)) || ride));
   if (fc) bindFtpCard($('#sum-body'), fc, () => showSummary(ride));
 }
 $('#sum-close').onclick = () => { $('#summary').hidden = true; };
@@ -1301,7 +1302,7 @@ function historyData(weeks) {
   const byDay = actsByDate(from, today);
   const strain = strainByDay(Date.parse(from + 'T00:00:00'));
   const wl = {};
-  for (const list of Object.values(strain)) for (const w of list) wl[w.key] = { ...SX.workoutLoad(w, hb), feel: w.feel };
+  for (const list of Object.values(strain)) for (const w of list) wl[w.key] = { ...SX.workoutLoad(w, hb), feel: w.feel, rpe: w.rpe };
   const prs = {};
   try { for (const x of PGM.liftStats(gym.allSessions(), gym.bodyWeightLb()).recentPRs) (prs[x.t] ||= []).push(`${x.name}: ${x.text}`); } catch (e) {}
   const RT = T.RACES[raceType()], race = { short: RT.short, sports: RT.sports, dist: RT.dist, fit: !!RT.fit };
@@ -1317,7 +1318,7 @@ function historyData(weeks) {
       const sport = a.kind === 'gym' || a.kind === 'tonal' ? 'strength' : a.kind;
       const forEff = a.h || { sport: 'strength', muscleSets: /leg|lower|glute|squat/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Quads: 1 } : /upper|arm|chest|back|shoulder/i.test(`${a.tonal.targetArea || ''} ${a.tonal.name || ''}`) ? { Back: 1 } : {} };
       const info = actInfo(a, planOf.get(a) || null);
-      return { a, key, sport, info, at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel,
+      return { a, key, sport, info, at: a.h?.startedAt || Date.parse(a.tonal.start), item: planOf.get(a) || null, load: L.load, feel: L.feel, rpe: L.rpe,
         secs: a.h?.summary?.secs || a.tonal?.durationSec || 0, effect: H.effectOf(info.cat && !info.fromPlan ? { ...forEff, planCat: info.cat } : forEff, { ftp: settings.ftp, cp: settings.cp, ...hb, race }),
         gain: H.gainOf(L.load), prs: a.h?.source === 'gym' ? prs[a.h.startedAt] || [] : [] };
     }).sort((x, y) => y.at - x.at);
@@ -1355,7 +1356,7 @@ function renderHistory() {
     const stats = (r.stats = (h ? histStats(h) : `Tonal · ${esc(r.a.meta)}`) + (I.aka && I.aka !== I.name ? ` · “${esc(I.aka)}”` : ''));
     const plan = r.item && standIn(r.a, r.item) ? `<div class="h-plan extra">Instead of: ${esc(P.sessionName(r.item))}</div>`
       : r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}${I.fromPlan ? ' <span class="h-from">· name and description from your plan</span>' : ''}</div>` : '<div class="h-plan extra">Extra session</div>';
-    const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}` : ''}</div>` : '';
+    const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · ${r.rpe ? `effort ${r.rpe}` : `felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}`}` : ''}</div>` : '';
     const prs = r.prs.length ? `<div class="h-pr">★ ${r.prs.slice(0, 3).map(esc).join(' · ')}</div>` : '';
     return `<${tag} class="card hcard"${attr}><div class="row1"><b>${esc(I.name)}</b><span class="meta">${time}</span></div>
       <div class="meta">${stats}</div>${infoHtml(I)}${plan}<div class="h-eff"><b>${esc(r.effect.label)}</b> — ${esc(r.effect.why)}</div>${gain}${prs}</${tag}>`;
@@ -2888,7 +2889,7 @@ function watchGymDone(x) {
     const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id)
       || gym.overlapsMirrored({ at: x.at, start: x.start }) || gym.sessionAround(x.start || x.at);
     if (!s && Date.now() - x.at < 12 * 3600e3) throw new Error('its session isn’t here yet');      // tried again
-    if (s && x.feel && T.FEELS.some(([k]) => k === x.feel)) { recordFeel({ key: 'f' + s.id, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true); renderRateCard(); }
+    if (s && answerOf(x)) { recordFeel({ key: 'f' + s.id, sport: 'strength', ...answerOf(x), at: s.startedAt, name: s.name }, true); renderRateCard(); }
     return;
   }
   // A session started on the phone and mirrored on the watch, finished on the watch: one session, the phone's.
@@ -2901,7 +2902,7 @@ function watchGymDone(x) {
   if (!m) { const p = gym.overlapsMirrored(x); if (p) { gym.patchSessionHr({ id: p.id, avgHr: x.avgHr, maxHr: x.maxHr }); toast('Your watch workout matched the session you finished on the phone — heart rate added, not logged twice'); return; } }
   if (m) {
     // The watch asks how it felt and sends the answer on its own (feelOnly); until then the Train-tab card asks.
-    if (x.feel && T.FEELS.some(([k]) => k === x.feel)) recordFeel({ key: 'f' + m.id, sport: 'strength', feel: x.feel, at: m.startedAt, name: m.name }, true);
+    if (answerOf(x)) recordFeel({ key: 'f' + m.id, sport: 'strength', ...answerOf(x), at: m.startedAt, name: m.name }, true);
     toast(`${m.name} finished on your watch — saved`);
     renderRateCard(); return;
   }
@@ -2909,7 +2910,7 @@ function watchGymDone(x) {
   if (!s) return;
   setTimeout(checkPlan, 1500);
   const key = 'f' + s.id;
-  if (x.feel && T.FEELS.some(([k]) => k === x.feel)) recordFeel({ key, sport: 'strength', feel: x.feel, at: s.startedAt, name: s.name }, true);
+  if (answerOf(x)) recordFeel({ key, sport: 'strength', ...answerOf(x), at: s.startedAt, name: s.name }, true);
   toast(`${s.name} saved from your watch — added to today’s strain`);
   renderRateCard();
 }
@@ -2922,6 +2923,18 @@ function raceResult(r) {
   return `${what}: finished in ${fmtRace(Math.round(r.finish))}, ${d === 0 ? `right on your goal of ${goal}` : `${by} ${d < 0 ? 'under' : 'over'} your goal of ${goal}`}.`;
 }
 function watchRunDone(x) {
+  // His effort, picked on the watch after saving the run: for the run already here (or tried again once it is).
+  if (x.feelOnly) {
+    const r = (settings.runLog || []).find((y) => Math.abs(y.at - x.at) < 2000), ans = answerOf(x);
+    if (!r) { if (Date.now() - x.at < 12 * 3600e3) throw new Error('its run isn’t here yet'); return; }
+    if (!ans) return;
+    const key = 'wr' + r.at, near = fbState().find((f) => f.sport === 'run' && Math.abs(f.at - r.start) < 30 * 60e3);
+    if (near && EF.valid(near.rpe)) return;      // already answered here
+    const m = { key: near?.key || key, sport: 'run', name: (r.wk && r.wk.name) || runIdOf(r).name, at: r.start, comp: r.comp, under: r.under, over: r.over, drift: r.drift, secs: r.secs, avgHr: r.avgHr, powerTss: watchRunTss(r), how: howOfRun(r) };
+    recordFeel({ ...m, ...ans }, true); renderRateCard(); renderHistory();
+    if (ui.runSheet?.key === key && !$('#sheet').hidden) ui.runSheet.show();      // the question is up here: show the answer
+    return;
+  }
   // Once by its id — and a run the watch sends again (from its own run record, `recovered`) is skipped when one
   // starting within 10 min is already logged, from the watch or Strava.
   // A recovered copy's start comes from moving time (pauses left out), so it's matched by its end (same moment as the
@@ -2961,6 +2974,7 @@ function watchRunDone(x) {
     ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp }, true)}
     ${feelCardHtml(meta, eff)}
     ${fbState().some((f) => f.key === key) ? '<div class="btnrow"><button class="btn" data-close>Done</button></div>' : ''}`, (b) => bindFeel(b, show));
+  ui.runSheet = { key, show };
   show();
 }
 
@@ -3055,10 +3069,17 @@ function recordFeel(f, quiet) {
     ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}), ...(hw.rep ? { room: hw.rep.room } : {}) };
   const an = f.how && f.feel !== 'skip' ? howAnalysis(f.how, { reVs: entry.reVs }) : null;
   if (an?.intended) entry.int = an.intended;
+  if (EF.valid(f.rpe)) {
+    // The number, what the session should have felt like, and the answer the learning works with.
+    const x = { sport: f.sport, int: an?.intended || null, cat: hw.cat || hw.zone || null, secs: f.secs || hw.secs || 0, test: !!hw.test };
+    entry.rpe = Math.round(f.rpe); entry.exp = EF.expected(x); if (x.test || x.cat === 'Test') entry.test = true;
+    if (!f.feel) f = { ...f, feel: EF.feelOf(entry.rpe, x) };
+    entry.feel = f.feel; f.feelLabel ||= `${entry.rpe} of 10`;
+  }
   list.push(entry);
   settings.fb = list.sort((a, b) => a.at - b.at).slice(-120);
   if (an) {
-    const a = howAnalysis(f.how, { reVs: entry.reVs, feel: f.feel, label: f.feelLabel, state: T.feedbackState(settings.fb, f.sport) });
+    const a = howAnalysis(f.how, { reVs: entry.reVs, feel: f.feel, label: f.feelLabel, rpe: entry.rpe, state: T.feedbackState(settings.fb, f.sport) });
     entry.an = { match: a.match, intended: a.intended, text: a.text, matchText: a.matchText, v: a.vote };
   }
   let msg = '';
@@ -3067,11 +3088,12 @@ function recordFeel(f, quiet) {
     const st = swimState();
     const u = T.swimAdapt(st, { feel: f.feel, done: f.done ?? 1 });
     Object.assign(st, u.state); msg = u.msg;
-    const l = st.log.find((x) => 'sw' + x.at === f.key); if (l) l.feel = f.feel;
+    const l = st.log.find((x) => 'sw' + x.at === f.key); if (l) { l.feel = f.feel; if (entry.rpe) l.rpe = entry.rpe; }
+    ui.swimMsg = u.msg || '';
   }
   triCache.at = 0;
   saveCyc();
-  if (!quiet) toast(msg || (f.feel === 'skip' ? 'Skipped' : `Thanks — ${FEEL_LABEL[f.feel].toLowerCase()} noted`));
+  if (!quiet) toast(msg || (f.feel === 'skip' ? 'Skipped' : entry.rpe ? `Effort ${entry.rpe} noted` : `Thanks — ${FEEL_LABEL[f.feel].toLowerCase()} noted`));
   renderFocus(); if (ui.view === 'race') renderRaceTab();
 }
 function effortFields(f) {
@@ -3089,33 +3111,53 @@ function runCheckHtml(x, merged = false) {
     <div class="rc-grid">${x.comp != null ? `<div><b>${x.comp}%</b><span>on target ±${RUN_PCT}%</span></div><div><b>${x.under ?? 0}% / ${x.over ?? 0}%</b><span>under / over</span></div>` : ''}${x.avgHr ? `<div><b>${x.avgHr}</b><span>avg bpm</span></div>` : ''}${x.drift != null ? `<div><b>${x.drift > 0 ? '+' : ''}${x.drift}%</b><span>HR drift</span></div>` : ''}</div>
     ${v.lines.map((l) => `<p class="fine" style="margin:6px 0 0">${esc(l)}</p>`).join('')}</div>`;
 }
+// "How hard was it?" 1 to 10, one tap, after every run, ride, swim and strength session (js/effort.js).
+const effortWord = (f) => (EF.valid(f?.rpe) ? `${f.rpe} of 10` : FEEL_LABEL[f?.feel] || '');
 function feelButtons(key) {
-  return `<div class="feel-row">${T.FEELS.map(([k, t]) => `<button class="feel-b f-${k}" data-feel="${k}" data-key="${esc(key)}">${t}</button>`).join('')}</div>`;
+  const k = esc(key);
+  return `<div class="rpe" role="group" aria-label="How hard was it, 1 to 10">${Array.from({ length: 10 }, (_, i) => `<button class="rpe-b" data-rpe="${i + 1}" data-key="${k}" aria-label="${i + 1}, ${EF.WORD[i + 1].toLowerCase()}"><b>${i + 1}</b>${stone(8 + i * 4, false)}</button>`).join('')}</div>
+    <div class="rpe-w"><span>1 barely moving</span><span>5 some work</span><span>10 everything</span></div>
+    <button class="linkbtn rpe-no" data-feel="fail" data-key="${k}">I couldn’t finish it</button>`;
 }
+const HOW_HARD = 'How hard was it?';
 function feelCardHtml(w, eff = null) {
   const had = fbState().find((f) => f.key === w.key);
   ui.feelMeta = { ...(ui.feelMeta || {}), [w.key]: w };
-  if (w.how) return howCardHtml(had?.an ? null : howAnalysis(w.how, { eff, feel: had?.feel }), { entry: had, eff, ask: `<h3 class="hw-q">How did that feel?</h3>${feelButtons(w.key)}` });
-  if (had) return `<div class="card survey done"><h3>Felt ${FEEL_LABEL[had.feel]?.toLowerCase() || 'noted'}</h3><div class="fine">Forge uses this to set your next ${w.sport === 'run' ? 'runs' : w.sport === 'swim' ? 'swims' : 'rides'}.</div></div>`;
-  return `<div class="card survey"><h3>How did that feel?</h3><p class="fine" style="margin-top:0">Your answer shapes what Forge gives you next.</p>${feelButtons(w.key)}</div>`;
+  if (w.how) return howCardHtml(had?.an ? null : howAnalysis(w.how, { eff, feel: had?.feel }), { entry: had, eff, ask: `<h3 class="hw-q">${HOW_HARD}</h3>${feelButtons(w.key)}` });
+  if (had) return `<div class="card survey done"><h3>${EF.valid(had.rpe) ? `Effort ${had.rpe} of 10` : `Felt ${FEEL_LABEL[had.feel]?.toLowerCase() || 'noted'}`}</h3><div class="fine">Forge uses this to set your next ${w.sport === 'run' ? 'runs' : w.sport === 'swim' ? 'swims' : 'rides'}.</div></div>`;
+  return `<div class="card survey"><h3>${HOW_HARD}</h3><p class="fine" style="margin-top:0">The whole session, not the hardest minute. It shapes what Forge gives you next.</p>${feelButtons(w.key)}</div>`;
 }
 function bindFeel(root, after) {
-  root.querySelectorAll('[data-feel]').forEach((b) => (b.onclick = async (e) => {
+  root.querySelectorAll('[data-feel], [data-rpe]').forEach((b) => (b.onclick = async (e) => {
     e.stopPropagation();
-    const key = b.dataset.key, feel = b.dataset.feel, meta = ui.feelMeta?.[key];
+    const key = b.dataset.key, rpe = b.dataset.rpe ? +b.dataset.rpe : null, feel = b.dataset.feel || null, meta = ui.feelMeta?.[key];
     if (!meta) return;
     if (feel !== 'skip' && b.closest('#rate-card')) (ui.rateShown ||= new Set()).add(key);
     // A Forge ride with a zone level goes through the cycling levels too.
-    if (meta.zoneRide && feel !== 'skip') {
-      const ride = (await store.getRide(meta.id)) || (await sync.getRemoteRide(settings, meta.id).catch(() => null));
-      if (ride?.summary?.cyc?.zone && !ride.summary.cyc.rating) {
-        const rating = { easy: 'easy', good: 'moderate', hard: 'very-hard', fail: 'all-out' }[feel];
-        await rateRide(ride, rating, true, FEEL_LABEL[feel], feel === 'fail'); toast(`Thanks — ${FEEL_LABEL[feel].toLowerCase()} noted`); renderRateCard(); after?.(); return;
-      }
-    }
-    recordFeel({ ...meta, feel }); after?.();
+    const ride = meta.zoneRide && feel !== 'skip' ? (await store.getRide(meta.id)) || (await sync.getRemoteRide(settings, meta.id).catch(() => null)) : null;
+    const undo = undoAnswer(ride, () => { ui.rateShown?.delete(key); after?.(); });
+    if (ride?.summary?.cyc?.zone && !ride.summary.cyc.rating) await rateRide(ride, rpe ? EF.ratingOf(rpe, howAnalysis(howOfRide(ride))?.intended) : 'all-out', true, rpe ? `${rpe} of 10` : FEEL_LABEL.fail, !rpe, rpe);
+    else recordFeel({ ...meta, ...(rpe ? { rpe, feel: null } : { feel }) }, true);
+    if (feel !== 'skip') sayAnswer(key, undo); else toast('Skipped');
+    renderRateCard(); after?.();
   }));
 }
+// "Effort 7: hard", with Undo: ten small numbers and a sweaty thumb.
+function sayAnswer(key, undo) {
+  const f = fbState().find((x) => x.key === key); if (!f) return;
+  toast(`${EF.valid(f.rpe) ? `Effort ${f.rpe}: ${EF.WORD[f.rpe].toLowerCase()}` : 'Noted: you couldn’t finish it'}${ui.swimMsg ? `. ${ui.swimMsg}` : ''}`, { label: 'Undo', fn: undo }); ui.swimMsg = '';
+}
+// Everything an answer changes (the answers, the swim level, the cycling levels, the ride's own rating), as it was.
+function undoAnswer(ride, after) {
+  const was = JSON.stringify({ fb: fbState(), swim: settings.swim || null, levels: cyc().levels || null }), rc = ride?.summary?.cyc ? JSON.stringify(ride.summary.cyc) : null;
+  return async () => {
+    const w = JSON.parse(was); settings.fb = w.fb; if (w.swim) settings.swim = w.swim; cyc().levels = w.levels;
+    if (rc) { ride.summary.cyc = JSON.parse(rc); await store.putRide(ride); sync.pushRide(settings, ride); history = history.map((h) => (h.id === ride.id ? { ...h, summary: { ...h.summary, cyc: ride.summary.cyc } } : h)); store.saveHistory(history); }
+    triCache.at = 0; saveCyc(); renderFocus(); renderRateCard(); renderList(); if (ui.view === 'race') renderRaceTab(); after?.();
+  };
+}
+// The watch's answer ({ rpe } or feel 'fail'; an older watch app sends the old feel words): what recordFeel takes.
+const answerOf = (x) => (EF.valid(x.rpe) ? { rpe: Math.round(x.rpe), feel: null } : T.FEELS.some(([k]) => k === x.feel) ? { feel: x.feel } : null);
 const watchRunNear = (h) => {
   if (h.sport !== 'run') return {};
   const r = (settings.runLog || []).find((x) => Math.abs(x.start - h.startedAt) < 30 * 60e3);
@@ -3146,9 +3188,9 @@ function renderRateCard() {
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(list.map((x) => [x.key, x])) };
   const when = (t) => { const d = Math.round((P.dayNum(P.iso()) - P.dayNum(P.iso(new Date(t))))); return d === 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString([], { weekday: 'long' }); };
   const reTxt = (e) => (e ? ` · relative effort ${e.re}${e.k === 'high' ? ' (high for the watts)' : e.k === 'low' ? ' (low for the watts)' : ''}` : '');
-  el.innerHTML = `<div class="fc-head"><span class="fc-title">${list.length ? `How did ${list.length > 1 ? 'these' : 'that'} feel?` : 'How it went'}</span><span class="meta">Forge learns from it</span></div>
-    ${done.map((f) => `<div class="rate-it hw-done"><div class="ri-n">${esc(f.name || 'Workout')}<span class="meta"> · ${when(f.at)} · you said ${esc((FEEL_LABEL[f.feel] || f.feel).toLowerCase())}</span><button class="linkbtn ri-skip" data-hw-close="${esc(f.key)}" aria-label="Close">✕</button></div>${howBody(f.an, f.an)}</div>`).join('')}
-    ${list.map((x) => { const a = x.how ? howAnalysis(x.how, { eff: effortOf(x.sport, x) }) : null; return `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${reTxt(effortOf(x.sport, x))}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${a?.text ? `<p class="fine hw-text">${esc(a.text)}</p>` : ''}${feelButtons(x.key)}</div>`; }).join('')}`;
+  el.innerHTML = `<div class="fc-head"><span class="fc-title">${list.length ? HOW_HARD : 'How it went'}</span><span class="meta">Forge learns from it</span></div>
+    ${done.map((f) => `<div class="rate-it hw-done"><div class="ri-n">${esc(f.name || 'Workout')}<span class="meta"> · ${when(f.at)} · you said ${esc(effortWord(f).toLowerCase())}</span><button class="linkbtn ri-skip" data-hw-close="${esc(f.key)}" aria-label="Close">✕</button></div>${howBody(f.an, f.an)}</div>`).join('')}
+    ${list.slice(0, 1).map((x) => { const a = x.how ? howAnalysis(x.how, { eff: effortOf(x.sport, x) }) : null; return `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${reTxt(effortOf(x.sport, x))}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${a?.text ? `<p class="fine hw-text">${esc(a.text)}</p>` : ''}${feelButtons(x.key)}</div>`; }).join('')}${list.length > 1 ? `<p class="fine">Then ${list.slice(1).map((x) => esc(x.name)).join(' and ')}.</p>` : ''}`;
   bindFeel(el);
   el.querySelectorAll('[data-hw-close]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); ui.rateShown?.delete(b.dataset.hwClose); renderRateCard(); }));
 }
@@ -3240,10 +3282,10 @@ function actFeelMeta(key, sport) {
   const h = allActivities().find((x) => actKey(x) === key && actSport(x) === sport);
   return h ? { how: howOfAct(h, true), ...effortInput(h) } : {};
 }
-function howAnalysis(how, { eff = null, reVs = undefined, feel = null, label = null, state = null } = {}) {
+function howAnalysis(how, { eff = null, reVs = undefined, feel = null, label = null, state = null, rpe = null } = {}) {
   if (!how) return null;
   return HW.analyse({ ...how, hrMax: hrBounds().max, re: eff?.re ?? null, reVs: reVs !== undefined ? reVs : eff?.vs ?? null,
-    feel: feel && feel !== 'skip' ? feel : null, feelLabel: label, state });
+    feel: feel && feel !== 'skip' ? feel : null, feelLabel: label, state, rpe });
 }
 // The answer part: a short verdict and the sentence on what Forge does with it.
 const howBody = (text, ans) => `${text?.text ? `<p class="hw-text">${esc(text.text)}</p>` : ''}${ans?.matchText ? `<p class="hw-match m-${ans.match}"><b>${esc(HW.MATCH_WORD[ans.match] || '')}.</b> ${esc(ans.matchText)}</p>` : ''}`;
@@ -3268,10 +3310,10 @@ function howForAct(h, I = null) {
   const k = actKey(h), sport = actSport(h);
   const f = fbState().find((x) => x.key === k) || fbState().find((x) => x.sport === sport && Math.abs(x.at - h.startedAt) < 30 * 60e3);
   if (!f || f.feel === 'skip' || !FEEL_LABEL[f.feel]) return '';
-  const title = `How it went · you said ${(f.said || FEEL_LABEL[f.feel]).toLowerCase()}`;
+  const title = `How it went · you said ${(f.said || effortWord(f)).toLowerCase()}`;
   if (f.an?.matchText) return howCardHtml(null, { entry: f, title });
   const how = howOfAct(h, !I, I);
-  const a = how && howAnalysis(f.said ? { ...how, notCompleted: true } : how, { reVs: f.reVs ?? null, feel: f.feel, label: f.said || null });
+  const a = how && howAnalysis(f.said ? { ...how, notCompleted: true } : how, { reVs: f.reVs ?? null, feel: f.feel, label: f.said || (EF.valid(f.rpe) ? effortWord(f) : null), rpe: f.rpe ?? null });
   return a ? howCardHtml(a, { entry: f, title }) : '';
 }
 function strainWorkouts(dayIso = P.iso()) {
@@ -3281,7 +3323,7 @@ function strainWorkouts(dayIso = P.iso()) {
 function strainByDay(from, only = null) {
   const fb = fbState();
   const byKey = new Map(fb.map((f) => [f.key, f]));
-  const feelFor = (key, sport, at) => (byKey.get(key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3))?.feel;
+  const feelFor = (key, sport, at) => (byKey.get(key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3)) || null;
   const out = {};
   const dayOf = (t) => { if (!t || t < from) return null; const d = P.iso(new Date(t)); return only && d !== only ? null : d; };
   const push = (d, w) => (out[d] ||= []).push(w);
@@ -3292,7 +3334,7 @@ function strainByDay(from, only = null) {
     if (h.source === 'gym') Object.assign(w, { sets: x.sets, volume: x.volume });
     else if (h.source === 'strava') { if (x.tssFrom === 'power') w.powerTss = x.tss; else if (x.tssFrom === 'relative effort') w.effort = x.tss; }
     else if (h.source !== 'forge-swim' && x.tss && (x.np || x.avgPower)) w.powerTss = x.tss;
-    w.feel = feelFor(key, sport, h.startedAt);
+    const f = feelFor(key, sport, h.startedAt); w.feel = f?.feel; w.rpe = f?.rpe; w.exp = f?.exp;
     push(d, w);
   }
   for (const t of tonal.cached()?.workouts || []) {
@@ -3357,7 +3399,7 @@ function strainSheet() {
       <div class="sx-side"><div class="sx-state s-${day.standing.state}">${day.standing.text}</div>
         <div class="fine">${esc(day.target.why)}${ui.strainPlanned ? '' : ' Nothing on the calendar today.'}${x?.usual ? ' The target includes a usual day’s moving about.' : ''}</div>${stressLine}</div></div>
     ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row${r.extra ? ' sx-extra' : ''}"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${r.extra ? '' : `${fmtDur(r.secs || 0)} · `}${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
-      ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How did it feel? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
+      ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How hard was it? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
       : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}
     <p class="fine">Strain runs 0–21: today’s training load from power, heart rate, sets × weight and how it felt${x ? ', plus everyday movement and stress from Apple Health' : ''}. The target comes from today’s plan and your readiness.${x ? '' : nativeHealth() && lastHealthSync() ? '' : ' In the Forge iPhone app it also builds through the day from your active calories and stress.'}</p>
     <div class="btnrow"><button class="btn ghost" data-close>Done</button></div></div>`, (b) => {
@@ -3844,11 +3886,11 @@ function swimSheet(w, whyToday) {
     <ol class="swim-sets">${w.sets.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
     ${whyBlock(whyToday, w.why)}
     <p class="fine">${watchLink() ? 'On your Apple Watch: Forge → Pool swim → pick this swim. The watch counts lengths, moves you through the set and times the rests.' : 'In the Forge iPhone app this swim is also on your Apple Watch (Forge → Pool swim).'} Freestyle, breaststroke and sidestroke only.</p>
-    <div class="fc-title" style="margin-top:10px">Swam it without the watch? How did it feel?</div>${feelButtons(key)}
+    <div class="fc-title" style="margin-top:10px">Swam it without the watch? How hard was it?</div>${feelButtons(key)}
     <div class="btnrow"><button class="btn" id="swim-cal">Add to calendar</button><button class="btn ghost" data-close>Done</button></div>`, (b) => {
     $('#swim-cal', b).onclick = () => calendarSheet([w.id]);
-    b.querySelectorAll('[data-feel]').forEach((x) => (x.onclick = () => {
-      logSwim({ name: w.name, id: w.id, level: w.level, meters: w.meters, secs: w.minutes * 60, at: Date.now(), done: 1, feel: x.dataset.feel });
+    b.querySelectorAll('[data-feel], [data-rpe]').forEach((x) => (x.onclick = () => {
+      logSwim({ name: w.name, id: w.id, level: w.level, meters: w.meters, secs: w.minutes * 60, at: Date.now(), done: 1, ...(x.dataset.rpe ? { rpe: +x.dataset.rpe } : { feel: x.dataset.feel }) });
       closeSheet();
     }));
   });
@@ -3860,8 +3902,9 @@ function logSwim(x) {
   const sw = byIdSafe(swimRef(x));
   st.log.push({ at: x.at, name: x.name, id: x.id, ...(x.watch ? { watch: true } : {}), wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
   st.log = st.log.slice(-200);
-  if (x.feel) recordFeel({ key: 'sw' + x.at, sport: 'swim', name: x.name, feel: x.feel, done: x.done ?? 1, at: x.at });
-  else { saveCyc(); renderFocus(); toast('Swim saved — tell Forge how it felt on Today'); }
+  const ans = answerOf(x);
+  if (ans) recordFeel({ key: 'sw' + x.at, sport: 'swim', name: x.name, ...ans, done: x.done ?? 1, at: x.at, secs: x.secs });
+  else { saveCyc(); renderFocus(); toast('Swim saved. Tell Forge how hard it was on Today'); }
   renderHistory?.();
   if (x.watch) pushStravaSoon();   // its 20 min wait starts now
 }
@@ -4127,7 +4170,7 @@ function renderRaceTab() {
         <li><b>Hard sessions are spaced</b> (the hard-session guard, today only): about 48 h between hard sessions (VO2, threshold, long race-pace work, races), two a week by default — a third only on the bike on a green day — never 3 hard days in a row, 72 h between hard runs on an amber day, no heavy legs in the 24 h before a key run, and the first nights of a night hitch (and the day after a swap back to days) no harder than productive. When a rule fires Today says which rule and why: a hard session in the same sport the day before, heavy legs or a full week take one notch off; a night start, a swap day or a hard session in the other sport only cap it at productive, so the same reason never costs two notches. On a green day with nothing in the way, Today says why it’s pushing. Long runs stay within about 10% of your recent longest (rounded up to the next 5 min). A missed key session is made up only where it keeps its spacing — the next day is fine after a hard session in the other sport (a notch easier) — else its race-power minutes go into the weekend’s long session.</li>
         <li><b>Only very low readiness</b> (under 35) or possible illness swaps a ride or run for an easy one. Low readiness alone doesn’t cancel anything — you’ll be told to stay at the bottom of the range.</li>
         <li><b>${has('bike') && has('run') ? 'Long ride and long run' : has('run') ? 'The long run' : 'The long ride'}</b> grow${has('bike') && has('run') ? '' : 's'} from your longest recent one (${[has('bike') && '+20 min ride', has('run') && '+10 min run'].filter(Boolean).join(', ')} each time), capped at the phase target (${[has('bike') && `${T.fmtMin(Tg.bike.long)} ride`, has('run') && `${T.fmtMin(Tg.run.long)} run`].filter(Boolean).join(', ')} now).</li>
-        <li><b>Your feedback</b> (“How did that feel?” after every workout, plus how runs went against the ±8% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
+        <li><b>Your feedback</b> (your effort from 1 to 10 after every workout, plus how runs went against the ±8% power range and your heart-rate drift) adjusts things <b>slowly — no big jumps either way</b>. One great or awful day changes nothing; it takes 3 workouts in a sport pointing the same way to start, and each further one adds a little, up to at most +15 min on the long ride, +10 min on the long run, 2% race-run power and one notch on quality rides (that notch only after 5–6 agree). A workout you couldn’t finish eases things a touch straight away. Ride levels move at most half a level per ride, the swim level one at a time after a few swims agree.</li>
         <li><b>Quality runs move on</b> as you handle them: each step adds 1% power (half that on VO2 repeats), and from step 2 one more rep — up to ${RP.MAX_STEP[pushSetting()]} step${RP.MAX_STEP[pushSetting()] === 1 ? '' : 's'} on your setting. Forge goes by your answer and by your heart rate on the work intervals, not the whole-run average. A struggle takes one step back, and a new CP starts the steps again. Rate your runs: an unrated one doesn’t count.</li>
         <li><b>Runs</b> use your Stryd CP: easy &lt; 80%, steady 77%${RT.run ? `, ${RT.short} race power ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}%` : ''}.${has('bike') && has('run') ? ' Bricks are two separate workouts — ride, change, then start the run.' : ''}</li>
       </ul>`}
@@ -5054,7 +5097,7 @@ gym.init({
   beep, say, keepAwake, releaseWake: () => { if (session) return; try { wakeLock?.release(); } catch (e) {} wakeLock = null; },
   // "How did that feel?" in the gym summary right after a session (feeds strain and learning).
   stravaRow: (key) => stravaRowHtml(key),
-  feelAsk: (meta) => { ui.feelMeta = { ...(ui.feelMeta || {}), [meta.key]: meta }; return fbState().some((f) => f.key === meta.key) ? '' : `<div class="card survey"><h3>How did that feel?</h3><p class="fine" style="margin-top:0">It adds to today’s strain and shapes what Forge gives you next.</p>${feelButtons(meta.key)}</div>`; },
+  feelAsk: (meta) => { ui.feelMeta = { ...(ui.feelMeta || {}), [meta.key]: meta }; return fbState().some((f) => f.key === meta.key) ? '' : `<div class="card survey"><h3>${HOW_HARD}</h3><p class="fine" style="margin-top:0">The whole session, not the hardest set. It adds to today’s strain and shapes what Forge gives you next.</p>${feelButtons(meta.key)}</div>`; },
   bindFeel: (root, after) => bindFeel(root, after),
   watchLink: () => watchLink(),
   raceShort: () => T.raceOf(raceType()).short,
