@@ -6,7 +6,7 @@
 // - 1–3 reps left is where strength grows with the least fatigue (Robinson 2025; Refalo 2022), so 2 left = the same again, 1 left = the same weight.
 // - Close to failure people are right to within a rep (Refalo 2023: 0.65 off at 1–3 left); far from it they are not (Zourdos 2021)
 //   and they mostly say too few (Halperin 2021: by about 1). So the scale stops at 3+, and 3+ counts as 4 — and as more each time
-//   it is said again on the next set (`run`): then the weight really is light, and the steps get bigger.
+//   it is said again on the next set (`run`): the steps get bigger from the second time on, the estimate from the third.
 // - The next set is about a rep harder at the same weight, so one 3+ at a weight he knows is a small thing: one step when that
 //   is 5% or less, else a rep more (a 65 → 70 lb dumbbell after one 3+ ended with nothing left and went straight back down).
 // - Nothing left → 4% lighter, and 4% more for every rep missed (Helms 2018, load set from effort after every set).
@@ -44,7 +44,7 @@ export function nextSet({ w = 0, reps, goal = 0, left, run = 0, fresh = false, l
     if (easy) return { w, reps: Math.max(reps, Math.min(hi + 5, reps + 2)), why: 'reps', miss };
     return left > 0 ? { w, reps, why: 'hold', miss } : { w, reps: fewer(reps), why: 'less', miss };
   }
-  const L = (y) => base + y, est = L(w) * (1 + (reps + LEFT[left] + (left === 3 ? 4 * Math.min(2, run + (fresh ? 1 : 0)) : 0)) / 30);
+  const L = (y) => base + y, est = L(w) * (1 + (reps + LEFT[left] + (left === 3 ? 4 * Math.min(2, Math.max(0, run - 1) + (fresh ? 1 : 0)) : 0)) / 30);
   const can = (y, l) => Math.floor(30 * (est / L(y) - 1) - l + 1e-6);      // reps at weight y with l left
   if (easy) {
     const more = (top) => ({ w, reps: Math.max(reps, Math.min(top, reps + 2)), why: 'reps', miss });

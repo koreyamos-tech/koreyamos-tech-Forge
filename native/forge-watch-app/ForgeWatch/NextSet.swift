@@ -48,7 +48,7 @@ struct NextSet: Equatable {
             return k > 0 ? NextSet(w: w, reps: reps, why: "hold") : NextSet(w: w, reps: fewer(reps), why: "less")
         }
         let L = { (y: Double) -> Double in base + y }
-        let said = k == 3 ? 4 * min(2, run + (fresh ? 1 : 0)) : 0
+        let said = k == 3 ? 4 * min(2, max(0, run - 1) + (fresh ? 1 : 0)) : 0
         let est = L(w) * (1 + (Double(reps) + left[k] + Double(said)) / 30)
         // Reps at weight y with l left.
         let can = { (y: Double, l: Int) -> Int in
