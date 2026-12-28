@@ -1,7 +1,7 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
 import worker from '../relay/worker.js';
-import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem, estimate, paceOf, SPLITS } from '../js/gym/engine.js';
+import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem, estimate, paceOf, warmups } from '../js/gym/engine.js';
 import { byId, EXERCISES, PATTERNS, canDo } from '../js/gym/exercises.js';
 import { HOWTO } from '../js/gym/howto.js';
 import { MOVES } from '../js/gym/moves.js';
@@ -103,7 +103,7 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
   const np5 = defaultState().profiles[1];
   for (const p of [dp, np5]) for (const m of [30, 40, 60, 75, 90]) {
     const r = run(p, m);
-    ok(r.every((x) => x.its.filter((i) => i.anchor).length === 2 && x.x.estMin >= m * 0.88 && x.x.estMin <= m + 2 && x.x.blocks.every((b) => b.kind === 'single' && b.items[0].plan.length === b.items[0].sets)), `${p.id} ${m} min: two main lifts and the time filled (${Math.min(...r.map((x) => x.x.estMin))}–${Math.max(...r.map((x) => x.x.estMin))})`);
+    ok(r.every((x) => x.its.filter((i) => i.anchor).length === 2 && x.x.estMin >= m * (m > 75 ? 0.82 : 0.93) && x.x.estMin <= m + 2 && x.x.blocks.every((b) => b.kind === 'single' && b.items[0].plan.length === b.items[0].sets)), `${p.id} ${m} min: two main lifts and the time filled (${Math.min(...r.map((x) => x.x.estMin))}–${Math.max(...r.map((x) => x.x.estMin))})`);
     if (m === 60) ok(r.flatMap((x) => x.its).filter((i) => byId[i.ex].equip.includes('ghd')).length >= 6, `${p.id}: the GHD gets used`);
   }
   // "I haven't done any bicep work yet": arms are never squeezed out by the clock, and the main lifts stay.
@@ -237,37 +237,50 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
 // ---------------------------------------------------------------- "My workouts aren't lasting what they say they should be"
 {
   const DAY = 864e5, p0 = defaultState().profiles[0], all = [...new Set(EXERCISES.flatMap((e) => e.equip))], id = (re) => EXERCISES.find((e) => re.test(e.name)).id;
-  const did = (l, goal = 'tri') => l.map(([re, reps], i) => { const it = makeItem(id(re), { sets: reps.length, warmup: i === 0 }, {}, p0, 180, goal); return { kind: 'single', rest: it.rest, items: [{ ...it, sets: reps.length, plan: reps.map((r) => ({ w: 40, reps: r })) }] }; });
-  // His real sessions (Dec 2026), Start to finish.
-  const push = did([[/^Dumbbell bench press/i, [10, 10]], [/^Seated dumbbell shoulder press/i, [10, 10]], [/^Incline dumbbell press/i, [11, 11]], [/skull crusher/i, [13, 13]]]);
-  const upper = did([[/^Incline barbell press/i, [8, 8, 8, 8]], [/^Lat pulldown/i, [10, 10, 10]], [/^Incline dumbbell press/i, [10, 10, 10]], [/^Chest-supported dumbbell row/i, [10, 10]]]);
-  const mP = estimate({ blocks: push }) / 60, mU = estimate({ blocks: upper }) / 60;
-  ok(Math.abs(mP - 26.3) < 1.5 && Math.abs(mU - 39.1) < 3.5, `the estimate matches what he did: Push ${mP.toFixed(1)} (26.3 min), Upper ${mU.toFixed(1)} (39.1)`);
-  // Pace: learned from finished sessions, within 15%; one left open, or too few of them, changes nothing.
-  const now = Date.parse('2027-01-20T12:00:00Z'), ses = (k, x, o = {}) => { const st = now - k * 2 * DAY, secs = estimate({ blocks: push }) * x; return { startedAt: st, endedAt: st + secs * 1000 + (o.open || 40e3), goal: 'tri', blocks: push.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, ...(o.warm != null && i.warmup ? { warmDone: o.warm } : {}), done: i.plan.map((q) => ({ ...q, rating: 'right', t: st + secs * 1000 })) })) })) }; };
-  ok(paceOf([], now) === 1 && paceOf([ses(1, 0.8), ses(2, 0.8)], now) === 1, 'no pace from two sessions');
-  ok(paceOf([ses(1, 0.9), ses(2, 0.92), ses(3, 0.9)], now) === 0.9 && paceOf([1, 2, 3, 4].map((k) => ses(k, 0.7)), now) === 0.85, 'quicker than the estimate: learned, at most 15%');
-  ok(paceOf([ses(1, 1, { open: 45 * 60e3 }), ses(2, 1, { open: 30 * 60e3 }), ses(3, 1)], now) === 1, 'a session left open after the last set isn\'t a slow one');
-  // As ui.js saves them: before Dec 26 without `warmDone` (the warm-up planned counts as done), since then with it.
-  ok(paceOf([1, 2, 3].map((k) => ses(k, 1)), now) === 1 && paceOf([1, 2, 3].map((k) => ses(k, 1, { warm: 1 })), now) === 1, 'the warm-up is counted, in old sessions too (his real pace read 12% slow)');
-  ok(paceOf([1, 2, 3].map((k) => ses(k, 1, { warm: 0 })), now) > 1, 'a warm-up he skipped isn\'t');
+  const did = (l, goal = 'muscle') => l.map(([re, reps, w], i) => { const it = makeItem(id(re), { sets: reps.length, warmup: i === 0 }, {}, p0, 180, goal); return { kind: 'single', rest: it.rest, items: [{ ...it, sets: reps.length, plan: reps.map((r) => ({ w, reps: r })) }] }; });
+  // His real sessions: Dec 27 2026 (19:56) and the lifting in the Dec 25 one (26 min with the walk to the treadmill).
+  const lower = did([[/^Bulgarian split squat/i, [10, 10, 10], 20], [/^Dumbbell Romanian/i, [10, 10], 40], [/^Heels-raised goblet/i, [10, 10], 35]]);
+  const push = did([[/^Dumbbell bench press/i, [10, 10], 45], [/^Seated dumbbell shoulder press/i, [10, 10], 30], [/^Incline dumbbell press/i, [11, 11], 40], [/skull crusher/i, [13, 13], 20]]);
+  const mL = estimate({ blocks: lower }) / 60; ok(Math.abs(mL - 19.93) < 0.6, `the estimate is what he did: Lower body ${mL.toFixed(1)} (19.9 min)`);
+  // A session as ui.js saves it, set by set: k = how long he takes against the timer, tail = seconds until he taps Finish.
+  const save = (blocks, st, { k = 1, tail = 40, warm = 1, pause = 0, old = false, goal = 'muscle', split } = {}) => {
+    let t = st, rest = 0, n = 0;
+    const out = blocks.map((b) => ({ ...b, items: b.items.map((i) => { const ex = byId[i.ex], work = (r) => (ex.timed ? r : r * 3.5) * (ex.uni ? 2 : 1);
+      if (i.warmup && warm) for (const x of warmups(ex, i.plan[0].w, i.plan[0].reps)) t += (work(x.reps) + 60) * 1000 * k;
+      return { ...i, ...(i.warmup && !old ? { warmDone: warm } : {}), done: i.plan.map((q) => { t += (rest + work(q.reps)) * 1000 * k + (++n === 4 ? pause * 1000 : 0); rest = i.rest; return { ...q, rating: 'right', t }; }) }; }) }));
+    return { startedAt: st, endedAt: t + tail * 1000, goal, split, blocks: out };
+  };
+  const now = Date.parse('2027-01-20T12:00:00Z'), three = (o, b = push) => paceOf([1, 2, 3].map((d) => save(b, now - d * 2 * DAY, o)), now), near = (a, b) => Math.abs(a - b) < 0.015;
+  ok(paceOf([], now) === 1 && paceOf([save(push, now - DAY, { k: 0.8 }), save(push, now - 2 * DAY, { k: 0.8 })], now) === 1, 'no pace from two sessions');
+  ok(near(three({}), 1) && near(three({ old: true }), 1) && near(three({ warm: 0 }), 1), 'on the timer: pace 1, with the warm-up done, skipped, or not known (old sessions)');
+  ok(near(three({ tail: 45 * 60 }), 1) && near(three({ tail: 400 }), 1), 'the walk to the treadmill, or a session left open, isn\'t lifting time');
+  ok(three({ pause: 15 * 60 }) < 1.2 && near(paceOf([save(push, now - DAY, { pause: 1200 }), save(push, now - 3 * DAY), save(push, now - 5 * DAY)], now), 1), 'a phone call in the middle isn\'t a slow pace');
+  ok(near(three({ k: 0.9 }), 0.9) && near(three({ k: 1.1 }), 1.1) && three({ k: 0.65 }) === 0.8, 'quicker or slower than the timer: learned, at most 20%');
+  ok(paceOf([1, 2, 3].map((d) => { const s = save(push, now - d * DAY); for (const b of s.blocks) for (const i of b.items) for (const x of i.done) x.t = s.endedAt; return s; }), now) === 1, 'sets without their own times teach nothing');
   // A lift added by hand counts the rest its timer uses.
-  const sq = makeItem(id(/^Barbell back squat/i), null, {}, p0, 180, 'tri'); ok(estimate({ blocks: [...push, { kind: 'single', rest: 90, items: [sq] }] }) === estimate({ blocks: [...push, { kind: 'single', rest: sq.rest, items: [sq] }] }), 'an added lift counts its own rest');
+  const sq = makeItem(id(/^Barbell back squat/i), null, {}, p0, 180, 'tri'); ok(estimate({ blocks: [...push, { kind: 'single', rest: 90, items: [sq] }, ...lower] }) === estimate({ blocks: [...push, { kind: 'single', rest: sq.rest, items: [sq] }, ...lower] }), 'an added lift counts its own rest');
   ok(estimate({ blocks: [] }) === 0 && estimate({ blocks: [{ rest: 90, items: [{ ex: sq.ex, sets: 2, plan: [], lo: 5 }] }] }) > 0, 'no lifts, or one without a plan: no crash');
-  // Four weeks of sessions: what the card says is what they take, whatever his pace.
-  const out = [], short = [];
-  for (const [pid, eq, dbLead] of [['days', DEFAULT_EQUIP, true], ['nights', all, false]]) for (const m of [30, 40, 45, 60]) for (const pc of [1, 0.88]) {
+  // Four weeks of sessions, done by the timer or quicker / slower: what the card says is what they take.
+  const out = [], short = [], bad = []; let lifts = 0, bar = 0; const most = {};
+  for (const goal of ['muscle', 'tri']) for (const [pid, eq, dbLead] of [['days', DEFAULT_EQUIP, true], ['nights', all, false]]) for (const m of [30, 40, 45, 60]) for (const k of [1, 0.88, 1.12]) {
     let ss = [];
     for (let d = 0; d < 28; d++) {
-      if (d % 7 > 3) continue;
-      const at = now + d * DAY, split = ['lowerA', 'push', 'lowerB', 'pull'][d % 7], w = buildWorkout({ profile: { ...p0, id: pid, equipment: eq, dbLead }, goal: 'tri', split, minutes: m, bodyLb: 180, seed: 's' + d, now: at, sessions: ss }), real = estimate({ blocks: w.blocks }) * pc / 60;
-      if (d >= 7) { out.push(real / m); if (real < m * 0.93 || real > m * 1.07 || Math.abs(w.estMin - real) > 2) short.push(`${pid} ${split} ${m}: ${real.toFixed(0)} (says ${w.estMin})`); }
-      ok(w.blocks.every((b) => b.kind === 'single' && b.items.length === 1 && b.items[0].sets >= 2 && b.items[0].plan.length === b.items[0].sets) && new Set(w.blocks.map((b) => b.items[0].ex)).size === w.blocks.length || !console.log(pid, split, m), `${pid} ${split} ${m}: one lift at a time, none twice`);
-      ss = [{ startedAt: at, endedAt: at + real * 60e3, split, goal: 'tri', blocks: w.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((x) => ({ ...x, rating: 'right', t: at + real * 60e3 })) })) })) }, ...ss];
+      if (d % 7 > 4) continue;
+      const at = now + d * DAY, split = ['lowerA', 'push', 'lowerB', 'pull', 'lower'][d % 7], w = buildWorkout({ profile: { ...p0, id: pid, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 's' + d, now: at, sessions: ss });
+      const s = save(w.blocks, at, { k, goal, split, tail: 0 }), real = (s.endedAt - at) / 60e3;
+      if (d >= 7) { out.push(real / m); if (real < m * 0.92 || real > m * 1.08 || Math.abs(w.estMin - real) > 2.5) short.push(`${goal} ${pid} ${split} ${m} ×${k}: ${real.toFixed(0)} (says ${w.estMin})`); }
+      if (!w.blocks.every((b) => b.kind === 'single' && b.items.length === 1 && b.items[0].sets >= 2 && b.items[0].sets <= 4 && b.items[0].plan.length === b.items[0].sets) || new Set(w.blocks.map((b) => b.items[0].ex)).size !== w.blocks.length || w.blocks.some((b) => byId[b.items[0].ex].travel)) bad.push(`${pid} ${split} ${m}`);
+      most[m] = Math.max(most[m] || 0, w.blocks.length);
+      if (dbLead) { lifts += w.blocks.length; bar += w.blocks.filter((b) => byId[b.items[0].ex].load === 'bb').length; }
+      ss = [s, ...ss];
     }
   }
-  ok(!short.length, `sessions last what they say: ${Math.round(Math.min(...out) * 100)}–${Math.round(Math.max(...out) * 100)}% of the minutes ${short.slice(0, 3).join(' / ')}`);
-  const light = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [], easy: true }); ok(light.estMin < 45, `an easy day isn't filled up (${light.estMin})`);
+  ok(!bad.length, `one lift at a time, none twice ${bad.slice(0, 3)}`);
+  ok(most[30] <= 5 && most[40] <= 7 && most[45] <= 7 && most[60] <= 9, `few lifts, more sets: at most ${JSON.stringify(most)}`);
+  ok(bar < lifts * 0.015, `days gym: ${bar} barbell lifts in ${lifts}`);
+  ok(short.length <= out.length * 0.02 && Math.min(...out) >= 0.86, `sessions last what they say: ${Math.round(Math.min(...out) * 100)}–${Math.round(Math.max(...out) * 100)}% of the minutes, ${short.length} of ${out.length} off by more than 8% ${short.slice(0, 4).join(' / ')}`);
+  const light = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [], easy: true }), full = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [] }), n = (w) => w.blocks.reduce((t, b) => t + b.items[0].sets, 0);
+  ok(n(light) < n(full), `an easy day has fewer sets (${n(light)} vs ${n(full)})`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

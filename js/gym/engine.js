@@ -396,7 +396,7 @@ const hash = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c
 
 export function setSeconds(ex, reps, rest) {
   const work = ex.timed ? reps : reps * 3.5;
-  return work * (ex.uni ? 2 : 1) + rest + 15;
+  return work * (ex.uni ? 2 : 1) + rest;
 }
 
 // The block's main lift for a slot: the lifts that fit (big lifts first), in a fixed order, stepped one along each block —
@@ -501,8 +501,11 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     queue.splice((slots[0] === 'power' ? 1 : 0) + (split === 'full' ? 3 : 2), 0, ...early);
   }
   let liftSlot = 0;
+  // Few lifts, more sets of each (Korey: "don't have space to be bouncing around offshore"): 5 in half an hour, 6 in 45 min.
+  const maxLifts = minutes <= 35 ? 5 : minutes <= 50 ? 6 : minutes <= 60 ? 7 : 99;
 
   for (const { slot, at, must } of queue) {
+    if (items.length >= maxLifts && !must) continue;
     const pats = slot.split('|');
     // The GHD earns a place next to the hip and hamstring work, not only as a main lift.
     const ghd = pats.includes('hips') ? fits(['hinge']).filter((e) => e.equip.includes('ghd')) : [];
@@ -519,7 +522,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (anchor) return { ex, s: ex.id === anchor.id ? 99 : s - 5 };
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
       if (ex.top) s += 0.5; if (ex.low) s -= 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
-      if (dbf && !pats.includes('core')) s += isDb(ex) ? (ex.low ? 0 : 1.6) : ex.load === 'bb' ? -2 : 0;
+      if (dbf && !pats.includes('core')) s += isDb(ex) ? (ex.low ? 0 : 1.6) : ex.load === 'bb' ? -4 : 0;
       const main = bigs < 3 && !must;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
       if (ex.load === 'bw' && ex.pattern !== 'power' && ex.pattern !== 'hamcurl' && ex.pattern !== 'core') s -= 0.5;   // prefer lifts you can load
@@ -527,7 +530,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (inLast(ex.id, 2)) s -= 3; else if (inLast(ex.id, 4)) s -= 1;
       if (!usedSince(ex.id, 42)) s += 0.3;
       if (avoid.has(ex.id)) s -= 4;
-      if (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id)) s -= 5;   // never the same lift on both leg days
+      // Never the same lift on both leg days (a small calf lift may come back in a dumbbell gym, before a barbell does).
+      if (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id)) s -= dbf && ex.kind === 'iso' && ex.pattern === 'calf' ? 1 : 5;
       if ((prefs.favorite || []).includes(ex.id)) s += 1;
       for (const m of prim(ex)) { if ((fatigue[m] || 0) > 60) s -= 1; if ((wk[m] || 0) >= cfg.weeklyMax) s -= 2; }
       if (ex.uni && short) s -= 0.2;
@@ -548,12 +552,12 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     const rir = Math.min(3, tier.rir + (easy || isDeload ? 1 : 0));
     const rest = ex.pattern === 'power' ? 120 : tier.rest;
     const sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy || isDeload });
-    const warm = items.length === 0 && ex.kind !== 'iso' && !ex.timed && ex.load !== 'bw' ? 150 : 0;
-    let cost = warm + 60 + sets * setSeconds(ex, sug.reps, rest);
+    const warm = items.length === 0 && ex.kind !== 'iso' && !ex.timed && ex.load !== 'bw' ? warmSecs(ex, sug.w, sug.reps) || 1 : 0;
+    let cost = warm + sets * setSeconds(ex, sug.reps, rest);
     const cap = budget + (minutes <= 35 && bigs === 2 ? 240 : 0);   // a third lift may use the set-up slack
     if (!must && spent + cost > cap) {
       // Squeeze in a shorter version if there's room for two sets.
-      const two = warm + 60 + 2 * setSeconds(ex, sug.reps, rest);
+      const two = warm + 2 * setSeconds(ex, sug.reps, rest);
       if (items.length >= 2 && spent + two <= cap) { sets = 2; cost = two; } else if (items.length >= 2) continue; else { sets = Math.max(2, sets - 1); cost = two; }
     }
     spent += cost;
@@ -576,7 +580,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       more = false;
       for (const it of order) {
         const ex = byId[it.ex], mus = Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
-        if (it.sets >= (it.anchor ? (minutes <= 35 && stretch === 1 ? 3 : 4) : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
+        if (it.sets >= (it.anchor ? (minutes <= 35 && stretch === 1 ? 3 : 4) : stretch > 1.2 ? 4 : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
         it.sets++; it.plan.push({ ...it.plan[0] });
         if (est() > minutes * 60 + (stretch > 1 ? 90 : 45)) { it.sets--; it.plan.pop(); continue; }
         for (const m of mus) perSession[m] = (perSession[m] || 0) + 1;
@@ -598,11 +602,12 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   }
   fill();   // dropping a whole exercise can leave minutes over
   if (est() < minutes * 57) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
-  // … and if the main lifts are full, one or two small lifts of the day's own kind (or calves / trunk) at the end.
-  for (let k = 0; k < 3 && !easy && !isDeload && est() < minutes * 57; k++) {
+  if (est() < minutes * 57 && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
+  // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
+  for (let k = 0; k < (minutes >= 75 ? 6 : 3) && !easy && !isDeload && est() < minutes * (blocks.length > maxLifts ? 54 : 57); k++) {
     const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
-    const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
+    const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
       .map((ex) => ({ ex, s: hash(seed + ex.id) * 0.6 + (ex.kind === 'iso' ? 1 : 0) + (blocks.some((b) => byId[b.items[0].ex].pattern === ex.pattern) ? -0.8 : 0) - (inLast(ex.id, 2) ? 2 : 0) - (ex.low ? 0.8 : 0) - (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id) ? 5 : 0) }))
       .sort((a, b) => b.s - a.s);
     let put = false;
@@ -623,51 +628,55 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
 }
 
 // How long a session really takes, from Start to the last set. (Korey: "My workouts aren't lasting what they say they should
-// be" — it counted 2 min of setting up before Start and a rest after the last set: his 26-min Push read as 30.)
-// w.pace: his own pace (paceOf).
+// be", then "Yesterday 30 min … was only 19 min": 7 sets, 19:56 — exactly the sets, the rests on the timer and one warm-up.
+// He changes exercises during the rest, so nothing is added for setting up.) w.pace: his own pace (paceOf).
 const restIn = (b) => (b.items.length === 1 ? b.items[0].rest ?? b.rest : b.rest) || 0;      // what the rest timer uses
+const workSecs = (ex, reps) => (ex.timed ? reps : reps * 3.5) * (ex.uni ? 2 : 1);
+const warmSecs = (ex, w, reps) => warmups(ex, w, reps).reduce((t, x) => t + workSecs(ex, x.reps) + 60, 0);
 export function estimate(w) {
   let t = 0;
   for (const b of w.blocks) {
     const rounds = Math.max(...b.items.map((i) => i.sets));
     for (let r = 0; r < rounds; r++) {
-      for (const it of b.items) {
-        if (r >= it.sets) continue;
-        const ex = byId[it.ex];
-        const p = it.plan[r] || it.plan[0] || { reps: it.lo || 8 };
-        t += (ex.timed ? p.reps : p.reps * 3.5) * (ex.uni ? 2 : 1) + 15 + (b.items.length > 1 ? b.between : 0);
-      }
+      for (const it of b.items) if (r < it.sets) t += workSecs(byId[it.ex], (it.plan[r] || it.plan[0] || { reps: it.lo || 8 }).reps) + (b.items.length > 1 ? b.between : 0);
       t += restIn(b);
     }
-    t += 60 + (b.items[0].warmup ? 150 : 0);
+    const it = b.items[0];
+    if (it?.warmup) t += warmSecs(byId[it.ex], it.plan[0]?.w, it.plan[0]?.reps);
   }
   if (w.blocks.length) t -= restIn(w.blocks[w.blocks.length - 1]);
   return t * (w.pace || 1);
 }
-// His own pace against that estimate: the middle one of his last 8 sessions (at least 3), Start to the last set, so a
-// session left open doesn't count as slow. Kept within 15%: rushing the rests mustn't pile on sets.
+// His own pace against that estimate: the middle one of his last 8 sessions (at least 3). Timed from set to set, and a gap
+// of more than twice what the set and its rest take counts as an interruption; the walk to the treadmill before he ends the
+// session doesn't count at all (his 26-min Push was 20 min of lifting). Kept within 20%.
 const restOf = (ex, goal) => (ex.pattern === 'power' ? 120 : (GOALS[goal] || GOALS.muscle)[ex.kind === 'big' ? 'big' : ex.kind === 'compound' ? 'compound' : 'iso'].rest);
 export function paceOf(sessions, now = Date.now()) {
   const r = [];
   for (const s of [...(sessions || [])].sort((a, b) => b.startedAt - a.startedAt)) {
     if (r.length >= 8 || now - s.startedAt > 90 * DAY) break;
-    if (!s.endedAt || !s.startedAt) continue;
-    const blocks = []; let n = 0, last = 0;
+    if (!s.startedAt || !s.endedAt) continue;
+    const sets = []; let ok = true, warm = 0;
     for (const b of s.blocks || []) {
       const items = (b.items || []).map((it) => ({ it, ex: byId[it.ex], done: (it.done || []).filter((x) => x && !x.warmup && x.reps > 0) })).filter((x) => x.ex && x.done.length);
-      if (items.length !== 1) { if (items.length) n = -99; continue; }      // (old supersets aren't timed)
-      const { it, ex, done } = items[0];
-      n += done.length; for (const x of done) last = Math.max(last, x.t || 0);
-      blocks.push({ rest: s.fromWatch ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal), items: [{ ex: it.ex, sets: done.length, plan: done, warmup: !!(it.warmDone ?? (it.warmup || (s.fromWatch && !blocks.length && ex.kind !== 'iso' && ex.load !== 'bw' && !ex.timed))) }] });      // (sessions before Dec 26 2026 don't say if the warm-up was done)
+      if (items.length > 1) ok = false;      // (old supersets aren't timed)
+      if (items.length !== 1) continue;
+      const { it, ex, done } = items[0], rest = s.fromWatch ? restOf(ex, s.goal) : it.rest || b.rest || restOf(ex, s.goal);
+      // Sessions before Dec 26 2026 don't say if the warm-up was done: the one planned counts.
+      if (it.warmDone ?? (it.warmup || (s.fromWatch && !sets.length && ex.kind !== 'iso'))) warm += warmSecs(ex, done[0].w, done[0].reps);
+      for (const x of done) sets.push({ t: x.t || 0, work: workSecs(ex, x.reps), rest });
     }
-    if (n < 6) continue;
-    const x = ((last > s.startedAt ? Math.min(s.endedAt, last) : s.endedAt) - s.startedAt) / 1000 / estimate({ blocks });
-    if (x >= 0.6 && x <= 1.4) r.push(x);
+    if (!ok || sets.length < 6 || sets.some((x) => !(x.t > s.startedAt))) continue;
+    sets.sort((a, b) => a.t - b.t);
+    let took = 0, est = 0, at = s.startedAt;
+    sets.forEach((x, i) => { const need = x.work + (i ? sets[i - 1].rest : warm); est += need; took += Math.min((x.t - at) / 1000, 2 * need + (i ? 0 : 60)); at = x.t; });
+    const x = took / est;
+    if (x >= 0.6 && x <= 1.6) r.push(x);
   }
   if (r.length < 3) return 1;
   r.sort((a, b) => a - b);
   const k = r.length >> 1;
-  return +Math.max(0.85, Math.min(1.15, r.length % 2 ? r[k] : (r[k - 1] + r[k]) / 2)).toFixed(2);
+  return +Math.max(0.8, Math.min(1.2, r.length % 2 ? r[k] : (r[k - 1] + r[k]) / 2)).toFixed(2);
 }
 
 // Swap one exercise for another that does the same job with this equipment.
