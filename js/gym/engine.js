@@ -320,6 +320,8 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
           const ready = n.why === 'reps' && n.reps <= r0 && !ex.tiny && next > lw && (s.hist || []).slice(-3).filter((p) => p.sets.length && p.sets.every((x) => (x.w || 0) === lw && x.left === 3)).length === 3;
           return ready ? { w: next, reps: lo, why: 'up' } : { w: n.w, reps: n.reps, why: n.why === 'up' ? 'up' : 'rep' };
         }
+        // The top of the range, but the next weight up would land under it (20 → 25 lb curls: up and back down every other workout).
+        if (told && lw > 0 && next > lw && repsFor(s.est, effLoad(ex, next, bodyLb), 1) < lo) return { w: lw, reps: Math.min(hi + 5, r0 + 1), why: 'rep' };
         if (lw > 0 && next <= lw) return { w: lw, reps: Math.min(hi + 5, r0 + (xeasy ? 3 : easy ? 2 : 1)), why: 'rep' };   // heaviest there is: more reps
         if (big > 1.3) {
           w = next;
@@ -349,7 +351,7 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
         const w = Math.min(bump(ex, lw, profile, -1), roundW(ex, lw * 0.95, profile));
         return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir))), why: 'down' };
       }
-      return { w: lw, reps: Math.max(lo, Math.min(hi, told && last.some(missed) ? Math.max(r0, last[0].reps - 1) : r0)), why: 'hold' };
+      return { w: lw, reps: Math.max(lo, Math.min(hi, told && last.some(missed) ? Math.max(r0, last[0].reps - (last[0].left >= 2 ? 0 : 1)) : r0)), why: 'hold' };
     }
   }
   if (ex.load === 'bw' || ex.load === 'bwplus') {

@@ -181,9 +181,16 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
     ok(+T.light.split('×')[0] === 15, `small dumbbells: reps first, next time too (${T.light})`);
     // Found by review: a rep missed on a tired last set isn't a lighter next workout; reps that rose during the workout count.
     const more = { tiredMiss: nxt('bb-bench', 6, 10, W(3, 'bb-bench', [[185, 8, 2], [185, 7, 1], [185, 5, 0, 6]])), kb: nxt('kb-swing', 10, 15, W(3, 'kb-swing', [[44, 10, 2], [44, 10, 1], [44, 9, 0, 10]])), firstMiss: nxt('bb-bench', 6, 10, W(3, 'bb-bench', [[185, 4, 0, 8], [185, 4, 0, 8]])), rose: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 8, 3], [50, 10, 3], [50, 11, 2]])) };
-    console.log('  ', JSON.stringify(more)); ok(more.tiredMiss === '185×7' && more.kb === '44×10' && +more.firstMiss.split('×')[0] === 150 && more.rose === '50×11', 'a miss on the last set holds the weight; on the first set it comes down');
+    console.log('  ', JSON.stringify(more)); ok(more.tiredMiss === '185×8' && more.kb === '44×10' && +more.firstMiss.split('×')[0] === 150 && more.rose === '50×11', 'a miss on the last set holds the weight; on the first set it comes down');
     // Weighted pull-ups after a big miss, with nothing left to take off: only the reps he can do; the bar alone the same.
     const pull = byId[Object.keys(byId).find((k) => byId[k].load === 'bwplus')]; const pm = go({ w: 5, reps: 5, goal: 8, left: 0 }, { lo: 6, hi: 10 }, pull), bar = go({ w: 50, reps: 4, goal: 8, left: 0 }, { lo: 6, hi: 10 }, byId['bb-bench']); ok(pm.w === 0 && pm.reps <= 6 && bar.w === 45 && bar.reps <= 6, `not the full plan again after a miss (${pm.s}, ${bar.s})`);
+    ok(go({ w: 45, reps: 4, left: 2 }, { lo: 6, hi: 10 }, byId['bb-bench']).s === '45×5', 'nothing lighter and reps left: no fewer');
+    // Small dumbbells don't jump to a weight he can't do and back, workout after workout (curl, 20 ↔ 25 lb).
+    { const id = 'db-curl', clock = Date.now, REAL = Date.now(); let sm = [], turns = 0, prev = 0, dir = 0; const log = [];
+      for (let k = 0; k < 24; k++) { const t = REAL - (24 - k) * 3.5 * DAY; Date.now = () => t; const q = suggest(byId[id], 8, 12, 2, exerciseStats(sm, B), profile, B), it = { ex: id, lo: 8, hi: 12, rir: 2, done: [] }; let p = q;
+        for (let j = 0; j < 3; j++) { const cap = Math.max(1, Math.floor(30 * (30 * 1.004 ** k * (1 - 0.025 * j) / p.w - 1))), reps = Math.min(p.reps, cap), left = Math.min(3, cap - reps); const x = { w: p.w, reps, left, rating: rateOf(left), ...(reps < p.reps ? { goal: p.reps } : {}) }; it.done.push(x); if (k > 5) { const d = Math.sign(x.w - prev); if (d && dir && d !== dir) turns++; if (d) dir = d; } prev = x.w; p = adjustAfter(byId[id], it, x, profile, B); }
+        log.push(it.done.map((x) => `${x.w}×${x.reps}`).join(' ')); sm = [...sm, { startedAt: t, blocks: [{ items: [it] }] }]; } Date.now = clock;
+      console.log('  curl, 30 lb max:', log.slice(6).join(' | ')); ok(turns <= 2, `small dumbbells settle (${turns} turns in 18 workouts)`); }
     // Tiny lifts never double in the middle of a workout.
     const ty = byId[Object.keys(byId).find((k) => byId[k].tiny)]; const tn = go({ w: 5, reps: 18, left: 3 }, { lo: 12, hi: 20 }, ty); ok(tn.w === 5 && tn.reps > 18, `${ty.id}: more reps, not 5 → 10 lb (${tn.s})`);
     { const big = nxt(lr.id, 10, 15, ...[12, 9, 6, 3].map((d) => W(d, lr.id, [[10, 20, 3], [10, 20, 3], [10, 20, 3]]))); ok(+big.split('×')[0] === 15, `but no dead end: 3+ three workouts running takes the step (${big})`); }

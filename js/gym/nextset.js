@@ -59,16 +59,17 @@ export function nextSet({ w = 0, reps, goal = 0, left, run = 0, fresh = false, l
   }
   const short = Math.max(miss, lo - reps - left);                  // reps missing: of the plan, or to reach the range at all
   if (left > 0 && short <= 0) {
-    if (reps >= hi + 2 && up > w) return { w: up, reps: Math.max(lo, hi - 2), why: 'up', miss };
+    // Above the range: up a step, when he can do the bottom of the range there (20 → 25 lb curls came straight back down).
+    if (reps >= hi + 2 && up > w && can(up, 1) >= lo) return { w: up, reps: clamp(Math.min(hi - 2, can(up, 1))), why: 'up', miss };
     // 1 left: a rep fewer, or the next set ends with nothing left (75% of sets then end 1–3 short instead of 61%, weights climb as fast).
-    if (left === 1 && reps > lo && reps <= hi) return { w, reps: reps - 1, why: 'less', miss };
-    return { w, reps: clamp(reps), why: 'hold', miss };
+    if (left === 1 && reps > lo) return { w, reps: reps - 1, why: 'less', miss };
+    return { w, reps: reps < lo ? Math.min(lo, reps + left - 1) : reps, why: 'hold', miss };
   }
   // Nothing left: one or two reps fewer at the same weight while that stays in the range and near the plan — else lighter.
   // (Korey wanted "smaller steps": the weight only moves when the reps can't.)
   const want = clamp(Math.max(goal, reps)), aim = !miss && reps > lo ? Math.max(lo, reps - 2) : reps - 2;
   if (aim >= lo && want - aim <= 3) return { w, reps: Math.min(hi, aim), why: 'less', miss };
-  if (down >= w) return { w, reps: fewer(reps), why: 'less', miss };   // nothing lighter
+  if (down >= w) return left > 0 ? { w, reps, why: 'hold', miss } : { w, reps: fewer(reps), why: 'less', miss };   // nothing lighter
   const cut = Math.min(0.2, 0.04 * (1 + Math.max(0, short))), ideal = L(w) * (1 - cut) - base, nw = Math.min(down, near(o, ideal));
   // A big step down (small dumbbells): the reps make up for it. Not far enough down (the empty bar, pull-ups without weight, more
   // than 20% missed): only the reps he can do there.
