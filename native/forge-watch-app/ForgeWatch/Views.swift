@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchKit
+import CoreText
 
 // The Alpha look, the same as the phone (css/app.css): black, ice as the one accent, basalt columns, tall condensed
 // numerals. A colour only where it means something: amber = under the range or a heads-up, coral = over it, heart rate, missed.
@@ -8,7 +9,14 @@ let onIce = Color(red: 0.024, green: 0.063, blue: 0.078)
 let stone = Color(red: 0.42, green: 0.50, blue: 0.53)
 let amber = Color(red: 0.94, green: 0.78, blue: 0.38)
 let coral = Color(red: 1.0, green: 0.44, blue: 0.38)
-func num(_ size: CGFloat) -> Font { Font.system(size: size, weight: .semibold).width(.compressed).monospacedDigit() }
+// The phone's tall numerals (Sofia Sans Extra Condensed, digits only), from the asset catalog so the project needs no
+// resource or Info.plist entry. About 1.3× the size of the system's at the same width.
+let numFont: String? = {
+    guard let d = NSDataAsset(name: "NumFont"), let p = CGDataProvider(data: d.data as CFData), let f = CGFont(p) else { return nil }
+    CTFontManagerRegisterGraphicsFont(f, nil)
+    return f.postScriptName as String?
+}()
+func num(_ size: CGFloat) -> Font { numFont.map { Font.custom($0, fixedSize: size) } ?? Font.system(size: size, weight: .semibold).monospacedDigit() }
 
 // The one thing to do on a screen: solid ice, dark label.
 struct IceButton: ButtonStyle {
@@ -143,7 +151,11 @@ struct HomeView: View {
             }
             .scrollContentBackground(.hidden)
             .background(alignment: .top) {
-                Image("Wolf").resizable().scaledToFit().mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)).ignoresSafeArea()
+                GeometryReader { g in
+                    Image("Wolf").resizable().scaledToFill().frame(width: g.size.width, height: g.size.width)
+                        .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
+                }
+                .ignoresSafeArea()
             }
             .navigationTitle("Forge")
         }
@@ -331,13 +343,13 @@ struct RaceMetrics: View {
                 VStack(alignment: .leading, spacing: -2) {
                     Text(o?.done == true ? "TIME" : "FINISH").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                     Text(fmtTime(o?.done == true ? (wm.raceFinish ?? 0) : Double(o?.proj ?? Int(wm.race?.goal ?? 0))))
-                        .font(num(26)).lineLimit(1).minimumScaleFactor(0.7)
+                        .font(num(32)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 2)
                 VStack(alignment: .trailing, spacing: -2) {
                     let g = o?.gap ?? 0
                     Text(g >= 0 ? "AHEAD" : "BEHIND").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                    Text(fmtGap(g)).font(num(26))
+                    Text(fmtGap(g)).font(num(32))
                         .foregroundStyle(g >= -3 ? ice : g >= -20 ? amber : ice).lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
@@ -347,7 +359,7 @@ struct RaceMetrics: View {
                 VStack(spacing: 0) {
                     Text(wm.raceNote ?? word).font(.system(size: 15, weight: .heavy)).foregroundStyle(wm.raceNote == nil ? color : amber)
                         .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 6)
-                    Text(p.map(String.init) ?? "--").font(num(52)).minimumScaleFactor(0.6)
+                    Text(p.map(String.init) ?? "--").font(num(62)).minimumScaleFactor(0.6)
                         .accessibilityLabel("\(p.map(String.init) ?? "no") watts")
                     if let o = o, !o.done {
                         Text("\(o.lo)–\(o.hi) W").font(.system(size: 15, weight: .semibold).monospacedDigit())
@@ -458,9 +470,9 @@ struct RunMetrics: View {
                 if !wm.paused {   // the paused screen has Resume (and the Double Tap) instead
                     Button { wm.pause() } label: {
                         Image(systemName: "pause.fill").font(.system(size: 11, weight: .bold))
-                            .frame(width: 30, height: 20).background(Capsule().fill(amber.opacity(0.3)))
+                            .frame(width: 30, height: 20).background(Capsule().fill(Color.white.opacity(0.16)))
                     }
-                    .buttonStyle(.plain).foregroundStyle(amber)
+                    .buttonStyle(.plain).foregroundStyle(.white)
                     .doubleTapAction()
                     .accessibilityLabel("Pause run")
                 }
@@ -473,7 +485,7 @@ struct RunMetrics: View {
                         Text(s.label.isEmpty ? "Step" : s.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
                     }
                     Spacer(minLength: 2)
-                    Text(fmtTime(left)).font(num(28))
+                    Text(fmtTime(left)).font(num(36))
                         .foregroundStyle(left <= 10 ? amber : Color.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .accessibilityLabel("\(fmtTime(left)) left in this interval")
@@ -500,7 +512,7 @@ struct RunMetrics: View {
                         Text(stateText).font(.system(size: 13, weight: .heavy)).foregroundStyle(band)
                     }
                     // Tap the number: live / 5 s / 10 s average (shown after the range).
-                    Text(p.map(String.init) ?? "--").font(num(60))
+                    Text(p.map(String.init) ?? "--").font(num(84)).padding(.vertical, -9)
                         .minimumScaleFactor(0.6)
                         .contentShape(Rectangle()).onTapGesture { wm.cyclePowerWindow() }
                         .accessibilityLabel("\(p.map(String.init) ?? "no") watts, \(wm.powerWindow <= 1 ? "live" : "\(wm.powerWindow) second average")")
@@ -673,7 +685,7 @@ struct RideView: View {
         VStack(spacing: 6) {
             Text(wm.feedLabel).font(.caption2.bold()).foregroundStyle(ice)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(wm.hr.map(String.init) ?? "--").font(num(64))
+                Text(wm.hr.map(String.init) ?? "--").font(num(76))
                 Image(systemName: "heart.fill").foregroundStyle(coral)
             }
             Text(link.reachable ? "Sending to iPhone" : "Open Forge on iPhone").lineLimit(1).minimumScaleFactor(0.7)
@@ -748,7 +760,7 @@ struct SummaryView: View {
 
     func tile(_ v: String, _ k: String) -> some View {
         VStack(spacing: 0) {
-            Text(v).font(num(26)).minimumScaleFactor(0.6).lineLimit(1)
+            Text(v).font(num(32)).minimumScaleFactor(0.6).lineLimit(1)
             Text(k).font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 4)
@@ -870,11 +882,11 @@ struct SwimMetrics: View {
                     RoundedRectangle(cornerRadius: 4).fill((s.isRest ? stone : ice).opacity(0.25))
                     VStack(spacing: 0) {
                         if s.isRest {
-                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(num(52))
+                            Text(fmtTime(max(0, s.s - (wm.elapsed - wm.swimStepStartT)))).font(num(62))
                             Text("then \(nextLabel)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         } else {
                             let left = max(0, wm.swimNeed(s) - (wm.swimDist - wm.swimStepStartDist))
-                            Text("\(Int(left))").font(num(52))
+                            Text("\(Int(left))").font(num(62))
                             Text("\(unit) to go of \(Int(wm.swimNeed(s)))").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
@@ -886,7 +898,7 @@ struct SwimMetrics: View {
                     Spacer()
                 }
                 VStack(spacing: 0) {
-                    Text("\(Int(wm.swimDist))").font(num(60))
+                    Text("\(Int(wm.swimDist))").font(num(72))
                     Text("\(unit) · \(lengths) lengths").font(.caption2).foregroundStyle(.secondary)
                 }
                 .frame(maxHeight: .infinity)
@@ -1094,7 +1106,7 @@ struct SetPanel: View {
     private func tile(_ v: String, _ unit: String, on: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(spacing: -2) {
-                Text(v).font(num(40)).minimumScaleFactor(0.5).lineLimit(1)
+                Text(v).font(num(50)).minimumScaleFactor(0.5).lineLimit(1).padding(.vertical, -5)
                 Text(unit).font(.system(size: 10)).foregroundStyle(on ? ice : .secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
@@ -1129,7 +1141,7 @@ struct LeftRow: View {
     private func cell(_ s: String, on: Bool, step: Int, small: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(spacing: 1) {
-                Text(s).font(small ? .system(size: 11, weight: .semibold) : num(20)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(on ? ice : .white)
+                Text(s).font(small ? .system(size: 11, weight: .semibold) : num(26)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(on ? ice : .white)
                 StoneBar(height: CGFloat(5 + step * 5), lit: on)
             }
             .frame(maxWidth: .infinity, minHeight: 42, alignment: .bottom).contentShape(Rectangle())
@@ -1155,7 +1167,7 @@ struct MissedView: View {
             HStack(spacing: 8) {
                 Button { got = Double(max(by, n - by)) } label: { Image(systemName: "minus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
                 VStack(spacing: -2) {
-                    Text("\(n)").font(num(46))
+                    Text("\(n)").font(num(56))
                     Text("of \(m.planned)\(m.timed ? " s" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -1182,7 +1194,7 @@ struct RestPanel: View {
                 HStack(alignment: .center, spacing: 4) {
                     Button { wm.addRest(30) } label: { Text("+30s").font(.system(size: 12, weight: .semibold)) }
                         .buttonStyle(.borderless).foregroundStyle(ice).frame(width: 40)
-                    Text(fmtTime(left)).font(num(42))
+                    Text(fmtTime(left)).font(num(56)).padding(.vertical, -8)
                         .frame(maxWidth: .infinity).minimumScaleFactor(0.7)
                     Button { wm.skipRest() } label: { Text("Skip").font(.system(size: 12, weight: .semibold)) }
                         .buttonStyle(.borderless).foregroundStyle(ice).frame(width: 40)
@@ -1275,7 +1287,7 @@ struct SumTile: View {
     var c: Color = .primary
     var body: some View {
         VStack(spacing: 0) {
-            Text(v).font(num(26)).foregroundStyle(c).minimumScaleFactor(0.6).lineLimit(1)
+            Text(v).font(num(32)).foregroundStyle(c).minimumScaleFactor(0.6).lineLimit(1)
             Text(k).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 4)

@@ -853,7 +853,7 @@ function renderRide() {
   drawGauge(p, watts, s.ref, tol);
   // Runs: "Target 200 W ±8% · 184–216" so the range to stay in is readable at a glance.
   const gt = $('.g-tol');
-  gt.textContent = s.sport === 'run' ? (judged ? `, hold ${watts - tol}–${watts + tol}` : `±${RUN_PCT}%`) : `±${IN_ZONE_W}`;
+  gt.textContent = s.sport === 'run' ? (judged ? `, hold ${watts - tol}–${watts + tol}` : ` ±${RUN_PCT}%`) : ` ±${IN_ZONE_W}`;
   $('#m-hr').textContent = s.live.hr || '–';
   // Which source it is (a strap and the watch can both be on: the strap wins — see HR_FRESH_MS in engine.js).
   const hrFrom = s.live.hr ? ({ watch: ' · watch', strap: ' · strap', trainer: ' · strap' })[s.live.hrSrc] || '' : '';
