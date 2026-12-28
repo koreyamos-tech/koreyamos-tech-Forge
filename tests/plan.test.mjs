@@ -610,6 +610,11 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   // The session is deleted, or he wants the legs after all.
   const gone = step(r.plan, T, { ...acts, [M]: acts[M].filter((a) => a !== legs) }); ok(on(gone.plan, T).some(L), 'that session deleted: the leg day is back');
   const own = P.changeItem(r.plan, on(r.plan, T).find(S), { focus: 'Legs' }), kept = step(own, T, acts); ok(on(kept.plan, T).some(L) && !P.turnedUp(kept.plan, o), 'legs picked by hand stay legs');
+  ok(!on(kept.plan, T).find(S).legsDid, '… and are no longer marked as swapped');
+  const later = step(r.plan, P.addDays(T, 9), {}); ok(!on(later.plan, T).some(L), 'nine days on, that day still reads upper body');
+  // The upper body it became is missed, made up a day later, and only then the leg session is deleted: still not legs.
+  const W = P.addDays(T, 1), late = step(r.plan, W, { ...acts, [T]: doneOf(r.plan, T).filter((a) => a.kind === 'run') }), made = P.itemsIn(late.plan, W, P.addDays(W, 5), 'home').find((i) => S(i) && i.madeUp && i.legsDid);
+  if (made) { const z = step(late.plan, W, { ...acts, [M]: acts[M].filter((a) => a !== legs), [T]: doneOf(r.plan, T).filter((a) => a.kind === 'run') }).plan; ok(!L(P.itemsIn(z, W, P.addDays(W, 5), 'home').find((i) => i.id === made.id)), 'made up as upper body, the leg session deleted afterwards: stays upper body'); } else ok(false, 'case not reached');
   ok(on(step(p, T, { ...acts, [M]: [...doneOf(p, M), { kind: 'gym', name: 'Push', legs: false }] }).plan, T).some(L), 'an extra upper-body session changes nothing');
   // Random weeks with leg sessions of his own: never legs planned the day after legs, four strength sessions stay, and it settles.
   let bad = [], loops = 0, lost = 0;

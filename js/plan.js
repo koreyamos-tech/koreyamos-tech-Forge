@@ -515,7 +515,7 @@ export function changeItem(plan, item, patch) {
     // A different workout drops the race-power minutes folded into this one (they were for the planned session).
     const { rp, folded, extend, extendFor, ...rest } = p.edits[item.id] || {};
     const own = rest.madeUp || rest.shiftedBy ? { picked: true } : {};
-    p.edits[item.id] = { ...(patch.ref || patch.kind ? rest : p.edits[item.id]), ...patch, ...(patch.focus ? { upper: undefined } : {}), ...own };
+    p.edits[item.id] = { ...(patch.ref || patch.kind ? rest : p.edits[item.id]), ...patch, ...(patch.focus ? { upper: undefined, legsDid: undefined } : {}), ...own };
   }
   return p;
 }
@@ -682,7 +682,11 @@ function longAgain(p, { today, fallback, acts }) {
 function legsAgain(p, { today, fallback, acts }) {
   const notes = [], did = (d) => (acts[d] || []).some((a) => a.legs === true);
   const was = Object.keys(p.edits).filter((id) => p.edits[id].legsDid);
-  for (const id of was) if (!did(p.edits[id].legsDid)) { const { legsDid, upper, ...rest } = p.edits[id]; if (Object.keys(rest).length) p.edits[id] = rest; else delete p.edits[id]; }
+  for (const id of was) if (p.edits[id].legsDid >= addDays(today, -3) && !did(p.edits[id].legsDid)) {      // (older activities aren't looked up any more)
+    // (One made up or moved since stays upper body: its new day was chosen for that.)
+    const { legsDid, upper, ...rest } = p.edits[id]; if (rest.date) rest.upper = upper;
+    if (Object.keys(rest).length) p.edits[id] = rest; else delete p.edits[id];
+  }
   const near = itemsIn(p, today, addDays(today, 5), fallback);
   for (const y of near) {
     const e = p.edits[y.id] || {}, d = addDays(y.date, -1);
