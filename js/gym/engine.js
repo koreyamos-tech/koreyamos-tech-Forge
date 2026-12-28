@@ -365,15 +365,16 @@ export function adjustAfter(ex, item, set, profile, bodyLb) {
 }
 
 // ---------------------------------------------------------------- choosing the focus
-export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minutes = 45, status, legDaysAgo }) {
+// noLegs: why the legs wait today ('Legs A is planned for tomorrow') → upper body only.
+export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minutes = 45, status, legDaysAgo, noLegs = '' }) {
   const cfg = GOALS[goal];
   const wk = weekSets(sessions);
   const ready = (m) => Math.max(0, 100 - (fatigue[m] || 0));
   const need = (m) => Math.max(0.08, Math.min(1, (cfg.weekly - (wk[m] || 0)) / cfg.weekly));
   const last = [...sessions].sort((a, b) => b.startedAt - a.startedAt)[0];
-  if (status === 'red') return { split: 'full', easy: true, reason: 'Readiness is low, so this is a lighter full-body session — fewer sets, more reps left in the tank.' };
+  if (status === 'red') return noLegs ? { split: 'upper', easy: true, reason: `Readiness is low, so this is a lighter session — upper body, since ${noLegs}.` } : { split: 'full', easy: true, reason: 'Readiness is low, so this is a lighter full-body session — fewer sets, more reps left in the tank.' };
   const legsReady = Math.min(ready('Quads'), ready('Glutes'), ready('Hamstrings'));
-  if (legsReady >= 85 && (legDaysAgo ?? 99) >= 5) {
+  if (!noLegs && legsReady >= 85 && (legDaysAgo ?? 99) >= 5) {
     return { split: minutes <= 25 ? 'full' : 'lower', reason: `Legs are ${Math.round(legsReady)}% recovered and haven’t been trained in ${legDaysAgo >= 99 ? 'a while' : Math.round(legDaysAgo) + ' days'} — leg day comes first.` };
   }
   const scored = Object.entries(SPLITS).map(([k, sp]) => {
@@ -381,13 +382,13 @@ export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minu
     let sc = per.reduce((a, b) => a + b, 0) / per.length;
     if (Math.min(...sp.muscles.map(ready)) < 50) sc *= 0.35;
     if (last && last.split === k && Date.now() - last.startedAt < 2 * DAY) sc *= 0.6;
-    if (sp.auto === false) sc = -1;
+    if (sp.auto === false || (noLegs && (k === 'full' || LEGS.has(k)))) sc = -1;
     if (k === 'full' && minutes <= 30) sc *= 1.15;
     return { k, sc, sp };
   }).sort((a, b) => b.sc - a.sc);
   const best = scored[0];
   const weakest = best.sp.muscles.map((m) => [m, wk[m] || 0]).sort((a, b) => a[1] - b[1])[0];
-  return { split: best.k, reason: `${best.sp.label}: those muscles are ${Math.round(Math.min(...best.sp.muscles.map(ready)))}%+ recovered, and ${weakest[0].toLowerCase()} has ${fmtSets(weakest[1])} of ~${cfg.weekly} sets this week.` };
+  return { split: best.k, reason: `${best.sp.label}: those muscles are ${Math.round(Math.min(...best.sp.muscles.map(ready)))}%+ recovered, and ${weakest[0].toLowerCase()} has ${fmtSets(weakest[1])} of ~${cfg.weekly} sets this week.${noLegs ? ` No legs: ${noLegs}.` : ''}` };
 }
 const fmtSets = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 

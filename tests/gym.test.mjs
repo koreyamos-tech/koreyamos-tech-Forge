@@ -1,7 +1,7 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
 import worker from '../relay/worker.js';
-import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem, estimate, paceOf, warmups } from '../js/gym/engine.js';
+import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem, estimate, paceOf, warmups, chooseSplit } from '../js/gym/engine.js';
 import { byId, EXERCISES, PATTERNS, canDo } from '../js/gym/exercises.js';
 import { HOWTO } from '../js/gym/howto.js';
 import { MOVES } from '../js/gym/moves.js';
@@ -285,6 +285,13 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   ok(paceOf([1, 2, 3].map((d) => { const s = save(push, now - d * DAY); for (const b of s.blocks) for (const i of b.items) { const L = i.done.at(-1).t; for (const x of i.done) x.t = L; } return s; }), now) === 1, 'sets filled in afterwards don\'t read as a quick pace');
   const light = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [], easy: true }), full = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [] }), n = (w) => w.blocks.reduce((t, b) => t + b.items[0].sets, 0);
   ok(n(light) < n(full), `an easy day has fewer sets (${n(light)} vs ${n(full)})`);
+}
+// ---------------------------------------------------------------- Auto looks at the plan, not only at tired muscles
+{
+  const base = { sessions: [], goal: 'tri', minutes: 30, legDaysAgo: 9 };
+  ok(chooseSplit(base).split === 'lower', 'legs due: Auto picks legs');
+  const no = chooseSplit({ ...base, noLegs: 'a leg day is planned for tomorrow' }); ok(['push', 'pull', 'upper'].includes(no.split) && /No legs: a leg day is planned for tomorrow/.test(no.reason), `legs planned tomorrow: ${no.split}`);
+  ok(chooseSplit({ ...base, status: 'red', noLegs: 'you did legs yesterday' }).split === 'upper' && chooseSplit({ ...base, status: 'red' }).split === 'full', 'a low day after legs: light upper body');
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

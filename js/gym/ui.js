@@ -94,7 +94,7 @@ function legDaysAgo() {
 export function suggestion(pid, min = null) {
   const p = state.profiles.find((x) => x.id === pid) || profile();
   const minutes = Math.max(30, min || p.minutes || 45);
-  const c = G.chooseSplit({ fatigue: H.fatigue(), sessions: sessions(), goal: state.prefs.goal, minutes, status: H.readiness()?.status, legDaysAgo: legDaysAgo() });
+  const c = G.chooseSplit({ fatigue: H.fatigue(), sessions: sessions(), goal: state.prefs.goal, minutes, status: H.readiness()?.status, legDaysAgo: legDaysAgo(), noLegs: safe(() => H.noLegs?.(), '') || '' });
   return { ...c, minutes, profile: p, label: G.SPLITS[c.split].label, goal: G.GOALS[state.prefs.goal].label };
 }
 

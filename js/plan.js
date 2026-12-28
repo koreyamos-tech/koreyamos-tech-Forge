@@ -280,6 +280,7 @@ function weekAuto(plan, mon, fallback, depth = 3) {
 const isStr = (it) => it.kind === 'gym' || it.kind === 'tonal';
 const isKey = (it) => !isStr(it) && (KEY_ROLES.includes(it.role) || !!it.quality);
 const isLegs = (it) => isStr(it) && /lower|Legs/.test(it.focus || '');
+export const legsItem = isLegs, keyItem = isKey;
 const prio = (it) => (isKey(it) ? 0 : isLegs(it) ? 1 : isStr(it) ? 2 : it.kind === 'swim' ? 3 : 4);
 // A leg session as upper body on its best day: push or pull, not the one the day before or after already has.
 function upperOn(it, place, out) {
@@ -609,7 +610,7 @@ const wdDate = (d) => parse(d).toLocaleDateString('en-US', { weekday: 'short', m
 // and without the extra; tri.resolve keeps 30 min steady), for the fold-in. Without it the full amount is assumed.
 // phase: the race phase now ('base' … 'taper'), for which session matters most.
 // What a note says it changed (the rest is only "let go"), for the toast and the Calendar card.
-export const isChange = (note) => /moved to|turned up|back on|grows to|goes into|easy run instead|^New schedule|^Plan fixed/.test(note);
+export const isChange = (note) => /moved to|turned up|back on|grows to|goes into|easy run instead|upper body instead|^New schedule|^Plan fixed/.test(note);
 const doneOn = (p, id, date, acts, fallback) => matchDay(itemsOn(p, date, fallback), acts[date] || []).planned.some((y) => y.item.id === id && y.act);
 // Make-ups still open whose own day now shows the session done (the activity arrived late).
 const lateOwn = (p, { today, fallback, acts }) => itemsIn(p, addDays(today, -10), addDays(today, 7), fallback).filter((it) => {
@@ -673,6 +674,25 @@ function longAgain(p, { today, fallback, acts }) {
     }
   }
   for (const id of was) if (!p.edits[id]?.short) { const y = itemsIn(p, today, addDays(today, 7), fallback).find((z) => z.id === id); if (y) notes.push(`${cap(dayName(y.date, today))}'s long run is back at its full length.`); }
+  return notes;
+}
+// Legs trained the day before a planned leg day (a session of his own, or the builder's Auto): that leg day is done, so the
+// planned one is upper body. Korey: "Why do I have leg workouts back to back" — Lower body on Sunday, Legs A on Monday.
+// acts[d][].legs: true = that session trained the legs (main.js).
+function legsAgain(p, { today, fallback, acts }) {
+  const notes = [], did = (d) => (acts[d] || []).some((a) => a.legs === true);
+  const was = Object.keys(p.edits).filter((id) => p.edits[id].legsDid);
+  for (const id of was) if (!did(p.edits[id].legsDid)) { const { legsDid, upper, ...rest } = p.edits[id]; if (Object.keys(rest).length) p.edits[id] = rest; else delete p.edits[id]; }
+  const near = itemsIn(p, today, addDays(today, 5), fallback);
+  for (const y of near) {
+    const e = p.edits[y.id] || {}, d = addDays(y.date, -1);
+    if (y.date > addDays(today, 1) || !isLegs(y) || !y.auto || e.focus || e.picked || e.legsDid || (e.date && !byForge(e) && !e.pin) || !did(d)) continue;
+    if (y.date === today && doneOn(p, y.id, today, acts, fallback)) continue;
+    // Not the same half of the upper body as the next one.
+    const next = near.find((z) => isStr(z) && !isLegs(z) && z.date > y.date && dayNum(z.date) - dayNum(y.date) <= 3);
+    p.edits[y.id] = { ...e, upper: next ? (/push/i.test(next.focus) ? 'upper' : 'upper2') : e.upper || (/:S:lower2$/.test(y.id) ? 'upper' : 'upper2'), legsDid: d };
+    notes.push(`${cap(dayName(y.date, today))}'s leg day is upper body instead: you did legs ${d === today ? 'today' : 'yesterday'}.`);
+  }
   return notes;
 }
 // Easy cardio that shares its day moves to the nearest coming day without any, else it's let go for the week.
@@ -784,7 +804,9 @@ function settle(p, { today, fallback, acts, raceDate }) {
 // Did a session the plan called missed turn up since? Then today's check runs again.
 // (Or a long run was cut short for a run that wasn't the long one.)
 const shortWrong = (plan, o) => Object.values(plan.edits).some((e) => e.short) && (() => { const p = clone(plan), n = (q) => Object.keys(q.edits).filter((id) => q.edits[id].short).join(); longAgain(p, o); return n(p) !== n(plan); })();
-export const turnedUp = (plan, o) => lateOwn(plan, o).length > 0 || shortWrong(plan, o) || lateMade(plan, o).some(([, e]) => e.put.at === o.today);
+// (Or legs trained next to a planned leg day.)
+const legsWrong = (plan, o) => { const p = clone(plan), k = (q) => Object.keys(q.edits).filter((id) => q.edits[id].legsDid).sort().join(); legsAgain(p, o); return k(p) !== k(plan); };
+export const turnedUp = (plan, o) => lateOwn(plan, o).length > 0 || shortWrong(plan, o) || legsWrong(plan, o) || lateMade(plan, o).some(([, e]) => e.put.at === o.today);
 // The race's `missed` mark against what's known now (ran(race) → was it run?): true = the check has to run again.
 export const raceWrong = (plan, { today = iso(), ran }) => [plan.race, plan.raced].some((r) => r?.date && r.date < today && dayNum(today) - dayNum(r.date) <= 4 && !!r.missed === !!ran(r));
 export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate = null, phase = 'base', lookback = 4, minutesOf = null, roomOf = null, raced = null } = {}) {
@@ -906,6 +928,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   }
   notes.push(...longAgain(p, o));
   oneADay(p, o);
+  notes.push(...legsAgain(p, o));
   p.comp.where = whereOf(p, fallback);
   delete p.comp.tight;
   if (placeChanged(p, { today, fallback, raceDate })) p.comp.tight = today;      // nothing better today: looked at again tomorrow

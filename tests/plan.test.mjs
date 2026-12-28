@@ -594,4 +594,35 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const o = { today: '2027-01-15', fallback: 'home', acts }; r = step(wrong, '2027-01-15', acts);
   ok(P.turnedUp(wrong, o) && !P.turnedUp(r.plan, o) && !P.itemsIn(r.plan, '2027-01-15', '2027-01-17', 'home').some((i) => i.role === 'runQ') && on(r.plan, '2027-01-17').some((i) => i.role === 'runL'), `taken for the wrong run: put right (${wk(r.plan, '2027-01-14', 4)})`);
 }
+// ---------------------------------------------------------------- "Why do I have leg workouts back to back" (Dec 28 2026)
+{
+  const S = (i) => i.kind === 'gym' || i.kind === 'tonal', L = (i) => S(i) && /lower|Legs/.test(i.focus || ''), on = (p, d) => P.itemsOn(p, d, 'home');
+  const mk = (o = {}) => P.normalize({ ...P.defaultPlan(), since: '2026-12-01', legsFrom: '2026-12-28', raceType: '10k', ...o });
+  const doneOf = (p, d) => on(p, d).map((i) => ({ kind: i.kind, name: 'x', int: ['runI', 'runQ'].includes(i.role), ...(S(i) ? { legs: L(i) } : {}) }));
+  const legs = { kind: 'gym', name: 'Lower body', legs: true }, step = (p, d, acts) => P.compensate(p, { today: d, fallback: 'home', acts, phase: 'specific' });
+  // Tuesday is a leg day; he did legs on Monday (off the plan).
+  let p = mk(), acts = {}; for (let d = '2027-01-11'; d < '2027-01-19'; d = P.addDays(d, 1)) { p = step(p, d, acts).plan; acts[d] = doneOf(p, d); }
+  const T = '2027-01-19', M = '2027-01-18'; ok(on(p, T).some(L), 'a planned leg day'); acts[M] = [...acts[M], legs];
+  const o = { today: T, fallback: 'home', acts }; let r = step(p, T, acts);
+  ok(!on(r.plan, T).some(L) && on(r.plan, T).filter(S).length === 1 && r.notes.some((n) => /leg day is upper body instead: you did legs yesterday/.test(n)), `legs yesterday: upper body today (${on(r.plan, T).map((i) => i.focus || i.role)})`);
+  ok(P.turnedUp(p, o) && !P.turnedUp(r.plan, o) && step(r.plan, T, acts).notes.length === 0, 'checked again when the leg session arrives, then never again');
+  const eve = step(p, M, acts); ok(!on(eve.plan, T).some(L) && eve.notes.some((n) => /^Tomorrow's leg day/.test(n)), 'legs today: tomorrow changes at once');
+  // The session is deleted, or he wants the legs after all.
+  const gone = step(r.plan, T, { ...acts, [M]: acts[M].filter((a) => a !== legs) }); ok(on(gone.plan, T).some(L), 'that session deleted: the leg day is back');
+  const own = P.changeItem(r.plan, on(r.plan, T).find(S), { focus: 'Legs' }), kept = step(own, T, acts); ok(on(kept.plan, T).some(L) && !P.turnedUp(kept.plan, o), 'legs picked by hand stay legs');
+  ok(on(step(p, T, { ...acts, [M]: [...doneOf(p, M), { kind: 'gym', name: 'Push', legs: false }] }).plan, T).some(L), 'an extra upper-body session changes nothing');
+  // Random weeks with leg sessions of his own: never legs planned the day after legs, four strength sessions stay, and it settles.
+  let bad = [], loops = 0, lost = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    let x = seed * 7919; const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let q = mk(rnd() < 0.5 ? { hitches: [{ id: 'h', start: '2027-01-13', end: '2027-01-26', shift: rnd() < 0.5 ? 'days' : 'nights' }] } : {}); const a = {};
+    for (let d = '2027-01-04'; d < '2027-02-05'; d = P.addDays(d, 1)) {
+      const before = on(q, d).filter(S).length; q = step(q, d, a).plan; if (P.turnedUp(q, { today: d, fallback: 'home', acts: a })) loops++;
+      const y = P.addDays(d, -1); if ((a[y] || []).some((z) => z.legs) && on(q, d).some((i) => L(i) && i.auto)) bad.push(`${seed} ${d}`);
+      if (on(q, d).filter(S).length < before) lost++;
+      a[d] = rnd() < 0.12 ? [] : doneOf(q, d); if (rnd() < 0.15 && !a[d].some((z) => z.legs)) a[d] = [...a[d], legs];
+    }
+  }
+  ok(!bad.length && !loops && !lost, `60 random months: legs never planned the day after legs (${bad.length}), no loops (${loops}), no strength lost (${lost}) ${bad.slice(0, 3)}`);
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');

@@ -1477,33 +1477,37 @@ $('#relay-show').onclick = () => {
   $('#relay-show').textContent = show ? 'Hide key' : 'Show key';
 };
 
+// All strength, whatever it was done on. (Korey, offshore: "it's only getting tonal data when I'm doing strength offshore …
+// why is it saying tonal": the card was Tonal's alone — "0 sessions, legs 100% fresh" the morning after a leg day.)
 function renderTonal(err) {
-  try { renderToday(); } catch (e) { console.warn(e); }
-  const card = $('#tonal-card');
-  if (!settings.relayUrl) { card.hidden = true; return; }
-  const ins = tonal.insights(tonal.cached());
+  const card = $('#tonal-card'), relay = !!settings.relayUrl;
+  const ins = relay ? tonal.insights(tonal.cached()) : null, wk = Date.now() - 7 * 864e5;
+  const all = [...gym.historyEntries().filter((h) => h.source === 'gym').map((h) => ({ at: h.startedAt, name: h.name, secs: h.summary.secs, lb: h.summary.volume, legs: legSets(h) >= 4 })),
+    ...(ins ? tonal.cached()?.workouts || [] : []).map((w) => ({ at: Date.parse(w.start), name: w.name, secs: w.durationSec, lb: w.volumeLb, legs: LEG_NAME.test(`${w.targetArea || ''} ${w.name || ''}`), tonal: true }))].sort((a, b) => b.at - a.at);
+  if (!relay && !all.length) { card.hidden = true; return; }
   card.hidden = false;
-  if (!ins) { card.innerHTML = `<div class="t-head"><span class="t-title">Tonal</span></div><div class="${err ? 'err' : 't-last'}">${err ? `Couldn’t reach Tonal: ${err}` : 'Loading your strength work…'}</div>`; return; }
-  // Whole-body readiness outranks Tonal's "legs are fresh".
-  const rdy = tonal.cachedReadiness()?.readiness, rs = rdy?.status;
-  if (ins.advice?.level === 'go' && (rs === 'red' || rs === 'amber')) {
-    ins.advice = rs === 'red'
-      ? { level: 'easy', text: rdy.manual ? `Legs are fresh on Tonal (${ins.legReady}%), but you picked an easy day — keep it easy.` : `Legs are fresh on Tonal (${ins.legReady}%), but your body is run down today — keep it easy.` }
-      : { level: 'easy', text: `Legs are fresh on Tonal (${ins.legReady}%). Readiness is normal — train as planned.` };
-  }
-  const vol = ins.week.volume >= 1000 ? `${(ins.week.volume / 1000).toFixed(1)}k` : ins.week.volume;
+  if (!ins && !all.length) { card.innerHTML = `<div class="t-head"><span class="t-title">Strength</span></div><div class="${err ? 'err' : 't-last'}">${err ? `Couldn’t reach Tonal: ${esc(err)}` : 'Loading your strength work…'}</div>`; return; }
+  const week = all.filter((x) => x.at >= wk), lb = week.reduce((t, x) => t + (x.lb || 0), 0), last = all[0], leg = all.find((x) => x.legs);
+  // The legs as on the body map: every ride, run, gym and Tonal session.
+  const f = fatigueMod.fatigueNow(tonal.cached(), fatigueActs()).f, ready = Math.round(100 - ['Quads', 'Glutes', 'Hamstrings'].reduce((t, m) => t + (f[m] || 0), 0) / 3);
+  const rdy = tonal.cachedReadiness()?.readiness, rs = rdy?.status, ago = (t) => tonal.ago(new Date(t).toISOString()), legTxt = leg && Date.now() - leg.at < 3 * 864e5 ? ` (last leg session ${ago(leg.at)})` : '';
+  const adv = ready < 60 ? ['easy', `Legs are ${ready}% recovered${legTxt} — upper body or easy cardio suits them best.`]
+    : rs === 'red' ? ['easy', `Legs are ${ready}% recovered, but ${rdy.manual ? 'you picked an easy day' : 'your body is run down today'} — keep it easy.`]
+      : ready < 85 ? ['easy', `Legs are ${ready}% recovered${legTxt} — train as planned, nothing extra for the legs.`]
+        : rs === 'amber' ? ['easy', `Legs are fresh (${ready}%). Readiness is normal — train as planned.`] : ['go', `Legs are fresh (${ready}%) — ready for a hard run or a leg day.`];
+  const home = whereNow() === 'home', c = tonal.cached(), age = c?.readinessAt ? (Date.now() - Date.parse(c.readinessAt)) / 3600e3 : 0;
   card.innerHTML = `
-    <div class="t-head"><span class="t-title">Tonal · this week</span><button class="t-refresh" id="tonal-refresh">${err ? '⚠ retry' : `updated ${tonal.ago(ins.fetchedAt)} ↻`}</button></div>
+    <div class="t-head"><span class="t-title">Strength · last 7 days</span>${relay ? `<button class="t-refresh" id="tonal-refresh">${err ? '⚠ retry' : `updated ${tonal.ago(ins?.fetchedAt || new Date().toISOString())} ↻`}</button>` : ''}</div>
     <div class="t-row">
-      <div class="t-stat"><div class="k">Sessions</div><div class="v">${ins.week.count}</div></div>
-      <div class="t-stat"><div class="k">Volume lb</div><div class="v">${vol}</div></div>
-      <div class="t-stat"><div class="k">Leg readiness</div><div class="v">${ins.legReady != null ? ins.legReady + '%' : '–'}</div></div>
+      <div class="t-stat"><div class="k">Sessions</div><div class="v">${week.length}</div></div>
+      <div class="t-stat"><div class="k">Volume lb</div><div class="v">${lb >= 1000 ? `${(lb / 1000).toFixed(1)}k` : Math.round(lb)}</div></div>
+      <div class="t-stat"><div class="k">Leg readiness</div><div class="v">${ready}%</div></div>
     </div>
-    ${ins.last ? `<div class="t-last">Last: <b>${ins.last.name}</b> · ${tonal.ago(ins.last.start)}${ins.last.durationSec ? ` · ${Math.round(ins.last.durationSec / 60)} min` : ''}${ins.last.volumeLb ? ` · ${ins.last.volumeLb.toLocaleString()} lb` : ''}</div>` : '<div class="t-last">No Tonal workouts in the last 45 days.</div>'}
-    ${ins.advice ? `<div class="advice ${ins.advice.level}">${ins.advice.text}</div>` : ''}
-    ${(() => { const c = tonal.cached(); const age = c?.readinessAt ? (Date.now() - Date.parse(c.readinessAt)) / 3600e3 : 0; return age > 6 ? `<div class="t-last" style="color:var(--warn)">Muscle readiness is from ${tonal.ago(c.readinessAt)} — Tonal didn’t send a new reading. Forge fades the old one as you recover.</div>` : ''; })()}
-    ${err ? `<div class="err">Showing saved data — ${err}</div>` : ''}`;
-  $('#tonal-refresh').onclick = () => { loadTonal(true); loadReadiness(); };
+    ${last ? `<div class="t-last">Last: <b>${esc(last.name)}</b>${last.tonal ? ' · Tonal' : ''} · ${ago(last.at)}${last.secs ? ` · ${Math.round(last.secs / 60)} min` : ''}${last.lb ? ` · ${Math.round(last.lb).toLocaleString()} lb` : ''}</div>` : '<div class="t-last">No strength sessions yet.</div>'}
+    <div class="advice ${adv[0]}">${adv[1]}</div>
+    ${home && age > 6 ? `<div class="t-last" style="color:var(--warn)">Tonal’s muscle readiness is from ${tonal.ago(c.readinessAt)} — it didn’t send a new reading. Forge fades the old one as you recover.</div>` : ''}
+    ${err && home ? `<div class="err">Showing saved Tonal data — ${esc(err)}</div>` : ''}`;
+  if (relay) $('#tonal-refresh').onclick = () => { loadTonal(true); loadReadiness(); };
 }
 
 // Readiness comes from the sleep that ends at the shift's wake time (js/readiness.js): offshore nights 4:30 pm,
@@ -2329,7 +2333,7 @@ function todayContext() {
       const sg = gym.suggestion(item.profile);
       const m = item.minutes ? Math.max(30, item.minutes) : sMin(sg.minutes, item), extra = rc && !item.minutes ? shortNote(sg.minutes, m) : '';
       ui.todayRes[item.id] = item.auto && !item.fixedFocus ? { focus: sg.split, why: sg.reason + extra, minutes: m, profileName: sg.profile.name }
-        : { focus: item.focus, why: (item.fixedFocus ? strengthWhy(item.focus, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${m}-min session.` : 'You picked this focus in the calendar.')) + extra, minutes: m, profileName: sg.profile.name };
+        : { focus: item.focus, why: didLegsTxt(item) + (item.fixedFocus ? strengthWhy(item.focus, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${m}-min session.` : 'You picked this focus in the calendar.')) + extra, minutes: m, profileName: sg.profile.name };
       if (!act) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, ui.todayRes[item.id].focus, keyToday);
     } else if (item.kind === 'tonal') {
       const auto = item.auto && !item.fixedFocus;
@@ -2342,7 +2346,7 @@ function todayContext() {
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
       const pick = chosen || alts[0] || null;
       if (pick) noteTonalSeen(pick.id, today);
-      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
+      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
       if (!act && !(auto && plan.strength.light)) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, group, keyToday);
     }
   }
@@ -3555,6 +3559,8 @@ const STRENGTH_WHY = {
 };
 
 // The reason for a planned strength day, ending with what's coming up on this race's week (not always "the long ride").
+// A planned leg day that became upper body because he trained legs the day before (plan.js legsAgain).
+const didLegsTxt = (item) => (item.legsDid ? `You did legs ${item.legsDid === P.addDays(P.iso(), -1) ? 'yesterday' : `on ${P.parse(item.legsDid).toLocaleDateString([], { weekday: 'long' })}`}, so this leg day is upper body. ` : '');
 function strengthWhy(focus, date = P.iso()) {
   const base = STRENGTH_WHY[focus]; if (!base) return '';
   if (/^pull$/i.test(focus) && !T.raceOf(raceType()).sports.includes('swim')) return 'Pull + core: rows, pull-ups/pulldowns and core — a strong back keeps you upright when the race gets long.';
@@ -4381,15 +4387,28 @@ const twoOfAKind = (items) => ['run', 'bike'].some((k) => items.filter((i) => i.
 const rodeInstead = (items, acts) => items.some((i) => i.role === 'runI' || i.role === 'runQ') && acts.some((a) => a.kind === 'bike');
 const needHard = (items, acts) => twoOfAKind(items) || rodeInstead(items, acts);
 const matchDone = (items, acts) => P.matchDay(items, needHard(items, acts) ? markHard(acts) : acts);
+// Did a strength session train the legs? (4+ hard sets of thighs and glutes; Tonal: its target area or name.)
+const LEG_NAME = /leg|lower|glute|squat/i;
+const legSets = (h) => ['Quads', 'Glutes', 'Hamstrings'].reduce((t, m) => t + (h.muscleSets?.[m] || 0), 0);
+const trainedLegs = (a) => (a.kind === 'gym' ? legSets(a.h) >= 4 : a.kind === 'tonal' && LEG_NAME.test(`${a.tonal?.targetArea || ''} ${a.tonal?.name || ''}`));
+// Why the builder's Auto leaves the legs out today ('' = it may pick them): it used to look at tired muscles only.
+function noLegsWhy() {
+  const pl = gym.planState(), t = P.iso(), y = P.addDays(t, -1), n = P.addDays(t, 1), acts = actsByDate(y, t);
+  if ((acts[t] || []).some(trainedLegs)) return 'you already did legs today';
+  if ((acts[y] || []).some(trainedLegs)) return 'you did legs yesterday';
+  const next = P.itemsOn(pl, n, settings.location), legs = next.find(P.legsItem), key = next.find((i) => P.keyItem(i) && (i.kind === 'run' || i.kind === 'bike'));
+  return legs ? 'a leg day is planned for tomorrow' : key ? `tomorrow’s ${P.sessionName(key)} needs them fresh` : '';
+}
 function actsByDate(from, to) {
   const out = {};
   const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
   for (const h of allActivities()) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike';
     const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
-    add(h.startedAt, { kind, name: h.name, meta, h });
+    const a = { kind, name: h.name, meta, h };
+    add(h.startedAt, kind === 'gym' ? { ...a, legs: trainedLegs(a) } : a);
   }
-  for (const w of tonal.cached()?.workouts || []) add(Date.parse(w.start), { kind: 'tonal', name: w.name, meta: `${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, tonal: w });
+  for (const w of tonal.cached()?.workouts || []) add(Date.parse(w.start), { kind: 'tonal', name: w.name, meta: `${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, tonal: w, legs: trainedLegs({ kind: 'tonal', tonal: w }) });
   return out;
 }
 
@@ -4688,7 +4707,7 @@ async function openBody() {
     $('#body-reload').onclick = () => { try { sessionStorage.setItem('forge.openBody', '1'); } catch (x) {} location.reload(); };
     return;
   }
-  renderBody();
+  renderBody(); renderTonal();
   if (settings.relayUrl && settings.relayKey) {
     const c = tonal.cached();
     if (!c || Date.now() - Date.parse(c.fetchedAt) > 5 * 60e3) {
@@ -4860,6 +4879,7 @@ gym.init({
   fatigue: () => fatigueMod.fatigueNow(tonal.cached(), fatigueActs()).f,
   readiness: () => tonal.cachedReadiness()?.readiness || null,
   tonalWorkouts: () => tonal.cached()?.workouts || [],
+  noLegs: () => noLegsWhy(),
   sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
   beep, say, keepAwake, releaseWake: () => { if (session) return; try { wakeLock?.release(); } catch (e) {} wakeLock = null; },
   // "How did that feel?" in the gym summary right after a session (feeds strain and learning).
@@ -4881,6 +4901,7 @@ gym.init({
     renderHistory(); renderResume(); renderToday(); renderCalendarTab(); renderPlanSettings(); renderRateCard();
     if (ui.sport === 'strength') gym.renderBuilder($('#gym-panel'));
     if (bodyMod) renderBody();
+    renderTonal();
   },
 });
 // The 70.3 week lifts for the race: heavy 4–6-rep legs, 6–10-rep upper body (goal '70.3', set once; change it any time).
