@@ -93,7 +93,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
-                Color.clear.frame(height: 54).listRowBackground(Color.clear)   // his face
+                Color.clear.frame(height: WKInterfaceDevice.current().screenBounds.width * 0.45).listRowBackground(Color.clear)   // his face, clear of the first row
                 if link.waiting > 0 {
                     Button { link.pushOutbox(force: true); WKInterfaceDevice.current().play(.click) } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -154,12 +154,15 @@ struct HomeView: View {
             .scrollContentBackground(.hidden)
             .background(alignment: .top) {
                 GeometryReader { g in
-                    Image(decorative: "Wolf").resizable().scaledToFill().frame(width: g.size.width, height: g.size.width * 0.86, alignment: .top).clipped()
-                        .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
+                    let w = g.size.width * 0.74
+                    Image(decorative: "Wolf").resizable().scaledToFit().frame(width: w, height: w)
+                        .mask(LinearGradient(colors: [.black, .black, .black, .clear], startPoint: .top, endPoint: .bottom))
+                        .mask(LinearGradient(colors: [.clear, .black, .black, .black, .black, .clear], startPoint: .leading, endPoint: .trailing))
+                        .frame(maxWidth: .infinity)
                 }
                 .ignoresSafeArea()
             }
-            .navigationTitle("Forge")
+            .navigationTitle("")   // he is the title
         }
     }
 }
