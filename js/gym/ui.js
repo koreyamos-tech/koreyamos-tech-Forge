@@ -178,7 +178,7 @@ export function addWatchSession(x) {
     it.done.push(set); it.plan.push({ w: set.w, reps: set.reps }); it.sets += 1;
   }
   if (!items.length) return null;
-  const mineToo = sent && sent.id === x.id;      // the plan this phone sent: which day it was (leg days, no repeats) and which gym
+  const mineToo = sent && sent.id === x.id && items.filter((it) => rests?.[it.ex]).length >= items.length / 2;      // the plan this phone sent: which day it was (leg days, no repeats) and which gym
   const s = { id, name: x.name || 'Strength · Apple Watch', split: (mineToo && sent.plan.split) || 'watch', goal: state.prefs.goal, profileId: (mineToo && sent.profileId) || state.activeProfile, startedAt: Math.round(x.start || x.at - (x.secs || 0) * 1000),
     endedAt: Math.round(x.at), avgHr: x.avgHr || null, maxHr: x.maxHr || null, fromWatch: true, ...(rests && items.every((it) => rests[it.ex]) ? { rests: true } : {}), blocks: items.map((it) => ({ kind: 'single', rest: it.rest, items: [it] })) };
   s.summary = G.summarize(s, bodyLb(), sessions());
@@ -584,6 +584,15 @@ function start(plan, { profile: p = profile(), startedAt = Date.now() } = {}) {
 // Strength screen's plan; an unknown workout, or one the phone has already logged a session for since, is left alone.
 function startForWatch(want) {
   if (!H.mirrorLift) return;
+  // A phone session left open since earlier isn't this workout: it is saved as it was (or dropped, if empty). It used to go
+  // to the watch — yesterday's Pull on his wrist, and a session 21 hours long.
+  if (live) {
+    const ended = Math.max(live.startedAt, ...live.blocks.flatMap((b) => b.items.flatMap((i) => (i.done || []).map((d) => d?.t || 0))));
+    if ((+want.t || Date.now()) - ended > 45 * 60e3) {
+      const old = live.name;
+      if (G.workingSets(live).length) { finish({ fromWatch: true, at: ended }); H.toast(`${old} was still open — saved as it was`); } else { live = null; saveLive(); closeLive(); }
+    }
+  }
   if (live) { live.watch = true; saveLive(); H.mirrorLift.start(liftState()).catch(() => {}); return; }
   const t = Math.min(Date.now(), +want.t || Date.now());
   if (state.sessions.some((x) => !x.deleted && (x.endedAt || x.startedAt) > t - 5 * 60e3)) return;
@@ -1014,9 +1023,10 @@ export function mergeWatchSets(x) {
 }
 
 // The watch had asked for its workout to be opened here too, but the request came late: the workout is over. The phone's
-// copy goes (nothing was entered in it); → true when it did.
+// copy goes; → true when it did.
 export function dropWanted(x) {
-  if (!live || !live.wantId || live.wantId !== x.id || live.blocks.some((b) => b.items.some((i) => (i.done || []).some((d) => d && !d.watch)))) return false;
+  // (Sets ticked here meanwhile are the ones the watch has too — unless there are more of them.)
+  if (!live || !live.wantId || live.wantId !== x.id || G.workingSets(live).length > (x.sets || []).filter((s) => !s.warm).length) return false;
   endOnWatch(true); live = null; saveLive(); closeLive(); H.onChange?.();
   return true;
 }

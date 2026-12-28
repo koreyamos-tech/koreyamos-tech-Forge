@@ -1510,7 +1510,7 @@ function strengthCard(err = ui.tonalErr) {
     </div>
     ${last ? `<div class="t-last">Last: <b>${esc(last.name)}</b>${last.tonal ? ' · Tonal' : ''} · ${ago(last.at)}${last.secs ? ` · ${Math.round(last.secs / 60)} min` : ''}${last.lb ? ` · ${Math.round(last.lb).toLocaleString()} lb` : ''}</div>` : '<div class="t-last">No strength sessions yet.</div>'}
     <div class="advice ${adv[0]}">${adv[1]}</div>
-    ${home && age > 6 ? `<div class="t-last" style="color:var(--warn)">Tonal’s muscle readiness is from ${tonal.ago(c.readinessAt)} — it didn’t send a new reading. Forge fades the old one as you recover.</div>` : ''}
+    ${home && age > 6 ? `<div class="t-last" style="color:var(--warn)">Tonal’s muscle readiness is from ${tonal.ago(c.readinessAt)} — it didn’t send a new reading. Forge goes on from there: it fades as you recover, and workouts since then are added.</div>` : ''}
     ${err && home ? `<div class="err">Showing saved Tonal data — ${esc(err)}</div>` : ''}`;
   if (relay) $('#tonal-refresh').onclick = () => { loadTonal(true); loadReadiness(); };
 }

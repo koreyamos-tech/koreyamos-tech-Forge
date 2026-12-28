@@ -23,7 +23,11 @@ export function fatigueNow(tonal, rides) {
     const at = Date.parse(w.start), end = at + (w.durationSec || 0) * 1000, h = (now - end) / 3600e3;
     if (!(at > 0) || h > 120 || at > now || end <= readAt) continue;
     const add = (1 - 0.91 ** Math.max(3, Math.min(8, (w.durationSec || 1800) / 360))) * 100 * Math.exp(-Math.max(0, h) / TAU_H);
-    for (const m of new Set(musclesOf(w))) if (m in f && add >= 2) f[m] = 100 * (1 - (1 - f[m] / 100) * (1 - add / 100));
+    // By each muscle's share when Tonal sends one: a chest class that brushes the legs isn't a leg day.
+    const share = {}, top = Math.max(0, ...(Array.isArray(w.muscles) ? w.muscles : []).map((x) => +x.value || 0));
+    if (top) for (const x of w.muscles) { const m = canon(x.group), k = (+x.value || 0) / top; if (m && k >= 0.25) share[m] = Math.max(share[m] || 0, k); }
+    else for (const m of musclesOf(w)) share[m] = 1;
+    for (const [m, k] of Object.entries(share)) if (m in f && add * k >= 2) f[m] = 100 * (1 - (1 - f[m] / 100) * (1 - (add * k) / 100));
   }
   const W = { bike: { Quads: 1, Glutes: 0.8, Hamstrings: 0.5, Calves: 0.4 }, run: { Calves: 1, Quads: 0.8, Hamstrings: 0.8, Glutes: 0.7 } };
   for (const r of rides || []) {
