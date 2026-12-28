@@ -122,6 +122,7 @@ export default {
           const body = await req.json();
           return json(await stravaUpload(env, body));
         }
+        if (url.pathname === '/strava/upload-status') return json(await stravaUploadStatus(env, url.searchParams.get('id')));
         if (url.pathname === '/strava/manual' && req.method === 'POST') {
           const body = await req.json();
           return json(await stravaManual(env, body));
@@ -839,6 +840,30 @@ async function stravaPhoto(j, photo) {
     return (await fetch(slot.uri, { method: 'PUT', headers: slot.header, body: b })).ok ? 'sent' : 'failed';
   } catch { return 'failed'; }
 }
+// An upload Strava is still reading isn't in the activity list yet, so nothing else could see it: remembered here for half an
+// hour by the workout's start, and a second send of the same one (another device, a plain copy) is told to wait for it.
+const pendKey = (sport, start) => `strava:pend:${sport}:${Math.round(+start / 1000)}`;
+// → still being read: { pending, uploadId }; done since: that activity; couldn't be read, or nothing remembered: null.
+async function pendingOf(env, sport, start) {
+  const id = sport && start ? await env.HEALTH.get(pendKey(sport, start)).catch(() => null) : null; if (!id) return null;
+  const r = await stravaUploadStatus(env, id).catch(() => null);
+  return !r ? { ok: false, pending: true, uploadId: +id } : r.pending ? r : r.activityId ? { ok: true, duplicate: true, activityId: r.activityId } : null;
+}
+// What became of an upload (app-12): the app asks this instead of sending the file again.
+async function stravaUploadStatus(env, id) {
+  if (!/^\d+$/.test(String(id || ''))) throw new Error('Bad upload id');
+  const r = await fetch(`${STRAVA_API}/uploads/${id}`, { headers: { Authorization: `Bearer ${await stravaToken(env)}` } }), j = await r.json().catch(() => ({}));
+  if (r.status === 404) return { ok: false, gone: true };
+  if (!r.ok) throw new Error(j.message || `Strava said ${r.status}`);
+  return uploadResult(j);
+}
+function uploadResult(j) {
+  if (j.error) {
+    const dup = /duplicate/i.test(j.error), of = /activit(?:y|ies)\D*(\d+)/i.exec(j.error);
+    return { ok: dup, duplicate: dup, error: dup ? null : j.error, activityId: j.activity_id || (dup && of ? +of[1] : null) };
+  }
+  return j.activity_id ? { ok: true, activityId: j.activity_id, status: j.status } : { ok: false, pending: true, uploadId: j.id || null, status: j.status };
+}
 async function stravaUpload(env, { tcx, fit, name, externalId, description, trainer, sport, start, secs, tz, photo }) {
   let fitBytes = null;
   if (fit) {
@@ -851,6 +876,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   if (sport && start && secs) {
     const hit = await findTwin(tk, SAME_SPORT[sport] || [sport], start, secs, tz);
     if (hit) return { ok: true, duplicate: true, activityId: hit.id };
+    const wait = sport === 'WeightTraining' ? await pendingOf(env, sport, start) : null; if (wait) return wait;
   }
   const fd = new FormData();
   if (fitBytes) { fd.append('file', new Blob([fitBytes], { type: 'application/octet-stream' }), `${externalId || 'forge'}.fit`); fd.append('data_type', 'fit'); }
@@ -862,7 +888,9 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   if (sport === 'WeightTraining') fd.append('sport_type', sport);
   fd.append('trainer', trainer === false ? '0' : '1');
   const r = await fetch(`${STRAVA_API}/uploads`, { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
-  const j = await r.json();
+  const j = await r.json().catch(() => ({}));
+  // 400 = this file won't do (the app sends the plain activity); anything else (busy, down, signed out) = try again later.
+  if (r.status === 400 && sport === 'WeightTraining') return { ok: false, error: j.message || 'Strava refused the file' };
   if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
   // Strava processes uploads for a few seconds; poll briefly for the activity id.
   for (let i = 0; i < (photo && j.photo_metadata ? 14 : 6) && !j.activity_id && !j.error; i++) {
@@ -870,10 +898,8 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
     const p = await fetch(`${STRAVA_API}/uploads/${j.id}`, { headers: { Authorization: `Bearer ${tk}` } }).then((x) => x.json());
     Object.assign(j, p);
   }
-  if (j.error) {
-    const dup = /duplicate/i.test(j.error);
-    return { ok: dup, duplicate: dup, error: dup ? null : j.error, activityId: j.activity_id || null };
-  }
+  if (j.error) return uploadResult(j);
+  if (!j.activity_id && sport === 'WeightTraining' && j.id && start) await env.HEALTH.put(pendKey(sport, start), String(j.id), { expirationTtl: 1800 }).catch(() => {});
   // Still being read by Strava: say so (a watch run's file keeps its record and is checked again).
   if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status };
   return { ok: true, activityId: j.activity_id, status: j.status, ...(photo ? { photo: await stravaPhoto(j, photo) } : {}) };
@@ -907,6 +933,7 @@ async function stravaManual(env, { name, sportType = 'WeightTraining', start, se
   const local = new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z');
   const hit = await findTwin(tk, same, start, secs, tz);
   if (hit) return { ok: true, duplicate: true, activityId: hit.id };
+  const wait = await pendingOf(env, sportType, start); if (wait) return wait;
   const r = await fetch(`${STRAVA_API}/activities`, {
     method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: String(name || 'Strength').slice(0, 120), sport_type: sportType, start_date_local: local, elapsed_time: Math.round(secs),

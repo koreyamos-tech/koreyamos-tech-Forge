@@ -57,6 +57,8 @@ export function stepVote(e, n, room = null) {
   const spare = room != null && room >= ROOM;
   if (e.feel === 'easy' || (e.feel === 'good' && spare)) return 1;
   if (e.feel === 'good') return 0.5;
+  // 9 or 10 of 10 is more than intervals should take (a test aside): hold, or a little back.
+  if (e.feel === 'hard' && e.rpe >= 9 && !e.test) return e.rpe >= 10 ? -0.5 : 0;
   // Hard is what a hard session should be: still on plan. A race-pace run that felt hard holds where it is.
   return e.feel === 'hard' && e.int === 'hard' ? 0.5 : 0;
 }

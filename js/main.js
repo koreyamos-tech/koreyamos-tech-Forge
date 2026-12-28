@@ -479,7 +479,7 @@ function renderCycCard() {
 function planSheet() {
   const p = cyc().plan;
   sheet(`<h2>Your cycling plan</h2>
-    <p class="desc">Forge builds training in phases: <b>Base</b> (aerobic engine, sweet spot), <b>Build</b> (threshold and VO2), then <b>Specialty</b> (race-specific, sharper and shorter), with an easier week every 4th week. Give it an event and it counts back from race day; without one it repeats a 12-week cycle.</p>
+    <p class="desc">${fitMode() ? 'Forge builds fitness in 12-week blocks: 4 weeks <b>Base</b> (aerobic engine, sweet spot), 4 weeks <b>Build</b> (threshold and VO2), 4 weeks <b>Peak</b> (sharper), then the next block starts from your new numbers.</p>' : `Forge builds training in phases: <b>Base</b> (aerobic engine, sweet spot), <b>Build</b> (threshold and VO2), then <b>Specialty</b> (race-specific, sharper and shorter), with an easier week every 4th week. Give it an event and it counts back from race day; without one it repeats a 12-week cycle.</p>`}
 ${fitMode() ? '' : `    <label class="field"><span>Event name</span><input id="ev-name" value="${(p.eventName || '').replace(/"/g, '&quot;')}" placeholder="e.g. Duathlon"></label>
     <label class="field"><span>Event date</span><input id="ev-date" type="date" value="${p.event || ''}"></label>`}
     <label class="field"><span>Ride length on quality days</span><select id="ev-vol">
@@ -507,7 +507,7 @@ function adaptiveRide(item, status, rd, g = null) {
   // Readiness sets the starting point (green → stretch, amber → productive, red → achievable); "How did that feel?"
   // moves it a notch only once the answers have been consistent (T.biasNotch), recovery/taper weeks cap it.
   const TIERS = ['achievable', 'productive', 'stretch'];
-  const fb = T.feedbackBias(settings.fb);
+  const fb = T.feedbackBias(fbState());
   let t = status === 'red' ? 0 : status === 'amber' ? 1 : 2;
   const nudge = T.biasNotch(fb.bike || fb.all, pushSetting() === 'aggressive' ? 0.5 : 0.75);
   t = Math.max(0, Math.min(status === 'red' ? 1 : 2, t + nudge));
@@ -537,7 +537,7 @@ function adaptiveRide(item, status, rd, g = null) {
   const now = C.currentLevels(cyc().levels)[zone].toFixed(1);
   const rdTxt = status === 'green' ? 'readiness is good' : status === 'amber' ? 'readiness is middling' : status === 'red' ? 'readiness is low' : 'no readiness today';
   const fbTxt = nudge > 0 ? ' and workouts have kept feeling easy, so one notch harder' : nudge < 0 ? ' and workouts have kept feeling hard, so one notch easier' : '';
-  let why = `${ph.phase}${ph.recovery ? ' recovery week' : ' phase'}: ${zone} level ${lvl.toFixed(1)} (you’re ${now}) — ${ph.recovery || ph.taper ? 'an easier week to absorb the training' : `${rdTxt}${fbTxt}: ${kind === 'stretch' ? 'a stretch past your level' : kind === 'productive' ? 'one step past your level' : 'one you can finish, still real work'}`}.`;
+  let why = `${ph.race && fitMode() ? T.phaseLabel(ph.race, raceType()) : ph.phase}${ph.recovery ? ' recovery week' : ' phase'}: ${zone} level ${lvl.toFixed(1)} (you’re ${now}) — ${ph.recovery || ph.taper ? 'an easier week to absorb the training' : `${rdTxt}${fbTxt}: ${kind === 'stretch' ? 'a stretch past your level' : kind === 'productive' ? 'one step past your level' : 'one you can finish, still real work'}`}.`;
   if (cons && !(ph.recovery || ph.taper)) why += ' Conservative: green readiness still gets the productive version.';
   if (gd?.act === 'ease' || gd?.act === 'cap') why += was > t ? ` ${gd.act === 'cap' ? 'Capped' : 'Eased'} from ${TIERS[was]} to ${kind}: ${gd.why}` : ` Kept at ${kind}: ${gd.why}`;
   else if (gd?.why) why += ` ${gd.why}`;
@@ -666,7 +666,7 @@ function openWorkout(w, opts = {}) {
     </div>
     ${profileHtml(w, 120)}
     <p class="desc">${w.desc}</p>
-    ${whyBlock(opts.why, w.why || ZONE_WHY[w.cat])}
+    ${whyBlock(opts.why, w.why || zoneWhy(w.cat))}
     <div class="steps">${stepsHtml}</div>
     ${w.sport === 'bike' ? `<div class="k cn-sk">Connections</div>${connGrid()}` : `<div class="dev-need">
       ${ready ? `<div class="pill connected"><i></i>${dev.name}</div>` : `<button class="btn" data-act="conn">Connect ${needLbl}</button>`}
@@ -703,8 +703,9 @@ let toastT;
 const toastQ = [];
 // act = { label, fn }: a button in the toast (e.g. Undo), shown 8 s. While one is up, other toasts wait their turn and
 // then show one after another (the same text only once).
-function toast(msg, act) {
-  if (ui.toastActUntil > Date.now()) { if (!toastQ.some((q) => q.msg === msg)) toastQ.push({ msg, act }); return; }
+// first: in place of the one showing (a new answer's Undo, not the last one's).
+function toast(msg, act, first = false) {
+  if (!first && ui.toastActUntil > Date.now()) { if (!toastQ.some((q) => q.msg === msg)) toastQ.push({ msg, act }); return; }
   showToast(msg, act);
 }
 function showToast(msg, act) {
@@ -1036,6 +1037,7 @@ async function uploadToStrava(ride, auto) {
     if (!r.ok) throw new Error(r.error || 'Upload failed');
     wolfTold(r);
     ride.strava = { activityId: r.activityId, duplicate: !!r.duplicate, at: Date.now() };
+    history = history.map((h) => (h.id === ride.id ? { ...h, strava: ride.strava } : h)); store.saveHistory(history);
     await store.putRide(ride); sync.pushRide(settings, ride);
     toast(r.duplicate ? 'Already on Strava' : 'Uploaded to Strava ✓');
     if (!$('#summary').hidden) showSummary(ride);
@@ -1757,8 +1759,12 @@ function gymFile(x, name) {
   const act = () => ({ ...gym.stravaActivity(x), name });
   let fit = null;
   if (ui.stravaSets && !x.fitBad) try { fit = strengthFIT(x, { tz: -new Date(x.startedAt).getTimezoneOffset() }); } catch (e) { console.warn('strength fit', e); }
-  if (!fit) return { act };
-  return { gym: x.id, file: true, act: () => { const a = act(); return { fit: toBase64(fit), name, externalId: `forge-gym-${x.id}`, description: a.description, start: a.start, secs: a.secs, tz: a.tz }; }, send: (f) => strava.uploadSets(settings, f) };
+  if (!fit) return { gym: x.id, act };
+  return { gym: x.id, file: true, act: () => { const a = act(); return { fit: toBase64(fit), name, externalId: `forge-gym-${x.id}`, description: a.description, start: a.start, secs: a.secs, tz: a.tz }; }, send: async (f) => {
+    // Strava is still reading it: ask how far it is, don't send it again.
+    const up = gym.sessionById(x.id)?.stravaUp, st = up ? await strava.uploadStatus(settings, up) : null;
+    return st && !st.gone ? st : strava.uploadSets(settings, f);
+  } };
 }
 function swimStravaActivity(l) {
   const start = l.at - (l.secs || 0) * 1000;
@@ -1913,25 +1919,29 @@ async function pushToStrava(opts = {}) {
       const swimTwin = j.swim && sv.find((a) => a.sport === 'swim' && strava.sameWorkout(a, { sport: 'swim', startedAt: j.at, summary: { secs: j.swim.secs } }));
       if (twin || swimTwin) { j.done({ ok: true, duplicate: true, activityId: (twin || swimTwin).stravaId || null }); if (j.run) dropTrack(j.run.at); changed = true; res.dup++; continue; }
       try {
-        const act = j.act(), pic = j.send ? await wolfFor(j.gym ? { gym: j.gym } : { run: j.run.at }) : null;
+        const act = j.act(), pic = j.send && !(j.gym && gym.sessionById(j.gym)?.stravaUp) ? await wolfFor(j.gym ? { gym: j.gym } : { run: j.run.at }) : null;
         const r = await (j.send ? j.send({ ...act, ...(pic ? { photo: pic } : {}) }) : strava.uploadGym(settings, act));
         wolfTold(r);
-        if (j.file && r?.pending) {
+        if ((j.file || j.gym) && r?.pending) {
           // Strava is still reading the file: keep the record and look again in 2 min (a re-send finds the
           // finished activity — the relay's twin check or Strava's duplicate check — or a refusal → plain run).
           // At most 10 looks (20 min) from here: past that, the next open / sync tries again.
-          const looks = j.gym ? gym.noteStravaFile(j.gym, { stravaN: (gym.sessionById(j.gym)?.stravaN || 0) + 1 })?.stravaN || 1 : (j.run.pendN = (j.run.pendN || 0) + 1);
+          const looks = j.gym ? gym.noteStravaFile(j.gym, { stravaN: (gym.sessionById(j.gym)?.stravaN || 0) + 1, ...(r.uploadId ? { stravaUp: r.uploadId } : {}) })?.stravaN || 1 : (j.run.pendN = (j.run.pendN || 0) + 1);
           if (!j.gym) store.saveSettings(settings);
-          if (looks <= 10) { waits.push(2 * 60e3); retry.push(j.gym ? { gym: j.gym } : { run: j.run.at }); }
+          // 20 min and still not read: it won't be. The plain activity then (the relay still looks for a copy first).
+          if (j.gym && looks > 10) { gym.noteStravaFile(j.gym, { fitBad: true, stravaUp: null, stravaN: 0 }); again = true; retry.push({ gym: j.gym }); }
+          else if (looks <= 10) { waits.push(2 * 60e3); retry.push(j.gym ? { gym: j.gym } : { run: j.run.at }); }
           res.sent++; res.pending = true; if (manual && !opts.follow) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
         }
         if (r?.ok) {
+          // Strava's own reading of the file Forge sent, found on a later look, isn't somebody else's copy.
+          if (j.gym && r.duplicate && gym.sessionById(j.gym)?.stravaN > 0) r.duplicate = false; else if (j.gym && j.file && r.duplicate) r.had = true;
           if (r.duplicate) res.dup++; else res.sent++;
           j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file, sets: !!(j.gym && j.file) });
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
         } else if (j.gym && r?.error) {
           // Strava couldn't read the sets: the plain activity instead, with them in its description.
-          gym.noteStravaFile(j.gym, { fitBad: true }); changed = true; again = true; retry.push({ gym: j.gym });
+          gym.noteStravaFile(j.gym, { fitBad: true, stravaUp: null, stravaN: 0 }); changed = true; again = true; retry.push({ gym: j.gym });
           if (manual) toast(`Strava couldn’t read ${j.name}’s sets — sending it as plain text…`);
           noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the workout’s sets (${r.error}) — sending it as plain text instead.` });
         } else if (j.file && r?.error) {
@@ -1943,7 +1953,10 @@ async function pushToStrava(opts = {}) {
       } catch (e) {
         if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; retry.push({ run: j.run.at }); if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
         // Strava refused the file outright three times: the other kind of file, then a plain run.
-        if (j.gym && e.status && e.status !== 404) { const f = (gym.sessionById(j.gym)?.stravaFails || 0) + 1; gym.noteStravaFile(j.gym, { stravaFails: f, ...(f >= 3 ? { fitBad: true } : {}) }); if (f >= 3) { again = true; retry.push({ gym: j.gym }); } }
+        if (j.gym && j.file && e.status && e.status !== 404) {
+          // Strava busy or down isn't a no: one count an hour at most, and only six of them send it without its sets.
+          const g = gym.sessionById(j.gym) || {}; if (now - (g.stravaFailAt || 0) > 3600e3) { const f = (g.stravaFails || 0) + 1; gym.noteStravaFile(j.gym, { stravaFails: f, stravaFailAt: now, ...(f >= 6 ? { fitBad: true } : {}) }); if (f >= 6) { again = true; retry.push({ gym: j.gym }); } }
+        }
         else if (j.file && j.run && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
         res.failed++;
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); if (manual) toast('Couldn’t send: the relay needs its update.'); break; }
@@ -2015,8 +2028,9 @@ function stravaWhyNot(key, now = Date.now()) {
 }
 function stravaRowInner(key) {
   const m = stravaMark(key), id = m?.id || m?.activityId;
-  if (id) return `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${id}" target="_blank" rel="noopener">View on Strava</a>`;
+  if (id) return `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${id}" target="_blank" rel="noopener">View on Strava</a>${m.had ? '<p class="fine">It was there already. If it shows no sets, Strava copied it from Apple Health: turn that off in Strava (Settings → Applications, Services, and Devices → Health) and Forge’s own goes up instead.</p>' : ''}`;
   if (m) return 'Already on Strava ✓';
+  if (key.gym && gym.sessionById(key.gym)?.stravaUp) return 'Sent. Strava is still reading it; Forge looks again in 2 minutes.';
   const why = stravaWhyNot(key); if (why) return esc(why);
   if (ui.stravaConnected === undefined) return 'Checking the Strava connection…';
   if (!ui.stravaConnected) return 'Connect Strava in Settings to send it.';
@@ -2072,11 +2086,15 @@ async function wolfFor(key) {
   try { const d = cardData(key); if (!d) return null; const C = await import('./card.js'), b = await C.toBlob(await C.workoutCard(d)); return b ? toBase64(new Uint8Array(await b.arrayBuffer())) : null; } catch (e) { console.warn('wolf picture', e); return null; }
 }
 function wolfTold(r) { if (r?.photo) try { localStorage.setItem(WOLF_KEY, JSON.stringify({ photo: r.photo, at: Date.now() })); } catch {} }
+let wolfUrl = null, wolfBusy = false;
 async function wolfPicture(key) {
+  if (wolfBusy) return; wolfBusy = true; try { await wolfSheet(key); } finally { wolfBusy = false; }
+}
+async function wolfSheet(key) {
   const d = cardData(key); if (!d) { toast('That workout isn’t on this phone any more'); return; }
   let blob = null; try { const C = await import('./card.js'); blob = await C.toBlob(await C.workoutCard(d)); } catch (e) { console.warn('wolf picture', e); }
   if (!blob) { toast('The picture couldn’t be made'); return; }
-  const file = new File([blob], `Forge ${d.title.replace(/[^\w\s-]/g, '')}.jpg`.replace(/\s+/g, ' '), { type: 'image/jpeg' }), url = URL.createObjectURL(blob), can = !!navigator.canShare?.({ files: [file] }), m = stravaMark(key), id = m?.id || m?.activityId;
+  const file = new File([blob], `Forge ${d.title.replace(/[^\w\s-]/g, '')}.jpg`.replace(/\s+/g, ' '), { type: 'image/jpeg' }), url = (wolfUrl && URL.revokeObjectURL(wolfUrl), wolfUrl = URL.createObjectURL(blob)), can = !!navigator.canShare?.({ files: [file] }), m = stravaMark(key), id = m?.id || m?.activityId;
   const auto = wolfSays().photo === 'sent';
   sheet(`<h2>Your picture</h2><p class="desc">${auto ? 'Forge adds this to Strava with every new workout. To put it anywhere else: ' : 'Strava hasn’t given Forge permission to add pictures, so for now this one goes by hand: '}${can ? 'tap <b>Save or share</b>, then <b>Save Image</b>' : 'press and hold it, then <b>Save to Photos</b>'}${auto ? '' : '. In Strava open the workout, tap <b>Edit</b> and add it'}.</p>
     <img class="wolf-pic" src="${url}" alt="${esc(d.title)}: ${esc(d.stats.map((x) => x.join(' ')).join(', '))}">
@@ -2559,11 +2577,16 @@ function repsAt(at, store = runPwStore()) {
   const x = Object.values(store).filter((r) => r.reps?.length && Math.abs(r.at - at) < 30 * 60e3).sort((a, b) => b.reps.length - a.reps.length)[0];
   return x ? RP.roomOf(x.reps, { cp: settings.cp, hrMax: hrBounds().max, own: CPS.ownUsual(Object.values(store), { before: x.at - 36e5, cp: settings.cp }) }) : null;
 }
-// CP's own history: when it last changed, when it last went up, and the steps carried over that change.
+// CP's own history, synced with the settings so every device keeps the same limits: newest first,
+// { at, from, to, method: 'runs' | 'test' | 'floor' | 'you', carry?, undone? }.
+const cpLog = () => (Array.isArray(cyc().cpLog) ? cyc().cpLog : []);
+function noteCp(from, to, method, more = {}) { cyc().cpLog = [{ at: Date.now(), from, to, method, ...more }, ...cpLog()].slice(0, 20); }
+// When it last changed, when it last went up, when runs alone raised it, and the steps carried over that change.
 function cpChanges() {
+  const c = CPS.changesOf(cpLog(), settings.cp); if (c) return c;
   const log = settings.fitLog || []; let since = 0, up = 0, start = 0;
   for (let i = 1; i < log.length; i++) if (log[i].cp !== log[i - 1].cp) { since = log[i].at; start = log[i].carry || 0; if (log[i].cp > log[i - 1].cp) up = log[i].at; }
-  return { since, up, start };
+  return { since, up, raised: 0, start };
 }
 // The steps his last quality runs have earned. They start again when CP changes: that already moves every target.
 function runStepNow() {
@@ -2573,9 +2596,10 @@ function runStepNow() {
 }
 // What his hard runs say about CP: watts, heart rate and effort together (js/cpsignal.js).
 function runSigNow(trend = null) {
-  const rc = raceCtx(), { since, up } = cpChanges(), store = runPwStore(), st = runCpState(), raced = (settings.runLog || []).filter((r) => r.race && !r.race.rehearsal);
-  const fb = fbState().filter((e) => e.sport === 'run').slice(-40).map((e) => { const r = repsAt(e.at, store); return { ...e, how: HW.numbersOf({ ...e, room: null, ...(r?.misread ? { reVs: null, drift: null } : {}) }).how, race: raced.some((x) => Math.abs(x.start - e.at) < 30 * 60e3) }; });
-  return CPS.runSignal({ runs: Object.values(store).filter((r) => r.reps?.length && r.stryd !== false), fb, cp: settings.cp, since: Math.max(since, st.since || 0), lastUp: up, summed: CPS.summedUp(st.log), trend, hold: rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 && /^(taper|race)$/.test(rc.phase || '') });
+  const rc = raceCtx(), { since, up, raised } = cpChanges(), store = runPwStore(), st = runCpState(), proven = Math.max(st.provenAt || 0, cyc().cpProven || 0), raced = (settings.runLog || []).filter((r) => r.race && !r.race.rehearsal);
+  const fb = fbState().filter((e) => e.sport === 'run').slice(-40).map((e) => { // Fell short = stopped early, turned down, or mostly under the watts. Heart-rate drift isn't that.
+    return { ...e, how: HW.numbersOf({ ...e, room: null, reVs: null, drift: null }).how, race: raced.some((x) => Math.abs(x.start - e.at) < 30 * 60e3) }; });
+  return CPS.runSignal({ runs: Object.values(store).filter((r) => r.reps?.length && r.stryd !== false), fb, cp: settings.cp, since, proven, lastUp: up, raised, summed: CPS.summedUp(cpLog().length ? cpLog() : st.log, proven), trend, hold: rc.weeksToGo != null && rc.weeksToGo >= -1 / 7 && /^(taper|race)$/.test(rc.phase || '') });
 }
 function runTestDue() {
   const st = runCpState(), runs = runCpRuns(), store = runPwStore();
@@ -2602,9 +2626,12 @@ function runCpRuns() {
 function updateRunCp() {
   // CP changed some other way (another device's settings sync, an old link): that's a CP you set — the new base.
   const st0 = runCpState();
-  if (st0.cpSeen != null && st0.cpSeen !== settings.cp) runCpSetByYou(st0.cpSeen);
+  if (st0.cpSeen != null && st0.cpSeen !== settings.cp) runCpSetByYou(st0.cpSeen, true);
   const st = runCpState(); st.cpSeen = settings.cp;
-  const est = RCP.estimateCp(runCpRuns(), { ...st, cp: settings.cp }, { kg: settings.weight || 80 }), sig = ui.runSig = runSigNow(est.trend);
+  const est = RCP.estimateCp(runCpRuns(), { ...st, cp: settings.cp }, { kg: settings.weight || 80 });
+  // A test that says CP is right is proof too: what came before it is settled.
+  if (est.method === 'test' && est.confidence >= 0.9 && !est.ready && est.evidenceAt > (cyc().cpProven || 0)) { cyc().cpProven = est.evidenceAt; saveCyc(); }
+  const sig = ui.runSig = runSigNow(est.trend);
   const res = CPS.withSignal(est, sig, settings.cp);
   ui.runCpRes = res;
   if (res.anchor) st.anchor = res.anchor;
@@ -2627,13 +2654,12 @@ function acceptRunCp() {
   if (!RCP.shouldSuggest(st, res, settings.cp)) return;
   const next = RCP.acceptEstimate(st, res, settings.cp);
   if (!next) return;
-  const step = runStepNow(); next.log[0].stepV = step.v;
+  const step = runStepNow();
+  // Raised by the runs themselves: the steps they had earned carry on from the new number.
+  noteCp(settings.cp, res.cp, res.method, res.method === 'runs' && res.change > 0 ? { carry: CPS.carryStep(step.v, res.change / settings.cp, pushSetting()) } : {});
   const before = { ftp: settings.ftp, cp: settings.cp };
   setRunCp({ ...next, cpSeen: res.cp }); settings.cp = res.cp;
-  noteFitness(before);
-  // Raised by the runs themselves: the steps they had earned carry on from the new number.
-  if (res.method === 'runs' && res.change > 0) settings.fitLog[settings.fitLog.length - 1].carry = CPS.carryStep(step.v, res.change / before.cp, pushSetting());
-  triCache.at = 0; saveCyc(); fillSettings();
+  noteFitness(before); triCache.at = 0; saveCyc(); fillSettings();
   const at = next.log[0].at;
   toast(`Run CP ${before.cp} → ${settings.cp} W`, { label: 'Undo', fn: () => undoRunCp(at) });
   updateRunCp(); renderToday();
@@ -2650,14 +2676,19 @@ function undoRunCp(at) {
   if (!u) return;
   const before = { ftp: settings.ftp, cp: settings.cp };
   setRunCp({ ...u.state, cpSeen: u.cp }); settings.cp = u.cp;
-  noteFitness(before); { const v = (st.log || []).find((l) => l.at === last)?.stepV; if (v) settings.fitLog[settings.fitLog.length - 1].carry = v; }   // the steps come back with it
-  triCache.at = 0; saveCyc(); fillSettings();
+  // Its line in the log is struck out: the runs, the steps and the limits are what they were before it.
+  cyc().cpLog = cpLog().map((l, i, a) => (i === a.findIndex((y) => !y.undone && y.to === before.cp && y.from === u.cp) ? { ...l, undone: Date.now() } : l));
+  noteFitness(before); triCache.at = 0; saveCyc(); fillSettings();
   toast(`Run CP back to ${settings.cp} W`);
   updateRunCp(); renderToday(); renderRunTab();
 }
 // Set by hand (Settings, ?cp=): that's the new base; the next estimate measures from today's runs.
-function runCpSetByYou(from) {
-  setRunCp({ ...RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes), cpSeen: settings.cp });
+// synced: it came with another device's settings, which say what changed it (cyc.cpLog); otherwise it goes into that log.
+function runCpSetByYou(from, synced = false) {
+  const c = synced ? cpLog().find((l) => !l.undone && l.to === settings.cp) : null, next = RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes);
+  if (c) { Object.assign(next.log[0], { method: c.method, at: c.at, from: c.from }); next.since = c.at; }
+  else noteCp(from, settings.cp, 'you');
+  setRunCp({ ...next, cpSeen: settings.cp });
 }
 const fmtRace = (t) => (t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
 const runCpHow = (m, conf) => (m === 'test' ? (conf >= 0.9 ? 'from your CP test' : 'from your hard efforts') : m === 'runs' ? 'from your hard runs' : m === 'hr' ? 'from heart rate vs power on your runs'
@@ -2667,10 +2698,11 @@ function runSigBox(s) {
   if (!s) return '';
   const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }), ok = s.list.filter((x) => !x.miss), av = (k) => ok.reduce((t, x) => t + x[k], 0) / ok.length;
   const rows = ok.length ? [['Watts', `${Math.round(av('pct') * 100)}% of CP`, s.miss ? `${s.miss} fell short` : 'all on target', !s.miss],
-    ['Effort', `${Math.round(av('rpe') * 10) / 10} of 10`, `${Math.round((av('rpe') - s.effort) * 10) / 10} is right for that`, s.effort <= CPS.RULE.effort],
-    ['Heart rate', s.hr == null ? '–' : `${Math.round(Math.abs(s.hr)) || 'At'} ${Math.round(s.hr) ? `beat${Math.round(Math.abs(s.hr)) === 1 ? '' : 's'} ${s.hr < 0 ? 'under' : 'over'}` : ''}`.trim(), s.hr == null ? (s.usual ? 'not enough of it' : 'learning your usual') : 'your usual', s.hr != null && s.hr <= CPS.RULE.hr]] : [];
+    ['Effort', s.rpe == null ? '–' : `${s.rpe} of 10`, s.rpe == null ? 'rate runs 1 to 10' : `${Math.round((av('rpe') - s.effort) * 10) / 10} is right for that`, s.rpe != null && s.effort <= CPS.RULE.effort],
+    ['Heart rate', s.hr == null ? '–' : Math.abs(s.hr) < 0.5 ? 'At' : `${Math.round(Math.abs(s.hr))} beat${Math.round(Math.abs(s.hr)) === 1 ? '' : 's'} ${s.hr < 0 ? 'under' : 'over'}`, s.hr == null ? (s.usual ? 'not enough of it' : 'learning your usual') : 'your usual', s.hr != null && s.hr <= CPS.RULE.hr]] : [];
   const left = Math.max(0, s.need - s.n), foot = s.dir === 'tired' ? esc(s.why) : s.wait ? `They say it’s higher. Your CP went up less than 4 weeks ago, so Forge looks again on ${day(s.wait)}.`
-    : left ? `${s.n ? `${s.n} hard run${s.n === 1 ? '' : 's'} near CP in the last 4 weeks; ${left} more to go.` : 'None near CP yet since it was last set.'} When watts, effort and heart rate all agree, Forge raises your CP 2%.` : `From ${s.n} hard runs near CP in the last 4 weeks. When all three agree, Forge raises your CP 2%.`;
+    : !s.list.length ? 'No runs with 15 minutes or more right around CP in the last 4 weeks (since it was last set or tested). Until there are, a CP test is what moves it.'
+    : left ? `${s.n} hard run${s.n === 1 ? '' : 's'} near CP in the last 4 weeks; ${left} more to go. When watts, effort and heart rate all agree, Forge suggests 2% more.` : `From ${s.n} hard runs near CP in the last 4 weeks. When all three agree, Forge suggests 2% more.`;
   return `<div class="cp-sig" id="cp-sig"><h3 class="lib-h">Is it time to go up?</h3>${rows.length ? `<dl>${rows.map(([k, v, w, good]) => `<div class="${good ? 'on' : ''}"><dt>${k}</dt><dd>${v}</dd><dd class="fine">${w}</dd></div>`).join('')}</dl>` : ''}<p class="fine">${foot}</p></div>`;
 }
 function runCpCard() {
@@ -2680,7 +2712,8 @@ function runCpCard() {
   const dt = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sugg = RCP.shouldSuggest(st, res, cp);
   const have = res?.runs > 0;
-  const due = have && !sugg ? runTestDue() : null;
+  let due = have && !sugg ? runTestDue() : null;
+  if (due && !due.strong && ui.runSig?.wait) due = null;   // it just went up: no routine reminder beside that
   const status = sugg ? ''
     : !have && !navigator.onLine ? 'Offline — Forge checks your runs when you’re back online.'
     : ui.stravaConnected === false && !have ? 'Connect Strava (Settings) so Forge can check your CP from your Stryd runs.'
@@ -3028,8 +3061,10 @@ function watchRunDone(x) {
     const r = (settings.runLog || []).find((y) => Math.abs(y.at - x.at) < 2000), ans = answerOf(x);
     if (!r) { if (Date.now() - x.at < 12 * 3600e3) throw new Error('its run isn’t here yet'); return; }
     if (!ans) return;
-    const key = 'wr' + r.at, near = fbState().find((f) => f.sport === 'run' && Math.abs(f.at - r.start) < 30 * 60e3);
-    if (near && EF.valid(near.rpe)) return;      // already answered here
+    // Already answered here? This run's own answer, or its Strava copy's (the one closest to it, never another watch run's).
+    const key = 'wr' + r.at, far = (y, f) => Math.abs(y.start - f.at);
+    const near = fbState().find((f) => f.key === key) || fbState().filter((f) => f.sport === 'run' && !/^wr/.test(f.key) && far(r, f) < 30 * 60e3 && !(settings.runLog || []).some((y) => y !== r && far(y, f) < far(r, f))).sort((a, b) => far(r, a) - far(r, b))[0];
+    if (near && near.feel !== 'skip') return;
     const m = { key: near?.key || key, sport: 'run', name: (r.wk && r.wk.name) || runIdOf(r).name, at: r.start, comp: r.comp, under: r.under, over: r.over, drift: r.drift, secs: r.secs, avgHr: r.avgHr, powerTss: watchRunTss(r), how: howOfRun(r) };
     recordFeel({ ...m, ...ans }, true); renderRateCard(); renderHistory();
     if (ui.runSheet?.key === key && !$('#sheet').hidden) ui.runSheet.show();      // the question is up here: show the answer
@@ -3110,7 +3145,9 @@ function setWhere(v) {
 // 6 per sport (T.feedbackBias, gradual quarter steps once 3 agree) push the next long ride/run longer or shorter,
 // race-run power up or down, and quality rides a notch (only when nearly full — T.biasNotch). No big jumps (Korey).
 const FEEL_LABEL = Object.fromEntries(T.FEELS);
-const fbState = () => settings.fb || (settings.fb = []);
+// An answer taken back stays in the list as { key, at, ts, undone }, so another copy of it (the relay's, a second device's)
+// can't bring it back; everything that reads answers sees the list without it.
+const fbState = () => (settings.fb ||= []).filter((f) => !f.undone);
 const swimState = () => settings.swim || (settings.swim = { level: 1, credit: 0, log: [] });
 // The ':auto' 70.3 workouts depend on the analysis; it's re-run whenever activities, feedback, swim level or place change.
 let triCache = { at: 0, key: '', opts: null };
@@ -3163,8 +3200,8 @@ function recordFeel(f, quiet) {
   if (!f.how && f.feel !== 'skip' && (f.sport === 'bike' || f.sport === 'run')) f = { ...actFeelMeta(f.key, f.sport), ...f };
   const hw = f.how || {};
   const comp = f.comp ?? hw.comp ?? null, drift = f.drift ?? hw.drift ?? null;
-  const list = fbState().filter((x) => x.key !== f.key);
-  const entry = { key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), name: f.name || '', ...(f.said ? { said: f.said } : {}),
+  const list = (settings.fb || []).filter((x) => x.key !== f.key);
+  const entry = { key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), ts: Date.now(), name: f.name || '', ...(f.said ? { said: f.said } : {}),
     ...(comp != null ? { comp, under: f.under ?? hw.under ?? null, over: f.over ?? hw.over ?? null } : {}), ...(drift != null ? { drift } : {}), ...effortFields(f),
     ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}), ...(hw.rep ? { room: hw.rep.room } : {}) };
   if (hw.rep?.misread) for (const k of ['room', 're', 'reRatio', 'reIf', 'reVs', 'drift']) delete entry[k];   // heart rate the watch misread
@@ -3172,7 +3209,7 @@ function recordFeel(f, quiet) {
   if (an?.intended) entry.int = an.intended;
   if (EF.valid(f.rpe)) {
     // The number, what the session should have felt like, and the answer the learning works with.
-    const x = { sport: f.sport, int: an?.intended || null, cat: hw.cat || hw.zone || null, secs: f.secs || hw.secs || 0, test: !!hw.test };
+    const x = { sport: f.sport, int: an?.intended || null, cat: hw.cat || hw.zone || null, secs: f.secs || hw.secs || 0, test: !!hw.test || !!hw.race };
     entry.rpe = Math.round(f.rpe); entry.exp = EF.expected(x); if (x.test || x.cat === 'Test') entry.test = true;
     if (!f.feel) f = { ...f, feel: EF.feelOf(entry.rpe, x) };
     entry.feel = f.feel; f.feelLabel ||= `${entry.rpe} of 10`;
@@ -3180,7 +3217,7 @@ function recordFeel(f, quiet) {
   list.push(entry);
   settings.fb = list.sort((a, b) => a.at - b.at).slice(-120);
   if (an) {
-    const a = howAnalysis(f.how, { reVs: entry.reVs, feel: f.feel, label: f.feelLabel, rpe: entry.rpe, state: T.feedbackState(settings.fb, f.sport) });
+    const a = howAnalysis(f.how, { reVs: entry.reVs, feel: f.feel, label: f.feelLabel, rpe: entry.rpe, state: T.feedbackState(fbState(), f.sport) });
     entry.an = { match: a.match, intended: a.intended, text: a.text, matchText: a.matchText, v: a.vote };
   }
   let msg = '';
@@ -3237,26 +3274,34 @@ function bindFeel(root, after) {
     if (feel !== 'skip' && b.closest('#rate-card')) (ui.rateShown ||= new Set()).add(key);
     // A Forge ride with a zone level goes through the cycling levels too.
     const ride = meta.zoneRide && feel !== 'skip' ? (await store.getRide(meta.id)) || (await sync.getRemoteRide(settings, meta.id).catch(() => null)) : null;
-    const undo = undoAnswer(ride, () => { ui.rateShown?.delete(key); after?.(); });
+    const undo = undoAnswer(key, meta, ride, () => { ui.rateShown?.delete(key); after?.(); });
     if (ride?.summary?.cyc?.zone && !ride.summary.cyc.rating) await rateRide(ride, rpe ? EF.ratingOf(rpe, howAnalysis(howOfRide(ride))?.intended) : 'all-out', true, rpe ? `${rpe} of 10` : FEEL_LABEL.fail, !rpe, rpe);
     else recordFeel({ ...meta, ...(rpe ? { rpe, feel: null } : { feel }) }, true);
-    if (feel !== 'skip') sayAnswer(key, undo); else toast('Skipped');
+    undo.done(); if (feel !== 'skip') sayAnswer(key, undo); else toast('Skipped');
     renderRateCard(); after?.();
   }));
 }
 // "Effort 7: hard", with Undo: ten small numbers and a sweaty thumb.
 function sayAnswer(key, undo) {
   const f = fbState().find((x) => x.key === key); if (!f) return;
-  toast(`${EF.valid(f.rpe) ? `Effort ${f.rpe}: ${EF.WORD[f.rpe].toLowerCase()}` : 'Noted: you couldn’t finish it'}${ui.swimMsg ? `. ${ui.swimMsg}` : ''}`, { label: 'Undo', fn: undo }); ui.swimMsg = '';
+  toast(`${EF.valid(f.rpe) ? `Effort ${f.rpe}: ${EF.WORD[f.rpe].toLowerCase()}` : 'Noted: you couldn’t finish it'}${ui.swimMsg ? `. ${ui.swimMsg}` : ''}`, { label: 'Undo', fn: undo }, true); ui.swimMsg = '';
 }
 // Everything an answer changes (the answers, the swim level, the cycling levels, the ride's own rating), as it was.
-function undoAnswer(ride, after) {
-  const was = JSON.stringify({ fb: fbState(), swim: settings.swim || null, levels: cyc().levels || null }), rc = ride?.summary?.cyc ? JSON.stringify(ride.summary.cyc) : null;
-  return async () => {
-    const w = JSON.parse(was); settings.fb = w.fb; if (w.swim) settings.swim = w.swim; cyc().levels = w.levels;
+// Only this answer's own changes: one given after it stays.
+function undoAnswer(key, meta, ride, after) {
+  const now = () => ({ swim: JSON.stringify(settings.swim || null), levels: JSON.parse(JSON.stringify(cyc().levels || {})) });
+  const old = fbState().find((f) => f.key === key) || null, was = now(), rc = ride?.summary?.cyc ? JSON.stringify(ride.summary.cyc) : null;
+  let did = was;
+  const undo = async () => {
+    const t = Date.now(), L = cyc().levels || {};
+    settings.fb = [...(settings.fb || []).filter((f) => f.key !== key), old ? { ...old, ts: t } : { key, at: meta.at || t, ts: t, undone: true }].sort((a, b) => a.at - b.at);
+    if (meta.sport === 'swim' && did.swim !== was.swim && JSON.stringify(settings.swim || null) === did.swim) settings.swim = JSON.parse(was.swim) || undefined;
+    for (const z of Object.keys(did.levels)) if (JSON.stringify(did.levels[z]) !== JSON.stringify(was.levels[z]) && JSON.stringify(L[z]) === JSON.stringify(did.levels[z])) L[z] = { ...(was.levels[z] || { v: z === 'Endurance' ? 3 : 2 }), at: t };   // `at` now, or a synced copy wins
     if (rc) { ride.summary.cyc = JSON.parse(rc); await store.putRide(ride); sync.pushRide(settings, ride); history = history.map((h) => (h.id === ride.id ? { ...h, summary: { ...h.summary, cyc: ride.summary.cyc } } : h)); store.saveHistory(history); }
     triCache.at = 0; saveCyc(); renderFocus(); renderRateCard(); renderList(); if (ui.view === 'race') renderRaceTab(); after?.();
   };
+  undo.done = () => { did = now(); };   // right after the answer: what it changed
+  return undo;
 }
 // The watch's answer ({ rpe } or feel 'fail'; an older watch app sends the old feel words): what recordFeel takes.
 const answerOf = (x) => (EF.valid(x.rpe) ? { rpe: Math.round(x.rpe), feel: null } : T.FEELS.some(([k]) => k === x.feel) ? { feel: x.feel } : null);
@@ -3426,6 +3471,7 @@ function strainByDay(from, only = null) {
   const fb = fbState();
   const byKey = new Map(fb.map((f) => [f.key, f]));
   const feelFor = (key, sport, at) => (byKey.get(key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3)) || null;
+  const said = (f) => ({ feel: f?.feel, rpe: f?.rpe, exp: f?.exp });   // his answer, as strain takes it
   const out = {};
   const dayOf = (t) => { if (!t || t < from) return null; const d = P.iso(new Date(t)); return only && d !== only ? null : d; };
   const push = (d, w) => (out[d] ||= []).push(w);
@@ -3436,20 +3482,19 @@ function strainByDay(from, only = null) {
     if (h.source === 'gym') Object.assign(w, { sets: x.sets, volume: x.volume });
     else if (h.source === 'strava') { if (x.tssFrom === 'power') w.powerTss = x.tss; else if (x.tssFrom === 'relative effort') w.effort = x.tss; }
     else if (h.source !== 'forge-swim' && x.tss && (x.np || x.avgPower)) w.powerTss = x.tss;
-    const f = feelFor(key, sport, h.startedAt); w.feel = f?.feel; w.rpe = f?.rpe; w.exp = f?.exp;
-    push(d, w);
+    push(d, Object.assign(w, said(feelFor(key, sport, h.startedAt))));
   }
   for (const t of tonal.cached()?.workouts || []) {
     const at = Date.parse(t.start), d = dayOf(at); if (!d) continue;
     const key = 't' + (t.id || t.start);
-    push(d, { key, sport: 'strength', name: `Tonal · ${t.name || 'workout'}`, at, secs: t.durationSec || t.duration || 0, volume: t.volumeLb || 0, feel: feelFor(key, 'strength', at) });
+    push(d, { key, sport: 'strength', name: `Tonal · ${t.name || 'workout'}`, at, secs: t.durationSec || t.duration || 0, volume: t.volumeLb || 0, ...said(feelFor(key, 'strength', at)) });
   }
   // Runs recorded on the watch that haven't reached Strava (yet).
   for (const r of settings.runLog || []) {
     const d = dayOf(r.start); if (!d || (out[d] || []).some((w) => w.sport === 'run' && Math.abs(w.at - r.start) < 30 * 60e3)) continue;
     const key = 'wr' + r.at;
     push(d, { key, sport: 'run', name: runNameOf(r), at: r.start, secs: r.secs || 0, avgHr: r.avgHr || null,
-      powerTss: watchRunTss(r), feel: feelFor(key, 'run', r.start) });
+      powerTss: watchRunTss(r), ...said(feelFor(key, 'run', r.start)) });
   }
   return out;
 }
@@ -3955,11 +4000,14 @@ function fitWas() {
 }
 // A race or just fitness. The race he had is kept and comes back when he wants one again.
 function trainFor(kind) {
-  const p = cyc().plan, was = { raceType: p.raceType, event: p.event || null, eventName: p.eventName || '', goal: p.goal || null, fitFrom: p.fitFrom || null, kept: p.kept || null };
+  const p = cyc().plan, was = { raceType: p.raceType, event: p.event || null, eventName: p.eventName || '', goal: p.goal || null, fitFrom: p.fitFrom || null, kept: p.kept || null, fitKept: p.fitKept || null }, pl0 = gym.planState(), wasPl = { tri: pl0.tri, comp: pl0.comp };
   if (T.isFit(kind)) {
-    if (!fitMode()) { p.kept = { raceType: raceType(), event: was.event, eventName: was.eventName, goal: was.goal }; p.fitFrom = P.mondayOf(P.iso()); }
+    if (!fitMode()) { p.kept = { raceType: raceType(), event: was.event, eventName: was.eventName, goal: was.goal }; p.fitFrom = P.mondayOf(P.iso());
+      // Back within two weeks: the same block goes on. Later: a new one, still the same kind of training.
+      const f = p.fitKept; if (f && T.isFit(f.raceType)) { if (kind === 'fit') kind = f.raceType; if (f.from && f.left >= P.addDays(P.iso(), -14)) p.fitFrom = f.from; } }
     p.raceType = kind; p.event = null; p.eventName = ''; p.goal = null;
   } else {
+    if (fitMode()) p.fitKept = { raceType: raceType(), from: p.fitFrom, left: P.iso() };
     const k = p.kept || {}, ahead = k.event && k.event >= P.iso();
     p.raceType = T.RACES[k.raceType] && !T.isFit(k.raceType) ? k.raceType : '703'; p.event = ahead ? k.event : null; p.eventName = ahead ? k.eventName || '' : ''; p.goal = ahead ? k.goal || null : null; p.kept = null;
   }
@@ -3969,7 +4017,7 @@ function trainFor(kind) {
   done();
   if (T.isFit(kind) && T.isFit(was.raceType)) { toast(`Built around ${T.raceOf(kind).label.toLowerCase()}`); return; }
   toast(T.isFit(kind) ? `No race: just building fitness${was.event ? '. Your race is kept if you want it back' : ''}` : p.event ? `Back to ${p.eventName || T.raceOf(p.raceType).label}` : 'Set your race and its date',
-    { label: 'Undo', fn: () => { Object.assign(p, was); done(); } });
+    { label: 'Undo', fn: () => { Object.assign(p, was); done(); gym.setPlan({ ...gym.planState(), ...wasPl }); renderToday(); renderCalendarTab(); } });
 }
 function bindTri(root) {
   root.onclick = (e) => {
@@ -4000,6 +4048,12 @@ function swimSheet(w, whyToday) {
 // A finished swim (from the watch or the button above): into the log (counts as a workout), then the level moves.
 function logSwim(x) {
   const st = swimState();
+  if (x.feelOnly) {   // its effort, picked on the watch after the swim was sent
+    const l = st.log.find((y) => Math.abs(y.at - x.at) < 2000), ans = answerOf(x);
+    if (!l) { if (Date.now() - x.at < 12 * 3600e3) throw new Error('its swim isn’t here yet'); return; }
+    const has = fbState().find((f) => f.key === 'sw' + l.at); if (!ans || (has && has.feel !== 'skip')) return;
+    recordFeel({ key: 'sw' + l.at, sport: 'swim', name: l.name, ...ans, done: l.done ?? 1, at: l.at, secs: l.secs }); renderRateCard(); renderHistory(); return;
+  }
   if (st.log.some((l) => l.at === x.at)) return;
   const sw = byIdSafe(swimRef(x));
   st.log.push({ at: x.at, name: x.name, id: x.id, ...(x.watch ? { watch: true } : {}), wk: sw && (!x.name || sw.name === x.name) ? snapOf(sw) : null, level: x.level, meters: Math.round(x.meters || 0), secs: Math.round(x.secs || 0), done: x.done ?? 1, feel: x.feel || null });
@@ -4568,6 +4622,10 @@ const ZONE_WHY = {
   'VO2 Max': 'Short hard efforts raise your aerobic ceiling, which lifts everything below it, including threshold and race pace.',
   Anaerobic: 'Very hard short efforts — mostly for sharpness; a 70.3 needs little of this.',
 };
+// The same with no race in sight.
+const FIT_WHY = { Endurance: 'Zone 2 builds the aerobic base: more mitochondria, better fat burning. Everything harder stands on it.', Tempo: 'Steady, sustained work just below threshold: it builds the ability to hold power for hours.',
+  'VO2 Max': 'Short hard efforts raise your aerobic ceiling, which lifts everything below it, threshold included.', Anaerobic: 'Very hard short efforts, mostly for sharpness.' };
+const zoneWhy = (cat) => (fitMode() && FIT_WHY[cat]) || ZONE_WHY[cat];
 const whyBlock = (today, purpose) => (today || purpose ? `<div class="why-box"><div class="fc-title">Why this workout</div>${today ? `<p>${esc(today)}</p>` : ''}${purpose && purpose !== today ? `<p>${esc(purpose)}</p>` : ''}</div>` : '');
 // A swim set as a picture: one bar per length block (width = time, colour = stroke), gaps are rests.
 const STROKE_COLOR = { free: '#cbeff8', breast: '#7c9097', side: '#46555b' };
@@ -5224,7 +5282,7 @@ syncLocationToPlan();
 markWhere();
 fillSettings();
 renderList();
-renderHistory();
+try { renderHistory(); } catch (e) { console.warn('history', e); }   // never in the way of the rest of the app
 renderBanner();
 renderResume();
 loadReadiness();
@@ -5244,7 +5302,7 @@ async function pullSync() {
   if (fresh.length) store.saveHistory(history);
   noteLoaded('sync', r.ok !== false);   // once the other device's rides are in
   renderHistory(); renderToday();
-  if (r.settingsChanged) { triCache.at = 0; if (loaded.gym) raceToPlan(); fillSettings(); renderList(); updateRunCp(); }
+  if (r.settingsChanged) { triCache.at = 0; if (loaded.gym) raceToPlan(); raceTabLabel(); if (ui.view === 'race') renderRaceTab(); fillSettings(); renderList(); updateRunCp(); }
   if (bodyMod) renderBody();
 }
 pullSync();

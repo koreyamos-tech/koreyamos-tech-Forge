@@ -953,6 +953,7 @@ struct EffortPicker: View {
     let name: String
     let done: (Effort?) -> Void
     @State private var v = 6.0
+    @State private var touched = false
     @FocusState private var crown: Bool
     static let words = ["", "Barely moving", "Very easy", "Easy", "Comfortable", "Some work", "Working", "Hard", "Very hard", "Nearly all out", "Everything I had"]
 
@@ -965,7 +966,8 @@ struct EffortPicker: View {
                 Text("\(n)").font(num(64)).padding(.vertical, -9).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
                 step("plus", "Harder") { v = Double(min(10, n + 1)) }
             }
-            Text(EffortPicker.words[n]).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            // Which workout it's about, until he starts choosing.
+            Text(touched || name.isEmpty ? EffortPicker.words[n] : name).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             HStack(alignment: .bottom, spacing: 2) { ForEach(1...10, id: \.self) { i in StoneBar(height: CGFloat(3 + i * 2), lit: i <= n) } }
                 .accessibilityHidden(true)
             Button { done(.rpe(n)) } label: { Text("Save") }.buttonStyle(IceButton()).doubleTapAction()
@@ -976,7 +978,8 @@ struct EffortPicker: View {
             }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(.secondary)
         }
-        .focusable().focused($crown)
+        .focusable().focused($crown).focusEffectDisabled()
+        .onChange(of: n) { _, _ in touched = true }
         .digitalCrownRotation($v, from: 1, through: 10, by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
         .onAppear { crown = true }
         .accessibilityElement(children: .contain).accessibilityLabel("Effort \(n) of 10, \(EffortPicker.words[n])")
@@ -992,6 +995,10 @@ struct SwimSummaryView: View {
     @State private var ask = false
 
     var body: some View {
+        // In place of the overview, not a sheet: a small watch has no room for a sheet's close button over the picker.
+        if ask { EffortPicker(name: s.name) { e in if let e = e { wm.sendSwimEffort(s, e) } else { ask = false } } } else { overview }
+    }
+    private var overview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Text(s.name).font(.headline)
@@ -1002,10 +1009,9 @@ struct SwimSummaryView: View {
                 if s.stepsTotal > 0 { row("Set", "\(s.stepsDone) of \(s.stepsTotal)") }
                 Button { ask = true } label: { Text("How hard was it?") }.buttonStyle(IceButton()).padding(.top, 4)
                 Text("Saved to Apple Health. Forge on your iPhone moves your swim level from your answer.").font(.caption2).foregroundStyle(.secondary)
-                Button("Skip") { wm.sendSwim(s, effort: nil) }.font(.caption2)
+                Button("Skip") { wm.sendSwimEffort(s, nil) }.font(.caption2)
             }
         }
-        .sheet(isPresented: $ask) { EffortPicker(name: s.name) { e in ask = false; if let e = e { wm.sendSwim(s, effort: e) } } }
     }
 
     func row(_ k: String, _ v: String) -> some View {
@@ -1281,6 +1287,9 @@ struct LiftSummaryView: View {
     // Korey: "at the end of the workout I want a workout overview screen that shows everything and calories burned and
     // progress": time, calories, sets, pounds, heart rate, then every exercise's sets and how it compares with last time.
     var body: some View {
+        if ask { EffortPicker(name: s.lift.name) { e in if let e = e { wm.sendLiftFeel(s, effort: e) } else { ask = false } } } else { overview }
+    }
+    private var overview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Text(s.lift.name).font(.headline).lineLimit(2)
@@ -1307,7 +1316,6 @@ struct LiftSummaryView: View {
             }
         }
         .defaultScrollAnchor(demoAnchor)
-        .sheet(isPresented: $ask) { EffortPicker(name: s.lift.name) { e in ask = false; if let e = e { wm.sendLiftFeel(s, effort: e) } } }
     }
 }
 

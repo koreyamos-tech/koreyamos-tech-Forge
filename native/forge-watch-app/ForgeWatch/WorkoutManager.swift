@@ -610,6 +610,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                                       avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
                                       stepsDone: finishedPlan ? swimSwimSteps : swimStepsDone, stepsTotal: swimSwimSteps,
                                       at: Date().timeIntervalSince1970 * 1000)
+            // To the phone now, like a run or a strength session: its effort follows (sendSwimEffort).
+            if let ss = swimSummary { sendSwim(ss) }
         }
         if m == .lift, let l = lift, endedByPhone {
             var d: [String: Any] = ["id": l.id]
@@ -897,17 +899,24 @@ struct HrStats {
 }
 
 extension WorkoutManager {
-    // "How did that feel?" from the swim summary → Forge on the phone (queued until the phone app opens), which
-    // moves the swim level and logs the swim.
-    func sendSwim(_ s: SwimSummary, effort: Effort?) {
+    // The finished swim → Forge on the phone (queued until the phone app opens), which logs it.
+    func sendSwim(_ s: SwimSummary) {
         let m = pool.yards ? s.distance * 0.9144 : s.distance
         var d: [String: Any] = ["at": s.at, "name": s.name, "level": s.level, "meters": Int(m.rounded()), "secs": Int(s.time.rounded()), "done": s.done]
         if let id = s.id { d["id"] = id }
-        effort?.add(to: &d)
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["swimDone": json])
         }
+    }
+    // How hard it was, for the swim already sent: moves the swim level.
+    func sendSwimEffort(_ s: SwimSummary, _ effort: Effort?) {
         swimSummary = nil
+        guard let f = effort else { return }
+        var d: [String: Any] = ["feelOnly": true, "at": s.at]
+        f.add(to: &d)
+        if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
+            PhoneLink.shared.sendInfo(["swimDone": json])
+        }
     }
 }
 

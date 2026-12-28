@@ -35,4 +35,6 @@ const r2 = read(strengthFIT({ ...x, avgHr: null, maxHr: null })).out.find((r) =>
 const miss = EXERCISES.filter((e) => !FIT_EX[e.id]).map((e) => e.id); ok(!miss.length, `every one of Forge’s ${EXERCISES.length} exercises has a match${miss.length ? ': missing ' + miss : ''}`);
 const quick = read(strengthFIT({ ...x, blocks: [{ items: [{ ex: 'bb-bench', done: Array.from({ length: 9 }, (_, i) => ({ w: 100, reps: 8, t: T0 + 5 * m + i * 1000 })) }] }] })).out.filter((r) => r.g === 225);
 ok(quick.length === 9 && quick.every((r) => r.f[0] >= 1000), 'sets logged one second apart (caught up later) still make a proper file');
+const hold = read(strengthFIT({ ...x, blocks: [{ items: [{ ex: 'plank', done: [0, 5, 9].map((s) => ({ w: 0, reps: 60, t: T0 + 20 * m + s * 1000 })) }] }] })).out.filter((r) => r.g === 225).map((r) => r.f);
+ok(hold.every((s) => s[0] === 60000) && hold[2][6] - hold[1][6] === 60 && hold[1][6] - hold[0][6] === 60, 'three 60 s planks ticked off together are three full minutes, one after the other');
 console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);

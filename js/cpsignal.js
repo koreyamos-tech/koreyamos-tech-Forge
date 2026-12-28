@@ -11,24 +11,33 @@ import { MAX_STEP } from './runpush.js';
 const DAY = 864e5, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mean = (a) => (a.length ? a.reduce((t, x) => t + x, 0) / a.length : null);
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-export const RULE = { days: 28, need: 3, gap: 28, up: 0.02, most: 0.04, effort: -1, hr: 1, alarm: -7, misread: 18 };
+export const RULE = { days: 28, need: 3, gap: 28, proof: 42, up: 0.02, most: 0.04, effort: -1, hr: 1, alarm: -7, misread: 18 };
 
-// A run's settled work intervals as one point: { at, p, hr, secs }, or null (reps of 4 min+, 10 min of them, with heart rate).
-export function settled(r) {
-  const l = (r?.reps || []).filter((x) => x.secs >= 240 && x.p > 0), secs = l.reduce((t, x) => t + x.secs, 0); if (secs < 600) return null;
+// A run's settled work intervals as one point: { at, p, hr, secs }, or null (reps of 5 min+, 10 min of them: in shorter ones
+// the heart rate is still climbing). cp: only work near it, the kind that is judged below.
+const NEAR = [0.93, 1.055];
+export function settled(r, cp = 0) {
+  const l = (r?.reps || []).filter((x) => x.secs >= 285 && x.p > 0 && (!cp || (x.p >= NEAR[0] * cp && x.p <= NEAR[1] * cp))), secs = l.reduce((t, x) => t + x.secs, 0); if (secs < 600) return null;
   const h = l.filter((x) => x.hr), hs = h.reduce((t, x) => t + x.secs, 0);
   return { at: r.at, secs, p: l.reduce((t, x) => t + x.p * x.secs, 0) / secs, hr: hs >= 600 ? h.reduce((t, x) => t + x.hr * x.secs, 0) / hs : null, hp: hs ? h.reduce((t, x) => t + x.p * x.secs, 0) / hs : null };
 }
 // His own usual heart rate at a power, from the work intervals of his last runs before `before`: { at(p), n } or null.
 // (The textbook 89% of max at CP can be 10 beats off for one person, which looked like room to push, or none.)
 export function ownUsual(runs, { before = Infinity, cp, last = 6, days = 90 } = {}) {
-  const seen = [], pts = [];
-  for (const r of [...(runs || [])].filter((x) => x.at < before && (before === Infinity || before - x.at < days * DAY)).sort((a, b) => b.at - a.at)) {
-    if (seen.some((t) => Math.abs(t - r.at) < 30 * 60e3)) continue;   // the same run from two places
-    const s = settled(r); if (!s?.hr) continue;
-    seen.push(r.at); pts.push(s); if (pts.length >= last) break;
-  }
-  if (pts.length < 4 || !(cp > 0)) return null;
+  if (!(cp > 0)) return null;
+  const old = [...(runs || [])].filter((x) => x.at < before && (before === Infinity || before - x.at < days * DAY)).sort((a, b) => b.at - a.at);
+  const take = (near) => {
+    const seen = [], pts = [];
+    for (const r of old) {
+      if (seen.some((t) => Math.abs(t - r.at) < 30 * 60e3)) continue;   // the same run from two places
+      const s = settled(r, near); if (!s?.hr) continue;
+      seen.push(r.at); pts.push(s); if (pts.length >= last) break;
+    }
+    return pts;
+  };
+  // The same kind of work first (near CP); with too little of that, any steady work, moved to this power by the slope.
+  let pts = take(cp); if (pts.length < 4) pts = take(0);
+  if (pts.length < 4) return null;
   const k = 85 / cp, base = median(pts.map((s) => s.hr - k * (s.hp - cp)));   // beats a watt: about 0.4 at 216 W
   return { at: (p) => base + k * (p - cp), n: pts.length };
 }
@@ -36,34 +45,38 @@ export function ownUsual(runs, { before = Infinity, cp, last = 6, days = 90 } = 
 // runs: [{ at, reps }] (runcp.js runFacts). fb: rated runs [{ sport, at, rpe?, feel, exp?, how (numbersOf), name }].
 // since: when CP last changed · lastUp: when it last went up · summed: how much runs alone have raised it since the last
 // test (0.02 = 2%) · trend: easy runs' power at the same heart rate vs when CP was set ({ real, pct }) · hold: no change now.
-// → { dir: 'up' | 'down' | 'test' | 'tired' | null, pct, n, need, hr, effort, miss, list, wait?, why }
-export function runSignal({ runs = [], fb = [], cp, since = 0, lastUp = 0, summed = 0, trend = null, hold = false, now = Date.now(), R = RULE } = {}) {
-  const from = Math.max(since, now - R.days * DAY), usual = ownUsual(runs, { before: from, cp }), list = [];
+// proven: when CP was last proven (a test, whatever it said): the runs before it are settled. raised: when runs alone last raised it.
+// → { dir: 'up' | 'down' | 'test' | 'tired' | null, pct, n, need, hr, effort, rpe, miss, list, wait?, why }
+export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastUp = 0, raised = 0, summed = 0, trend = null, hold = false, now = Date.now(), R = RULE } = {}) {
+  const from = Math.max(since, proven, now - R.days * DAY), usual = ownUsual(runs, { before: from, cp }), list = [];
   for (const e of [...fb].sort((a, b) => a.at - b.at)) {
     if (e.sport !== 'run' || !(e.at > from) || e.at > now || e.test || e.race || !e.feel || e.feel === 'skip') continue;
-    const r = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map(settled).filter(Boolean).sort((a, b) => (b.hr ? 1 : 0) - (a.hr ? 1 : 0))[0];
+    const r = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map((x) => settled(x)).filter(Boolean).sort((a, b) => (b.hr ? 1 : 0) - (a.hr ? 1 : 0))[0];
     const pct = r ? r.p / cp : null, miss = e.feel === 'fail' || e.how === 'struggle';
-    // Threshold-type work only: 15 min or more of it near CP. (Couldn't finish: whatever was done counts.)
-    if (!r || pct < 0.92 || pct > 1.08 || (r.secs < 900 && !miss)) continue;
-    const rpe = valid(e.rpe) ? +e.rpe : { easy: 4, good: 6, hard: 8, fail: 10 }[e.feel];
-    // What that power should feel like when CP is right: 7 at 99% of CP, a point more for 4% more.
-    const should = 7 + clamp((pct - 0.99) * 25, -1.5, 1.5), d = r.hr && usual ? r.hr - usual.at(r.hp) : null;
-    list.push({ at: e.at, name: e.name || '', p: Math.round(r.p), pct, rpe, eff: rpe - should, hr: r.hr ? Math.round(r.hr) : null, d, off: d != null && Math.abs(d) >= R.misread, miss, fail: e.feel === 'fail' });
+    // Threshold-type work only: 14 min or more near CP, in reps of 5 min+ (VO2 repeats say nothing about it).
+    // (Fell short: whatever was done counts, down to 85%.)
+    if (!r || pct > NEAR[1] || pct < (miss ? 0.85 : NEAR[0]) || (r.secs < 840 && !miss)) continue;
+    // What that power should feel like when CP is right: 7 at 99% of CP, a point more for 4% more. An answer in words (from
+    // before the number, or an older watch app) says how it compared, not how many points: Good = as it should.
+    const should = 7 + clamp((pct - 0.99) * 25, -1.5, 1.5), said = valid(e.rpe), rpe = said ? +e.rpe : should + ({ easy: -1.5, good: 0, hard: 1, fail: 3 }[e.feel] ?? 0), d = r.hr && usual ? r.hr - usual.at(r.hp) : null;
+    list.push({ at: e.at, name: e.name || '', p: Math.round(r.p), pct, rpe, said, eff: rpe - should, hr: r.hr ? Math.round(r.hr) : null, d, off: d != null && Math.abs(d) >= R.misread, miss, fail: e.feel === 'fail' });
   }
   const good = list.filter((x) => !x.miss), beats = good.filter((x) => x.d != null && !x.off).map((x) => x.d), bad = list.filter((x) => x.miss && now - x.at < 14 * DAY);
-  const n = good.length, need = trend?.real && trend.pct > 0 ? R.need - 1 : R.need, effort = mean(good.map((x) => x.eff)), hr = beats.length >= 2 ? mean(beats) : null, last = good[n - 1];
-  const out = { dir: null, pct: 0, n, need, hr: hr == null ? null : Math.round(hr * 10) / 10, effort: effort == null ? null : Math.round(effort * 10) / 10, miss: list.length - n, usual: !!usual, list, why: '' };
+  const n = good.length, need = R.need, told = good.filter((x) => x.said), rpe = told.length >= 2 ? Math.round(mean(told.map((x) => x.rpe)) * 10) / 10 : null, effort = mean(good.map((x) => x.eff)), hr = beats.length >= 2 ? mean(beats) : null, last = good[n - 1];
+  const out = { dir: null, pct: 0, n, need, hr: hr == null ? null : Math.round(hr * 10) / 10, effort: effort == null ? null : Math.round(effort * 10) / 10, rpe, miss: list.length - n, usual: !!usual, list, why: '' };
   const say = (dir, why, pct = 0) => ({ ...out, dir, why, pct });
   const days = `your last ${n} hard runs`;
   if (hold) return out;
-  if (bad.length >= 2 && bad.every((x) => x.fail || x.eff >= 1)) return say('down', `two hard runs in 14 days fell short and felt like ${bad.map((x) => x.rpe).join(' and ')} of 10`, -R.up);
+  if (bad.length >= 2 && bad.every((x) => x.fail || x.eff >= 1)) return say('down', `two hard runs in 14 days fell short${bad.every((x) => x.said) ? ` and felt like ${bad.map((x) => x.rpe).join(' and ')} of 10` : ''}`, -R.up);
   if (n >= 2 && hr != null && hr <= -3 && effort >= 1) return say('tired', `Heart rate is ${Math.round(-hr)} beats under your usual, but the runs feel harder than they should. That’s tiredness, not fitness, so your CP stays.`);
   if (bad.length || !n) return out;
   if (n < need) return out;
   const fell = trend?.real && trend.pct < 0, light = effort <= R.effort && last.eff <= 0.5;
   // Heart rate is there and isn't above his usual, and the easy runs don't say the opposite.
-  if (light && hr != null && hr <= R.hr && !fell) {
-    const why = `on ${days} you held ${Math.round(mean(good.map((x) => x.pct)) * 100)}% of CP, it felt like ${Math.round(mean(good.map((x) => x.rpe)) * 10) / 10} of 10, and your heart rate was ${hr <= -1 ? `${Math.round(-hr)} beat${Math.round(-hr) === 1 ? '' : 's'} under` : 'at'} your usual`;
+  if (light && rpe != null && hr != null && hr <= R.hr && !fell) {
+    const why = `on ${days} you held ${Math.round(mean(good.map((x) => x.pct)) * 100)}% of CP, it felt like ${rpe} of 10, and your heart rate was ${hr <= -1 ? `${Math.round(-hr)} beat${Math.round(-hr) === 1 ? '' : 's'} under` : 'at'} your usual`;
+    // Twice in a row on runs alone: proof first.
+    if (raised && now - raised >= R.gap * DAY && now - raised < R.proof * DAY) return say('test', `Your runs raised CP ${Math.round((now - raised) / DAY / 7)} weeks ago and say it’s higher again: ${why}. Time to prove it.`);
     if (summed >= R.most - 0.005) return say('test', `Your runs have already raised CP ${Math.round(summed * 100)}% since your last all-out effort, and they say it’s higher again: ${why}. Time to prove it.`);
     if (lastUp && now - lastUp < R.gap * DAY) return { ...out, wait: lastUp + R.gap * DAY, why };
     return say('up', why, R.up);
@@ -80,11 +93,20 @@ export function withSignal(res, sig, cp) {
   return { ...res, from: cp, cp: cp + change, change, ready: true, method: 'runs', basis: sig.why, confidence: 0.6, evidenceAt: null, waitUntil: undefined };
 }
 // How much runs alone have raised CP since it was last proven (a test, an all-out or long effort) or set by hand.
-export function summedUp(log) {
+// log: newest first; proven: a test since then counts too, even one that said CP was right.
+export function summedUp(log, proven = 0) {
   let k = 1;
-  for (const l of log || []) { if (l.undone) continue; if (l.method !== 'runs' && l.method !== 'hr') break; k *= l.to / l.from; }
+  for (const l of log || []) { if (l.undone) continue; if (l.at <= proven || (l.method !== 'runs' && l.method !== 'hr')) break; k *= l.to / l.from; }
   return Math.max(0, k - 1);
+}
+// What CP's own log says (newest first, undone changes skipped): when it last changed, when it last went up, when runs alone
+// last raised it, and the steps that carried over. The log is synced (settings.cyc.cpLog), so every device keeps the same limits.
+export function changesOf(log, cp) {
+  const l = (log || []).filter((x) => !x.undone), a = l[0];
+  if (!a || a.to !== cp) return null;   // changed somewhere that doesn't keep this log
+  return { since: a.at, up: l.find((x) => x.to > x.from)?.at || 0, raised: a.method === 'runs' && a.to > a.from ? a.at : 0, start: a.carry || 0 };
 }
 // The steps already earned (runpush.js) carry over a raise that came from those same runs: the watts he's on don't drop
 // back, and the next hard run is 1% more than the last.
-export const carryStep = (v, pct, mode) => clamp((v || 0) - pct * 100 + 1, 0, MAX_STEP[mode] ?? 2);
+// (From step 2 a run has one more rep: that stays too.)
+export const carryStep = (v, pct, mode) => clamp(Math.max((v || 0) >= 2 ? 2 : 0, (v || 0) - pct * 100 + 1), 0, MAX_STEP[mode] ?? 2);

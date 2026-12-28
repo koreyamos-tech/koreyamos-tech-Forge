@@ -38,6 +38,7 @@ const ok = (c, msg) => { console.log(`${c ? 'PASS' : 'FAIL'} ${msg}`); if (!c) f
 }
 {
   const s = { fb: [{ key: 'a', at: 1 }] };
+  { const a = { fb: [{ key: 'x', at: 1, ts: 9, undone: true }] }; S.mergeShared(a, { fb: [{ key: 'x', at: 1, ts: 5, rpe: 7, feel: 'hard' }] }, true); ok(a.fb[0].undone, 'an answer taken back here isn’t brought back by the relay’s copy'); const b = { fb: [{ key: 'x', at: 1, ts: 5, rpe: 7, feel: 'hard' }] }; S.mergeShared(b, { fb: [{ key: 'x', at: 1, ts: 9, undone: true }] }, false); ok(b.fb[0].undone, 'and one taken back elsewhere goes here too'); const c = { fb: [{ key: 'x', at: 1, ts: 12, rpe: 4, feel: 'good' }] }; S.mergeShared(c, { fb: [{ key: 'x', at: 1, ts: 9, undone: true }] }, true); ok(c.fb[0].rpe === 4, 'answered again after that: the new answer stands'); }
   ok(S.mergeShared(s, {}) === false && s.fb.length === 1, 'a relay copy without these keys changes nothing');
 }
 

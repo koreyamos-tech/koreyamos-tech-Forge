@@ -275,5 +275,7 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
   ok(!bad.length, 'the analysis works without a race ' + bad.slice(0, 1));
   ok(T.phaseFor(0.5, '10k') === 'race' && T.phaseFor(0.5, 'fit') === 'specific', 'a race still tapers, a block never does');
 }
+{ let bad = []; for (let l = 1; l <= 10; l++) for (const k of ['swim-long', 'swim-css']) { const w = T.resolve(`tri:${k}:auto`, { raceType: 'fittri', swimLevel: l }); if (/70\.3|[Rr]ace|end your day/.test(w.name + w.desc + w.why)) bad.push(l + k); } ok(!bad.length, 'no race: swims don’t talk about one either ' + bad); }
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

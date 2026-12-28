@@ -267,8 +267,9 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
   // The next step for each long session: a little past your longest recent one, capped at the phase target.
   const next = {
     // Feedback moves these: rides/runs that felt easy lately add 15/10 min, hard or unfinished ones take it off.
-    'bike-long': Math.min(Math.max(T.bike.long, 90), Math.max(75, r5(bk.longMin + 20 + Math.round(15 * (bias.bike || 0))))),
-    'run-long': Math.min(T.run.long + 10, Math.max(40, r5(rn.longMin + 10 + Math.round(10 * (bias.run || 0))))),
+    // No race: nothing is being saved for a day, so what he already does isn't cut back to the block's target.
+    'bike-long': Math.min(Math.max(T.bike.long, 90, RT.fit ? Math.min(210, r5(0.9 * bk.longMin)) : 0), Math.max(75, r5(bk.longMin + 20 + Math.round(15 * (bias.bike || 0))))),
+    'run-long': Math.min(Math.max(T.run.long + 10, RT.fit ? Math.min(120, r5(0.9 * rn.longMin)) : 0), Math.max(40, r5(rn.longMin + 10 + Math.round(10 * (bias.run || 0))))),
     'swim-long': Math.min(T.swim.long, Math.max(1000, Math.round((sw.longM + 300) / 100) * 100)),
     'run-race': phase === 'specific' ? 60 : phase === 'build' ? (ramp.f >= 0.5 ? 55 : 50) : 50,
     'run-int': 50,
@@ -315,7 +316,7 @@ export const SWIM_LEVELS = [null,
   { rep: 150, n: 6,  rest: 30, cont: 500,  pace: 150, label: 'Steady swimmer' },
   { rep: 200, n: 5,  rest: 30, cont: 800,  pace: 140, label: 'Steady swimmer' },
   { rep: 300, n: 4,  rest: 30, cont: 1200, pace: 135, label: 'Distance' },
-  { rep: 400, n: 4,  rest: 30, cont: 1900, pace: 130, label: '70.3 ready' },
+  { rep: 400, n: 4,  rest: 30, cont: 1900, pace: 130, label: 'Long distance' },
 ];
 // Korey wants three strokes only — freestyle, breaststroke and sidestroke. No kickboards, no drills.
 // Freestyle is the race stroke; breaststroke and sidestroke are the easy ones for warming up, recovering and
@@ -449,7 +450,8 @@ export function resolve(id, opts = {}) {
   const rpf = fl.find((f) => /^rp\d+$/.test(f));
   if (fl.includes('up') || rpf) opts = { ...opts, up: fl.includes('up'), plus: rpf ? Math.min(30, +rpf.slice(2)) : 0 };
   const w = resolveRaw(id, opts);
-  const kind = String(id).split(':')[1];
+  const kind = String(id).split(':')[1], fit = !!opts.raceType && raceOf(opts.raceType).fit;
+  if (w && fit && w.sport === 'swim') { w.desc = String(w.desc || '').replace(/ the 70\.3 needs[^.]*\./, '').replace('Race distance without stopping', 'A long way without stopping').replace(/;\s*$/, '.').replace(/up;?$/, 'up.'); w.why ||= 'Frequent short swims build feel for the water and confidence faster than occasional long ones, and they add aerobic work your legs don’t pay for. The level moves up as it gets comfortable.'; }
   if (w && !w.why) w.why = (opts.raceType ? whyFor(kind, raceOf(opts.raceType), true) : WHY[kind]) || (w.sport === 'swim' ? WHY.swim : '');
   return w;
 }

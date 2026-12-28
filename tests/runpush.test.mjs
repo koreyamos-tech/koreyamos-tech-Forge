@@ -41,6 +41,7 @@ ok(step([]).step === 0, 'nothing rated: no step');
 ok(step([e(1, 'good', { room: 29 })]).step === 1, 'one good run with room → a step');
 ok(step([e(8, 'good'), e(4, 'good')]).step === 1 && step([e(4, 'good')]).step === 0, 'two good runs → a step');
 ok(step([e(8, 'hard'), e(4, 'hard')]).step === 1, 'hard sessions that felt hard and held up still move on');
+ok(step([e(8, 'hard', { rpe: 9 }), e(4, 'hard', { rpe: 9 })]).v === 0 && step([e(12, 'easy'), e(4, 'hard', { rpe: 10 })]).v === 0.5 && step([e(8, 'hard', { rpe: 7 }), e(4, 'hard', { rpe: 8 })]).step === 1, 'a 9 holds, a 10 takes a little back, 7–8 moves on');
 ok(step([e(8, 'hard', { int: 'mod' }), e(4, 'hard', { int: 'mod' })]).step === 0, 'a race-pace run that felt hard holds');
 ok(step([e(12, 'easy'), e(8, 'easy'), e(4, 'fail')]).step === 1, 'couldn’t finish → a step back');
 ok(step([e(12, 'easy'), e(8, 'easy'), e(4, 'good', { comp: 30, under: 65, over: 5 })]).step === 1, 'well under target → a step back, whatever was said');

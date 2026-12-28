@@ -105,5 +105,8 @@ ok(H.voteOf({ feel: 'easy', sport: 'run', int: 'hard', comp: 90, drift: 2, done:
   ok(a.intended === null && !/easy session/.test(a.matchText) && /goes by your answer alone/.test(a.matchText), `unknown session, Hard: ${a.matchText}`);
 }
 
+// A race is meant to be a 9 or 10.
+{ const x = { sport: 'run', cat: 'Threshold', secs: 3000, power: 210, ref: 216, comp: 90, under: 5, over: 5, feel: 'hard', feelLabel: '10 of 10', rpe: 10 }; const race = H.analyse({ ...x, race: true }), tr = H.analyse(x); ok(race.vote === 0 && !/more than it should/.test(race.matchText) && tr.vote === -0.5, `a 10 in a race is right, in training it’s too much: ${race.matchText}`); }
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

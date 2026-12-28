@@ -113,7 +113,7 @@ export async function pushSettings(s) {
 }
 
 // Lists that both devices add to, merged on every pull instead of one device's copy replacing the other's:
-// feedback answers (`fb`, by key — the newer document's answer wins a clash), Tonal classes seen (`tonalSeen`, latest
+// feedback answers (`fb`, by key — the later answer, `ts`, wins a clash, one taken back included; without times the newer document's), Tonal classes seen (`tonalSeen`, latest
 // date per class), the swim level (`swim`: level/credit from the device with the newest swim, logs joined by time) and
 // today's swap (`todaySwap`, the later date, then the later change `at`). remoteNewer = the relay's copy is the newer
 // document. Changes `s` in place; → true when anything changed.
@@ -123,7 +123,7 @@ export function mergeShared(s, remote, remoteNewer = false) {
   const put = (k, v) => { if (!same(v, s[k])) { s[k] = v; changed = true; } };
   if (Array.isArray(remote.fb)) {
     const by = new Map();
-    for (const f of [...(remoteNewer ? s.fb || [] : remote.fb), ...(remoteNewer ? remote.fb : s.fb || [])]) if (f && f.key) by.set(f.key, f);
+    for (const f of [...(remoteNewer ? s.fb || [] : remote.fb), ...(remoteNewer ? remote.fb : s.fb || [])]) if (f && f.key && !((by.get(f.key)?.ts || 0) > (f.ts || 0))) by.set(f.key, f);
     put('fb', [...by.values()].sort((a, b) => a.at - b.at).slice(-120));
   }
   if (remote.tonalSeen && typeof remote.tonalSeen === 'object') {

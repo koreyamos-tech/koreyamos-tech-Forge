@@ -63,6 +63,7 @@ export async function streams(s, id) { return call(s, `/strava/streams?id=${enco
 // A gym session as a manual Weight Training activity (relay app-4+; an older relay answers "Not found").
 // A strength session as a file with its sets (relay app-12; js/strengthfit.js).
 export async function uploadSets(s, x) { return call(s, '/strava/upload', { ...x, sport: 'WeightTraining', trainer: true }); }
+export async function uploadStatus(s, id) { return call(s, `/strava/upload-status?id=${encodeURIComponent(id)}`); }
 export async function uploadGym(s, act) { return call(s, '/strava/manual', act); }
 
 // Activities Forge itself created on Strava (watch runs): bare copies with no power or heart rate, so the watch run

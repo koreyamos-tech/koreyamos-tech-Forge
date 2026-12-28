@@ -56,15 +56,22 @@ export function strengthFIT(x, { tz = 0 } = {}) {
   msg(0, 0, [[0, 'enum', 4], [1, 'u16', 255], [2, 'u16', 1], [3, 'u32z', 1], [4, 'u32', t0], [8, 'str', 'Forge', 16]]);   // file_id: activity
   msg(1, 21, [[253, 'u32', t0], [0, 'enum', 0], [1, 'enum', 0]]);   // timer start
   const rec = (t) => msg(2, 20, [[253, 'u32', t]]);   // only the time: no heart rate is kept second by second
+  // Each set's time on the clock, from the last one back: sets ticked off together (caught up later) end up one before the other.
+  let next = t1;
+  for (let i = n - 1; i >= 0; i--) {
+    const s = list[i]; s.dur = Math.max(1, Math.round(s.ex.timed ? s.d.reps : s.d.reps * REP * (s.ex.uni ? 2 : 1)));
+    s.b = Math.max(t0 + 1, Math.min(T(s.end), next)); s.a = Math.max(t0, s.b - s.dur); next = s.a;
+  }
   rec(t0);
   let prev = t0;
   list.forEach((s, i) => {
-    const end = Math.min(t1, Math.max(prev + 1, T(s.end))), dur = Math.max(1, Math.min(end - prev, Math.round(s.ex.timed ? s.d.reps : s.d.reps * REP * (s.ex.uni ? 2 : 1))));
+    const end = Math.max(prev, s.b), dur = s.ex.timed ? s.dur : Math.max(1, end - s.a);   // a hold's seconds are its result: never cut
     const lb = s.ex.load === 'bw' ? 0 : +s.d.w || 0;
     // set: weight as Forge shows it (one dumbbell of a pair), pounds on screen
-    msg(3, 225, [[254, 'u32', end], [6, 'u32', end - dur], [0, 'u32', dur * 1000], [3, 'u16', s.ex.timed ? null : s.d.reps], [4, 'u16', lb > 0 ? lb * LB * 16 : null],
+    msg(3, 225, [[254, 'u32', end], [6, 'u32', Math.min(s.a, end)], [0, 'u32', dur * 1000], [3, 'u16', s.ex.timed ? null : s.d.reps], [4, 'u16', lb > 0 ? lb * LB * 16 : null],
       [7, 'u16', s.f[0]], [8, 'u16', s.f[1]], [9, 'u16', 2], [10, 'u16', i], [5, 'u8', 1]]);
-    rec(end); prev = end;
+    if (end > prev) rec(end);
+    prev = end;
   });
   if (prev < t1) rec(t1);
   msg(1, 21, [[253, 'u32', t1], [0, 'enum', 0], [1, 'enum', 4]]);   // timer stop all

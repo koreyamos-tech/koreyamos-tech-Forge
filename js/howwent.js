@@ -204,8 +204,9 @@ export function analyse(x = {}) {
   if (!x.feel || x.feel === 'skip' || !FEEL_WORD[x.feel]) return out;
 
   // ---- how the answer lines up with the numbers
+  const allOut = !!x.test || !!x.race || cat === 'Test';   // meant to be a 9 or 10
   const feel = x.feel, L = x.feelLabel || FEEL_WORD[feel], same = x.levels ? 'nothing else changes' : 'nothing changes';
-  const vote = voteOf({ sport, feel, int: intended, comp, under, over, drift, reVs, done, lowered, room: rep?.room ?? null, rpe: x.rpe ?? null, test: !!x.test || cat === 'Test' });
+  const vote = voteOf({ sport, feel, int: intended, comp, under, over, drift, reVs, done, lowered, room: rep?.room ?? null, rpe: x.rpe ?? null, test: allOut });
   const eff = effectWords(vote, x.state, sport, feel);
   const onT = comp != null && comp >= 75, steady = drift != null && drift <= 5, lowHr = reVs != null && reVs <= 0.9;
   const cheap = rep?.room >= 10;
@@ -242,7 +243,7 @@ export function analyse(x = {}) {
       match = 'agree';
       mt = n.how === 'costly'
         ? `You said ${L} on ${kind} — it should feel hard, but ${hrUp}, so it counts a little toward easing; ${eff}.`
-        : x.rpe >= 9 && !x.test && cat !== 'Test' ? `You said ${L} on ${kind}${goodClause ? ` where ${goodClause}` : ''}. That’s more than it should take (about 7 or 8), so it leans a little toward easing; ${eff}.`
+        : x.rpe >= 9 && !allOut ? `You said ${L} on ${kind}${goodClause ? ` where ${goodClause}` : ''}. That’s more than it should take (about 7 or 8), so it leans a little toward easing; ${eff}.`
         : `You said ${L} and it was ${kind}${goodClause ? ` where ${goodClause}` : ''} — that’s what a hard session should feel like. On plan; ${same}.`;
     } else if (intended === 'mod') {
       match = n.how === 'costly' ? 'agree' : 'harder';

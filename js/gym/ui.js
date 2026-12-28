@@ -279,10 +279,11 @@ export function stravaActivity(x) {
 }
 export function markStrava(id, info) {
   const x = state.sessions.find((y) => y.id === id); if (!x) return;
-  x.strava = { id: info.activityId || null, at: Date.now(), ...(info.duplicate ? { duplicate: true } : {}) };
-  save();
+  x.strava = { id: info.activityId || null, at: Date.now(), ...(info.duplicate ? { duplicate: true } : {}), ...(info.had ? { had: true } : {}) };
+  delete x.stravaUp; save();
 }
-// Where a session's Strava file stands ({ stravaN: looks while Strava reads it, stravaFails, fitBad: send it plain }).
+// Where a session's Strava file stands ({ stravaUp: the upload Strava is reading, stravaN: looks at it,
+// stravaFails / stravaFailAt, fitBad: send it plain }).
 export function noteStravaFile(id, o) { const x = state.sessions.find((y) => y.id === id); if (x) { Object.assign(x, o); save(); } return x; }
 export const sessionById = (id) => state.sessions.find((x) => x.id === id && !x.deleted) || null;
 // The finished session that was running at time t (a watch session folded into the phone's).
