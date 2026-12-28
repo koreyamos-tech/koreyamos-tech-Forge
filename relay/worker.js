@@ -781,7 +781,7 @@ const SPORT = { Ride: 'bike', VirtualRide: 'bike', EBikeRide: null, GravelRide: 
 
 async function stravaStreams(env, id) {
   const tk = await stravaToken(env);
-  const r = await fetch(`https://www.strava.com/api/v3/activities/${id}/streams?keys=time,watts,heartrate,velocity_smooth&key_by_type=true`, { headers: { Authorization: `Bearer ${tk}` } });
+  const r = await fetch(`${STRAVA_API}/activities/${id}/streams?keys=time,watts,heartrate,velocity_smooth&key_by_type=true`, { headers: { Authorization: `Bearer ${tk}` } });
   if (r.status === 404) return { id, none: true };
   if (!r.ok) throw new Error(`Strava streams failed (${r.status})`);
   const j = await r.json();
@@ -795,7 +795,7 @@ async function stravaActivities(env, days) {
   const ftp = s.ftp || 190, cp = s.cp || 212;
   const out = [];
   for (let page = 1; page <= 3; page++) {
-    const r = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${after}&per_page=100&page=${page}`, { headers: { Authorization: `Bearer ${tk}` } });
+    const r = await fetch(`${STRAVA_API}/athlete/activities?after=${after}&per_page=100&page=${page}`, { headers: { Authorization: `Bearer ${tk}` } });
     if (!r.ok) throw new Error(`Strava activities failed (${r.status})`);
     const list = await r.json();
     for (const a of list) {
@@ -824,7 +824,22 @@ async function stravaActivities(env, days) {
 // run with no GPS in UTC otherwise) and the watch's calories.
 // app-7: a watch run's file too — `trainer` false for an outdoor run (true / absent = indoor, as rides always were),
 // and with sport/start/secs the same duplicate check as a manual activity (Stryd / Apple Health copy already there).
-async function stravaUpload(env, { tcx, fit, name, externalId, description, trainer, sport, start, secs, tz }) {
+// Strava is moving its API to a new address in 2027 (date not settled in Dec 2026; the old one still works): change it here.
+const STRAVA_API = 'https://www.strava.com/api/v3';
+// app-12: the wolf picture (`photo`, base64 JPEG) goes up with the workout when Strava allows it. Its reply to an upload
+// carries `photo_metadata` — where to PUT a picture — only for apps it has given photo rights; without it nothing is
+// tried. → 'sent' | 'no' (not allowed) | 'failed'. Never touches the workout itself.
+async function stravaPhoto(j, photo) {
+  const slot = (Array.isArray(j.photo_metadata) ? j.photo_metadata : []).find((m) => m && m.method === 'PUT' && /^https:\/\//.test(m.uri || '') && m.header?.['Content-Type'] === 'image/jpeg');
+  if (!slot) return 'no';
+  try {
+    if (typeof photo !== 'string' || photo.length > 3e6 || !/^[A-Za-z0-9+/=]+$/.test(photo)) return 'failed';
+    const b = Uint8Array.from(atob(photo), (c) => c.charCodeAt(0));
+    if (b[0] !== 0xFF || b[1] !== 0xD8) return 'failed';
+    return (await fetch(slot.uri, { method: 'PUT', headers: slot.header, body: b })).ok ? 'sent' : 'failed';
+  } catch { return 'failed'; }
+}
+async function stravaUpload(env, { tcx, fit, name, externalId, description, trainer, sport, start, secs, tz, photo }) {
   let fitBytes = null;
   if (fit) {
     if (typeof fit !== 'string' || fit.length > 8e6 || !/^[A-Za-z0-9+/=]+$/.test(fit)) throw new Error('Bad FIT file');
@@ -846,13 +861,13 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   // app-12: a strength session's file (every set in it): filed as Weight Training whatever Strava makes of the file.
   if (sport === 'WeightTraining') fd.append('sport_type', sport);
   fd.append('trainer', trainer === false ? '0' : '1');
-  const r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
+  const r = await fetch(`${STRAVA_API}/uploads`, { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
   const j = await r.json();
   if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
   // Strava processes uploads for a few seconds; poll briefly for the activity id.
-  for (let i = 0; i < 6 && !j.activity_id && !j.error; i++) {
+  for (let i = 0; i < (photo && j.photo_metadata ? 14 : 6) && !j.activity_id && !j.error; i++) {
     await new Promise((res) => setTimeout(res, 1500));
-    const p = await fetch(`https://www.strava.com/api/v3/uploads/${j.id}`, { headers: { Authorization: `Bearer ${tk}` } }).then((x) => x.json());
+    const p = await fetch(`${STRAVA_API}/uploads/${j.id}`, { headers: { Authorization: `Bearer ${tk}` } }).then((x) => x.json());
     Object.assign(j, p);
   }
   if (j.error) {
@@ -861,7 +876,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   }
   // Still being read by Strava: say so (a watch run's file keeps its record and is checked again).
   if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status };
-  return { ok: true, activityId: j.activity_id, status: j.status };
+  return { ok: true, activityId: j.activity_id, status: j.status, ...(photo ? { photo: await stravaPhoto(j, photo) } : {}) };
 }
 
 // A workout with no GPS/power file (a Forge gym session): created as a manual Strava activity — Weight Training,
@@ -875,7 +890,7 @@ const SAME_SPORT = { Run: ['Run', 'VirtualRun', 'TrailRun'] };
 async function findTwin(tk, same, start, secs, tz) {
   const t0 = Math.floor(start / 1000);
   const L = Date.parse(new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z'));
-  const near = await fetch(`https://www.strava.com/api/v3/athlete/activities?after=${t0 - 14 * 3600}&before=${t0 + 14 * 3600}&per_page=100`, { headers: { Authorization: `Bearer ${tk}` } });
+  const near = await fetch(`${STRAVA_API}/athlete/activities?after=${t0 - 14 * 3600}&before=${t0 + 14 * 3600}&per_page=100`, { headers: { Authorization: `Bearer ${tk}` } });
   if (!near.ok) return null;
   const overlaps = (a) => { const s1 = Date.parse(a.start_date) / 1000, e1 = s1 + (a.elapsed_time || a.moving_time || 0), e0 = t0 + secs;
     const o = Math.min(e0, e1) - Math.max(t0, s1), sh = Math.min(secs, e1 - s1); return sh > 0 && o / sh >= 0.6; };
@@ -892,7 +907,7 @@ async function stravaManual(env, { name, sportType = 'WeightTraining', start, se
   const local = new Date(start + (Number.isFinite(+tz) ? +tz : 0) * 60e3).toISOString().replace(/\.\d+Z$/, 'Z');
   const hit = await findTwin(tk, same, start, secs, tz);
   if (hit) return { ok: true, duplicate: true, activityId: hit.id };
-  const r = await fetch('https://www.strava.com/api/v3/activities', {
+  const r = await fetch(`${STRAVA_API}/activities`, {
     method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: String(name || 'Strength').slice(0, 120), sport_type: sportType, start_date_local: local, elapsed_time: Math.round(secs),
       description: String(description || '').slice(0, 4000), trainer: trainer === false ? 0 : 1,

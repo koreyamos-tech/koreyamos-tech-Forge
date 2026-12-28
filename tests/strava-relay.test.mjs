@@ -1,0 +1,28 @@
+// node tests/strava-relay.test.mjs — the real relay code against a pretend Strava: a workout's file, and the wolf picture
+// going up with it only when Strava's own reply gives a place for one.
+import { readFileSync } from 'node:fs';
+const worker = (await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../relay/worker.js', import.meta.url))).toString('base64'))).default;
+let bad = 0; const ok = (c, m) => { if (!c) bad++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
+const env = { APP_KEY: 'test', STRAVA_CLIENT_ID: '1', STRAVA_CLIENT_SECRET: 'x', HEALTH: { get: async (k) => (k === 'strava:tokens' ? JSON.stringify({ access_token: 'tok', refresh_token: 'r', expires_at: 4e9 }) : null), put: async () => {}, list: async () => ({ keys: [] }) } };
+let sent, S; const quick = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => quick(f, Math.min(ms, 1), ...a);   // no real waiting
+globalThis.fetch = async (u, o = {}) => {
+  u = String(u); const j = (x, status = 200) => new Response(JSON.stringify(x), { status });
+  if (u.includes('/athlete/activities')) return j(S.near || []);
+  if (u.endsWith('/uploads')) { sent.form = Object.fromEntries([...o.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : v.name])); return j({ id: 5, ...(S.meta ? { photo_metadata: S.meta } : {}), ...(S.first || {}) }); }
+  if (u.includes('/uploads/5')) { sent.polls++; return j(sent.polls >= (S.after || 1) ? { id: 5, activity_id: 77, ...(S.meta ? { photo_metadata: S.meta } : {}) } : { id: 5 }); }
+  if (u.startsWith('https://pics.test/')) { sent.put = { u, type: o.headers['Content-Type'], n: o.body.length, m: o.method }; return new Response('', { status: S.put || 200 }); }
+  throw new Error('unexpected ' + u);
+};
+const fit = Buffer.concat([Buffer.from([14, 32, 0, 0, 0, 0, 0, 0]), Buffer.from('.FIT'), Buffer.alloc(20)]).toString('base64'), jpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF]), Buffer.alloc(900)]).toString('base64');
+const slot = [{ uri: 'https://pics.test/a?sig=1', header: { 'Content-Type': 'image/jpeg' }, method: 'PUT' }];
+const up = async (s, x = {}) => { S = s; sent = { polls: 0 }; const r = await worker.fetch(new Request('https://r.test/strava/upload', { method: 'POST', headers: { 'X-Forge-Key': 'test', 'Content-Type': 'application/json' }, body: JSON.stringify({ fit, name: 'Legs', externalId: 'forge-gym-1', sport: 'WeightTraining', start: 1.8e12, secs: 2700, tz: -360, ...x }) }), env, { waitUntil() {} }); return r.json(); };
+let r = await up({}); ok(r.ok && r.activityId === 77 && r.photo === undefined && sent.form.sport_type === 'WeightTraining' && sent.form.data_type === 'fit', 'a strength file goes up as Weight Training');
+r = await up({}, { photo: jpg }); ok(r.ok && r.photo === 'no' && !sent.put, 'Strava gives no place for a picture: told so, nothing tried');
+r = await up({ meta: slot }, { photo: jpg }); ok(r.photo === 'sent' && sent.put.m === 'PUT' && sent.put.type === 'image/jpeg' && sent.put.n === 903, 'it does: the wolf goes up with the workout');
+r = await up({ meta: slot, after: 10 }, { photo: jpg }); ok(r.ok && r.photo === 'sent' && sent.polls === 10, 'a slow Strava is waited for when there’s a picture to add');
+r = await up({ meta: slot, put: 403 }, { photo: jpg }); ok(r.ok && r.activityId === 77 && r.photo === 'failed', 'the picture is refused: the workout is still on Strava');
+r = await up({ meta: slot }, { photo: Buffer.from('not a picture').toString('base64') }); ok(r.ok && r.photo === 'failed' && !sent.put, 'only a JPEG is ever sent');
+r = await up({ meta: [{ uri: 'http://pics.test/a', header: { 'Content-Type': 'image/jpeg' }, method: 'PUT' }] }, { photo: jpg }); ok(r.photo === 'no' && !sent.put, 'never over plain http');
+r = await up({ near: [{ id: 9, sport_type: 'WeightTraining', start_date: new Date(1.8e12).toISOString(), start_date_local: new Date(1.8e12).toISOString(), elapsed_time: 2700 }] }, { photo: jpg }); ok(r.duplicate && r.activityId === 9 && !sent.form, 'already on Strava: nothing sent twice');
+r = await up({}, { sport: 'Run' }); ok(r.ok && sent.form.sport_type === undefined, 'runs go as before');
+console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);

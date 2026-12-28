@@ -46,15 +46,15 @@ export async function refresh(s, { force = false } = {}) {
 }
 
 // Named after the workout ridden (its snapshot `wk` when there is one), with its description and steps.
-export async function upload(s, ride, tcx) {
+export async function upload(s, ride, tcx, photo = null) {
   const wk = ride.wk || null, nums = `${ride.summary.tss} ${ride.sport === 'run' ? 'RSS' : 'TSS'} · NP ${ride.summary.np} W`;
   return call(s, '/strava/upload', { tcx, name: wk?.name || ride.name, externalId: `forge-${ride.id}`,
-    description: [wk?.desc || '', wk?.steps || '', nums, '🐺 Forge'].filter(Boolean).join('\n') });
+    description: [wk?.desc || '', wk?.steps || '', nums, '🐺 Forge'].filter(Boolean).join('\n'), ...(photo ? { photo } : {}) });
 }
 
 // A watch run's file (TCX from its second-by-second record; relay app-7: trainer flag + duplicate check by time).
-export async function uploadRun(s, { tcx, fit, name, externalId, description, trainer, start, secs, tz }) {
-  return call(s, '/strava/upload', { tcx, fit, name, externalId, description, trainer, sport: 'Run', start, secs, tz });
+export async function uploadRun(s, { tcx, fit, name, externalId, description, trainer, start, secs, tz, photo }) {
+  return call(s, '/strava/upload', { tcx, fit, name, externalId, description, trainer, sport: 'Run', start, secs, tz, ...(photo ? { photo } : {}) });
 }
 
 // One run's power, heart rate and speed streams (relay app-8), for the run-CP estimate.

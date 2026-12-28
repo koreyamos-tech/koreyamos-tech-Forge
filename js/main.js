@@ -1032,8 +1032,9 @@ async function uploadToStrava(ride, auto) {
       toast('Already on Strava — skipped a duplicate'); if (!$('#summary').hidden) showSummary(ride);
       return;
     }
-    const r = await strava.upload(settings, ride, toTCX(ride));
+    const r = await strava.upload(settings, ride, toTCX(ride), await wolfFor({ ride: ride.id }));
     if (!r.ok) throw new Error(r.error || 'Upload failed');
+    wolfTold(r);
     ride.strava = { activityId: r.activityId, duplicate: !!r.duplicate, at: Date.now() };
     await store.putRide(ride); sync.pushRide(settings, ride);
     toast(r.duplicate ? 'Already on Strava' : 'Uploaded to Strava ✓');
@@ -1912,7 +1913,9 @@ async function pushToStrava(opts = {}) {
       const swimTwin = j.swim && sv.find((a) => a.sport === 'swim' && strava.sameWorkout(a, { sport: 'swim', startedAt: j.at, summary: { secs: j.swim.secs } }));
       if (twin || swimTwin) { j.done({ ok: true, duplicate: true, activityId: (twin || swimTwin).stravaId || null }); if (j.run) dropTrack(j.run.at); changed = true; res.dup++; continue; }
       try {
-        const r = await (j.send ? j.send(j.act()) : strava.uploadGym(settings, j.act()));
+        const act = j.act(), pic = j.send ? await wolfFor(j.gym ? { gym: j.gym } : { run: j.run.at }) : null;
+        const r = await (j.send ? j.send({ ...act, ...(pic ? { photo: pic } : {}) }) : strava.uploadGym(settings, act));
+        wolfTold(r);
         if (j.file && r?.pending) {
           // Strava is still reading the file: keep the record and look again in 2 min (a re-send finds the
           // finished activity — the relay's twin check or Strava's duplicate check — or a refusal → plain run).
@@ -2058,12 +2061,24 @@ function cardData(key) {
   const s = h.summary || {};
   return { title: h.wk?.name || h.name, when: day(h.startedAt), stats: [[fmtDur(s.secs), 'time'], s.avgPower && [`${s.avgPower}`, 'watts'], s.avgHr && [`${s.avgHr}`, 'heart rate'], s.tss && [`${s.tss}`, h.sport === 'run' ? 'RSS' : 'TSS'], s.kj && [`${s.kj}`, 'calories'], eff('f' + h.id, h.sport === 'run' ? 'run' : 'bike', h.startedAt)].filter(Boolean), ...shape(h.wk, h.sport === 'run' ? 'run' : 'bike') };
 }
+// The picture goes up with the workout by itself (Korey: "I don't want to have to manually add the picture in Strava") as
+// soon as Strava lets Forge: its reply to an upload says so (relay app-12 → `photo`). While it says no, one workout a
+// week asks again; the others don't carry it.
+const WOLF_KEY = 'forge.wolfPic.v1';
+const wolfSays = () => { try { return JSON.parse(localStorage.getItem(WOLF_KEY)) || {}; } catch { return {}; } };
+async function wolfFor(key) {
+  if (!ui.stravaSets) return null;
+  const w = wolfSays(); if (w.photo === 'no' && Date.now() - w.at < 7 * 864e5) return null;
+  try { const d = cardData(key); if (!d) return null; const C = await import('./card.js'), b = await C.toBlob(await C.workoutCard(d)); return b ? toBase64(new Uint8Array(await b.arrayBuffer())) : null; } catch (e) { console.warn('wolf picture', e); return null; }
+}
+function wolfTold(r) { if (r?.photo) try { localStorage.setItem(WOLF_KEY, JSON.stringify({ photo: r.photo, at: Date.now() })); } catch {} }
 async function wolfPicture(key) {
   const d = cardData(key); if (!d) { toast('That workout isn’t on this phone any more'); return; }
   let blob = null; try { const C = await import('./card.js'); blob = await C.toBlob(await C.workoutCard(d)); } catch (e) { console.warn('wolf picture', e); }
   if (!blob) { toast('The picture couldn’t be made'); return; }
   const file = new File([blob], `Forge ${d.title.replace(/[^\w\s-]/g, '')}.jpg`.replace(/\s+/g, ' '), { type: 'image/jpeg' }), url = URL.createObjectURL(blob), can = !!navigator.canShare?.({ files: [file] }), m = stravaMark(key), id = m?.id || m?.activityId;
-  sheet(`<h2>Your picture</h2><p class="desc">Strava only lets its partners’ apps send pictures, so this one goes by hand: ${can ? 'tap <b>Save or share</b>, then <b>Save Image</b>' : 'press and hold it, then <b>Save to Photos</b>'}. In Strava open the workout, tap <b>Edit</b> and add it.</p>
+  const auto = wolfSays().photo === 'sent';
+  sheet(`<h2>Your picture</h2><p class="desc">${auto ? 'Forge adds this to Strava with every new workout. To put it anywhere else: ' : 'Strava hasn’t given Forge permission to add pictures, so for now this one goes by hand: '}${can ? 'tap <b>Save or share</b>, then <b>Save Image</b>' : 'press and hold it, then <b>Save to Photos</b>'}${auto ? '' : '. In Strava open the workout, tap <b>Edit</b> and add it'}.</p>
     <img class="wolf-pic" src="${url}" alt="${esc(d.title)}: ${esc(d.stats.map((x) => x.join(' ')).join(', '))}">
     <div class="btnrow">${can ? '<button class="btn primary" data-share>Save or share</button>' : ''}${id ? `<a class="btn" href="https://www.strava.com/activities/${id}" target="_blank" rel="noopener">Open in Strava</a>` : ''}<button class="btn ghost" data-close>Done</button></div>`, (b) => {
     $('[data-share]', b)?.addEventListener('click', () => navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast('Press and hold the picture, then Save to Photos'); }));
