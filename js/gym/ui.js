@@ -102,13 +102,20 @@ export function suggestion(pid, min = null) {
 // A planned workout in the watch's shape: the exercises, then every set in the order you do them (warm-ups first,
 // supersets/circuits round by round) with the default weight and reps and the rest that follows it. The watch shows
 // those defaults first; you can move weight and reps up or down, and the rest timer starts when you mark a set done.
-const RIR_OF = { max: 0, right: 2, easy: 4.5, xeasy: 7, good: 2.5, hard: 0.5, fail: 0 };   // same as engine.js
+// The answer after a set (reps left 0–3, and the plan when he couldn't do it all), carried between watch and phone.
+const told = (x) => (x.left >= 0 && x.left <= 3 ? { left: Math.round(+x.left), ...(x.goal > 0 ? { goal: Math.round(+x.goal) } : {}) } : {});
+// What the watch needs to work out the next set by itself (NextSet.swift): the weights there are, reps left wanted, bodyweight part.
+function ruleOf(ex, it, p, bw) {
+  const o = G.weightsOf(ex, p);
+  return { rir: it.rir ?? 2, ...(ex.pattern === 'power' ? { ask: false } : {}), ...(it.fresh ? { fresh: true } : {}), ...(ex.load === 'bwplus' ? { body: Math.round(G.effLoad(ex, 0, bw) * 10) / 10 } : {}),
+    ...(ex.load === 'bw' ? {} : { wMin: o.min ?? 0, ...(o.max ? { wMax: o.max } : {}), ...(o.list ? { wList: o.list } : {}) }) };
+}
 // Last time and best ever for an exercise, for the watch's end-of-workout overview (it compares today's sets with them).
 function progressOf(exId, stats, bw) {
   const x = stats[exId], ex = byId[exId];
   if (!x || !ex || ex.timed) return {};
   const fmt = (st) => (ex.load === 'bw' ? `${st.reps} reps` : `${st.w}×${st.reps}`);
-  const e = (st) => G.effLoad(ex, st.w, bw) * (1 + (st.reps + (RIR_OF[st.rating] ?? 2)) / 30);
+  const e = (st) => G.effLoad(ex, st.w, bw) * (1 + (st.reps + G.leftIn(st)) / 30);
   const top = (x.lastSets || []).reduce((a, st) => (!a || e(st) > e(a) ? st : a), null);
   const lastBest = x.hist?.[x.hist.length - 1]?.best || null;
   return { ...(top ? { prev: fmt(top) } : {}), ...(lastBest ? { prevE1: Math.round(lastBest * 10) / 10 } : {}),
@@ -121,7 +128,7 @@ export function toWatchLift(plan, { id, name, profile: p = profile() } = {}) {
     const ex = byId[exId];
     idx[exId] = exercises.length;
     exercises.push({ id: exId, name: ex.name, unit: ex.load === 'db' ? 'lb each' : ex.load === 'bwplus' ? '+lb' : 'lb', step: G.stepOf(ex, p) || 5,
-      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...progressOf(exId, stats, bw) });
+      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...progressOf(exId, stats, bw), ...ruleOf(ex, it, p, bw) });
     return idx[exId];
   };
   const sets = [];
@@ -174,7 +181,7 @@ export function addWatchSession(x) {
     const exd = x.exercises?.[st.e]; if (!exd || !byId[exd.id]) continue;
     let it = byEx[exd.id];
     if (!it) { it = byEx[exd.id] = { ex: exd.id, sets: 0, lo: exd.lo || 6, hi: exd.hi || 12, rir: 2, rest: rests?.[exd.id] || 90, plan: [], done: [] }; items.push(it); }
-    const set = { w: byId[exd.id].load === 'bw' ? 0 : +st.w || 0, reps: Math.max(1, Math.round(+st.reps || 0)), rating: G.rateKey(st.rating), t: st.t || x.at };
+    const set = { w: byId[exd.id].load === 'bw' ? 0 : +st.w || 0, reps: Math.max(1, Math.round(+st.reps || 0)), rating: G.rateKey(st.rating), t: st.t || x.at, ...told(st), ...(x.lv && st.left == null ? { na: true } : {}) };
     it.done.push(set); it.plan.push({ w: set.w, reps: set.reps }); it.sets += 1;
   }
   if (!items.length) return null;
@@ -629,7 +636,7 @@ function liftState({ ended = false, discard = false } = {}) {
     if (idx[it.ex] != null) return idx[it.ex];
     const ex = byId[it.ex]; idx[it.ex] = exercises.length;
     exercises.push({ id: it.ex, name: ex.name, unit: ex.load === 'db' ? 'lb each' : ex.load === 'bwplus' ? '+lb' : 'lb', step: G.stepOf(ex, p) || 5,
-      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...pgCache.fn(it.ex) });
+      bw: ex.load === 'bw', timed: !!ex.timed, lo: it.lo, hi: it.hi, cue: ex.cue || '', ...pgCache.fn(it.ex), ...ruleOf(ex, it, p, bodyLb()) });
     return idx[it.ex];
   };
   live.blocks.forEach((b, bi) => {
@@ -644,7 +651,7 @@ function liftState({ ended = false, discard = false } = {}) {
         const rest = b.kind === 'single' ? it.rest : lastInRound ? b.rest : b.between;
         sets.push({ e: exOf(it), w: byId[it.ex].load === 'bw' ? 0 : pl.w, reps: pl.reps, rest: Math.round(rest || 0), warm: false, ref: `${it.u}.${r}`,
           // a = answered: a set done on the phone is always rated there (the rate sheet); a watch set once it was rated.
-          ...(d ? { d: { w: d.w, reps: d.reps, rating: G.rateKey(d.rating), ...(!d.inferred && (!d.watch || d.ans) ? { a: true } : {}) } } : {}) });
+          ...(d ? { d: { w: d.w, reps: d.reps, rating: G.rateKey(d.rating), ...told(d), ...(!d.inferred && (!d.watch || d.ans) ? { a: true } : {}) } } : {}) });
       });
     }
   });
@@ -689,12 +696,16 @@ export function watchLiftEvent(m) {
       if (t.warm) { if (t.k >= (t.it.warmDone || 0) && t.k < (t.it.warm || []).length) { t.it.warmDone = t.k + 1; if (!m.final) startRest(t.b, t.it, true, at); changed = sync = true; } continue; }
       if (t.k >= t.it.sets) continue;   // a set the phone removed meanwhile
       const old = t.it.done[t.k];
-      if (old && !old.inferred) continue;
+      if (old && !old.inferred) {
+        // Already here, but its answer got lost on the way (the watch's own record at the end has it).
+        if (old.watch && !old.ans && e.left >= 0) { Object.assign(old, { ans: true, rating: G.rateKey(e.rating), ...(e.goal > 0 && e.reps > 0 ? { reps: +e.reps } : {}) }, told(e)); reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true; }
+        continue;
+      }
       // An earlier set's message got lost (the phone app was reloading, or out of reach): fill it from the plan so the
       // session has no gaps — the watch's own record replaces it if it arrives (finishFromWatch sends every set).
       for (let j = t.it.done.length; j < t.k; j++) { const pl = t.it.plan[j] || { w: +e.w, reps: +e.reps }; t.it.done[j] = { w: t.ex.load === 'bw' ? 0 : pl.w, reps: pl.reps, rating: 'right', t: at, watch: true, inferred: true }; }
       t.it.plan[t.k] = { w: +e.w, reps: +e.reps };
-      t.it.done[t.k] = { w: t.ex.load === 'bw' ? 0 : +e.w, reps: +e.reps, rating: G.rateKey(e.rating), t: at, watch: true };
+      t.it.done[t.k] = { w: t.ex.load === 'bw' ? 0 : +e.w, reps: +e.reps, rating: G.rateKey(e.rating), t: at, watch: true, ...told(e), ...(e.left != null ? { ans: true } : {}) };
       reAdjust(t.it, t.ex, t.bi, t.ii); if (!m.final && !old) startRest(t.b, t.it, false, at); changed = sync = true;
     } else if (e.ev === 'rest') {
       // +30 s / −15 s / skip on the watch's rest screen.
@@ -703,7 +714,11 @@ export function watchLiftEvent(m) {
       live._cd = null; changed = true;
     } else if (e.ev === 'rate') {
       const t = byRef(e.ref); if (!t || t.warm || !t.it.done[t.k]) continue;
-      t.it.done[t.k].rating = G.rateKey(e.rating); t.it.done[t.k].ans = true; reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true;
+      // left −1: the answer taken back (tapped again). Reps he couldn't do come with it (reps + goal).
+      const d = t.it.done[t.k]; d.rating = G.rateKey(e.rating); d.ans = !(e.left < 0);
+      if (d.goal && e.goal == null) d.reps = d.goal;
+      delete d.left; delete d.goal; if (e.goal != null && e.reps > 0) d.reps = +e.reps; Object.assign(d, told(e));
+      reAdjust(t.it, t.ex, t.bi, t.ii); changed = sync = true;
     }
   }
   if (changed) {
@@ -819,7 +834,7 @@ function liveItem(b, bi, it, ii, n) {
     const lab = warm ? `W${k + 1}` : String(k + 1);
     if (d) {
       return `<div class="sr done ${warm ? 'warm' : ''}"><span class="sn">${lab}</span><span class="sv">${ex.load === 'bw' ? '' : `${wDisp(ex, d.w)} × `}${repsDisp(ex, d.reps)}</span>
-        ${warm ? '<span class="rate">warm-up</span>' : `<button class="rate r-${G.rateKey(d.rating)}" data-l="rerate" data-b="${bi}" data-i="${ii}" data-k="${k}">${G.rateLabel(d.rating)}</button>`}</div>`;
+        ${warm ? '<span class="rate">warm-up</span>' : `<button class="rate r-${G.rateKey(d.rating)}" data-l="rerate" data-b="${bi}" data-i="${ii}" data-k="${k}">${ex.pattern === 'power' && d.left == null ? '✓' : G.setLabel(ex, d) || (ex.timed ? 'time left?' : 'reps left?')}</button>`}</div>`;
     }
     if (isCur(k, warm)) {
       const step = G.stepOf(ex, profile());
@@ -872,8 +887,13 @@ function onLiveClick(e) {
     saveLive(); renderLive(); return;
   }
   if (a === 'warmdone') { it.warmDone = (it.warmDone || 0) + 1; startRest(b, it, true); saveLive(); renderLive(); return; }
-  if (a === 'done') { rateSheet((rating) => logSet(b, it, ex, k, rating)); return; }
-  if (a === 'rerate') { rateSheet((rating) => { it.done[k].rating = rating; reAdjust(it, ex, +t.dataset.b, +t.dataset.i); saveLive(); renderLive(); }, it.done[k].rating); return; }
+  // Jumps stop while they're fast, never near the end: nothing to ask.
+  if (a === 'done') { if (ex.pattern === 'power') logSet(b, it, ex, k, {}); else leftSheet(ex, it.plan[k].reps, (ans) => logSet(b, it, ex, k, ans)); return; }
+  if (a === 'rerate') {
+    const d = it.done[k]; if (ex.pattern === 'power') return;
+    leftSheet(ex, d.goal || d.reps, (ans) => { const reps = d.goal || d.reps; delete d.goal; delete d.na; Object.assign(d, { reps, ans: true }, ans, { rating: G.rateOf(ans.left, it.rir) }); reAdjust(it, ex, +t.dataset.b, +t.dataset.i); saveLive(); renderLive(); }, d);
+    return;
+  }
   if (a === 'addset') { it.sets += 1; it.plan[it.sets - 1] = { ...(it.plan[it.sets - 2] || it.plan[0]) }; saveLive(); renderLive(); return; }
   if (a === 'dropset') { if (it.sets > it.done.length) { it.sets -= 1; it.plan.length = it.sets; } saveLive(); renderLive(); return; }
   if (a === 'swap') {
@@ -900,16 +920,26 @@ function onLiveClick(e) {
   }
 }
 
-function rateSheet(cb, current) {
-  H.sheet(`<h2>How hard was that set?</h2><div class="desc">Be honest — this is how Forge picks your next weight.</div>
-    <div class="rate-grid">${G.RATINGS.map(([k, lab, sub]) => `<button class="rate-b r-${k} ${current && k === G.rateKey(current) ? 'on' : ''}" data-rate="${k}"><b>${lab}</b><span>${sub}</span></button>`).join('')}</div>`, (root) => {
-    root.onclick = (e) => { const r = e.target.closest('[data-rate]'); if (r) { H.closeSheet(); cb(r.dataset.rate); } };
+// After a set: how many more could he have done — 0, 1, 2, 3+ — or, when he couldn't do them all, how many he got.
+// cb({ left }) or cb({ left: 0, reps, goal }). `had`: the set being changed.
+function leftSheet(ex, goal, cb, had) {
+  const opts = ex.timed ? G.LEFTS_S : G.LEFTS, was = had && had.left != null && !G.missed(had) ? had.left : null, by = ex.timed ? 5 : 1;
+  const got = []; for (let r = goal - by; r >= 1 && got.length < 40; r -= by) got.push(r);
+  const chip = (r) => `<button class="chip ${had && G.missed(had) && had.reps === r ? 'on' : ''}" data-got="${r}">${r}${ex.timed ? ' s' : ''}</button>`, first = 6;
+  H.sheet(`<h2>${ex.timed ? 'How much longer could you have held it?' : 'How many more could you have done?'}</h2><div class="desc">With good form. This picks your next set.</div>
+    <div class="rate-grid">${opts.map(([n, sub], i) => `<button class="rate-b left-${i} ${was === i ? 'on' : ''}" data-left="${i}"><b>${n}</b><span>${sub}</span></button>`).join('')}</div>
+    ${got.length ? `<div class="gym-l">Couldn’t do all ${goal}${ex.timed ? ' s' : ''}? Tap what you got</div><div class="chips wrap left-got">${got.slice(0, first).map(chip).join('')}${got.length > first ? '<button class="chip" data-more>fewer…</button>' : ''}</div>` : ''}`, (root) => {
+    root.onclick = (e) => {
+      const l = e.target.closest('[data-left]'), g = e.target.closest('[data-got]'), m = e.target.closest('[data-more]');
+      if (m) { m.outerHTML = got.slice(first).map(chip).join(''); return; }
+      if (l) { H.closeSheet(); cb({ left: +l.dataset.left }); } else if (g) { H.closeSheet(); cb({ left: 0, reps: +g.dataset.got, goal }); }
+    };
   });
 }
 
-function logSet(b, it, ex, k, rating) {
+function logSet(b, it, ex, k, ans) {
   const p = it.plan[k];
-  const set = { w: ex.load === 'bw' ? 0 : p.w, reps: p.reps, rating, t: Date.now() };
+  const set = { w: ex.load === 'bw' ? 0 : p.w, reps: p.reps, rating: ans.left == null ? 'right' : G.rateOf(ans.left, it.rir), t: Date.now(), ...ans };
   it.done[k] = set;
   reAdjust(it, ex, live.blocks.indexOf(b), b.items.indexOf(it));
   startRest(b, it, false);
@@ -969,7 +999,7 @@ function finish(opts = {}) {
 // applied, then the phone session finishes — one session, not two. Returns the session (or null if not ours).
 export function finishFromWatch(x) {
   if (live && x.id === live.id) {
-    watchLiftEvent({ final: true, events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating, t: st.t })) });
+    watchLiftEvent({ final: true, events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating, t: st.t, ...told(st) })) });
     if (!G.workingSets(live).length) { live = null; saveLive(); closeLive(); H.onChange?.(); return { skipped: true }; }
     return finish({ fromWatch: true, at: x.at, avgHr: x.avgHr, maxHr: x.maxHr });
   }
@@ -1013,7 +1043,7 @@ export function mergeWatchSets(x) {
       if (it.ex !== exd.id || events.some((e) => e._st === st)) continue;
       if (st.warm) { const k = (it.warm || []).findIndex((_, j) => j >= (it.warmDone || 0) && !claimed.has(`${it.u}.w${j}`)); if (k >= 0) { claimed.add(`${it.u}.w${k}`); events.push({ _st: st, id: live.id, ev: 'done', ref: `${it.u}.w${k}`, w: st.w, reps: st.reps, t: st.t }); } continue; }
       let k = 0; while (k < it.sets && (it.done[k] || claimed.has(`${it.u}.${k}`))) k++;
-      if (k < it.sets) { claimed.add(`${it.u}.${k}`); events.push({ _st: st, id: live.id, ev: 'done', ref: `${it.u}.${k}`, w: st.w, reps: st.reps, rating: st.rating, t: st.t }); }
+      if (k < it.sets) { claimed.add(`${it.u}.${k}`); events.push({ _st: st, id: live.id, ev: 'done', ref: `${it.u}.${k}`, w: st.w, reps: st.reps, rating: st.rating, t: st.t, ...told(st) }); }
     }
   }
   uids();
@@ -1039,7 +1069,7 @@ export function showSummary(s, opts = {}) {
     <div class="t-row gs-sum"><div class="t-stat"><div class="k">Time</div><div class="v">${Math.round(sum.secs / 60)} min</div></div><div class="t-stat"><div class="k">Sets</div><div class="v">${sum.sets}</div></div><div class="t-stat"><div class="k">Lifted</div><div class="v">${sum.volume >= 1000 ? (sum.volume / 1000).toFixed(1) + 'k' : sum.volume} lb</div></div></div>
     ${sum.prs?.length ? `<div class="advice go">New bests (estimated max): ${sum.prs.map((p) => `${esc(byId[p.ex]?.name)} +${p.gain}%`).join(' · ')}</div>` : ''}
     <div class="gym-l">Muscles worked (hard sets)</div><div class="chips wrap">${musc.map(([m, v]) => `<span class="chip">${m} ${Number.isInteger(v) ? v : v.toFixed(1)}</span>`).join('')}</div>
-    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex] || { name: 'Exercise', load: '' }; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating ? ` <i class="r-${G.rateKey(d.rating)}">${G.rateLabel(d.rating).toLowerCase()}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
+    <div class="gs-sets">${s.blocks.flatMap((b) => b.items).filter((it) => it.done.length).map((it) => { const ex = byId[it.ex] || { name: 'Exercise', load: '' }; return `<div class="gs-ex"><b>${esc(ex.name)}</b><div class="meta">${it.done.map((d) => `${ex.load === 'bw' ? '' : (ex.load === 'bwplus' && !d.w ? 'BW' : d.w) + '×'}${repsDisp(ex, d.reps)}${d.rating && ex.pattern !== 'power' && G.setLabel(ex, d) ? ` <i class="r-${G.rateKey(d.rating)}">${G.setLabel(ex, d).toLowerCase()}</i>` : ''}`).join(' · ')}</div></div>`; }).join('')}</div>
     ${opts.ask && H.feelAsk ? H.feelAsk({ key: 'f' + s.id, sport: 'strength', name: s.name, at: s.startedAt }) : ''}
     ${H.stravaRow ? H.stravaRow({ gym: s.id }) : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn primary" data-close>Done</button>${opts.canDelete ? '<button class="btn ghost" data-del style="color:var(--bad)">Delete workout</button>' : ''}</div>`, (root) => {

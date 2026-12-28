@@ -20,6 +20,7 @@
 //    a block of 4 GYM weeks (≈ two offshore hitches — Tonal weeks at home don't count) so they can progress, then rotate
 //    to another lift of the same pattern; everything else rotates every session. Rep schemes undulate across the week
 //    (Williams 2017; Grgic 2017; Moesgaard 2022). The only deload is race week — less volume, same lifts (Bell 2023).
+import { nextSet, LEFT } from './nextset.js';
 import { EXERCISES, byId, canDo } from './exercises.js';
 
 export const MUSCLES = ['Chest', 'Shoulders', 'Back', 'Biceps', 'Triceps', 'Forearms', 'Abs', 'Obliques', 'Glutes', 'Quads', 'Hamstrings', 'Calves'];
@@ -76,31 +77,45 @@ export function blockOf(sessions = [], now = Date.now()) {
 
 export const WHY = [
   ['Sets per week', '10–20 hard sets per muscle per week. More keeps helping, with diminishing returns — Forge aims for the middle and stops adding once a muscle has had its week (Schoenfeld 2017; Pelland 2024/25).'],
-  ['How hard', 'Finish most sets with 1–3 reps left. Going all the way to failure grows about the same muscle but costs more recovery (Refalo 2023; Robinson 2024). Your rating after each set is how Forge knows.'],
+  ['How hard', 'Finish most sets with 1–3 reps left. Going all the way to failure grows about the same muscle but costs more recovery (Refalo 2023; Robinson 2024). After each set you tell Forge how many more you could have done: that is how it knows.'],
   ['Reps', 'Anything from about 5 to 30 reps builds muscle when it’s close to failure. Big lifts sit at 6–10, isolation at 10–20 so joints stay happy (Schoenfeld 2017, 2021).'],
   ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). No supersets: finish one exercise before moving to the next, so you hold one spot in a small gym.'],
   ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
   ['Endurance', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh and volume stays modest (Schumann 2022). No HIIT circuits in the gym — there’s no room offshore.'],
   ['Variety', 'Main lifts stay the same for a 4-week block so you can add weight, then switch to another lift of the same kind; everything else changes every session, the two leg days never share a lift, and the same session never repeats within 6 weeks. Blocks count gym weeks only (about two hitches) — Tonal weeks at home don’t use them up, so each hitch carries on where the last stopped. Each day has its own rep scheme (heavy legs Tue, jumps + single-leg Thu, 6–8-rep pulls Mon, 8–12-rep pushes Fri), and the only lighter week is the one before your race — fewer sets, same lifts; strength never stops (Fonseca 2014; Kassiano 2022; Baz-Valle 2019; Grgic 2017; Bell 2023).'],
   ['70.3', 'Heavy legs twice a week — 3 × 4–6 reps of squats, deadlifts/RDLs and split squats, 2 reps left in the tank — makes cycling and running cheaper (better economy) without adding bulk (Rønnestad & Mujika 2014; Blagrove 2018; Llanos-Lagos 2024). Jumps go first while fresh. Upper days lean on pulling (rows, pull-ups, pulldowns) for the swim and on core for holding position on the bike and late in the run. Lift after the endurance session, or 6 h+ apart, and keep heavy legs 48 h away from the long ride and long run.'],
-  ['Weights', 'Each set’s weight and reps, plus your rating, give an estimated max for that exercise. The next suggestion comes from that — so changing the weight or reps yourself teaches Forge too.'],
+  ['Weights', 'After each set: how many more could you have done? 2 left: the same again. 1 left: same weight, a rep fewer, because the next set is harder. 3+: one small step up — or more reps when the next weight up is too big a jump, which works as well (Plotkin 2022; Chaves 2024) — and bigger steps when you keep saying 3+. Nothing left takes a rep or two off, or 4% of the weight at the bottom of the range, and every rep you couldn’t do takes another 4% (Helms 2018). The scale stops at 3+ because close to the end people judge it to within a rep, further away they don’t (Refalo 2023; Zourdos 2021). Your sets also give an estimated max, and the next workout starts from that.'],
 ];
 
-// Set ratings (Korey: "No more, Just right, Easy and Super easy", and bigger weight moves from them).
-// Each maps to reps left in the tank (RIR), which feeds the estimated max. Older sessions keep their old keys.
-export const RATINGS = [
-  ['max', 'No more', '0 left'],
-  ['right', 'Just right', '1–3 left'],
-  ['easy', 'Easy', '4–5 left'],
-  ['xeasy', 'Super easy', '6+ left'],
-];
+// After every set: how many more reps he could have done — 0, 1, 2 or 3+ (Korey, Dec 28 2026: "ask how many more reps could
+// have been done in a one, two, 3+ format"), stored as `left` (3 = 3+). Reps he couldn't do: `goal` = what was planned,
+// `reps` = what he got, `left` 0. `rating` stays beside it (max / right / easy): the words of older sessions, and what the
+// progression rules below read.
+export const LEFTS = [['0', 'nothing left'], ['1', '1 more'], ['2', '2 more'], ['3+', '3 or more']];
+export const LEFTS_S = [['0 s', 'nothing left'], ['5 s', '5 s more'], ['10 s', '10 s more'], ['15+ s', '15 s or more']];
+export const rateOf = (left, target = 2) => (left === 0 ? 'max' : left === 3 && target < 3 ? 'easy' : 'right');      // 3 left wanted (easy day, power): 3+ is right
+// Older sessions: No more / Just right / Easy / Super easy, and before that good / hard / fail.
+export const RATINGS = [['max', 'No more'], ['right', 'Just right'], ['easy', 'Easy'], ['xeasy', 'Super easy']];
 const RIR = { max: 0, right: 2, easy: 4.5, xeasy: 7, good: 2.5, hard: 0.5, fail: 0 };
-// Old keys → new meaning (good ≈ just right, hard / failed ≈ no more).
 export const rateKey = (r) => ({ good: 'right', hard: 'max', fail: 'max' }[r] || r || 'right');
 export const rateLabel = (r) => (RATINGS.find((x) => x[0] === rateKey(r)) || RATINGS[1])[1];
+export const leftKey = (x) => x.left ?? { max: 0, right: 2, easy: 3, xeasy: 3 }[rateKey(x.rating)] ?? 2;
+export const leftIn = (x) => (x.left != null ? LEFT[x.left] ?? 2 : RIR[x.rating] ?? 2);      // reps left, for the estimated max
+export const missed = (x) => x.left === 0 && x.goal > x.reps;
+// A watch set he gave no answer for: counted as 2 left, but not shown as if he had said so.
+export const noAnswer = (x) => x.left == null && (!!x.na || (!!x.watch && !x.ans));
+export function setLabel(ex, x) {
+  if (noAnswer(x)) return '';
+  if (x.left == null) return rateLabel(x.rating);
+  return missed(x) ? `${x.reps} of ${x.goal}` : `${(ex?.timed ? LEFTS_S : LEFTS)[x.left]?.[0] ?? '2'} left`;
+}
 const isMax = (x) => rateKey(x.rating) === 'max';
 const isEasy = (x) => rateKey(x.rating) === 'easy' || rateKey(x.rating) === 'xeasy';
 const isXeasy = (x) => rateKey(x.rating) === 'xeasy';
+// With reps left known, the last (most tired) set at the working weight decides; older ratings count over all of them.
+const lastOf = (l) => l[l.length - 1];
+const heldUp = (l) => (lastOf(l).left != null ? !isMax(lastOf(l)) && !l.some(missed) : !l.some(isMax));
+const wasEasy = (l) => (lastOf(l).left != null ? isEasy(lastOf(l)) : l.some(isEasy));
 
 export const DEFAULT_EQUIP = ['dumbbells', 'bench', 'incline', 'barbell', 'rack', 'ghd', 'cable', 'pullup'];
 export function defaultState() {
@@ -148,8 +163,7 @@ export function exerciseStats(sessions, bodyLb) {
     const per = {};
     for (const [id, set] of workingSets(s)) {
       const ex = byId[id]; if (!ex) continue;
-      const rir = RIR[set.rating] ?? 2;
-      const e = ex.timed ? null : e1rm(effLoad(ex, set.w, bodyLb), set.reps, rir);
+      const e = ex.timed ? null : e1rm(effLoad(ex, set.w, bodyLb), set.reps, leftIn(set));
       (per[id] ||= { t: s.startedAt, best: 0, sets: [] }).sets.push(set);
       if (e && e > per[id].best) per[id].best = e;
     }
@@ -176,6 +190,14 @@ export function stepOf(ex, profile) {
   if (ex.load === 'cable' || ex.load === 'machine') return profile.cableStep || 10;
   if (ex.load === 'kb') return 9;
   return profile.dbStep || 5;
+}
+// The weights there are for this lift: for nextSet, and sent to the watch.
+export function weightsOf(ex, profile) {
+  const step = stepOf(ex, profile);
+  if (ex.load === 'kb') return { step, list: profile.kb?.length ? profile.kb : [18, 26, 35, 44, 53, 62, 70] };
+  if (ex.load === 'bb') return { step, min: 45 };
+  if (ex.load === 'db' || ex.load === 'db1') return { step, min: profile.dbMin || 5, max: profile.dbMax || 100 };
+  return ex.load === 'bwplus' ? { step, min: 0, max: profile.dbMax || 100 } : { step, min: step };
 }
 export function roundW(ex, w, profile, dir = 0) {
   if (ex.load === 'bw') return 0;
@@ -269,15 +291,16 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
   }
   // Double progression from last time: same weight with one more rep until the top of the range, then more weight.
   const all = s.lastSets?.filter((x) => x.reps > 0) || [];
-  const lw = all.length ? Math.max(...all.map((x) => x.w || 0)) : 0;
+  let lw = all.length ? Math.max(...all.map((x) => x.w || 0)) : 0;
+  // Nothing left (or reps missed) on every set at the top weight, and he finished lighter with reps left: that weight counts.
+  if (all.length && lastOf(all).left > 0 && (lastOf(all).w || 0) < lw && all.filter((x) => (x.w || 0) === lw).every((x) => x.left === 0)) lw = lastOf(all).w || 0;
   const last = all.filter((x) => (x.w || 0) === lw);          // judge progress on the working weight
   const recentEnough = Date.now() - s.lastT < 21 * DAY;
   if (last.length && recentEnough && ex.load !== 'bw') {
     const implied = loadFor(s.est, Math.round((lo + hi) / 2), rir) - (ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0);
     const sameRange = last[0].reps >= lo - 2 && last[0].reps <= hi + 3;
     if (sameRange && (lw === 0 ? implied < stepOf(ex, profile) * 2 : Math.abs(implied - lw) / (ex.load === 'bwplus' ? effLoad(ex, lw, bodyLb) : lw) < 0.35)) {
-      const ok = !last.some(isMax);
-      const xeasy = last.some(isXeasy), easy = last.some(isEasy);
+      const ok = heldUp(last), xeasy = last.some(isXeasy), easy = wasEasy(last), told = lastOf(last).left != null;
       const topped = last.every((x) => x.reps >= hi);
       const r0 = Math.min(...last.map((x) => x.reps));
       // Bigger moves from the ratings: Super easy → 2–3 steps (or what the estimate says, up to +25%),
@@ -287,6 +310,12 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
         let w = bump(ex, lw, profile, steps);
         // One step is a huge jump on very light weights (5 → 10 lb): build extra reps first, and never double on Just right.
         const next = bump(ex, lw, profile, 1), big = lw > 0 && ex.load !== 'bwplus' ? next / lw : 1;
+        // 3+ on the last set too: the same rule as after a set — but rested, so a weight step is fine; more for each 3+ in a row.
+        if (told && easy) {
+          let run = 0; for (let k = last.length - 1; k >= 0 && last[k].left === 3; k--) run++;
+          const n = nextSet({ w: lw, reps: r0, left: 3, run, lo, hi, base: ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0, target: 2, o: weightsOf(ex, profile) });
+          return { w: n.w, reps: n.reps, why: n.why === 'up' ? 'up' : 'rep' };
+        }
         if (lw > 0 && next <= lw) return { w: lw, reps: Math.min(hi + 5, r0 + (xeasy ? 3 : easy ? 2 : 1)), why: 'rep' };   // heaviest there is: more reps
         if (big > 1.3) {
           w = next;
@@ -300,10 +329,16 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
       const streak = rightStreak(s.hist, lw, lo), { after } = pushRecord(stats);
       if (ok && !noPush && lw > 0 && streak >= after && r0 >= lo) {
         const w = bump(ex, lw, profile, 1), can = repsFor(s.est, effLoad(ex, w, bodyLb), rir);
-        if (w > lw && can >= lo - 1) return { w, reps: Math.max(lo, Math.min(hi, r0, can)), why: 'push', note: `${streak} Just-right session${streak > 1 ? 's' : ''} at ${lw} lb` };
+        if (w > lw && can >= lo - 1) return { w, reps: Math.max(lo, Math.min(hi, r0, can)), why: 'push', note: `${streak} session${streak > 1 ? 's' : ''} at ${lw} lb with reps left` };
       }
       if (ok) return { w: lw, reps: Math.max(lo, Math.min(hi, r0 + 1)), why: 'rep' };
       if (r0 < lo) return { w: bump(ex, lw, profile, r0 < lo - 2 ? -2 : -1), reps: lo, why: 'down' };
+      // Reps missed at this weight two sessions running: a little lighter, then build again.
+      const back = s.hist?.[s.hist.length - 2];
+      if (last.some(missed) && back && s.lastT - back.t < 21 * DAY && back.sets.some((x) => (x.w || 0) === lw && missed(x)) && bump(ex, lw, profile, -1) < lw) {
+        const w = Math.min(bump(ex, lw, profile, -1), roundW(ex, lw * 0.95, profile));
+        return { w, reps: Math.max(lo, Math.min(hi, repsFor(s.est, effLoad(ex, w, bodyLb), rir))), why: 'down' };
+      }
       return { w: lw, reps: Math.max(lo, Math.min(hi, r0)), why: 'hold' };
     }
   }
@@ -316,7 +351,7 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
     }
     const lastR = last.length && recentEnough ? Math.min(...last.map((x) => x.reps)) : null;
     if (lastR != null && ex.load === 'bw') {
-      const ok = !last.some(isMax), add = last.some(isXeasy) ? 4 : last.some(isEasy) ? 2 : 1;
+      const ok = heldUp(last), add = last.some(isXeasy) ? 4 : wasEasy(last) ? 2 : 1;
       // Jumps stay short and fast; other bodyweight lifts stop a little above the range (then it's time for a harder one).
       const top = ex.pattern === 'power' ? hi : hi + 5;
       return { w: 0, reps: Math.max(1, Math.min(top, ok ? lastR + add : lastR < lo ? lastR - 1 : lastR)), why: ok && lastR < top ? 'rep' : 'hold' };
@@ -328,40 +363,21 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
   return { w, reps };
 }
 
-// After a logged set: weight and reps for the remaining sets of that exercise.
+// After a logged set: weight and reps for the remaining sets of that exercise (the rule and its reasons: nextset.js).
 export function adjustAfter(ex, item, set, profile, bodyLb) {
   const { lo, hi } = item;
-  let w = set.w, reps = item.plan?.[0]?.reps ?? Math.round((lo + hi) / 2);
-  const r = rateKey(set.rating);
-  if (ex.timed) {
-    const up = r === 'xeasy' ? 2 : r === 'easy' ? 1 : r === 'max' ? -1 : 0;
-    if (ex.load === 'bw') reps = Math.max(10, set.reps + up * 5); else { w = bump(ex, set.w, profile, up); reps = set.reps; }   // ±5 s per notch (same as the watch)
-    return { w, reps, note: up > 0 ? (up > 1 ? 'Up two notches' : 'Up a notch') : up < 0 ? 'Backed off' : '' };
-  }
-  if (ex.load === 'bw') {
-    reps = r === 'xeasy' ? set.reps + 2 : r === 'easy' ? set.reps + 1 : r === 'right' ? set.reps : Math.max(1, set.reps - 1);
-    return { w: 0, reps, note: r === 'xeasy' ? '+2 reps' : r === 'easy' ? '+1 rep' : '' };
-  }
-  // Weighted — small steps inside a session (Korey: "smaller steps", after weights bounced around on front squats):
-  // Easy +1 step, Super easy +2, never more than +10% unless one step is already more; No more below the range
-  // −1 step (−2 if 3+ reps short). Bigger moves wait for the next session (`suggest`).
-  let note = '';
-  if (r === 'xeasy' || r === 'easy') {
-    const steps = r === 'xeasy' ? 2 : 1;
-    w = bump(ex, set.w, profile, steps);
-    if (set.w > 0) w = Math.min(w, Math.max(bump(ex, set.w, profile, 1), roundW(ex, set.w * 1.1, profile, -1)));
-    note = `+${w - set.w} lb — that was ${r === 'xeasy' ? 'super easy' : 'easy'}`;
-    reps = Math.max(lo, Math.min(hi, set.reps));
-  } else if (r === 'right') {
-    if (set.reps >= hi + 2) { w = bump(ex, set.w, profile, 1); note = `+${w - set.w} lb — you’re above the rep range`; reps = Math.max(lo, hi - 2); }
-    else reps = Math.max(lo, Math.min(hi, set.reps));
-  } else {
-    // No more: hold the weight if you were in the range (one rep fewer), else drop to what lands in the range.
-    if (set.reps >= lo) reps = Math.max(lo, set.reps - (set.reps > lo ? 1 : 0));
-    else { w = Math.max(0, bump(ex, set.w, profile, set.reps < lo - 2 ? -2 : -1)); note = `${w - set.w} lb so the next set lands in the range`; reps = lo; }
-  }
-  if (ex.load === 'bwplus' && w < 0) w = 0;
-  return { w, reps, note };
+  if (ex.pattern === 'power') return { w: set.w || 0, reps: set.reps, note: '' };      // jumps stay short and fast
+  const k = (item.done || []).indexOf(set), bw = ex.load === 'bw', w = set.w || 0;
+  let run = rateKey(set.rating) === 'xeasy' ? 1 : 0; for (let j = k - 1; j >= 0 && item.done[j]?.left === 3; j--) run++;
+  const n = nextSet({ w, reps: set.reps, goal: set.goal || 0, left: leftKey(set), run, fresh: !!item.fresh, lo, hi,
+    base: ex.load === 'bwplus' ? effLoad(ex, 0, bodyLb) : 0, target: item.rir ?? 2, bw, timed: !!ex.timed, o: weightsOf(ex, profile) });
+  const u = ex.timed ? ' s' : '', d = n.reps - set.reps, reps = (x) => (ex.timed ? `${x} s` : `${x} rep${x === 1 ? '' : 's'}`), left = ex.timed ? '15 s or more left' : '3 or more left';
+  const got = n.miss ? `you got ${set.reps}${u} of ${set.goal}` : leftKey(set) === 0 ? 'nothing left on that one' : `you had ${leftKey(set)} left`;
+  const note = n.why === 'up' ? `+${n.w - w} lb${n.reps < set.reps ? `, ${reps(n.reps)}` : ''} — ${leftKey(set) === 3 ? `you had ${left}` : 'you’re above the rep range'}`
+    : n.why === 'reps' ? (d > 0 ? `+${reps(d)} — you had ${left}${!bw && !ex.timed && w > 0 ? ', and the next weight up is too big a jump' : ''}` : '')
+      : n.why === 'less' ? `${bw ? '' : 'same weight, '}${reps(n.reps)} — ${got}`
+        : n.why === 'down' ? `−${w - n.w} lb${n.reps !== (set.goal || set.reps) ? `, ${reps(n.reps)}` : ''} — ${got}` : '';
+  return { w: n.w, reps: n.reps, note };
 }
 
 // ---------------------------------------------------------------- choosing the focus

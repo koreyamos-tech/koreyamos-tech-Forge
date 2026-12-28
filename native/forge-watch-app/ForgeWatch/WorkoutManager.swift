@@ -46,16 +46,19 @@ struct SwimSummary {
     var done: Double { stepsTotal > 0 ? Double(stepsDone) / Double(stepsTotal) : 1 }
 }
 
-// A set done on the watch: weight, reps, how hard (No more / Just right / Easy / Super easy — Just right unless changed during the rest).
+// A set done on the watch: weight, reps, and the answer during the rest: how many more he could have done (0 / 1 / 2 / 3+),
+// or how many he got when he couldn't do them all (goal = the plan). No answer counts as 2 left.
 struct DoneSet: Hashable {
     let e: Int
     let w: Double
-    let reps: Int
-    var rating: String
+    var reps: Int
+    var rating: String      // max / right / easy, from `left`: what older versions of the phone app read
     let t: Double
     let warm: Bool
     var ref: String? = nil
     var rated = false       // answered on the watch (or the phone) — "right" alone is also the no-answer default
+    var left: Int? = nil    // 0, 1, 2, 3 = 3+
+    var goal: Int? = nil    // planned reps he couldn't finish
 }
 
 struct LiftSummary {
@@ -85,7 +88,7 @@ struct LiftSummary {
                 let base: Double = ex.base ?? 0
                 var best: Double = 0
                 for d in ds {
-                    let r: Double = rir[d.rating] ?? 2
+                    let r: Double = d.left.map { NextSet.left[max(0, min(3, $0))] } ?? rir[d.rating] ?? 2
                     let e: Double = (base + d.w) * (1 + (Double(d.reps) + r) / 30)
                     best = max(best, e)
                 }
@@ -197,8 +200,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var restWarned = false
     // Strength
     @Published var lift: LiftWorkout?
-    // Weight / rep change made to the remaining sets by each rated set (rateLast), so a re-rate can undo it.
-    fileprivate var rateMove: [Int: (dw: Double, dr: Int)] = [:]
+    // "Missed" was tapped: the set it is about (its place in liftDone, and its ref in a mirrored session), while the watch asks how many he got.
+    struct Miss: Identifiable { let index: Int; let ref: String?; let planned: Int; let timed: Bool; var id: Int { index } }
+    @Published var miss: Miss?
     @Published var liftSets: [LiftSet] = []      // the plan, as adjusted on the watch
     @Published var liftIdx = 0
     @Published var liftDone: [DoneSet] = []
@@ -471,7 +475,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
         efP = []; efH = []; runStart = Date()
-        liftIdx = 0; liftDone = []; rateMove = [:]; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
+        liftIdx = 0; liftDone = []; miss = nil; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
     private func go(_ s: HKWorkoutSession, _ b: HKLiveWorkoutBuilder) {
@@ -1021,8 +1025,10 @@ extension WorkoutManager {
         liftDone = sets.compactMap { s in
             guard let d = s.d, let r = s.ref else { return nil }
             if d.a == true || (d.rating.map { $0 != "right" } ?? false) { answered.insert(r) }
-            return DoneSet(e: s.e, w: d.w, reps: d.reps, rating: d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r,
-                           rated: (old[r]?.rated ?? false) || answered.contains(r))
+            // An answer given here that the phone hasn't got yet stays (also with a phone app that doesn't know reps left).
+            let mine = d.left == nil ? old[r] : nil
+            return DoneSet(e: s.e, w: d.w, reps: mine?.goal != nil ? mine!.reps : d.reps, rating: mine?.left != nil ? mine!.rating : d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r,
+                           rated: (old[r]?.rated ?? false) || answered.contains(r), left: d.left ?? mine?.left, goal: d.goal ?? mine?.goal)
         }
         if let l = w.last { lastRef = l }
         // The current set is the one the phone shows (its open block), else the first not done.
@@ -1031,7 +1037,6 @@ extension WorkoutManager {
         if let k = keepCur, next < sets.count, sets[next].ref == k.ref { sets[next].w = k.w; sets[next].reps = k.reps }
         liftSets = sets
         if next != liftIdx { liftIdx = next }
-        rateMove = [:]
         finishedPlan = undone.isEmpty
         if let re = w.restEnd, re > Date().timeIntervalSince1970 * 1000 {
             let end = Date(timeIntervalSince1970: re / 1000)
@@ -1058,14 +1063,17 @@ extension WorkoutManager {
                 let s = w.sets[j]
                 return s.d == nil && s.ref != nil && s.isWarm == d.warm && s.e < w.exercises.count && w.exercises[s.e].id == exId
             }), let r = w.sets[i].ref else { return }
-            w.sets[i].d = LiftSetDone(w: d.w, reps: d.reps, rating: d.rating)
+            w.sets[i].d = LiftSetDone(w: d.w, reps: d.reps, rating: d.rating, left: d.left, goal: d.goal)
             placed.append((r, d))
         }
         mode = .lift; feedSaves = false; feedLabel = "RIDE HR"
-        lift = w; liftSets = w.sets; liftIdx = 0; liftDone = []; rateMove = [:]
+        lift = w; liftSets = w.sets; liftIdx = 0; liftDone = []; miss = nil
         restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; lastRef = nil; finishedPlan = false; endedByPhone = false; discardNext = false
         for (r, d) in placed {
-            tell(["ev": "done", "ref": r, "w": d.w, "reps": d.reps, "rating": d.rating, "t": d.t])
+            var m: [String: Any] = ["ev": "done", "ref": r, "w": d.w, "reps": d.reps, "rating": d.rating, "t": d.t]
+            if let l = d.left { m["left"] = l }
+            if let g = d.goal { m["goal"] = g }
+            tell(m)
             lastRef = r
         }
         let keepLast = lastRef
@@ -1142,8 +1150,14 @@ extension WorkoutManager {
             liftDone = sets.map { DoneSet(e: $0.e, w: $0.w, reps: $0.reps, rating: "right", t: 0, warm: $0.isWarm, ref: nil) }
             liftIdx = sets.count; finishedPlan = true
         case "rest":
-            liftDone = [DoneSet(e: 0, w: 185, reps: 5, rating: "easy", t: 0, warm: false, ref: nil)]
-            liftIdx = 3; restFor = 150; restEnd = Date().addingTimeInterval(97)
+            liftDone = [DoneSet(e: 0, w: 185, reps: 5, rating: "right", t: 0, warm: false, ref: nil)]
+            liftIdx = 3; restFor = 150; restEnd = Date().addingTimeInterval(97); answer(2)
+        case "missed":
+            liftDone = [DoneSet(e: 0, w: 185, reps: 5, rating: "right", t: 0, warm: false, ref: nil)]
+            liftIdx = 3; restFor = 150; restEnd = Date().addingTimeInterval(97); answer(0, got: 3)
+        case "miss":
+            liftDone = [DoneSet(e: 0, w: 185, reps: 5, rating: "right", t: 0, warm: false, ref: nil)]
+            liftIdx = 3; restFor = 150; restEnd = Date().addingTimeInterval(97); askMissed()
         default: liftIdx = 2
         }
     }
@@ -1161,21 +1175,15 @@ extension WorkoutManager {
         return elapsed
     }
 
-    // The rating of the set a rating is for (the newest done one). Every done set starts as "right" (no answer counts as
-    // Just right), so `lastAnswer` is what the buttons light: only a rating actually given.
-    var lastRating: String? {
+    // The set an answer is for: the newest done one, on either screen. nil: nothing to ask (a warm-up, jumps).
+    var askIndex: Int? {
         guard !liftDone.isEmpty else { return nil }
         let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
-        return liftDone[di].rating
+        guard !liftDone[di].warm, let exs = lift?.exercises, liftDone[di].e < exs.count, exs[liftDone[di].e].ask != false else { return nil }
+        return di
     }
-    var lastAnswer: String? {
-        guard !liftDone.isEmpty else { return nil }
-        let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
-        return liftDone[di].rated ? liftDone[di].rating : nil
-    }
-    // Easier = "easy" (next sets go up), Just right = "right", Harder = "max" (they come down); no answer is "right".
-    // Tapping a lit Easier / Harder again takes it back to "right".
-    func rateSet(_ k: String) { rateLast(lastRating == k && k != "right" ? "right" : k) }
+    var askSet: DoneSet? { askIndex.map { liftDone[$0] } }
+    var askTimed: Bool { askSet.flatMap { d in lift?.exercises[d.e].timed } ?? false }
     func liftExercise(_ s: LiftSet) -> LiftExercise? { lift.flatMap { s.e < $0.exercises.count ? $0.exercises[s.e] : nil } }
 
     // "Set 2 of 4" for the current exercise (working sets), or "Warm-up".
@@ -1243,36 +1251,40 @@ extension WorkoutManager {
         WKInterfaceDevice.current().play(.start)
     }
 
-    // How hard the last set was (optional, during the rest): No more / Just right / Easy / Super easy. Forge on the
-    // phone uses it for next time, and the rest of this exercise's sets move now (Korey: bigger moves from the rating):
-    // Super easy +2 steps (+3 at the top of the rep range), Easy +1 (+2), No more below the range −1 (−2), else −1 rep.
-    // Changing the rating undoes the earlier move first.
-    func rateLast(_ k: String) {
-        guard !liftDone.isEmpty else { return }
-        let di = lastRef.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? liftDone.count - 1
-        let d = liftDone[di]
-        liftDone[di].rating = k
-        liftDone[di].rated = true
-        if let r = d.ref { answered.insert(r) }
-        if let r = d.ref { tell(["ev": "rate", "ref": r, "rating": k]) }
-        guard !d.warm, let exs = lift?.exercises, d.e < exs.count else { WKInterfaceDevice.current().play(.click); return }
-        let ex = exs[d.e]
-        let from = d.ref.flatMap { r in liftSets.firstIndex { $0.ref == r } } ?? (liftIdx - 1)
-        if let old = rateMove[di] { carry(e: d.e, from: from, warm: false) { $0.w = max(0, $0.w - old.dw); $0.reps = max(1, $0.reps - old.dr) } }
-        let lo = ex.lo ?? 1, hi = ex.hi ?? 99
-        var dw = 0.0, dr = 0
-        if ex.bw {
-            // Small steps (Korey: "smaller steps"), the same as the phone's adjustAfter.
-            dr = ex.timed ? (k == "xeasy" ? 10 : k == "easy" ? 5 : k == "max" ? -5 : 0) : (k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" ? -1 : 0)
-        } else {
-            let steps: Double = k == "xeasy" ? 2 : k == "easy" ? 1 : k == "max" && (ex.timed || d.reps < lo) ? (!ex.timed && d.reps < lo - 2 ? -2 : -1) : 0
-            dw = steps * ex.step
-            if steps > 1, d.w > 0 { dw = min(dw, max(ex.step, (d.w * 0.1 / ex.step).rounded(.down) * ex.step)) }   // ≤ +10% unless one step is more
-            if k == "max" && d.reps >= lo && !ex.timed { dr = -1 }
+    // How many more he could have done (Korey: "ask how many more reps could have been done in a one, two, 3+ format"), or
+    // `got`: how many he did when he couldn't do them all. Optional, during the rest. The rest of this exercise's sets follow
+    // at once (NextSet — the phone's own numbers replace them when it runs the session). Tapping the lit answer takes it back.
+    func answer(_ k: Int, got: Int? = nil, for m: Miss? = nil) {
+        let at = m.flatMap { m in m.ref.flatMap { r in liftDone.lastIndex { $0.ref == r } } ?? (m.index < liftDone.count ? m.index : nil) }
+        guard let di = m == nil ? askIndex : at, let ex = lift?.exercises[liftDone[di].e] else { return }
+        var d = liftDone[di]
+        let planned = d.goal ?? d.reps, back = got == nil && d.goal == nil && d.left == k
+        d.left = back ? nil : k; d.rated = !back
+        d.goal = got == nil ? nil : planned; d.reps = got ?? planned
+        let target = ex.rir ?? 2
+        d.rating = back ? "right" : k == 0 ? "max" : k == 3 && target < 3 ? "easy" : "right"
+        liftDone[di] = d
+        if let r = d.ref {
+            if back { answered.remove(r) } else { answered.insert(r) }
+            if let i = liftSets.firstIndex(where: { $0.ref == r }) { liftSets[i].d = LiftSetDone(w: d.w, reps: d.reps, rating: d.rating, a: !back, left: d.left, goal: d.goal) }
+            var m: [String: Any] = ["ev": "rate", "ref": r, "rating": d.rating, "left": back ? -1 : k]
+            if let g = d.goal { m["goal"] = g; m["reps"] = d.reps }
+            tell(m)
         }
-        rateMove[di] = (dw, dr)
-        if dw != 0 || dr != 0 { carry(e: d.e, from: from, warm: false) { $0.w = max(0, $0.w + dw); $0.reps = max(1, $0.reps + dr) } }
+        // The later sets of this exercise.
+        let same = liftDone[..<di].filter { $0.e == d.e && !$0.warm }
+        let run = same.reversed().prefix { $0.left == 3 }.count
+        let n = back ? NextSet(w: d.w, reps: d.reps, why: "hold")
+            : NextSet.after(w: d.w, reps: d.reps, goal: d.goal ?? 0, left: k, run: run, fresh: ex.fresh ?? false, lo: ex.lo ?? 1, hi: ex.hi ?? 99,
+                            base: ex.body ?? 0, target: target, bw: ex.bw, timed: ex.timed, o: ex.weights)
+        for j in liftSets.indices where liftSets[j].e == d.e && !liftSets[j].isWarm && liftSets[j].d == nil && j >= liftIdx { liftSets[j].w = n.w; liftSets[j].reps = n.reps }
         WKInterfaceDevice.current().play(.click)
+    }
+
+    func askMissed() {
+        guard let di = askIndex else { return }
+        let d = liftDone[di]
+        miss = Miss(index: di, ref: d.ref, planned: d.goal ?? d.reps, timed: askTimed)
     }
 
     func addRest(_ secs: Double) {
@@ -1312,7 +1324,7 @@ extension WorkoutManager {
         }
     }
     func sendLift(_ s: LiftSummary, feel: String?, clear: Bool = true) {
-        var d: [String: Any] = ["at": s.at, "start": s.start, "secs": Int(s.time.rounded()), "id": s.lift.id, "name": s.lift.name]
+        var d: [String: Any] = ["at": s.at, "start": s.start, "secs": Int(s.time.rounded()), "id": s.lift.id, "name": s.lift.name, "lv": 1]   // lv: sets carry reps left
         if let v = s.avgHr { d["avgHr"] = v }
         if let v = s.maxHr { d["maxHr"] = v }
         if let v = s.kcal { d["kcal"] = v }
@@ -1325,6 +1337,8 @@ extension WorkoutManager {
         }
         d["sets"] = s.done.map { x -> [String: Any] in
             var o: [String: Any] = ["e": x.e, "w": x.w, "reps": x.reps, "rating": x.rating, "t": x.t, "warm": x.warm]
+            if let l = x.left { o["left"] = l }
+            if let g = x.goal { o["goal"] = g }
             if let r = x.ref { o["ref"] = r }
             return o
         }

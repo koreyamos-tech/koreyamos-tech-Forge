@@ -6,7 +6,7 @@ require 'xcodeproj'
 ROOT = File.expand_path('..', __dir__)
 proj_path = ENV['FORGE_XCODEPROJ'] || File.join(ROOT, 'ios/App/App.xcodeproj')
 project = Xcodeproj::Project.open(proj_path)
-SOURCES = %w[ForgeWatchApp.swift Context.swift PhoneLink.swift Stryd.swift WorkoutManager.swift RacePacer.swift Views.swift]
+SOURCES = %w[ForgeWatchApp.swift Context.swift PhoneLink.swift Stryd.swift WorkoutManager.swift RacePacer.swift NextSet.swift Views.swift]
 if (there = project.targets.find { |t| t.name == 'ForgeWatch' })
   # Already added: only files that are new since then join it.
   have = there.source_build_phase.files_references.map { |f| File.basename(f.path.to_s) }

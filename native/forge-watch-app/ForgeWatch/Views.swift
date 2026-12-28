@@ -961,11 +961,14 @@ struct ConfirmLift: View {
 
 struct LiftView: View {
     @State private var page = 1
+    @ObservedObject var wm = WorkoutManager.shared
     var body: some View {
         TabView(selection: $page) {
             LiftControls().tag(0)
             LiftMain().tag(1)
         }
+        // On the whole screen, so it stays when the rest runs out meanwhile.
+        .sheet(item: $wm.miss) { MissedView(m: $0) }
     }
 }
 
@@ -982,7 +985,7 @@ struct LiftMain: View {
                 LiftHeader(label: "Done", color: .green)
                 Label("All \(wm.liftDone.filter { !$0.warm }.count) sets done", systemImage: "checkmark.circle.fill")
                     .font(.footnote.bold()).foregroundStyle(.green).frame(maxWidth: .infinity, alignment: .leading)
-                if !wm.liftDone.isEmpty { RateRow(prompt: "Last set felt") }
+                LeftRow()
                 Spacer(minLength: 0)
                 Button { wm.end() } label: { Label("Finish", systemImage: "flag.checkered").frame(maxWidth: .infinity) }.tint(forgeOrange)
             }
@@ -1072,36 +1075,66 @@ struct SetPanel: View {
     }
 }
 
-// After a set: Easier / Just right / Harder (Korey: "Weight sets need to have just right with easier or harder after
-// each set"). Easier = the set felt easy → the rest of this exercise's sets go up; Harder → they come down; Just right
-// keeps them. Not answering still counts as just right.
-struct RateRow: View {
-    let prompt: String
+// After a set: how many more he could have done — 0, 1, 2, 3+ — or Missed: couldn't do them all, then how many he got.
+// (Korey: "ask how many more reps could have been done in a one, two, 3+ format … if I couldn't do all the reps have the
+// app learn from how many I did".) The next sets follow at once; no answer counts as 2 left. Nothing after a warm-up or jumps.
+struct LeftRow: View {
     @ObservedObject var wm = WorkoutManager.shared
 
     var body: some View {
-        VStack(spacing: 2) {
-            if !prompt.isEmpty { Text(prompt).font(.system(size: 10)).foregroundStyle(.secondary) }
-            HStack(spacing: 3) {
-                button("easy", "Easier", .blue)
-                button("right", "Just right", .green)
-                button("max", "Harder", .orange)
+        if let d = wm.askSet {
+            let t = wm.askTimed
+            VStack(spacing: 2) {
+                Text(t ? "How much longer?" : "How many more could you do?").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                HStack(spacing: 3) {
+                    cell(d.goal.map { "\(d.reps)/\($0)" } ?? "Missed", on: d.goal != nil, .red, small: true) { wm.askMissed() }
+                    ForEach(0..<4, id: \.self) { k in
+                        cell((t ? ["0s", "5s", "10s", "15s+"] : ["0", "1", "2", "3+"])[k], on: d.goal == nil && d.left == k, [.orange, .green, .green, .blue][k], small: t) { wm.answer(k) }
+                    }
+                }
             }
         }
     }
 
-    private func button(_ k: String, _ t: String, _ c: Color) -> some View {
-        let on = wm.lastAnswer == k
-        return Button { wm.rateSet(k) } label: {
-            HStack(spacing: 2) {
-                if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
-                Text(t).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
-            }
-            .foregroundStyle(on ? .black : .white)
-            .frame(maxWidth: .infinity, minHeight: 32)
-            .background(RoundedRectangle(cornerRadius: 9).fill(on ? c : Color.white.opacity(0.14)))
+    private func cell(_ s: String, on: Bool, _ c: Color, small: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            Text(s).font(.system(size: small ? 11 : 16, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(on ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 9).fill(on ? c : Color.white.opacity(0.14)))
         }
         .buttonStyle(.plain)
+    }
+}
+
+// Missed: how many he got, with the Digital Crown.
+struct MissedView: View {
+    let m: WorkoutManager.Miss
+    @ObservedObject var wm = WorkoutManager.shared
+    @State private var got = 0.0
+    @FocusState private var focus: Bool
+
+    private var by: Int { m.timed ? 5 : 1 }
+    private var most: Int { max(1, m.planned - by) }
+    private var n: Int { max(1, min(most, Int(got.rounded()))) }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text("How many did you get?").font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            HStack(spacing: 8) {
+                Button { got = Double(max(1, n - by)) } label: { Image(systemName: "minus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
+                VStack(spacing: -2) {
+                    Text("\(n)").font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("of \(m.planned)\(m.timed ? " s" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                Button { got = Double(min(most, n + by)) } label: { Image(systemName: "plus") }.buttonStyle(.borderless).frame(width: 36, height: 44)
+            }
+            Button { wm.answer(0, got: n, for: m); wm.miss = nil } label: { Text("Save").font(.headline).frame(maxWidth: .infinity) }.tint(forgeOrange)
+        }
+        .focusable(true).focusEffectDisabled().focused($focus)
+        .digitalCrownRotation($got, from: 1, through: Double(most), by: Double(by), sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+        .onAppear { got = Double(most); focus = true }
     }
 }
 
@@ -1128,7 +1161,7 @@ struct RestPanel: View {
                     Text("Next: \(ex.name)\(ex.bw ? "" : " · \(fmtW(n.w))") × \(n.reps)").font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 0)
-                RateRow(prompt: "That set felt")
+                LeftRow()
             }
         }
     }

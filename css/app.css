@@ -477,6 +477,12 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .rate-b b { font-size: 18px; }
 .rate-b span { color: var(--mute); font-size: 13px; }
 .rate-b.on { background: rgba(255,255,255,.06); }
+.rate-b[data-left] { padding: 14px 10px; }
+.rate-b[data-left] b { font-size: 28px; line-height: 1.1; }
+.left-0 b { color: var(--bad); }
+.left-1 b, .left-2 b { color: var(--good); }
+.left-3 b { color: var(--z2); }
+.left-got .chip { min-width: 46px; justify-content: center; }
 .lift-rest { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 14px calc(14px + var(--safe-b)); background: rgba(25,27,31,.97); border-top: 1px solid rgba(255,106,43,.45); box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
 .rt-top { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; color: var(--mute); }
 .rt-time { font-size: 40px; color: var(--text); font-variant-numeric: tabular-nums; }

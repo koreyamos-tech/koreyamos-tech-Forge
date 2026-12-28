@@ -1,7 +1,7 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
 import worker from '../relay/worker.js';
-import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, makeItem, estimate, paceOf, warmups, chooseSplit } from '../js/gym/engine.js';
+import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, setLabel, rateOf, leftIn, makeItem, estimate, paceOf, warmups, chooseSplit } from '../js/gym/engine.js';
 import { byId, EXERCISES, PATTERNS, canDo } from '../js/gym/exercises.js';
 import { HOWTO } from '../js/gym/howto.js';
 import { MOVES } from '../js/gym/moves.js';
@@ -145,14 +145,47 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const after = (rating, reps = 10) => adjustAfter(ex, item, { w: 50, reps, rating }, profile, B);
   const xe = after('xeasy'), e = after('easy'), r = after('right'), m = after('max', 6), m2 = after('max', 9);
   console.log('  50 lb × 10 →', { xeasy: xe.w, easy: e.w, right: r.w, 'max@6': m.w, 'max@9': m2.w });
-  ok(xe.w === 55 && e.w === 55, 'in-session small steps: 50 lb dumbbells go up one 5 lb step at most (+10% cap)');
+  ok(xe.w === 55 && e.w === 50 && e.reps === 11, 'in-session small steps: Easy a rep more, Super easy one 5 lb step');
   const bb = byId['bb-front-squat'] || byId[Object.keys(byId).find((k) => byId[k].load === 'bb')], it2 = { lo: 4, hi: 6, plan: [{ w: 185, reps: 5 }] };
   const sq = (rating, reps = 5) => adjustAfter(bb, it2, { w: 185, reps, rating }, profile, B).w;
   console.log('  185 × 5 →', { xeasy: sq('xeasy'), easy: sq('easy'), 'max@2': sq('max', 2) });
-  ok(sq('xeasy') === 195 && sq('easy') === 190 && sq('max', 2) >= 175, 'front squat 185: Super easy 195, Easy 190, No more at 2 reps ≥ 175 (never more than ±10 lb)');
+  ok(sq('xeasy') >= 190 && sq('xeasy') <= 200 && sq('easy') === 190 && sq('max', 2) === 165, 'old ratings follow the new rule: front squat 185 → 200 / 190; 2 reps of a 4–6 lift → 165');
   const pu = adjustAfter({ ...byId['db-bench'], load: 'bw' }, { lo: 6, hi: 10 }, { w: 0, reps: 8, rating: 'xeasy' }, profile, B);
   ok(pu.reps === 10, 'bodyweight: Super easy +2 reps');
   ok(r.w === 50 && m2.w === 50 && m.w < 50, 'Just right holds; No more holds in range, drops below it');
+  // Reps left after the set (Korey: "one, two, 3+", and "if I couldn't do all the reps have the app learn from how many I did").
+  { const L = (left, reps = 10, o = {}) => ({ w: 50, reps, left, rating: rateOf(left), ...o }), go = (x, it = item, e2 = ex) => { const { w, reps, note } = adjustAfter(e2, it, x, profile, B); return { w, reps, note, s: `${w}×${reps}` }; };
+    const a = [0, 1, 2, 3].map((l) => go(L(l))), miss1 = go(L(0, 9, { goal: 10 })), miss4 = go(L(0, 6, { goal: 10 }));
+    console.log('  50 × 10, 0 / 1 / 2 / 3+ left →', a.map((x) => x.s).join(' | '), '; got 9 of 10 →', miss1.s, '; got 6 of 10 →', miss4.s, '\n   ', [a[0], a[3], miss1, miss4].map((x) => x.note).join('\n    '));
+    ok(a[2].s === '50×10' && !a[2].note && a[1].s === '50×9' && /1 left/.test(a[1].note), '2 left: the same again; 1 left: a rep fewer');
+    ok(a[3].s === '50×11' && /too big a jump/.test(a[3].note) && go(L(3, 12)).w === 55, '3+ left: a rep more while 5 lb is a big jump, 55 lb from the top of the range');
+    ok(a[0].s === '50×8' && /nothing left/.test(a[0].note), 'nothing left: same weight, two reps fewer');
+    ok(miss1.w === 45 && miss4.w === 40 && /you got 6 of 10/.test(miss4.note), 'reps missed: lighter, more so the more were missed');
+    const lat = { lo: 10, hi: 15 }, lr = byId['db-lateral'] || byId[Object.keys(byId).find((k) => /lateral/.test(k) && byId[k].load === 'db')], up = go({ ...L(3, 12), w: 15 }, lat, lr); ok(up.s === '15×13' && go({ ...L(3, 18), w: 15 }, lat, lr).w === 20 && /too big a jump/.test(up.note), `light dumbbells: more reps, not 15 → 20 lb (${up.s})`);
+    const sq2 = (x) => go({ w: 185, ...x }, { lo: 4, hi: 6 }, bb).s; ok(sq2({ reps: 5, left: 0 }) === '185×4' && sq2({ reps: 4, left: 0 }) === '180×4' && sq2({ reps: 5, left: 3 }) === '190×5' && sq2({ reps: 3, goal: 5, left: 0 }) === '165×5', `front squat 4–6 (${[sq2({ reps: 5, left: 0 }), sq2({ reps: 4, left: 0 }), sq2({ reps: 5, left: 3 }), sq2({ reps: 3, goal: 5, left: 0 })].join(', ')})`);
+    const twice = { lo: 4, hi: 6, done: [{ w: 185, reps: 5, left: 3 }, { w: 190, reps: 5, left: 3, rating: 'easy' }] }; ok(adjustAfter(bb, twice, twice.done[1], profile, B).w === 200, '3+ again on the next set: a bigger step (7.5%)');
+    { const it = { ex: 'bb-bench', lo: 6, hi: 8, rir: 2, fresh: true, done: [] }; let p = { w: 65, reps: 7 }; const seen = []; for (let j = 0; j < 4; j++) { const x = { ...p, left: 3, rating: 'easy' }; it.done.push(x); seen.push(p.w); p = adjustAfter(byId['bb-bench'], it, x, profile, B); } ok(seen.at(-1) >= 85, `a first guess far too light catches up within the workout (${seen.join(' ')})`); }
+    ok(go({ w: 185, reps: 5, left: 3 }, { lo: 4, hi: 6, rir: 3 }, bb).s === '185×5' && rateOf(3, 3) === 'right', 'an easy day wants 3 left: 3+ keeps the weight');
+    const jump = byId[Object.keys(byId).find((k) => byId[k].pattern === 'power')]; ok(go({ w: 0, reps: 4, left: 3 }, { lo: 3, hi: 5 }, jump).reps === 4, 'jumps never grow into sets of ten');
+    ok(setLabel(ex, L(3)) === '3+ left' && setLabel(ex, L(0, 6, { goal: 10 })) === '6 of 10' && setLabel(ex, { rating: 'right' }) === 'Just right' && setLabel(ex, { rating: 'right', watch: true }) === '' && setLabel({ timed: true }, L(1, 30)) === '5 s left', 'the words next to a set, old ones included');
+    ok(leftIn({ left: 3 }) === 4 && leftIn({ left: 1 }) === 1 && leftIn({ rating: 'easy' }) === 4.5 && leftIn({ rating: 'right' }) === 2, 'reps left in the estimated max');
+    // The next workout. sets: [w, reps, left, goal]
+    const W = (days, id, sets) => ({ startedAt: Date.now() - days * DAY, blocks: [{ items: [{ ex: id, done: sets.map(([w, reps, left, goal]) => ({ w, reps, left, rating: rateOf(left), ...(goal ? { goal } : {}) })) }] }] });
+    const nxt = (id, lo, hi, ...ss) => { const q = suggest(byId[id], lo, hi, 2, exerciseStats(ss, B), profile, B); return `${q.w}×${q.reps}`; };
+    const T = { tired: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 10, 2], [50, 10, 1], [50, 10, 1]])), empty: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 10, 1], [50, 10, 1], [50, 10, 0]])), easy: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 10, 3], [55, 9, 3], [55, 9, 3]])), settled: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 6, 0, 10], [40, 10, 2], [40, 10, 1]])),
+      first: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 10, 3], [50, 10, 1], [50, 10, 1]])), stuck: nxt('db-bench', 8, 12, W(6, 'db-bench', [[50, 10, 1], [50, 9, 0, 10]]), W(3, 'db-bench', [[50, 10, 1], [50, 9, 0, 10]])), once: nxt('db-bench', 8, 12, W(3, 'db-bench', [[50, 10, 1], [50, 9, 0, 10]])), light: nxt(lr.id, 10, 15, W(3, lr.id, [[15, 12, 3], [15, 14, 3]])) };
+    console.log('  next workout →', JSON.stringify(T));
+    ok(T.tired === '50×11' && T.empty === '50×10' && /^[56][05]×/.test(T.easy) && +T.easy.split('×')[0] > 55 - 1, '1–2 left: a rep more; nothing left at the end: the same again; 3+ to the end: heavier');
+    ok(T.settled === '40×11' && T.first === '50×11', 'he finished lighter: start there; 3+ on the first set alone is no reason to jump');
+    ok(T.once === '50×9' && T.stuck.startsWith('45×'), 'reps missed twice running at a weight: a little lighter');
+    ok(+T.light.split('×')[0] === 15, `small dumbbells: reps first, next time too (${T.light})`);
+    // 12 weeks of someone 2.5% stronger every week who answers honestly: weights follow, few sets missed, no see-saw.
+    { const ex3 = bb, truth = (wk) => 230 * 1.025 ** wk; let sm = [], miss = 0, n = 0, saw = 0; const tops = [], clock = Date.now, REAL = Date.now();
+      for (let k = 0; k < 24; k++) { const t = REAL - (24 - k) * 3.5 * DAY; Date.now = () => t; const q = suggest(ex3, 4, 6, 2, exerciseStats(sm, B), profile, B), it = { ex: bb.id, lo: 4, hi: 6, rir: 2, done: [] }; let p = sm.length ? q : { w: 165, reps: 5 }, dir = 0;
+        for (let j = 0; j < 3; j++) { const max = Math.floor(30 * (truth(k / 2) * (1 - 0.025 * j) / p.w - 1)), got = Math.max(1, Math.min(p.reps, max)), left = Math.max(0, Math.min(3, max - got)), set = { w: p.w, reps: got, left, rating: rateOf(left), ...(got < p.reps ? { goal: p.reps } : {}) }; it.done.push(set); n++; if (set.goal) miss++; const nx = adjustAfter(ex3, it, set, profile, B); const d2 = Math.sign(nx.w - p.w); if (d2 && dir && d2 !== dir) saw++; if (d2) dir = d2; p = nx; }
+        tops.push(it.done[0].w); sm = [...sm, { startedAt: t, blocks: [{ items: [it] }] }]; }
+      Date.now = clock; const need = truth(11.5) / (1 + 7 / 30); console.log(`  12 weeks, 2.5% stronger a week: front squat ${tops.join(' ')} (5 reps with 2 left at the end = ${Math.round(need)} lb); missed ${miss} of ${n} sets, turned round ${saw}`);
+      ok(tops.at(-1) >= need * 0.92 && tops.at(-1) <= need * 1.06 && miss / n < 0.1 && saw <= 8, 'weights keep up with a lifter who gets stronger, with few missed sets'); } }
   // Next session: double progression moves faster.
   const sess = (rating, reps = 10) => [{ startedAt: Date.now() - 3 * DAY, blocks: [{ items: [{ ex: 'db-bench', done: [1, 2, 3].map(() => ({ w: 50, reps, rating })) }] }] }];
   const next = (rating, reps) => suggest(ex, 8, 12, 2, exerciseStats(sess(rating, reps), B), profile, B);
@@ -164,7 +197,7 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const bbx = byId['bb-bench'], bbSug = (sessions, o) => suggest(bbx, 8, 12, 2, exerciseStats(sessions, B), profile, B, o);
   const two = [S(10, 'bb-bench', 135, 9), S(3, 'bb-bench', 135, 10)];
   const p2 = bbSug(two);
-  ok(p2.w === 140 && p2.why === 'push' && p2.reps >= 8 && p2.reps <= 10 && /2 Just-right sessions at 135 lb/.test(p2.note), `two Just-right sessions at 135 → push to 140 (${p2.w}×${p2.reps}, ${p2.note})`);
+  ok(p2.w === 140 && p2.why === 'push' && p2.reps >= 8 && p2.reps <= 10 && /2 sessions at 135 lb with reps left/.test(p2.note), `two Just-right sessions at 135 → push to 140 (${p2.w}×${p2.reps}, ${p2.note})`);
   const one = bbSug([S(3, 'bb-bench', 135, 10)]);
   ok(one.w === 135 && one.why === 'rep', 'one Just-right session: one more rep, no push yet');
   ok(bbSug([S(10, 'bb-bench', 135, 10, 'max'), S(3, 'bb-bench', 135, 10)]).w === 135, 'a No more in between resets the streak');

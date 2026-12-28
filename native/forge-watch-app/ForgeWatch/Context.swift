@@ -57,6 +57,16 @@ struct LiftExercise: Codable, Hashable {
     var prevE1: Double? = nil
     var bestE1: Double? = nil
     var base: Double? = nil
+    // For the next set (NextSet.swift): reps left the plan wants, first time on this lift, bodyweight part of a loaded
+    // bodyweight lift, the weights there are; ask false = jumps, nothing to ask after a set.
+    var rir: Int? = nil
+    var ask: Bool? = nil
+    var fresh: Bool? = nil
+    var body: Double? = nil
+    var wMin: Double? = nil
+    var wMax: Double? = nil
+    var wList: [Double]? = nil
+    var weights: NextSet.Weights { NextSet.Weights(step: step, min: wMin ?? 0, max: wMax ?? .infinity, list: wList ?? []) }
 }
 
 struct LiftSet: Codable, Hashable {
@@ -69,7 +79,8 @@ struct LiftSet: Codable, Hashable {
     var d: LiftSetDone? = nil    // mirrored sessions: already done (on the phone or here)
     var isWarm: Bool { warm ?? false }
 }
-struct LiftSetDone: Codable, Hashable { let w: Double; let reps: Int; let rating: String?; var a: Bool? = nil }   // a = answered (phone), not the default "right"
+// a = answered (phone), not the default "right"; left = reps left (0–3, 3 = 3+); goal = the plan, when he couldn't do it all.
+struct LiftSetDone: Codable, Hashable { let w: Double; let reps: Int; let rating: String?; var a: Bool? = nil; var left: Int? = nil; var goal: Int? = nil }
 
 struct LiftWorkout: Codable, Identifiable, Hashable {
     let id: String
