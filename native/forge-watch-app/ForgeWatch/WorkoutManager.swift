@@ -694,6 +694,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let dt = min(5, lastTick.map { now.timeIntervalSince($0) } ?? 1)
         lastTick = now
         elapsed = builder.map { $0.elapsedTime(at: now) + elapsedAdd } ?? (elapsed + dt)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-fakeSession") { elapsedAdd += dt }      // (its clock stands still)
+        #endif
 
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
         var msg: [String: Any] = ["mode": m == .run ? "run" : strengthFeed ? "lift" : "ride", "t": Int(elapsed)]
@@ -1162,6 +1165,8 @@ extension WorkoutManager {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             n += 1
             if n == endAt { self.end() }
+            if n == endAt + 3, args.contains("-tick") { self.keepRun(true, ask: true) }
+            if n == endAt + 3, args.contains("-bin") { self.keepRun(false) }
             if self.mode == .swim { self.swimDist = max(self.swimDist, (self.elapsed / 25).rounded(.down) * 25) }
             if self.holding, n > 2 { self.startHeld() }
             if self.mode == .lift, n % 4 == 0 { if self.askIndex != nil, n % 8 == 0 { self.answer(1) } else { self.completeSet() } }
@@ -1721,7 +1726,7 @@ extension WorkoutManager {
             let sum = liftNow(l, at: w.at, kcal: w.kcal)
             sendLift(sum, feel: nil, clear: false, cut: true)
             if fresh, l.mirror != true { liftSummary = sum }
-            notice = "Forge stopped during your workout. The \(sum.sets) set\(sum.sets == 1 ? "" : "s") you did are saved\(l.mirror == true ? ", and it goes on on your iPhone" : "")."
+            notice = "Forge stopped during your workout. The \(sum.sets) set\(sum.sets == 1 ? "" : "s") you did are saved.\(l.mirror == true ? " Carry on with it on your iPhone." : "")"
         default: break
         }
         done(w.start)
@@ -1772,7 +1777,7 @@ extension WorkoutManager {
     private func tidy() {
         mode = nil; restEnd = nil; race = nil; pacer = nil; pace = nil; target = nil; steps = []; workout = nil
         if swimSummary == nil { swim = nil }
-        lift = nil; liftSets = []; liftDone = []
+        lift = nil; liftSets = []; liftDone = []; liftIdx = 0
     }
 }
 
