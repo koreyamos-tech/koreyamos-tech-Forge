@@ -1187,6 +1187,7 @@ extension WorkoutManager {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             n += 1
             if n == endAt { self.end() }
+            if Double(n) == Demo.value("-crashAt") { fatalError("test crash") }
             if n == endAt + 3, args.contains("-tick") { self.keepRun(true, ask: true) }
             if n == endAt + 3, args.contains("-bin") { self.keepRun(false) }
             if self.mode == .swim { self.swimDist = max(self.swimDist, (self.elapsed / 25).rounded(.down) * 25) }
@@ -1584,9 +1585,13 @@ extension WorkoutManager {
         if LiveFile.closed(w.start) { finish(s, nil); LiveFile.clear(w.start); return }
         // Picking it up stopped Forge three times: put away, and Apple Health keeps its part.
         if tries > 3 { finish(s, nil); LiveFile.setAside(); notice = "Forge couldn’t read back your last workout. Its time and heart rate are in Apple Health."; return }
+        var limit = w.paused ? 3600.0 : w.mode == "lift" ? 1800 : 900
+        #if DEBUG
+        if Demo.has("-late") { limit = -1 }      // as if it were too long ago
+        #endif
         if let sum = w.summary { waiting(w, rows, sum, live ? s : nil) }
         // Away too long to be the same workout still (Apple's clock ran on all the while): what was done, not a three-hour run.
-        else if live, let s = s, tries < 3, Date().timeIntervalSince(w.at) < (w.paused ? 3600 : w.mode == "lift" ? 1800 : 900) { resume(s, w, rows) }
+        else if live, let s = s, tries < 3, Date().timeIntervalSince(w.at) < limit { resume(s, w, rows) }
         else { saveCut(s, w, rows) }
     }
 

@@ -162,10 +162,11 @@ enum Demo {
     static let args: [String] = {
         let a = ProcessInfo.processInfo.arguments, f = docs.appendingPathComponent("demo.args")
         if a.contains("-live") { try? a.dropFirst().joined(separator: " ").write(to: f, atomically: true, encoding: .utf8); return a }
-        guard let old = try? String(contentsOf: f, encoding: .utf8) else { return a }
-        var b = old.split(separator: " ").map(String.init)
+        // (No start by hand yet: a demo.args put into the test build itself.)
+        guard let old = (try? String(contentsOf: f, encoding: .utf8)) ?? Bundle.main.url(forResource: "demo", withExtension: "args").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else { return a }
+        var b = old.split { $0 == " " || $0 == "\n" }.map(String.init)
         if let i = b.firstIndex(of: "-live"), i + 1 < b.count { b[i + 1] = "none" }
-        if let i = b.firstIndex(of: "-endAt"), i + 1 < b.count { b[i + 1] = "-1" }
+        for k in ["-endAt", "-crashAt"] { if let i = b.firstIndex(of: k), i + 1 < b.count { b[i + 1] = "-1" } }
         return a + b
     }()
     static func has(_ k: String) -> Bool { args.contains(k) }
