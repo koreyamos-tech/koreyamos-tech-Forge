@@ -198,7 +198,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         DispatchQueue.main.async {
             let s = WCSession.default, now = Date().timeIntervalSince1970
             let a = self.outbox().filter { $0.held != true }
-            let n = a.filter { now - $0.t > 45 }.count
+            let n = a.filter { now - $0.t > 45 && !$0.id.hasSuffix(":f") }.count      // workouts, not the effort answers that follow them
             if self.waiting != n { self.waiting = n }
             if a.isEmpty { self.problem = nil }
             guard s.activationState == .activated, !a.isEmpty else { return }
@@ -219,7 +219,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
                         self.problem = nil
                         var b = self.outbox()
                         if let i = b.firstIndex(where: { $0.id == x.id }) { b[i].held = true; self.saveOut(b) }
-                        self.waiting = b.filter { $0.held != true && now - $0.t > 45 }.count
+                        self.waiting = b.filter { $0.held != true && now - $0.t > 45 && !$0.id.hasSuffix(":f") }.count
                     }
                 }, errorHandler: { e in DispatchQueue.main.async { self.problem = e.localizedDescription } })      // tried again in 30 s
             }

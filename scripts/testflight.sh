@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 BUILD=$(date +%Y%m%d%H%M)   # every upload needs a new, higher build number
 OUT=build-device
 mkdir -p "$OUT"
+# Permission texts, icons and the watch target, every time: without the photo text iOS closes the app on "Save Image".
+[ "$1" = "--upload-only" ] || bash scripts/ios-config.sh
 AUTH=()
 KEY=$(ls "$HOME"/.appstoreconnect/private_keys/AuthKey_*.p8 2>/dev/null | head -1 || true)
 if [ -n "$KEY" ] && [ -s "$HOME/.appstoreconnect/issuer_id" ]; then

@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-12', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-13', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -830,18 +830,20 @@ const STRAVA_API = 'https://www.strava.com/api/v3';
 // app-12: the wolf picture (`photo`, base64 JPEG) goes up with the workout when Strava allows it. Its reply to an upload
 // carries `photo_metadata` — where to PUT a picture — only for apps it has given photo rights; without it nothing is
 // tried. → 'sent' | 'no' (not allowed) | 'failed'. Never touches the workout itself.
+// base64 → bytes with a plain loop: Uint8Array.from with a callback takes ten times the CPU, and the free plan gives 10 ms.
+function bytesOf(b64) { const s = atob(b64), n = s.length, b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = s.charCodeAt(i); return b; }
 async function stravaPhoto(j, photo) {
   const slot = (Array.isArray(j.photo_metadata) ? j.photo_metadata : []).find((m) => m && m.method === 'PUT' && /^https:\/\//.test(m.uri || '') && m.header?.['Content-Type'] === 'image/jpeg');
   if (!slot) return 'no';
   try {
     if (typeof photo !== 'string' || photo.length > 3e6 || !/^[A-Za-z0-9+/=]+$/.test(photo)) return 'failed';
-    const b = Uint8Array.from(atob(photo), (c) => c.charCodeAt(0));
+    const b = bytesOf(photo);
     if (b[0] !== 0xFF || b[1] !== 0xD8) return 'failed';
     return (await fetch(slot.uri, { method: 'PUT', headers: slot.header, body: b })).ok ? 'sent' : 'failed';
   } catch { return 'failed'; }
 }
-// An upload Strava is still reading isn't in the activity list yet, so nothing else could see it: remembered here for half an
-// hour by the workout's start, and a second send of the same one (another device, a plain copy) is told to wait for it.
+// An upload Strava is still reading isn't in the activity list yet, so nothing else could see it: remembered here for six
+// hours by the workout's start, and a second send of the same one (another device, a plain copy) is told to wait for it.
 const pendKey = (sport, start) => `strava:pend:${sport}:${Math.round(+start / 1000)}`;
 // → still being read: { pending, uploadId }; done since: that activity; couldn't be read, or nothing remembered: null.
 async function pendingOf(env, sport, start) {
@@ -868,7 +870,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   let fitBytes = null;
   if (fit) {
     if (typeof fit !== 'string' || fit.length > 8e6 || !/^[A-Za-z0-9+/=]+$/.test(fit)) throw new Error('Bad FIT file');
-    fitBytes = Uint8Array.from(atob(fit), (c) => c.charCodeAt(0));
+    fitBytes = bytesOf(fit);
     if (fitBytes.length < 16 || String.fromCharCode(...fitBytes.subarray(8, 12)) !== '.FIT') throw new Error('Bad FIT file');
   }
   if (!tcx && !fitBytes) throw new Error('No ride file');
@@ -876,7 +878,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   if (sport && start && secs) {
     const hit = await findTwin(tk, SAME_SPORT[sport] || [sport], start, secs, tz);
     if (hit) return { ok: true, duplicate: true, activityId: hit.id, own: /^forge-/.test(hit.external_id || '') };
-    const wait = sport === 'WeightTraining' ? await pendingOf(env, sport, start) : null; if (wait) return wait;
+    const wait = await pendingOf(env, sport, start); if (wait) return wait;
   }
   const fd = new FormData();
   if (fitBytes) { fd.append('file', new Blob([fitBytes], { type: 'application/octet-stream' }), `${externalId || 'forge'}.fit`); fd.append('data_type', 'fit'); }
@@ -890,7 +892,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   const r = await fetch(`${STRAVA_API}/uploads`, { method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body: fd });
   const j = await r.json().catch(() => ({}));
   // 400 = this file won't do (the app sends the plain activity); anything else (busy, down, signed out) = try again later.
-  if (r.status === 400 && sport === 'WeightTraining') return { ok: false, error: j.message || 'Strava refused the file' };
+  if (r.status === 400) return { ok: false, error: j.message || 'Strava refused the file' };
   if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
   // Strava processes uploads for a few seconds; poll briefly for the activity id.
   for (let i = 0; i < (photo && j.photo_metadata ? 14 : 6) && !j.activity_id && !j.error; i++) {
@@ -899,7 +901,7 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
     Object.assign(j, p);
   }
   if (j.error) return uploadResult(j);
-  if (!j.activity_id && sport === 'WeightTraining' && j.id && start) await env.HEALTH.put(pendKey(sport, start), String(j.id), { expirationTtl: 1800 }).catch(() => {});
+  if (!j.activity_id && sport && j.id && start) await env.HEALTH.put(pendKey(sport, start), String(j.id), { expirationTtl: 6 * 3600 }).catch(() => {});
   // Still being read by Strava: say so (a watch run's file keeps its record and is checked again).
   if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status, ...(photo && j.photo_metadata ? { photo: await stravaPhoto(j, photo) } : {}) };
   return { ok: true, activityId: j.activity_id, status: j.status, ...(photo ? { photo: await stravaPhoto(j, photo) } : {}) };

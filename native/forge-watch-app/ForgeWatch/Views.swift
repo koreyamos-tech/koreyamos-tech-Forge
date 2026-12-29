@@ -976,8 +976,9 @@ struct EffortPicker: View {
                 Spacer(minLength: 4)
                 Button("Skip") { done(nil) }
             }
-            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(.secondary)
+            .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.secondary).frame(minHeight: 24)
         }
+        .dynamicTypeSize(...DynamicTypeSize.large)      // it all has to fit one small screen
         .focusable().focused($crown).focusEffectDisabled()
         .onChange(of: n) { _, _ in touched = true }
         .digitalCrownRotation($v, from: 1, through: 10, by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)

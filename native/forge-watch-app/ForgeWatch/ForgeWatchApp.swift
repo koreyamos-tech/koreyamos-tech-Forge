@@ -54,6 +54,10 @@ struct ForgeWatchApp: App {
 
     var body: some Scene {
         WindowGroup { RootView() }
-            .onChange(of: phase) { _, p in if p == .active { PhoneLink.shared.pushOutbox(force: true) } }
+            .onChange(of: phase) { _, p in
+                guard p == .active else { return }
+                if WorkoutManager.shared.runAsk?.old == true { WorkoutManager.shared.runAsk = nil }
+                PhoneLink.shared.pushOutbox(force: true)
+            }
     }
 }

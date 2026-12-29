@@ -684,13 +684,14 @@ function openWorkout(w, opts = {}) {
 
 // ---------------------------------------------------------------- sheet / toast
 function sheet(html, bind) {
+  ui.runSheet = null;   // whatever was up before; a watch run's own sheet sets it again
   const body = $('#sheet-body');
   body.onclick = null; body.onchange = null; body.oninput = null;   // a handler left by the previous sheet must not fire here
   body.innerHTML = html;
   $('#sheet').hidden = false; body.scrollTop = 0;
   bind?.($('#sheet-body'));
 }
-function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; }
+function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; ui.runSheet = null; }
 $('#sheet').addEventListener('click', (e) => {
   if (!e.target.closest('[data-close]')) return;
   // Closing the pre-ride check cancels it; closing a sheet opened from it (device, cadence, ERG) goes back to it.
@@ -1021,31 +1022,38 @@ async function keepRide(ride) {
   if (ui.stravaConnected && settings.stravaAuto !== false) uploadToStrava(ride, true);
 }
 
-async function uploadToStrava(ride, auto) {
-  const el = $('#strava-state');
-  if (el) el.innerHTML = 'Uploading to Strava…';
-  try {
-    await strava.refresh(settings, { force: true }).catch(() => {});
-    const twin = strava.alreadyOnStrava(ride);
-    if (twin) {
-      ride.strava = { activityId: twin.stravaId, duplicate: true, at: Date.now() };
-      await store.putRide(ride); sync.pushRide(settings, ride);
-      toast('Already on Strava — skipped a duplicate'); if (!$('#summary').hidden) showSummary(ride);
-      return;
-    }
-    const r = await strava.upload(settings, ride, toTCX(ride), await wolfFor({ ride: ride.id }));
-    if (!r.ok) throw new Error(r.error || 'Upload failed');
-    wolfTold(r);
-    ride.strava = { activityId: r.activityId, duplicate: !!r.duplicate, at: Date.now() };
-    history = history.map((h) => (h.id === ride.id ? { ...h, strava: ride.strava } : h)); store.saveHistory(history);
-    await store.putRide(ride); sync.pushRide(settings, ride);
-    toast(r.duplicate ? 'Already on Strava' : 'Uploaded to Strava ✓');
-    if (!$('#summary').hidden) showSummary(ride);
-  } catch (e) {
-    if (el) el.innerHTML = `Strava upload didn’t go through: ${e.message}. <button class="chip" id="strava-retry">Try again</button>`;
-    $('#strava-retry')?.addEventListener('click', () => uploadToStrava(ride));
-    if (auto) toast('Strava upload failed — try again from the summary');
+// ---- a ride's own place on Strava (ride.strava, with a copy in its history line):
+// { activityId, duplicate? } there · { up, upAt } Strava is still reading it · { refused } it wouldn't take the file.
+const rideOn = (x) => !!x?.strava && (x.strava.activityId != null || !!x.strava.duplicate);
+async function setRideStrava(ride, info) {
+  ride.strava = { ...info, at: Date.now() };
+  history = history.map((h) => (h.id === ride.id ? { ...h, strava: ride.strava } : h)); store.saveHistory(history);
+  await store.putRide(ride); if (rideOn(ride)) sync.pushRide(settings, ride);
+  if (!$('#summary').hidden && ui.sumRide === ride.id) { const el = $('#strava-state'); if (el) { el.innerHTML = rideStravaHtml(ride); bindRideStrava(ride); } }
+}
+// Rides finished here that aren't on Strava: a failed upload is tried again like a run or a strength session.
+const rideStravaCand = (now, days) => history.filter((h) => !h.source && (h.summary?.secs || 0) >= 300 && now - h.startedAt < days && !rideOn(h) && !h.away);
+// Which of them are really unsent: a ride kept on another device can't go from here, and one sent before history kept the mark has it on the ride.
+async function checkRideMarks() {
+  for (const h of rideStravaCand(Date.now(), MANUAL_DAYS)) {
+    const x = await store.getRide(h.id).catch(() => null);
+    history = history.map((y) => (y.id !== h.id ? y : !x ? { ...y, away: true } : rideOn(x) ? { ...y, strava: x.strava } : y));
   }
+  ui.ridesChecked = true; renderStravaSend();
+}
+const rideStravaHtml = (ride) => (ride.strava?.activityId ? `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${ride.strava.activityId}" target="_blank" rel="noopener">View on Strava</a>`
+  : ride.strava?.duplicate ? 'Already on Strava ✓'
+  : ride.strava?.up ? 'Sent. Strava is still reading it; Forge looks again in 2 minutes.'
+  : ride.strava?.refused ? `Strava wouldn’t take it: ${esc(ride.strava.refused)} <button class="chip" id="strava-ride-up">Try again</button>`
+  : ui.stravaConnected ? '<button class="btn primary" id="strava-ride-up">Upload to Strava</button>'
+  : 'Connect Strava in Settings to upload rides automatically.');
+const bindRideStrava = (ride) => $('#strava-ride-up')?.addEventListener('click', () => uploadToStrava(ride));
+async function uploadToStrava(ride, auto) {
+  const el = $('#strava-state'); if (el) el.innerHTML = 'Uploading to Strava…';
+  await pushToStrava({ ...(auto ? {} : { manual: true }), only: { ride: ride.id } }).catch((e) => console.warn('ride to Strava', e));
+  if (stravaBusy) return;   // waiting its turn: setRideStrava shows how it went
+  const now = await store.getRide(ride.id).catch(() => null) || ride, box = $('#strava-state');
+  if (box && ui.sumRide === ride.id) { box.innerHTML = rideOn(now) || now.strava?.up || now.strava?.refused ? rideStravaHtml(now) : `Not on Strava yet. ${settings.stravaAuto === false ? '' : 'Forge tries again by itself. '}<button class="chip" id="strava-ride-up">Try now</button>`; bindRideStrava(ride); }
 }
 
 // ---------------------------------------------------------------- graph
@@ -1110,7 +1118,7 @@ function drawGraph(cv, compiled, samples, cursor, sport, ref, band = 0) {
 function showSummary(ride) {
   const s = ride.summary;
   const isRun = ride.sport === 'run';
-  $('#summary').hidden = false;
+  $('#summary').hidden = false; ui.sumRide = ride.id;
   $('#sum-name').textContent = ride.name;
   $('#sum-date').textContent = new Date(ride.startedAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const miles = (s.distance / 1609.34).toFixed(2);
@@ -1138,11 +1146,7 @@ function showSummary(ride) {
     </tbody></table>` : ''}
     <div class="card" style="margin-top:14px">
       <h3>Strava</h3>
-      <div id="strava-state" style="color:var(--soft);margin:0 0 10px;font-size:14px">${ride.strava?.activityId
-        ? `On Strava ✓ <a class="chip" href="https://www.strava.com/activities/${ride.strava.activityId}" target="_blank" rel="noopener">View on Strava</a>`
-        : ride.strava?.duplicate ? 'Already on Strava ✓'
-        : ui.stravaConnected ? '<button class="btn primary" id="strava-ride-up">Upload to Strava</button>'
-        : 'Connect Strava in Settings to upload rides automatically.'}</div>
+      <div id="strava-state" style="color:var(--soft);margin:0 0 10px;font-size:14px">${rideStravaHtml(ride)}</div>
       <div class="btnrow"><button class="btn ghost" id="tcx">Save ride file (.tcx)</button><button class="btn ghost" data-wolf="${esc(JSON.stringify({ ride: ride.id }))}">Wolf picture</button></div>
     </div>
     <div class="btnrow" style="margin-top:14px"><button class="btn" id="sum-done">Done</button><button class="btn ghost" id="sum-del" style="color:var(--bad)">Delete ride</button></div>
@@ -1150,7 +1154,7 @@ function showSummary(ride) {
   `;
   requestAnimationFrame(() => drawGraph($('#sum-graph'), { steps: ride.steps, total: Math.max(ride.steps.at(-1).start + ride.steps.at(-1).d, ride.samples.length) }, ride.samples, null, ride.sport, ride.ref));
   $('#tcx').onclick = () => shareFile(ride);
-  $('#strava-ride-up')?.addEventListener('click', () => uploadToStrava(ride));
+  bindRideStrava(ride);
   $('#sum-done').onclick = () => { $('#summary').hidden = true; };
   $('#sum-del').onclick = async () => {
     if ($('#sum-del').dataset.armed !== '1') { $('#sum-del').dataset.armed = '1'; $('#sum-del').textContent = 'Tap again to delete'; return; }
@@ -1759,12 +1763,8 @@ function gymFile(x, name) {
   const act = () => ({ ...gym.stravaActivity(x), name });
   let fit = null;
   if (ui.stravaSets && !x.fitBad) try { fit = strengthFIT(x, { tz: -new Date(x.startedAt).getTimezoneOffset() }); } catch (e) { console.warn('strength fit', e); }
-  if (!fit) return { gym: x.id, act };
-  return { gym: x.id, file: true, act: () => { const a = act(); return { fit: toBase64(fit), name, externalId: `forge-gym-${x.id}`, description: a.description, start: a.start, secs: a.secs, tz: a.tz }; }, send: async (f) => {
-    // Strava is still reading it: ask how far it is, don't send it again.
-    const up = gym.sessionById(x.id)?.stravaUp, st = up ? await strava.uploadStatus(settings, up).catch((e) => { if (e.status === 404) return { gone: true }; throw e; }) : null;
-    return st && !st.gone ? st : strava.uploadSets(settings, f);
-  } };
+  if (!fit) return { gym: x.id, up: () => gym.sessionById(x.id), act };
+  return { gym: x.id, file: true, up: () => gym.sessionById(x.id), act: () => { const a = act(); return { fit: toBase64(fit), name, externalId: `forge-gym-${x.id}`, description: a.description, start: a.start, secs: a.secs, tz: a.tz }; }, send: (f) => strava.uploadSets(settings, f) };
 }
 function swimStravaActivity(l) {
   const start = l.at - (l.secs || 0) * 1000;
@@ -1838,12 +1838,13 @@ function runRoute(r, now = Date.now(), manual = false) {
 function fileRefused(run) {
   const next = run.sentFit && !run.fitBad ? 'another kind of file' : 'a plain run';
   if (next === 'a plain run') run.trackBad = true; else run.fitBad = true;
-  delete run.fileFails; delete run.pendN; store.saveSettings(settings);
+  delete run.fileFails; delete run.fileFailAt; delete run.pendN; delete run.stravaUp; delete run.stravaUpAt; store.saveSettings(settings);
   return next;
 }
 function markRunStrava(at, info) {
   const r = (settings.runLog || []).find((x) => x.at === at); if (!r) return;
   r.strava = { id: info?.activityId || null, at: Date.now(), ...(info?.duplicate ? { dup: true } : {}), ...(info?.file ? { file: true } : {}) };
+  delete r.stravaUp; delete r.stravaUpAt;
   if (!info?.duplicate) strava.markOwn(info?.activityId);
   store.saveSettings(settings);
 }
@@ -1871,7 +1872,7 @@ async function pushToStrava(opts = {}) {
   }
   // Not sending now, but the Settings button and the rows still follow what's waiting (auto-upload off = the button is the way).
   if (!manual && settings.stravaAuto === false) {
-    const sent = gym.stravaUnsent(Date.now(), MANUAL_DAYS / 864e5).filter((x) => x.stravaUp).map((x) => ({ gym: x.id }));   // he sent these himself; Strava was still reading them
+    const sent = [...gym.stravaUnsent(Date.now(), MANUAL_DAYS / 864e5).filter((x) => x.stravaUp).map((x) => ({ gym: x.id })), ...runStravaCand(Date.now(), MANUAL_DAYS).filter((x) => x.stravaUp).map((x) => ({ run: x.at })), ...rideStravaCand(Date.now(), MANUAL_DAYS).filter((h) => h.strava?.up).map((h) => ({ ride: h.id }))];   // he sent these himself; Strava was still reading them
     if (sent.length) return pushToStrava({ manual: true, only: sent, follow: true });
     refreshStravaRows(); return null;
   }
@@ -1895,16 +1896,24 @@ async function pushToStrava(opts = {}) {
     res.held = routes.length - runsDue.length + (ui.stravaRuns ? 0 : swimStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS).filter((l) => want('swim', l.at)).length);
     const swimList = (ui.stravaRuns ? swimStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS) : []).filter((l) => want('swim', l.at) && due(l.at));
     // Check against a fresh Strava list first, so a run Strava already has (Stryd / Apple Health) isn't sent again.
-    if (runsDue.length || swimList.length) await strava.refresh(settings).catch(() => null);
+    const rides = [];
+    for (const h of rideStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS)) {
+      if (!want('ride', h.id) || (h.strava?.refused && !manual)) continue;
+      const x = await store.getRide(h.id).catch(() => null); if (!x) continue;
+      if (rideOn(x)) await setRideStrava(x, x.strava); else rides.push(x);
+    }
+    if (runsDue.length || swimList.length || rides.length) await strava.refresh(settings, { force: rides.length > 0 }).catch(() => null);
     const sv = (strava.cached()?.activities || []).filter((a) => !strava.isOwn(a));
     const jobs = [
       ...(manual ? gym.stravaUnsent(now, MANUAL_DAYS / 864e5) : gym.stravaPending(now)).filter((x) => want('gym', x.id)).map((x) => { const name = gymStravaName(x); return { name, at: x.startedAt, ...gymFile(x, name), done: (r) => gym.markStrava(x.id, r) }; }),
+      ...rides.map((x) => ({ ride: x, file: true, up: () => x.strava || {}, name: x.wk?.name || x.name, at: x.startedAt, act: () => ({}), send: (f) => strava.upload(settings, x, toTCX(x), f.photo || null),
+        done: (res) => setRideStrava(x, { activityId: res.activityId ?? null, ...(res.duplicate || res.activityId == null ? { duplicate: true } : {}) }) })),
       ...swimList.map((l) => { const a = swimStravaActivity(l); return { swim: l, name: a.name, at: a.start, act: () => a, done: (res) => markSwimStrava(l.at, res) }; }),
       ...runsDue.map(({ r, tr }) => {
         const a = runStravaActivity(r);
         if (!tr) return { run: r, name: a.name, at: r.start, act: () => a, done: (res) => markRunStrava(r.at, res) };
         // The file: map (outdoor), splits, pace / heart-rate / cadence / power graphs, a lap per workout step.
-        return { run: r, file: true, name: a.name, at: r.start,
+        return { run: r, file: true, up: () => r, name: a.name, at: r.start,
           // FIT through relay app-9 (local time + the watch's calories); TCX before that.
           act: () => { const kcal = r.kcal > 0 ? r.kcal : null;
             let fit = null;
@@ -1921,28 +1930,42 @@ async function pushToStrava(opts = {}) {
       // Strava already has this run (Stryd / Apple Health copy): nothing to send.
       const twin = j.run && sv.find((a) => a.sport === 'run' && strava.sameWorkout(a, { sport: 'run', startedAt: j.run.start, summary: { secs: j.run.secs } }));
       const swimTwin = j.swim && sv.find((a) => a.sport === 'swim' && strava.sameWorkout(a, { sport: 'swim', startedAt: j.at, summary: { secs: j.swim.secs } }));
+      const rideTwin = j.ride && strava.alreadyOnStrava(j.ride);
+      if (rideTwin) { await j.done({ ok: true, duplicate: true, activityId: rideTwin.stravaId || null }); changed = true; res.dup++; continue; }
       if (twin || swimTwin) { j.done({ ok: true, duplicate: true, activityId: (twin || swimTwin).stravaId || null }); if (j.run) dropTrack(j.run.at); changed = true; res.dup++; continue; }
       try {
-        const act = j.act(), pic = j.send && !(j.gym && gym.sessionById(j.gym)?.stravaUp) ? await wolfFor(j.gym ? { gym: j.gym } : { run: j.run.at }) : null;
-        const r = await (j.send ? j.send({ ...act, ...(pic ? { photo: pic } : {}) }) : strava.uploadGym(settings, act));
-        wolfTold(r);
-        if ((j.file || j.gym) && r?.pending) {
+        // Strava is still reading it: ask how far it is, don't send it again. (A day of that: it's stuck.)
+        const u = j.up?.() || {}, upId = u.stravaUp || u.up, upAt = u.stravaUpAt || u.upAt || now;
+        let r = upId && now - upAt < 864e5 ? await strava.uploadStatus(settings, upId).catch((e) => { if (e.status === 404) return { gone: true }; throw e; }) : null;
+        const stuck = !!upId && !r; if (stuck) { r = { ok: false, error: 'Strava never finished reading it' }; }
+        if (!r || r.gone) {
+          const act = j.act(), pic = j.send ? await wolfFor(j.gym ? { gym: j.gym } : j.ride ? { ride: j.ride.id } : { run: j.run.at }) : null;
+          r = await (j.send ? j.send({ ...act, ...(pic ? { photo: pic } : {}) }) : strava.uploadGym(settings, act)) || {};
+          wolfTold(r);
+        }
+        if ((j.file || j.gym) && r.pending) {
           // Strava is still reading the file: keep the record and look again in 2 min (a re-send finds the
           // finished activity — the relay's twin check or Strava's duplicate check — or a refusal → plain run).
           // At most 10 looks (20 min) from here: past that, the next open / sync tries again.
-          const looks = j.gym ? gym.noteStravaFile(j.gym, { stravaN: (gym.sessionById(j.gym)?.stravaN || 0) + 1, ...(r.uploadId ? { stravaUp: r.uploadId } : {}) })?.stravaN || 1 : (j.run.pendN = (j.run.pendN || 0) + 1);
-          if (!j.gym) store.saveSettings(settings);
-          // 20 min and still not read: it won't be. The plain activity then (the relay still looks for a copy first).
-          if (j.gym && looks > 10) { gym.noteStravaFile(j.gym, { fitBad: true, stravaUp: null, stravaN: 0 }); again = true; retry.push({ gym: j.gym }); }
-          else if (looks <= 10) { waits.push(2 * 60e3); retry.push(j.gym ? { gym: j.gym } : { run: j.run.at }); }
+          const up = r.uploadId || upId ? { stravaUp: r.uploadId || upId, stravaUpAt: upId && (!r.uploadId || r.uploadId === upId) ? upAt : now } : {};
+          let looks = 1;
+          if (j.gym) looks = gym.noteStravaFile(j.gym, { stravaN: (gym.sessionById(j.gym)?.stravaN || 0) + 1, ...up })?.stravaN || 1;
+          else if (j.ride) { looks = (j.ride.strava?.n || 0) + 1; await setRideStrava(j.ride, { up: up.stravaUp || null, upAt: up.stravaUpAt || now, n: looks }); }
+          else { looks = j.run.pendN = (j.run.pendN || 0) + 1; Object.assign(j.run, up); store.saveSettings(settings); }
+          // Every 2 minutes at first, then every 15: asking costs nothing, and nothing else is sent while Strava has it.
+          waits.push((looks <= 10 ? 2 : 15) * 60e3); retry.push(j.gym ? { gym: j.gym } : j.ride ? { ride: j.ride.id } : { run: j.run.at });
           res.sent++; res.pending = true; if (manual && !opts.follow) toast(`${j.name} sent — Strava is still reading the file; Forge checks again in 2 min`); continue;
         }
         if (r?.ok) {
           // Strava's own reading of the file Forge sent, found on a later look, isn't somebody else's copy.
           if (j.gym && r.duplicate && gym.sessionById(j.gym)?.stravaN > 0) r.duplicate = false; else if (j.gym && j.file && r.duplicate && r.own === false) r.had = true;
           if (r.duplicate) res.dup++; else res.sent++;
-          j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file, sets: !!(j.gym && j.file) });
+          await j.done(r); changed = true; noteStravaUp({ ok: true, name: j.name, dup: !!r.duplicate, file: !!j.file, sets: !!(j.gym && j.file) });
           if (!r.duplicate) toast(`${j.name} sent to Strava ✓`);
+        } else if (j.ride && r?.error) {
+          await setRideStrava(j.ride, stuck ? {} : { refused: r.error }); changed = true; res.failed++;
+          noteStravaUp({ ok: false, name: j.name, err: stuck ? 'Strava never finished reading the ride. Forge sends it again.' : `Strava wouldn’t take the ride: ${r.error}` });
+          if (stuck) waits.push(10 * 60e3); else toast(`Strava wouldn’t take ${j.name}: ${r.error}`);
         } else if (j.gym && r?.error) {
           // Strava couldn't read the sets: the plain activity instead, with them in its description.
           gym.noteStravaFile(j.gym, { fitBad: true, stravaUp: null, stravaN: 0 }); changed = true; again = true; retry.push({ gym: j.gym });
@@ -1953,6 +1976,10 @@ async function pushToStrava(opts = {}) {
           const next = fileRefused(j.run); changed = true; again = true; retry.push({ run: j.run.at });
           if (manual) toast(`Strava couldn’t read ${j.name}’s file — sending it as ${next}…`);
           noteStravaUp({ ok: false, name: j.name, err: `Strava couldn’t read the run’s file (${r.error}) — sending it as ${next} instead.` });
+        } else {
+          // An answer that says nothing (a relay page, half a reply): not sent as far as Forge knows, so say so and try again later.
+          res.failed++; waits.push(10 * 60e3); noteStravaUp({ ok: false, name: j.name, err: 'The relay’s answer made no sense. Forge tries again in 10 minutes.' });
+          if (manual) toast(`Couldn’t tell if ${j.name} went to Strava. Forge tries again in 10 minutes`);
         }
       } catch (e) {
         if (e.bad && j.run) { j.run.trackBad = true; store.saveSettings(settings); again = true; retry.push({ run: j.run.at }); if (manual) toast(`${j.name}’s record was empty — sending it as a plain run…`); continue; }
@@ -1962,7 +1989,12 @@ async function pushToStrava(opts = {}) {
           waits.push(10 * 60e3); if (manual) retry.push({ gym: j.gym });
           const g = gym.sessionById(j.gym) || {}; if (now - (g.stravaFailAt || 0) > 3600e3) { const f = (g.stravaFails || 0) + 1; gym.noteStravaFile(j.gym, { stravaFails: f, stravaFailAt: now, ...(f >= 6 ? { fitBad: true } : {}) }); if (f >= 6) { again = true; retry.push({ gym: j.gym }); } }
         }
-        else if (j.file && j.run && e.status) { j.run.fileFails = (j.run.fileFails || 0) + 1; if (j.run.fileFails >= 3) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } store.saveSettings(settings); }
+        else if (j.file && j.run && e.status) {
+          // The same for a run's file: an outage mustn't cost it its map, splits and graphs.
+          waits.push(10 * 60e3); if (manual) retry.push({ run: j.run.at });
+          if (now - (j.run.fileFailAt || 0) > 3600e3) { j.run.fileFails = (j.run.fileFails || 0) + 1; j.run.fileFailAt = now; if (j.run.fileFails >= 6) { fileRefused(j.run); again = true; retry.push({ run: j.run.at }); } }
+          store.saveSettings(settings);
+        } else if (e.status && e.status !== 404) { waits.push(10 * 60e3); if (manual && j.ride) retry.push({ ride: j.ride.id }); }
         res.failed++;
         if (e.status === 404) { ui.stravaOldAt = Date.now(); noteStravaUp({ ok: false, name: j.name, err: 'The relay needs updating (no /strava/manual).' }); if (manual) toast('Couldn’t send: the relay needs its update.'); break; }
         console.warn('Strava upload', e);
@@ -2004,7 +2036,7 @@ async function pushToStrava(opts = {}) {
 // key: {gym: id} | {run: at} | {swim: at}. Shows where it stands: on Strava (link), sending, or a Send button.
 function stravaMark(key) {
   if (key.gym) return gym.sessionById(key.gym)?.strava || null;
-  if (key.ride) return history.find((h) => h.id === key.ride)?.strava || null;
+  if (key.ride) { const h = history.find((x) => x.id === key.ride); return rideOn(h) ? h.strava : null; }
   if (key.run != null) return (settings.runLog || []).find((r) => r.at === key.run)?.strava || null;
   if (key.swim != null) return (settings.swim?.log || []).find((l) => l.at === key.swim)?.strava || null;
   return null;
@@ -2121,7 +2153,7 @@ document.addEventListener('click', async (e) => {
 });
 // Settings: everything not on Strava yet (30 days), sent now.
 function stravaUnsentCount(now = Date.now()) {
-  return gym.stravaUnsent(now, MANUAL_DAYS / 864e5).length + (ui.stravaRuns ? runStravaCand(now, MANUAL_DAYS).length + swimStravaCand(now, MANUAL_DAYS).length : 0);
+  return gym.stravaUnsent(now, MANUAL_DAYS / 864e5).length + (ui.ridesChecked ? rideStravaCand(now, MANUAL_DAYS).filter((h) => !h.strava?.refused).length : 0) + (ui.stravaRuns ? runStravaCand(now, MANUAL_DAYS).length + swimStravaCand(now, MANUAL_DAYS).length : 0);
 }
 function renderStravaSend() {
   const b = $('#strava-send'); if (!b) return;
@@ -3015,6 +3047,7 @@ if (watchLink()) onWatchSwim(kept((x) => logSwim({ ...x, watch: true }))).catch(
 if (watchLink()) onWatchRunDone(kept((x) => watchRunDone(x))).catch(() => {});
 if (watchLink()) onWatchRunTrack((x) => { saveTrack(x); noteTrackFacts(x); }, trackState).catch(() => {});
 try { pruneTracks(); } catch (e) { console.warn('tracks', e); }
+setTimeout(() => checkRideMarks().catch((e) => console.warn('ride marks', e)));      // which finished rides still need Strava
 setTimeout(() => { try { updateRunCp(); } catch (e) { console.warn('run cp', e); } });      // from what's stored, before Strava answers (once everything here is loaded: it reads the effort answers)
 if (watchLink()) onWatchGot(() => { try { syncWatch(todayContext().planned); } catch (e) { console.warn(e); } });
 if (watchLink()) onWatchGym(kept((x) => watchGymDone(x), true)).catch(() => {});
@@ -3028,7 +3061,7 @@ function watchGymDone(x) {
     // Its session: the phone's (mirrored), the watch's own (gw<at>), or the phone session it was folded into.
     const s = (x.mirror && gym.sessionById(x.id)) || gym.sessionById('gw' + Math.round(x.at)) || gym.sessionById(x.id)
       || gym.overlapsMirrored({ at: x.at, start: x.start }) || gym.sessionAround(x.start || x.at);
-    if (!s && Date.now() - x.at < 12 * 3600e3) throw new Error('its session isn’t here yet');      // tried again
+    if (!s && Date.now() - x.at < 3 * 864e5) throw new Error('its session isn’t here yet');      // tried again
     if (s && answerOf(x)) { recordFeel({ key: 'f' + s.id, sport: 'strength', ...answerOf(x), at: s.startedAt, name: s.name }, true); renderRateCard(); }
     return;
   }
@@ -3066,7 +3099,7 @@ function watchRunDone(x) {
   // His effort, picked on the watch after saving the run: for the run already here (or tried again once it is).
   if (x.feelOnly) {
     const r = (settings.runLog || []).find((y) => Math.abs(y.at - x.at) < 2000), ans = answerOf(x);
-    if (!r) { if (Date.now() - x.at < 12 * 3600e3) throw new Error('its run isn’t here yet'); return; }
+    if (!r) { if (Date.now() - x.at < 3 * 864e5) throw new Error('its run isn’t here yet'); return; }
     if (!ans) return;
     // Already answered here? This run's own answer, or its Strava copy's (the one closest to it, never another watch run's).
     const key = 'wr' + r.at, far = (y, f) => Math.abs(y.start - f.at);
@@ -3115,8 +3148,7 @@ function watchRunDone(x) {
     ${xi.wk ? infoHtml(xi.wk) : ''}
     ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp }, true)}
     ${feelCardHtml(meta, eff)}
-    ${fbState().some((f) => f.key === key) ? '<div class="btnrow"><button class="btn" data-close>Done</button></div>' : ''}`, (b) => bindFeel(b, show));
-  ui.runSheet = { key, show };
+    ${fbState().some((f) => f.key === key) ? '<div class="btnrow"><button class="btn" data-close>Done</button></div>' : ''}`, (b) => { bindFeel(b, show); ui.runSheet = { key, show }; });
   show();
 }
 
@@ -4057,7 +4089,7 @@ function logSwim(x) {
   const st = swimState();
   if (x.feelOnly) {   // its effort, picked on the watch after the swim was sent
     const l = st.log.find((y) => Math.abs(y.at - x.at) < 2000), ans = answerOf(x);
-    if (!l) { if (Date.now() - x.at < 12 * 3600e3) throw new Error('its swim isn’t here yet'); return; }
+    if (!l) { if (Date.now() - x.at < 3 * 864e5) throw new Error('its swim isn’t here yet'); return; }
     const has = fbState().find((f) => f.key === 'sw' + l.at); if (!ans || (has && has.feel !== 'skip')) return;
     recordFeel({ key: 'sw' + l.at, sport: 'swim', name: l.name, ...ans, done: l.done ?? 1, at: l.at, secs: l.secs }); renderRateCard(); renderHistory(); return;
   }

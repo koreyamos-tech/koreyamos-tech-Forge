@@ -830,6 +830,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         // Only the live session drives "paused" (a finished run waits paused on its finish screen).
         DispatchQueue.main.async {
             guard workoutSession === self.session else { return }
+            // Ended from outside (another workout app took over, or watchOS stopped it): finished here too, not a frozen clock.
+            if toState == .ended || toState == .stopped { self.end(); return }
             self.paused = toState == .paused
             if toState == .paused { self.podBase = nil }   // the pod counts on while he walks about in a pause
             // Back from a pause: the next distance sample starts now, not across the pause.
@@ -1488,4 +1490,8 @@ enum Effort {
         switch self { case .rpe(let n): d["rpe"] = n; case .failed: d["feel"] = "fail" }
     }
 }
-struct RunAsk: Equatable { let at: Double; let name: String }
+struct RunAsk: Equatable {
+    let at: Double; let name: String
+    // Not asked for ever: half an hour on, the watch home is what he opened Forge for (Today on the phone still asks).
+    var old: Bool { at > 0 && Date().timeIntervalSince1970 - at / 1000 > 1800 }
+}

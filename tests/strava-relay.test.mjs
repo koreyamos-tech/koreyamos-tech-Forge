@@ -44,4 +44,7 @@ KV.clear(); r = await get({}, '/strava/manual', { name: 'Legs', sportType: 'Weig
 const near = (ext) => [{ id: 9, external_id: ext, sport_type: 'WeightTraining', start_date: new Date(1.8e12).toISOString(), start_date_local: new Date(1.8e12).toISOString(), elapsed_time: 2700 }];
 KV.clear(); r = await up({ near: near('forge-gym-1.fit') }); const r2 = await up({ near: near(null) }); ok(r.own === true && r2.own === false, 'a copy already there: says whether it’s Forge’s own'); KV.clear();
 r = await up({ meta: slot, after: 99 }, { photo: jpg }); ok(r.pending && r.photo === 'sent' && sent.put.n === 903, 'Strava slow, but it gave a place for the picture: it goes at once'); KV.clear();
+KV.clear(); r = await up({ post: 400, say: 'bad file' }, { sport: 'Run' }); ok(!r.ok && r.error === 'bad file', 'a run’s file refused: said plainly, not as an outage');
+KV.clear(); r = await up({ after: 99 }, { sport: 'Run' }); const again = await up({ after: 99 }, { sport: 'Run' }); ok(r.pending && again.pending && again.uploadId === 5 && !sent.form, 'a run Strava is still reading isn’t sent twice either'); KV.clear();
+{ const big = Buffer.concat([Buffer.from([0xFF, 0xD8]), Buffer.alloc(350e3, 7)]).toString('base64'), t = process.cpuUsage(); for (let i = 0; i < 5; i++) await up({ meta: slot }, { photo: big }); const ms = (process.cpuUsage(t).user) / 5e3; ok(sent.put.n === 350002, 'a full-size picture arrives whole'); console.log(`     (${ms.toFixed(1)} ms of work per upload with one)`); }
 console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);
