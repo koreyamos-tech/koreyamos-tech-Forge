@@ -74,6 +74,11 @@ const skip = (x, d) => P.compensate(P.skipDay(x.p, d, { today: x.o.today }), x.o
   for (let d = '2027-01-10'; d <= '2027-01-15'; d = P.addDays(d, 1)) { const was = names(z, d); z = P.compensate(z, { ...f.o, today: d, acts }).plan; if (names(z, d) !== was) same = false; for (const it of on(z, d)) (acts[d] ||= []).push(act(it)); }
   ok(same, 'a skip nine days ahead never changes what a day has on the day itself');
 }
+{ // Into a hitch, brought back two days later: the week keeps its leg days.
+  const h = lived('2027-01-05', { hit: ['2027-01-06', '2027-01-20'] }); let z = skip(h, '2027-01-07'); const acts = structuredClone(h.acts), n = (p) => P.itemsIn(p, '2027-01-04', '2027-01-10', 'home').filter(P.legsItem).length, was = n(z);
+  for (let d = '2027-01-05'; d < '2027-01-07'; d = P.addDays(d, 1)) { for (const it of on(z, d)) (acts[d] ||= []).push(act(it)); z = P.compensate(z, { ...h.o, today: P.addDays(d, 1), acts }).plan; }
+  z = P.compensate(P.unskipDay(z, '2027-01-07', { today: '2027-01-07', acts, fallback: 'home' }), { ...h.o, today: '2027-01-07', acts }).plan; ok(n(z) === was && was === 2 && !z.comp.legs, `brought back two days later: still ${n(z)} leg days that week`);
+}
 { // The order the lists have.
   const x = lived('2027-01-05'), o = { ...x.o, last: {} }, F = (d, e = {}) => P.freshOrder(x.p, d, { ...o, ...e });
   for (const d of ['2027-01-05', '2027-01-07', '2027-01-08', '2027-01-11']) ok(F(d)[0].g === G(on(x.p, d).find(isS))[0] && F(d)[0].why === 'already planned this day', `${d}: what the plan trains comes first (${F(d).map((y) => y.g).join(', ')})`);

@@ -619,6 +619,7 @@ const SKIP_AS = /:skip!$/;
 export function unskipDay(plan, date, { today = iso(), acts = {}, fallback } = {}) {
   const p = clone(plan), { [date]: _, ...rest } = p.skip || {}, at = new Map(itemsIn(plan, addDays(today, -21), addDays(today, 28), fallback).map((y) => [y.id, y.date]));
   p.skip = rest;
+  p.comp = { ...(p.comp || {}), legs: { ...(p.comp?.legs || {}), [date]: legDays(plan, date, { today, fallback, acts }) } };      // (keepLegs)
   p.added = p.added.map((a) => { if (a.skipped !== date) return a; const { removed, skipped: _s, ...b } = a; return b; });
   if (p.comp?.log) p.comp.log = p.comp.log.filter((x) => x.skip !== date);
   // What was dealt for skipped days comes off the days still ahead (the check deals the others again); what's trained or over keeps it.
@@ -862,6 +863,19 @@ function legsAgain(p, { today, fallback, acts }) {
 // After a skipped day, the coming days as they now stand (make-ups and moves the week's own layout doesn't see): legs right
 // before a key session or next to other legs become upper body, the same half of the upper body two days running becomes the
 // other, and a second hard run within 48 h or a second strength session on one day is let go. What Korey placed himself stays.
+// Leg days in the week of `x`: done, or still to come.
+const legDays = (p, x, { today, fallback, acts }) => itemsIn(p, mondayOf(x), addDays(mondayOf(x), 6), fallback).filter((y) => isLegs(y) && (y.date > today || doneOn(p, y.id, y.date, acts, fallback) || (y.date === today && !liftedOn(acts, today)))).length;
+// A day brought back: the leg day's own session can have been trained as upper body by then. The week keeps the leg days it had,
+// on a coming upper-body day where legs fit.
+function keepLegs(p, x, was, { today, fallback, acts }) {
+  if (p.tri === false) return;
+  for (let k = legDays(p, x, { today, fallback, acts }); k < was; k++) {
+    const its = itemsIn(p, addDays(mondayOf(x), -4), addDays(mondayOf(x), 10), fallback), on = its.reduce((o, y) => ((o[y.date] ||= []).push(y), o), {}), near = (d, n) => (on[addDays(d, n)] || []);
+    const y = its.filter((z) => z.date >= today && z.date <= addDays(mondayOf(x), 6) && isStr(z) && !isLegs(z) && groupOf(z) && !hisOwn(p, z) && !(z.date === today && liftedOn(acts, today)) && !near(z.date, 1).some(isKey) && !near(z.date, -1).some(isLegs) && !near(z.date, 1).some(isLegs) && !threeLegs(on, z.date))
+      .sort((a, b) => near(b.date, 0).some(isKey) - near(a.date, 0).some(isKey) || a.date.localeCompare(b.date))[0];
+    if (!y) return; dealAs(p, y, 'lower');
+  }
+}
 // The longest each muscle group waits, from the last three weeks to three weeks ahead.
 function waits(p, { today, fallback, acts = {}, last = {} }) {
   const end = addDays(today, 21), from = addDays(today, -21), out = {}, on = {};
@@ -906,7 +920,7 @@ function tidySkip(p, day, { today, fallback, acts, from = today, back = false })
     const main = (y) => isStr(y) && !!groupOf(y), other = { push: 'pull', pull: 'push' };
     const two = can.find((y) => main(y) && on(y.date).some((z) => z !== y && main(z))); if (two) { seen.add(two.id); p.edits[two.id] = { ...(p.edits[two.id] || {}), removed: true, pin: true }; continue; }
     const one = (y) => isKey(y) && y.kind !== 'swim' && !/^brick/.test(y.role || ''), key2 = can.find((y) => one(y) && byForge(p.edits[y.id] || {}) && on(y.date).some((z) => z !== y && one(z))); if (key2) { seen.add(key2.id); p.edits[key2.id] = { ...(p.edits[key2.id] || {}), removed: true, pin: true }; continue; }
-    const legs = can.find((y) => isLegs(y) && (on(addDays(y.date, 1)).some(isKey) || by(y).some(isLegs)));
+    const legs = can.find((y) => isLegs(y) && ((!back && on(addDays(y.date, 1)).some(isKey)) || by(y).some(isLegs)));      // (back: the week's own layout around a hitch can have legs there)
     if (legs) { seen.add(legs.id); const near = by(legs).map(groupOf); as(legs, half[near.includes('push') && !near.includes('pull') ? 'pull' : near.includes('pull') ? 'push' : 'pull']); continue; }
     const same = can.find((y) => { const g = groupOf(y); return other[g] && by(y).some((z) => groupOf(z) === g) && !by(y).some((z) => groupOf(z) === other[g]); });
     // (Brought back, and a leg day of this week was trained as upper body meanwhile: legs, where they fit.)
@@ -1207,6 +1221,8 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   const later = (x) => !re.unflip?.length && p.skip?.[x] < today, ctx = (x) => ({ today, fallback, acts, last, ...(later(x) ? { from: [mondayOf(x), addDays(today, 1)].sort()[1] } : {}) });
   for (const x of re.flip || []) if (nearSkip(x, today)) { const c = ctx(x); tidySkip(p, x, c); evenUpper(p, x, c); tidySkip(p, x, c); }
   for (const x of re.unflip || []) if (nearSkip(x, today)) tidySkip(p, x, { today, fallback, acts, back: true });
+  for (const x of re.unflip || []) if (nearSkip(x, today)) keepLegs(p, x, p.comp.legs?.[x] || 0, { today, fallback, acts });
+  delete p.comp.legs;
   p.comp.where = whereOf(p, fallback, today);
   delete p.comp.tight;
   if (placeChanged(p, { today, fallback, raceDate })) p.comp.tight = today;      // nothing better today: looked at again tomorrow
