@@ -30,7 +30,7 @@ import * as CPS from './cpsignal.js';
 import * as RCP from './runcp.js';
 import * as RPC from './racepace.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-import { renderCalendar, setupSheet, noGoWhy } from './calendar.js';
+import { renderCalendar, setupSheet, noGoWhy, undoSkip } from './calendar.js';
 import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
@@ -3796,6 +3796,7 @@ const didLegsTxt = (item) => (item.legsDid && item.auto && !P.legsItem(item) ? `
 // Swapped after a missed strength day: the freshest muscles go first (plan.js redeal).
 function dealtTxt(item) {
   const d = P.dealtFor(gym.planState(), item);
+  if (d && P.skipped(gym.planState(), d)) return `You skipped ${P.parse(d).toLocaleDateString([], { weekday: 'long' })}, so the plan changed: the freshest muscles go first. `;
   return d ? `You missed strength on ${P.parse(d).toLocaleDateString([], { weekday: 'long' })}, so the plan changed: the freshest muscles go first. ` : '';
 }
 function strengthWhy(focus, date = P.iso()) {
@@ -4178,16 +4179,10 @@ function addStrengthSheet() {
   const isStr = (i) => i.kind === 'gym' || i.kind === 'tonal';
   const legsF = (f) => /lower|Legs/.test(f || '');
   const KEY = { L: 'long ride', brickB: 'long ride', runL: 'long run', runQ: 'race-pace run', runI: 'run intervals', Q: 'quality ride' };
-  // Suggestion: the least-trained area this week, and no legs the day before a key cardio session.
-  const suggest = (day, where) => {
-    const wk = P.itemsIn(pl, from, P.addDays(from, 6), settings.location).filter(isStr);
-    const n = { legs: wk.filter((i) => legsF(i.focus)).length, push: wk.filter((i) => /push|Push|upper|full|Full/.test(i.focus || '')).length, pull: wk.filter((i) => /pull|Pull|^upper$|full|Full/.test(i.focus || '')).length };
-    const keyNext = on(P.addDays(day, 1)).find((i) => KEY[i.role]);
-    let k = n.pull <= n.push ? 'pull' : 'push';
-    if (!keyNext && n.legs < 2) k = 'legs';
-    const id = where === 'gym' ? { pull: 'pull', push: 'push', legs: 'lowerB' }[k] : { pull: 'Pull', push: 'Push', legs: 'Legs' }[k];
-    return { id, why: keyNext ? `${KEY[keyNext.role]} the next day, so upper body` : n.legs < 2 ? 'legs only twice this week' : `${k} is the least trained this week` };
-  };
+  // Suggestion: the freshest muscles by that day that aren't planned or trained right around it (P.freshOrder).
+  const fresh = {}, order = (day) => (fresh[day] ||= freshFor(day));
+  const suggest = (day, where) => { const o = order(day).find((x) => !x.why) || order(day)[0]; return { id: where === 'gym' ? { pull: 'pull', push: 'push', legs: 'lowerB' }[o.g] : FRESH_TONAL[o.g], why: freshWhy(o, true) }; };
+  const inOrder = (day, where) => { const L = ADD_FOCUS[where], at = (id) => { const k = order(day).findIndex((o) => (where === 'gym' ? FRESH_GYM[o.g].includes(id) : FRESH_TONAL[o.g] === id)); return k < 0 ? 9 : k; }; return L.map((x, i) => ({ x, i })).sort((a, b) => at(a.x[0]) - at(b.x[0]) || a.i - b.i).map(({ x }) => { const o = order(day)[at(x[0])]; return [...x, o?.why || '']; }); };
   const st = { day: null, where: null, focus: null, min: 45 };
   const draw = (b) => {
     const tg = (x, v) => (x === v ? 'on' : '');
@@ -4199,7 +4194,7 @@ function addStrengthSheet() {
         <div class="seg small as-where"><button class="${tg(st.where, 'gym')}" data-where="gym">Gym</button><button class="${tg(st.where, 'tonal')}" data-where="tonal">Tonal</button></div>
         ${st.where === 'tonal' && loc === 'hitch' ? '<div class="fine as-warn">Tonal is at home — this day is offshore.</div>' : ''}
         <div class="pg-sub">Focus</div>
-        <div class="list as-focus">${ADD_FOCUS[st.where].map(([id, name, txt]) => `<button class="card hcard ${tg(st.focus, id)}" data-focus="${id}"><b>${esc(name)}</b>${id === sug.id ? ` <span class="as-sug">Suggested — ${esc(sug.why)}</span>` : ''}<div class="meta">${esc(txt)}</div></button>`).join('')}</div>
+        <div class="list as-focus">${inOrder(st.day, st.where).map(([id, name, txt, why]) => `<button class="card hcard ${tg(st.focus, id)}" data-focus="${id}"><b>${esc(name)}</b>${id === sug.id ? ` <span class="as-sug">Suggested — ${esc(sug.why)}</span>` : ''}<div class="meta">${esc(txt)}${why ? `, ${esc(why)}` : ''}</div></button>`).join('')}</div>
         <div class="pg-sub">Length</div>
         <div class="chips">${[30, 45, 60].map((m) => `<button class="chip ${tg(st.min, m)}" data-min="${m}">${m} min</button>`).join('')}</div>
         ${legsF(st.focus) && on(P.addDays(st.day, 1)).some((i) => KEY[i.role]) ? `<div class="fine as-warn">Heads-up: the ${KEY[on(P.addDays(st.day, 1)).find((i) => KEY[i.role]).role]} is the next day — legs may be heavy for it.</div>` : ''}`;
@@ -4605,7 +4600,8 @@ function renderToday() {
   // No cardio on a run-race day: offer the ride (or missed run) that fits.
   const CARD = (k) => k === 'bike' || k === 'run' || k === 'swim';
   const noCardio = !raceDay && !nogo && !P.isNoGo(pl, P.iso(), settings.location) && runWeek(pl) && !planned.some(({ item }) => CARD(item.kind)) && !extra.some((a) => CARD(a.kind));
-  const sug = nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
+  const skip = nogo && P.skipped(pl, P.iso());
+  const sug = skip ? [] : nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
   if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under Plan.';
   else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
@@ -4626,7 +4622,8 @@ function renderToday() {
         <div class="sl-b">${rp ? `<div class="race-why">${esc(rp)}</div>` : ''}${x.why ? `<div class="why">${x.why}</div>` : ''}<div class="meta">${x.meta}</div>${x.pic || ''}
           <div class="actions">${x === first ? '' : `<button class="btn primary" ${x.btn}>${x.go}</button>`}${more(x.item.id)}${CAL}${x.alt || ''}</div></div></details>`;
     }).join('')}
-    ${nogo ? `<div class="today-nogo">${plain('–', 'No training planned', `Day off: ${esc(noGoWhy(pl, P.iso(), settings.location)).toLowerCase()}. This week’s sessions are on the other days. If you do have time, these fit best:`, sugs())}</div>`
+    ${skip ? `<div class="today-nogo">${plain('–', 'Skipped today', 'The rest of the plan has moved around it.', `<button class="linkbtn" data-unskip>Undo</button>`)}</div>`
+    : nogo ? `<div class="today-nogo">${plain('–', 'No training planned', `Day off: ${esc(noGoWhy(pl, P.iso(), settings.location)).toLowerCase()}. This week’s sessions are on the other days. If you do have time, these fit best:`, sugs())}</div>`
     : sug.length ? `<div class="today-cardio">${plain('+', rundown(rd) && !rd.manual ? 'Rest, or an easy spin' : sug.length > 1 ? 'Room for one of these' : 'Room for a ride', 'No cardio today', sugs())}</div>`
     : slots.length || raceDay ? '' : plain('–', 'Nothing planned', 'Rest')}
     ${note ? `<div class="note">${note}</div>` : ''}`;
@@ -4638,6 +4635,7 @@ function renderToday() {
   const begin = (x) => { if (x.item.kind === 'tonal') tonalSheet(x.item); else if (x.item.kind === 'gym') startPlanned(x.item); else if (x.item.kind === 'swim') swimSheet(workoutById(x.item.ref)); else { const w = workoutById(ui.todayRes[x.item.id]?.ref); if (w?.sport === 'run') chooseWhere(w, null); else if (w) openWorkout(w); } };
   renderWeek();
   el.querySelectorAll('[data-today-start]').forEach((b) => (b.onclick = () => { const w = workoutById(b.dataset.todayStart); if (w?.sport === 'run') chooseWhere(w, null); else openWorkout(w); }));
+  el.querySelector('[data-unskip]')?.addEventListener('click', () => undoSkip(P.iso(), calCtx));
   el.querySelectorAll('[data-today-cal]').forEach((b) => (b.onclick = () => openTab('calendar')));
   el.querySelectorAll('[data-feel]').forEach((b) => (b.onclick = (e) => {
     e.stopPropagation();
@@ -4877,7 +4875,16 @@ function describe(item) {
   return { kind: 'Tonal', name: r.pick ? r.pick.title : `${focus} session`, meta: r.pick ? `${r.pick.min} min · ${focus}` : `${focus}${item.minutes ? ` · about ${item.minutes} min` : ''} · coach-led class picked on the day`, why: r.why };
 }
 
-function planOptions(kind, loc, date) {
+// Korey: "Says built by freshest first but when you pull up to build legs is first when it should be push". Every list of
+// strength focuses is in the order the plan would pick for that day (P.freshOrder), and says why.
+function freshFor(date, skip = null) {
+  const t = P.iso();
+  return P.freshOrder(gym.planState(), date || t, { today: t, fallback: settings.location, acts: actsByDate(P.addDays(t, -21), t), last: lastTrained(t), skip });
+}
+const freshWhy = (o, first) => o.why || (first ? (o.days < 60 ? `freshest, ${o.days} days since the last one` : 'freshest') : '');
+const FRESH_GYM = { legs: ['lowerA', 'lowerB', 'lower'], push: ['push'], pull: ['pull'] };
+const FRESH_TONAL = { legs: 'Legs', push: 'Push', pull: 'Pull' };
+function planOptions(kind, loc, date, item = null) {
   if (kind === 'swim') return T.SWIM_IDS.map((id) => { const w = T.resolve(id); return { name: w.name, meta: `${w.meters.toLocaleString()} m · about ${w.minutes} min`, patch: { kind: 'swim', ref: id } }; });
   if (kind === 'bike' || kind === 'run') {
     let list = LIBRARY.filter((w) => w.sport === kind);
@@ -4888,9 +4895,12 @@ function planOptions(kind, loc, date) {
   }
   if (kind === 'gym') {
     const prof = P.shiftOn(gym.planState(), date || P.iso()) === 'nights' ? 'nights' : 'days';
-    return gym.SPLIT_KEYS.map((k) => ({ name: gym.splitLabel(k), meta: 'Built from your gym equipment', patch: { kind, focus: k, profile: prof } }));
+    const order = freshFor(date, item?.id), keys = [...order.flatMap((o) => FRESH_GYM[o.g]), 'upper', 'full'], best = order.find((o) => !o.why);
+    const said = (k) => { const o = order.find((x) => FRESH_GYM[x.g].includes(k)); return o ? freshWhy(o, o === best) : ''; };
+    return [...keys.filter((k) => gym.SPLIT_KEYS.includes(k)), ...gym.SPLIT_KEYS.filter((k) => !keys.includes(k))].map((k) => ({ name: gym.splitLabel(k), meta: `Built from your gym equipment${said(k) ? ` · ${said(k)}` : ''}`, patch: { kind, focus: k, profile: prof } }));
   }
-  return Object.keys(P.TONAL_FOCUS).map((g) => ({ name: `${g} session`, meta: gym.tonalMine(g) ? 'Tonal · built by Forge with rests' : 'Tonal · coach-led class', patch: { kind: 'tonal', focus: g } }));
+  const order = freshFor(date, item?.id), best = order.find((o) => !o.why), said = (g) => { const o = order.find((x) => FRESH_TONAL[x.g] === g); return o ? freshWhy(o, o === best) : ''; };
+  return [...order.map((o) => FRESH_TONAL[o.g]), 'Core'].map((g) => ({ name: `${g} session`, meta: `${gym.tonalMine(g) ? 'Tonal · built by Forge with rests' : 'Tonal · coach-led class'}${said(g) ? ` · ${said(g)}` : ''}`, patch: { kind: 'tonal', focus: g } }));
 }
 
 // No-go day (travel / shift swap / offshore Tuesday): nothing is planned, but if Korey has time these fit best —
@@ -5004,11 +5014,12 @@ const calCtx = {
   loads: loadsBetween,
   acts: doneByDate,
   describe,
-  options: (kind, loc, date) => planOptions(kind, loc, date),
+  options: (kind, loc, date, item) => planOptions(kind, loc, date, item),
   noGoSuggest,
   onStart: startPlanned,
   onOpenAct: (a) => openActivity(a.h, a.tonal),
-  sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
+  sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m, act, first) => toast(m, act, first),
+  redraw: () => { renderToday(); renderCalendarTab(); },
   onChange: () => { syncLocationToPlan(); checkPlan(); renderToday(); renderCalendarTab(); renderPlanSettings(); },
 };
 function renderCalendarTab() {

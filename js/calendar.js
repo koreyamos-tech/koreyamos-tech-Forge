@@ -59,11 +59,32 @@ export function renderCalendar(root, ctx) {
       save(P.resetFrom(C.plan(), today, { acts: C.acts(P.addDays(today, -14), today), fallback: C.fallback() })); C.toast('Plan reset from today on');
     } else if (c === 'item') itemSheet(items.find((x) => x.id === t.dataset.id));
     else if (c === 'add') addSheet(t.dataset.date);
+    else if (c === 'skip') skipDay(t.dataset.date);
+    else if (c === 'unskip') undoSkip(t.dataset.date);
     else if (c === 'act') { const a = (acts[t.dataset.date] || [])[+t.dataset.i]; if (a) C.onOpenAct(a); }
   };
 }
 
 function save(p) { C.setPlan(p); C.onChange(); }
+// Korey: "add a button to skip day on calendar. And adjust plan accordingly". One tap: the day is off, the plan is laid out
+// around it (P.skipDay, then the plan check), and the message says where things went, with Undo. The same Undo stays on the day.
+let last = null;      // { date, before, after }: undone exactly as long as nothing else changed since
+export function skipDay(date, ctx) {
+  if (ctx) C = ctx;
+  const before = C.plan(), today = P.iso(), acts = C.acts(today, today)[today] || [], did = new Set(date === today ? P.matchDay(P.itemsOn(before, today, C.fallback()), acts).planned.filter((x) => x.act).map((x) => x.item.id) : []);
+  save(P.skipDay(before, date, { today }));
+  const p = structuredClone(C.plan()), name = (y) => plain2(C.describe(y).name || P.sessionName(y)), said = P.skipSaid(before, p, date, { today, fallback: C.fallback(), name, done: (y) => did.has(y.id) });
+  // The plan's log says it in one line (not also as a "new schedule").
+  p.comp = { ...(p.comp || {}), log: [{ at: today, text: said.text, skip: date }, ...(p.comp?.log || []).filter((x) => !x.skip && !(x.at === today && /^New schedule/.test(x.text)))].slice(0, 12) };
+  C.setPlan(p); last = { date, before, after: JSON.stringify(C.plan()) };
+  C.redraw(); C.toast(said.short, { label: 'Undo', fn: () => undoSkip(date) }, true);
+}
+export function undoSkip(date, ctx) {
+  if (ctx) C = ctx;
+  save(last?.date === date && last.after === JSON.stringify(C.plan()) ? last.before : P.unskipDay(C.plan(), date)); last = null;
+  C.toast(`${fmtDay(date, { weekday: 'long' })} is back in the plan`, null, true);
+}
+const plain2 = (t) => String(t || '').replace(/ · /g, ', ');
 // What a schedule change just moved (P.compensate's new notes), for the toast.
 function moved(seen) {
   const n = (C.plan().comp?.log || []).filter((x) => /^New schedule: /.test(x.text) && !seen.has(x.text)).map((x) => x.text.replace(/^New schedule: /, ''));
@@ -74,14 +95,15 @@ function moved(seen) {
 function compCard(plan, today) {
   const log = (plan.comp?.log || []).filter((x) => x.at >= P.addDays(today, -6));
   if (!log.length) return '';
-  const moved = log.filter((x) => P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
+  const moved = log.filter((x) => x.skip || P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
   const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
-  return `<div class="cal-comp"><b>Plan adjusted${log.some((x) => /^(New schedule|Plan fixed)/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
+  return `<div class="cal-comp"><b>Plan adjusted${log.some((x) => x.skip || /^(New schedule|Plan fixed)/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
     ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
 }
 const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');
 // Why a no-go day has nothing on it.
 export function noGoWhy(plan, date, fallback = C?.fallback?.()) {
+  if (P.skipped(plan, date)) return 'Skipped';
   const h = P.hitchOn(plan, date);
   if (!h && P.locationOn(plan, date, fallback) === 'hitch') return 'Offshore rest day';   // no hitch dates: the Offshore switch
   if (!h) return P.hitchOn(plan, P.addDays(date, 1)) ? 'Travel to work' : 'Travel home';
@@ -128,12 +150,13 @@ function dayHTML(date, today, byDate, acts, plan, ghosts, bar) {
       <span class="ci-n">✓ ${actName(a)}</span><span class="ci-k">${esc(P.KIND_LABEL[a.kind] || a.kind)}</span><span class="ci-m">${plain(a.meta)}</span></button>`);
   // A missed session the plan moved: a faded line where it was.
   const gone = (ghosts[date] || []).filter((it) => !planned.some((x) => x.item.id === it.id)).map((it) => `<div class="cal-it ghost"><span class="ci-n">${esc(isStrength(it) ? P.nameThen(plan, it, C.fallback()) : P.sessionName(it))}</span><span class="ci-k">${esc(P.KIND_LABEL[(isStrength(it) ? P.itemThen(plan, it, C.fallback()) : it).kind] || '')}</span><span class="ci-m">${date < today ? 'missed → ' : ''}moved to ${wd(it.date)}</span></div>`);
-  const empty = nogo && !rows.length ? `<div class="cal-rest nogo">${esc(noGoWhy(plan, date))}, no training planned${past ? '' : '. + adds one if you have time'}</div>`
+  const skip = P.skipped(plan, date), day = fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' });
+  const empty = skip ? (rows.length ? '' : `<div class="cal-rest nogo">${past ? 'Skipped' : 'Skipped, nothing planned'}</div>`) : nogo && !rows.length ? `<div class="cal-rest nogo">${esc(noGoWhy(plan, date))}, no training planned${past ? '' : '. + adds one if you have time'}</div>`
     : !rows.length && !extras.length && !gone.length ? `<div class="cal-rest">${past ? '—' : 'Rest'}</div>` : '';
   return `<div class="cal-day ${off ? 'off' : ''} ${nogo ? 'nogo' : ''} ${isToday ? 'today' : ''} ${past ? 'past' : ''}">
     <div class="cal-d"><b>${P.parse(date).getDate()}</b><span>${isToday ? 'Today' : fmtDay(date, { weekday: 'short' })}</span></div>
     <div class="cal-its">${rows.join('')}${gone.join('')}${extras.join('')}${empty}</div>
-    ${past ? '<span></span>' : `<button class="cal-add" data-c="add" data-date="${date}" aria-label="Add a workout on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}">+</button>`}
+    ${past ? '<span></span>' : `<div class="cal-acts"><button class="cal-add" data-c="add" data-date="${date}" aria-label="Add a workout on ${day}">+</button>${race ? '' : skip ? `<button class="cal-skip on" data-c="unskip" data-date="${date}" aria-label="Undo skipping ${day}">Undo</button>` : (nogo && !rows.length) || (isToday && !planned.some((x) => !x.act)) ? '' : `<button class="cal-skip" data-c="skip" data-date="${date}" aria-label="Skip ${day}">Skip</button>`}</div>`}
     <div class="cal-bar">${bar(date)}</div>
   </div>`;
 }
@@ -153,7 +176,7 @@ function itemSheet(item) {
   const d = C.describe(item);
   const today = P.iso();
   const loc = P.locationOn(C.plan(), item.date, C.fallback());
-  const opts = C.options(item.kind, loc, item.date);
+  const opts = C.options(item.kind, loc, item.date, item);
   const canStart = item.date <= P.addDays(today, 0) && item.date >= P.addDays(today, -1);
   C.sheet(`<div class="tag">${esc(d.kind)} · ${fmtDay(item.date, { weekday: 'long', month: 'short', day: 'numeric' })}${loc === 'hitch' ? ' · offshore' : ''}</div>
     <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}${item.madeUp && item.madeUp !== item.date ? `<br>Made up for the session you missed on ${fmtDay(item.madeUp, { weekday: 'long' })}.` : item.noGoFrom && !item.moved && P.isNoGo(C.plan(), item.noGoFrom, C.fallback()) ? `<br>Moved off ${fmtDay(item.noGoFrom, { weekday: 'long' })} (${esc(noGoWhy(C.plan(), item.noGoFrom).toLowerCase())}).` : item.noGoSwap && !item.moved && P.isNoGo(C.plan(), item.noGoSwap, C.fallback()) ? `<br>Moved a day earlier: with ${fmtDay(item.noGoSwap, { weekday: 'long' })} off, the run goes first on fresh legs and the quality ride the day after.` : item.noGoSpace && !item.moved && P.isNoGo(C.plan(), item.noGoSpace, C.fallback()) ? `<br>Moved later in the week: with ${fmtDay(item.noGoSpace, { weekday: 'long' })} off, the run intervals moved up a day, so this run moves too — two hard runs back to back would cost both.` : ''}</div>
@@ -179,11 +202,11 @@ function addSheet(date) {
   const loc = P.locationOn(C.plan(), date, C.fallback());
   const kinds = [...P.strengthOptions(C.plan(), loc), 'bike', 'run', ...(loc === 'home' ? ['swim'] : [])];
   const nogo = P.isNoGo(C.plan(), date, C.fallback());
-  const sug = nogo ? C.noGoSuggest(date) : [];
+  const off = P.skipped(C.plan(), date), sug = nogo && !off ? C.noGoSuggest(date) : [];
   const render = (kind) => {
     const opts = C.options(kind, loc, date);
     return `<h2>Add on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
-      ${nogo ? `<div class="desc">${esc(noGoWhy(C.plan(), date))} — a no-go day, so nothing is planned. If you have time, these fit best:</div>
+      ${off ? '<div class="desc">You skipped this day. What you add here is on top: the rest of the plan stays as it is.</div>' : nogo ? `<div class="desc">${esc(noGoWhy(C.plan(), date))} — a no-go day, so nothing is planned. If you have time, these fit best:</div>
       <div class="list cal-opts">${sug.map((o, i) => `<button class="card wcard sug" data-sug="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div><div class="gym-l">Or pick anything</div>` : ''}
       <div class="seg small" id="cal-kind">${kinds.map((k) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${P.KIND_LABEL[k]}</button>`).join('')}</div>
       ${P.strengthOptions(C.plan(), loc).length ? '' : `<div class="desc">Strength is switched off ${loc === 'hitch' ? 'offshore' : 'at home'} — turn it on under Offshore dates &amp; equipment.</div>`}

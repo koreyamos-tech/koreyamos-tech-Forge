@@ -856,7 +856,10 @@ summary.fc-title { min-height: 48px; }
 .cal-it.ghost { opacity: .8; }
 .cal-rest { color: var(--mute); padding: 6px 0; }
 .cal-bar { align-self: end; }
-.cal-add { align-self: center; width: 44px; height: 44px; color: var(--mute); font-size: 26px; font-weight: 400; line-height: 1; }
+.cal-acts { align-self: center; display: grid; justify-items: center; }
+.cal-add, .cal-skip { width: 44px; height: 44px; color: var(--mute); font-size: 26px; font-weight: 400; line-height: 1; }
+.cal-skip { font-size: 14px; font-weight: 500; }
+.cal-skip.on { color: var(--ember); }
 
 /* ---------------------------------------------------------------- Body */
 .bh { position: relative; margin: calc(-66px - var(--safe-t)) -20px 0; padding: calc(66px + var(--safe-t)) 20px 0; min-height: calc(560px + var(--safe-t)); display: flex; flex-direction: column; }
