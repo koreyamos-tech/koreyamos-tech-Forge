@@ -221,7 +221,8 @@ function weekAuto(plan, mon, fallback, depth = 3) {
   const open = days.filter((d) => !blocked.includes(d));
   // A skipped day's sessions only go to days still ahead when he skipped it (and so does what they push out of its place).
   const own = ownPicks(plan), floor = new Map(blocked.filter((d) => skipped(plan, d)).flatMap((d) => queue.filter((y) => y.date === d).map((y) => [y.id, plan.skip[d]])));
-  const openFor = (y) => (floor.has(y.id) ? open.filter((d) => d >= floor.get(y.id)) : open);
+  // (A long run not less than 5 days after last week's: it would only be an easy run, longAgain.)
+  const openFor = (y) => (floor.has(y.id) ? open.filter((d) => d >= floor.get(y.id) && !(y.role === 'runL' && dayNum(d) - dayNum(mon) < 4)) : open);
   // The days either side of the week, for the back-to-back rules (next Monday also gets a no-go Tuesday's key sessions).
   const prevSun = addDays(mon, -1), nextMon = addDays(mon, 7), nextTue = addDays(mon, 8);
   // (A day skipped in another week changes that week, not this one.)
@@ -878,12 +879,12 @@ function waits(p, { today, fallback, acts = {}, last = {} }) {
 // Placed, picked or changed by Korey himself.
 const hisOwn = (p, y) => { const e = p.edits[y.id] || {}; return !y.auto || !!e.picked || (!!(e.focus || e.date) && !byForge(e) && !e.pin); };
 // Another muscle group for a strength day because of a skipped one; what was dealt before is kept for when it comes back.
-const dealAs = (p, y, v, asBy) => { const { as: a, asBy: b, asOld, focus, ...e } = p.edits[y.id] || {}, o = asOld || (a && !SKIP_AS.test(b || '') ? { as: a, asBy: b } : null); p.edits[y.id] = { ...e, as: v, asBy, ...(o ? { asOld: o } : {}) }; };
+const dealAs = (p, y, v, asBy) => { const { as: a, asBy: b, asOld, focus, ...e } = p.edits[y.id] || {}, o = asOld || (a && !SKIP_AS.test(b || '') ? { as: a, asBy: b } : null); p.edits[y.id] = asBy ? { ...e, as: v, asBy, ...(o ? { asOld: o } : {}) } : { ...e, as: v }; };
 // Push and pull shared out over the coming two weeks' upper-body days, so neither waits long after a skipped day (legs stay).
-function evenUpper(p, day, { today, fallback, acts = {}, last = {} }) {
+function evenUpper(p, day, { today, fallback, acts = {}, last = {}, from = today }) {
   if (p.tri === false) return;
   const end = addDays(today, 21), all = itemsIn(p, addDays(today, -21), end, fallback).filter(isStr), at = { push: [], pull: [] };
-  const free = all.filter((y) => (y.date > today || (y.date === today && !liftedOn(acts, today))) && y.date <= addDays(today, 13) && !hisOwn(p, y) && at[groupOf(y)]).slice(0, 7), N = dayNum;
+  const free = all.filter((y) => y.date >= from && (y.date > today || (y.date === today && !liftedOn(acts, today))) && y.date <= addDays(today, 13) && !hisOwn(p, y) && at[groupOf(y)]).slice(0, 7), N = dayNum;
   if (free.length < 2) return;
   for (let x = addDays(today, -21); x <= today; x = addDays(x, 1)) { const got = (acts[x] || []).filter((a) => a.kind === 'gym' || a.kind === 'tonal'); if (got.length) for (const g of new Set(got.some((a) => a.groups?.length) ? got.flatMap((a) => a.groups || []) : all.filter((y) => y.date === x).map(groupOf))) at[g]?.push(N(x)); }
   for (const g of ['push', 'pull']) if (!at[g].length) at[g].push(last[g] && last[g] < today ? Math.max(N(last[g]), N(today) - 21) : N(today) - 7);
@@ -894,20 +895,23 @@ function evenUpper(p, day, { today, fallback, acts = {}, last = {} }) {
   for (let c = 0; c < 1 << free.length; c++) { const t = cost(c) + bits(c ^ now) * 1.5; if (t < best.t - 1e-9) best = { c, t }; }
   free.forEach((y, k) => { const g = (best.c >> k) & 1 ? 'pull' : 'push'; if (g !== groupOf(y)) dealAs(p, y, g === 'push' ? 'upper2' : 'upper', `${day}:skip!`); });
 }
-function tidySkip(p, day, { today, fallback, acts }) {
+function tidySkip(p, day, { today, fallback, acts, from = today, back = false }) {      // from: nothing before it changes; back: the day is in the plan again (no tag)
   if (p.tri === false) return;
-  const asBy = `${day}:skip!`, end = addDays(today, 11), half = { push: 'upper2', pull: 'upper' };
+  const asBy = back ? undefined : `${day}:skip!`, end = addDays(today, 11), half = { push: 'upper2', pull: 'upper' };
   const mine = (y) => hisOwn(p, y), as = (y, v) => dealAs(p, y, v, asBy);
   const seen = new Set();
   for (let n = 0; n < 12; n++) {
     const its = itemsIn(p, addDays(today, -1), addDays(end, 1), fallback).filter((y) => y.date >= today || doneOn(p, y.id, y.date, acts, fallback)), on = (x) => its.filter((y) => y.date === x), by = (y) => [...on(addDays(y.date, -1)), ...on(addDays(y.date, 1))];
-    const can = its.filter((y) => y.date >= today && y.date <= end && !mine(y) && !seen.has(y.id) && !doneOn(p, y.id, y.date, acts, fallback)).reverse();
+    const can = its.filter((y) => y.date >= from && y.date <= end && !mine(y) && !seen.has(y.id) && !doneOn(p, y.id, y.date, acts, fallback)).reverse();
     const main = (y) => isStr(y) && !!groupOf(y), other = { push: 'pull', pull: 'push' };
     const two = can.find((y) => main(y) && on(y.date).some((z) => z !== y && main(z))); if (two) { seen.add(two.id); p.edits[two.id] = { ...(p.edits[two.id] || {}), removed: true, pin: true }; continue; }
     const one = (y) => isKey(y) && y.kind !== 'swim' && !/^brick/.test(y.role || ''), key2 = can.find((y) => one(y) && byForge(p.edits[y.id] || {}) && on(y.date).some((z) => z !== y && one(z))); if (key2) { seen.add(key2.id); p.edits[key2.id] = { ...(p.edits[key2.id] || {}), removed: true, pin: true }; continue; }
     const legs = can.find((y) => isLegs(y) && (on(addDays(y.date, 1)).some(isKey) || by(y).some(isLegs)));
     if (legs) { seen.add(legs.id); const near = by(legs).map(groupOf); as(legs, half[near.includes('push') && !near.includes('pull') ? 'pull' : near.includes('pull') ? 'push' : 'pull']); continue; }
     const same = can.find((y) => { const g = groupOf(y); return other[g] && by(y).some((z) => groupOf(z) === g) && !by(y).some((z) => groupOf(z) === other[g]); });
+    // (Brought back, and a leg day of this week was trained as upper body meanwhile: legs, where they fit.)
+    const wk = same && back ? itemsIn(p, mondayOf(same.date), addDays(mondayOf(same.date), 6), fallback).filter((y) => isLegs(y) && (y.date >= today || doneOn(p, y.id, y.date, acts, fallback))).length : 9;
+    if (same && wk < 2 && !by(same).some(isLegs) && !on(addDays(same.date, 1)).some(isKey)) { seen.add(same.id); as(same, 'lower'); continue; }
     if (same) { seen.add(same.id); as(same, half[other[groupOf(same)]]); continue; }
     const hard = can.find((y) => HARD_INT(y) && [...by(y), ...on(y.date)].some((z) => z !== y && HARD_INT(z) && z.kind === y.kind));
     if (hard) { seen.add(hard.id); p.edits[hard.id] = { ...(p.edits[hard.id] || {}), removed: true, pin: true }; continue; }
@@ -1032,6 +1036,7 @@ function settle(p, { today, fallback, acts, raceDate }) {
   if (!lead && !same) for (const x of [addDays(today, -1), today]) for (const { item, act } of matchDay(itemsOn(p, x, fallback), acts[x] || []).planned) if (act && item.kind === 'run' && HARD_INT(item)) lead = item.id;
   const flip = Object.keys(p.skip || {}).filter((x) => skipped(p, x) && !skipped(old, x) && x >= today).sort(), unflip = Object.keys(old.skip || {}).filter((x) => !skipped(p, x) && x >= today).sort();
   // One brought back: the others are dealt again without it (unskipDay took their dealing off).
+  for (const [id, e] of Object.entries(p.edits)) if (e.removed && e.replacedBy && unflip.includes(id.split(':')[0])) { const { removed, replacedBy, ...b } = e; if (Object.keys(b).length) p.edits[id] = b; else delete p.edits[id]; }
   if (unflip.length) flip.push(...Object.keys(p.skip || {}).filter((x) => x >= today && nearSkip(x, today) && !flip.includes(x)).sort());
   if (flip.length) for (const m of loose) m.re.skip = true;
   return { loose, lead, notes, flip, unflip, fixed: sameDays([old, fb], [{ ...p, edits: old.edits }, fallback], today, end, ids) };
@@ -1172,7 +1177,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   if (notes.some((n) => /the plan adapts, freshest/.test(n))) for (let i = 0; i < notes.length; i++) notes[i] = notes[i].replace(/; leg days? (is|are) [^.;]+/, '');
   // A day skipped: the strength days around it are dealt again, by how long each muscle group has waited — never for fewer leg days.
   for (const x of re.flip || []) {
-    if (!nearSkip(x, today)) continue;
+    if (!nearSkip(x, today) || (!re.unflip?.length && p.skip?.[x] < today)) continue;
     const id = `${x}:skip`, q = redeal(p, { id, date: x, kind: 'tonal', focus: 'Legs', auto: true }, x, { today, fallback, raceDate, doneToday, acts, last }, 'age');
     const legs = (z) => itemsIn(z, today, addDays(mondayOf(x), 6), fallback).filter(isLegs).length;
     if (!q || legs(q.plan) < legs(p)) continue;
@@ -1198,7 +1203,10 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   const swapped = legsAgain(p, o);
   if (swapped.length) for (let i = 0; i < notes.length; i++) notes[i] = notes[i].replace(/; leg days? (is|are) [^.;]+/, '');      // where the legs were going to be
   notes.push(...swapped);
-  for (const x of re.flip || []) if (nearSkip(x, today)) { const c = { today, fallback, acts, last }; tidySkip(p, x, c); evenUpper(p, x, c); tidySkip(p, x, c); }
+  // (One skipped days ago that only now comes near: nothing before its own week changes any more.)
+  const later = (x) => !re.unflip?.length && p.skip?.[x] < today, ctx = (x) => ({ today, fallback, acts, last, ...(later(x) ? { from: [mondayOf(x), addDays(today, 1)].sort()[1] } : {}) });
+  for (const x of re.flip || []) if (nearSkip(x, today)) { const c = ctx(x); tidySkip(p, x, c); evenUpper(p, x, c); tidySkip(p, x, c); }
+  for (const x of re.unflip || []) if (nearSkip(x, today)) tidySkip(p, x, { today, fallback, acts, back: true });
   p.comp.where = whereOf(p, fallback, today);
   delete p.comp.tight;
   if (placeChanged(p, { today, fallback, raceDate })) p.comp.tight = today;      // nothing better today: looked at again tomorrow
@@ -1211,7 +1219,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   if (notes.some((n) => /^(New schedule|Plan fixed)/.test(n) && isChange(n))) p.comp.log = p.comp.log.filter((x) => !isChange(x.text));
   p.comp.log = [...notes.map((text) => ({ at: today, text })), ...p.comp.log].slice(0, 12);
   // A skipped day is looked at twice at once: a make-up it leaves unneeded shouldn't come off tomorrow.
-  if (re.flip?.length || re.unflip?.length) { const x = compensate(p, { today, fallback, acts, raceDate, phase, lookback, minutesOf, roomOf, raced, last }); for (const d of re.flip || []) if (nearSkip(d, today)) tidySkip(x.plan, d, { today, fallback, acts }); return { plan: x.plan, notes: [...notes, ...x.notes.filter((t) => !notes.includes(t))] }; }
+  if (re.flip?.length || re.unflip?.length) { const x = compensate(p, { today, fallback, acts, raceDate, phase, lookback, minutesOf, roomOf, raced, last }); for (const d of re.flip || []) if (nearSkip(d, today)) tidySkip(x.plan, d, ctx(d)); return { plan: x.plan, notes: [...notes, ...x.notes.filter((t) => !notes.includes(t))] }; }
   return { plan: p, notes };
 }
 // Hard sessions for the make-up spacing (research report "Workout intensity sequencing by race phase", S2/S4/P6):

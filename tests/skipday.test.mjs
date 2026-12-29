@@ -66,6 +66,14 @@ const skip = (x, d) => P.compensate(P.skipDay(x.p, d, { today: x.o.today }), x.o
   const no = P.normalize({ ...P.defaultPlan(), tri: false, since: '2026-12-01' }), no1 = P.compensate(no, { today: '2027-01-04', fallback: 'home', acts: {} }).plan, no2 = P.compensate(P.skipDay(no1, '2027-01-07', { today: '2027-01-04' }), { today: '2027-01-04', fallback: 'home', acts: {} }).plan; ok(isL(no2, '2027-01-05', '2027-01-24') >= isL(no1, '2027-01-05', '2027-01-24') - 1, 'the plain weekly pattern keeps its leg days');
   ok(!/oday|omorrow/.test(P.skipSaid(x.p, q1, '2027-01-05', { today: '2027-01-05', fallback: 'home' }).text), 'the log has weekdays, not “today”');
 }
+{ // A day brought back later: its easy ride too, and the leg day that was swapped; offshore the long run isn't lost; a far skip leaves today alone.
+  const x = lived('2027-01-05', { miss: (i, d) => d === '2027-01-03' && i.role === 'runL' }), a = skip(x, '2027-01-06'), b = P.compensate(P.unskipDay(a, '2027-01-06', { today: '2027-01-05', acts: x.acts, fallback: 'home' }), x.o).plan;
+  ok(names(x.p, '2027-01-06') === names(b, '2027-01-06'), `brought back on its own button: ${names(b, '2027-01-06') || 'nothing'} is there again`);
+  const h = lived('2027-01-04', { hit: ['2026-12-31', '2027-01-20'] }), q = skip(h, '2027-01-10'), L = P.itemsIn(q, '2027-01-04', '2027-01-11', 'home').find((i) => i.role === 'runL'); ok(!L || L.date >= '2027-01-08', `offshore, Sunday skipped: the long run ${L ? `on ${L.date}` : 'is let go'}, not midweek as an easy one`);
+  const f = lived('2027-01-10'), g = skip(f, '2027-01-19'); let z = g; const acts = structuredClone(f.acts); let same = true;
+  for (let d = '2027-01-10'; d <= '2027-01-15'; d = P.addDays(d, 1)) { const was = names(z, d); z = P.compensate(z, { ...f.o, today: d, acts }).plan; if (names(z, d) !== was) same = false; for (const it of on(z, d)) (acts[d] ||= []).push(act(it)); }
+  ok(same, 'a skip nine days ahead never changes what a day has on the day itself');
+}
 { // The order the lists have.
   const x = lived('2027-01-05'), o = { ...x.o, last: {} }, F = (d, e = {}) => P.freshOrder(x.p, d, { ...o, ...e });
   for (const d of ['2027-01-05', '2027-01-07', '2027-01-08', '2027-01-11']) ok(F(d)[0].g === G(on(x.p, d).find(isS))[0] && F(d)[0].why === 'already planned this day', `${d}: what the plan trains comes first (${F(d).map((y) => y.g).join(', ')})`);
