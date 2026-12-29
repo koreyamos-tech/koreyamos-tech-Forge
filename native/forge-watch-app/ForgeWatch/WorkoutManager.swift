@@ -457,6 +457,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             b.delegate = self
             session = s; builder = b
             reset()
+            if let n = notice { say(n) }      // what became of the last one: a few seconds more
             mode = m
             workout = w
             planCp = w == nil ? nil : ContextStore.shared.ctx.cp
@@ -491,7 +492,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
-        efP = []; efH = []; runStart = Date(); marks = []; owed = []; owedAt = nil; planCp = nil; savedAt = .distantPast; resumedAt = nil; notice = nil
+        efP = []; efH = []; runStart = Date(); marks = []; owed = []; owedAt = nil; planCp = nil; savedAt = .distantPast; resumedAt = nil
         timeOver = Carried(); distOver = Carried(); swimOver = Carried(); kcalOver = Carried(); awayFor = 0; bridging = nil; wrist = nil
         liftIdx = 0; liftDone = []; miss = nil; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
@@ -532,7 +533,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         mode = nil
     }
 
-    func pause() { if !holding { flushDistance(builder, upTo: Date()); session?.pause() } }
+    func pause() { if !holding { closeBridge(Date()); flushDistance(builder, upTo: Date()); session?.pause() } }
     func resume() { session?.resume() }
 
     // Treadmill run: Apple Health takes the pod's distance while it sends speed, the wrist's otherwise.
@@ -597,6 +598,20 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if let b = podBase, t >= b.total, t - b.total <= 7 * st.totalAt.timeIntervalSince(b.at) + 20 { strydDistance = b.dist + t - b.total }
         } else if gapSinceBase, let b = podBase, let d = PodTotal.settle(real: t - b.total, estimate: strydDistance - b.dist) { strydDistance = b.dist + d }
         podBase = (t, strydDistance, st.totalAt); gapSinceBase = false
+    }
+
+    // Back after a restart: the time away goes into the record, Health and the race pacer in one piece (also when he pauses or
+    // ends before the pod has spoken).
+    private func closeBridge(_ now: Date) {
+        guard bridging != nil else { return }
+        bridging = nil
+        let t = now.timeIntervalSince(runStart), e = elapsed
+        RunTrack.shared.bridge(to: t, dist: distance) { x in
+            let el = e - (t - x)
+            return self.steps.isEmpty || el >= self.total ? -1 : self.steps.lastIndex { $0.start <= el } ?? 0
+        }
+        flushDistance(builder, upTo: now)
+        _ = pacer?.tick(t: raceClock, raw: distance, p: nil)
     }
 
     // The Stryd distance since the last piece, as one Apple Health sample on the workout.
@@ -666,6 +681,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             restEnd = nil
         }
         if m == .run {
+            closeBridge(Date())
             summary = runNow(kcal: activeKcal(b))
             flushDistance(b, upTo: Date())
             Stryd.shared.stop()
@@ -770,16 +786,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if let v = paceSpeed { msg["speed"] = v }
             if let s = bridging {
                 // The pod has spoken, or 20 s are up: the time away goes into the record, Health and the race pacer in one piece.
-                if now.timeIntervalSince(s) >= 20 {
-                    bridging = nil
-                    let t = now.timeIntervalSince(runStart), e = elapsed
-                    RunTrack.shared.bridge(to: t, dist: distance) { x in
-                        let el = e - (t - x)
-                        return self.steps.isEmpty || el >= self.total ? -1 : self.steps.lastIndex { $0.start <= el } ?? 0
-                    }
-                    flushDistance(builder, upTo: now)
-                    _ = pacer?.tick(t: raceClock, raw: distance, p: nil)
-                }
+                if now.timeIntervalSince(s) >= 20 { closeBridge(now) }
             }
             if bridging != nil, race != nil {} else if race != nil { followRace(now: now, dt: dt, power: raw ?? power3) } else { followPlan(now: now, dt: dt) }
             // Second by second for the Strava file (map, splits, pace graph): wall-clock time since the start, so pauses
@@ -886,7 +893,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if toState == .ended || toState == .stopped { self.end(); return }
             self.paused = toState == .paused
             self.keepSoon()
-            if toState == .paused { self.podBase = nil }   // the pod counts on while he walks about in a pause
+            if toState == .paused { self.closeBridge(Date()); self.podBase = nil }   // the pod counts on while he walks about in a pause
             // Back from a pause: the next distance sample starts now, not across the pause.
             if toState == .running && self.strydHealth { self.healthAt = max(self.healthAt, Date()) }
         }
@@ -1571,7 +1578,14 @@ extension WorkoutManager {
     // MARK: finding it
     /// At every start of the app, and when watchOS says it started Forge again after a crash in a workout.
     func recover(relaunched: Bool = false) {
-        guard session == nil, runSession == nil, mode == nil, !recovering, LiveFile.there || relaunched else { return }
+        guard session == nil, runSession == nil, mode == nil, !recovering else { return }
+        if !LiveFile.there, !relaunched {
+            // Nothing on disk. Asked once, unseen: a session Apple still runs for Forge (it answered too late the last time) must not go on for ever.
+            store.recoverActiveWorkoutSession { s, _ in
+                DispatchQueue.main.async { if let s = s, self.session == nil, self.runSession == nil, self.mode == nil, !self.recovering { self.found(s, nil, tries: 0) } }
+            }
+            return
+        }
         recovering = true
         let found = LiveFile.load(), n = found == nil ? 0 : LiveFile.tried()
         let recent = relaunched || (found.map { Date().timeIntervalSince($0.0.at) < 6 * 3600 } ?? false)
@@ -1613,7 +1627,9 @@ extension WorkoutManager {
         #endif
         guard let (w, rows) = f else {
             // Nothing readable on disk: go on with what Apple Health has.
-            if LiveFile.there { LiveFile.setAside(); notice = "Forge couldn’t read back your last workout." }
+            let broken = LiveFile.there
+            if broken { LiveFile.setAside() }
+            defer { if broken { notice = "Forge couldn’t read back your last workout."; if running { say(notice ?? "") } } }
             guard let s = s else { return }
             // A session with nothing recorded, or one that was finished a moment ago (Apple can still hand it back): only closed.
             if live, let from = s.associatedWorkoutBuilder().startDate, !LiveFile.closed(from) { resumeBare(s) } else { s.end() }

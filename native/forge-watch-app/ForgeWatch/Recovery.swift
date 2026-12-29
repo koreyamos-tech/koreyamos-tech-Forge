@@ -70,7 +70,7 @@ struct Carried {
     init() {}
     mutating func total(_ v: Double) -> Double {
         guard was > 0 else { return v }
-        if let l = last { if add > 0, v - l >= max(15, 0.8 * was) { add = 0 } } else { add = v < 0.5 * was ? was : 0 }
+        if let l = last { if add > 0, v - l >= max(15, 0.8 * was) || (v >= 0.8 * was && v - l >= max(15, 0.3 * was)) { add = 0 } } else { add = v < 0.5 * was ? was : 0 }
         last = v
         return max(was, v + add)
     }
@@ -162,6 +162,9 @@ enum Demo {
     static let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     static let args: [String] = {
         let a = ProcessInfo.processInfo.arguments, f = docs.appendingPathComponent("demo.args")
+        #if !targetEnvironment(simulator)
+        return a      // never from a file on a real watch
+        #else
         if a.contains("-live") { try? a.dropFirst().joined(separator: " ").write(to: f, atomically: true, encoding: .utf8); return a }
         // (No start by hand yet: a demo.args put into the test build itself.)
         guard let old = (try? String(contentsOf: f, encoding: .utf8)) ?? Bundle.main.url(forResource: "demo", withExtension: "args").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else { return a }
@@ -169,6 +172,7 @@ enum Demo {
         if let i = b.firstIndex(of: "-live"), i + 1 < b.count { b[i + 1] = "none" }
         for k in ["-endAt", "-crashAt"] { if let i = b.firstIndex(of: k), i + 1 < b.count { b[i + 1] = "-1" } }
         return a + b
+        #endif
     }()
     /// Started again by watchOS: the workout is ended and kept after a while (`-finish s`, 90), so no session is left behind.
     static let again = !ProcessInfo.processInfo.arguments.contains("-live")
