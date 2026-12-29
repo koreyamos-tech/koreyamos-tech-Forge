@@ -1258,6 +1258,11 @@ extension WorkoutManager {
                 if n == 12 { say("an older state") ; l.n = 3000; PhoneLink.shared.demoState(json(l)) }
                 if n == 13 { say("a newer state"); let id = l.id; self.end(); l.n = 4000; l.ended = true; PhoneLink.shared.demoState(json(l)); self.liftSummary = nil; l = LiftWorkout(id: "w2", name: "Next", mins: 30, exercises: ex, sets: l.sets); self.startLift(l); l = LiftWorkout(id: id, name: "Old", mins: 30, exercises: ex, sets: l.sets, mirror: true) }
                 if n == 16 { l.n = 5000; PhoneLink.shared.demoState(json(l)) }
+                if n == 14 {
+                    let o = NextSet.Weights(step: 5, min: 5, max: 100, list: []), k = NextSet.Weights(step: 9, min: 0, max: .infinity, list: [18, 26, 35, 44, 53, 62, 70])
+                    let go = { (o: NextSet.Weights, w: Double, d: Double) -> Double in let n = o.near(w, d > 0 ? 1 : -1); return (n - w) * d > 0.01 ? n : o.step(w, d > 0 ? 1 : -1) }
+                    Demo.log("AGAIN crown 47.5 up \(go(o, 47.5, 1)) down \(go(o, 47.5, -1)), 50 up \(go(o, 50, 1)) down \(go(o, 50, -1)), 100 up \(go(o, 100, 1)), 5 down \(go(o, 5, -1)), kettlebell 18 up \(go(k, 18, 1)), 62 up \(go(k, 62, 1)), 20 up \(go(k, 20, 1)) down \(go(k, 20, -1))")
+                }
                 if n == 17 { say("next workout, old session's state comes: still \(self.lift?.id ?? "-")"); self.end() }
                 if n < 18 { return }
             }
@@ -1383,7 +1388,9 @@ extension WorkoutManager {
     func bumpWeight(_ dir: Double, haptic: Bool = true) {
         guard var s = liftSet, let ex = liftExercise(s), !ex.bw else { return }
         let old = s.w
-        s.w = ex.weights.step(s.w, dir > 0 ? 1 : -1)      // the next weight there is (kettlebells, the lightest and heaviest dumbbell)
+        // The next weight there is (kettlebells, the lightest and heaviest dumbbell); from one in between (47.5), the nearest on that side.
+        let o = ex.weights, n = o.near(s.w, dir > 0 ? 1 : -1)
+        s.w = (n - s.w) * dir > 0.01 ? n : o.step(s.w, dir > 0 ? 1 : -1)
         liftSets[liftIdx] = s
         carry(e: s.e, from: liftIdx, warm: s.isWarm) { if $0.w == old { $0.w = s.w } }
         lastLocalEdit = Date(); tellEdits(e: s.e)
@@ -1615,7 +1622,12 @@ extension WorkoutManager {
         if !LiveFile.there, !relaunched {
             // Nothing on disk. Asked once, unseen: a session Apple still runs for Forge (it answered too late the last time) must not go on for ever.
             store.recoverActiveWorkoutSession { s, _ in
-                DispatchQueue.main.async { if let s = s, self.session == nil, self.runSession == nil, self.mode == nil, !self.recovering { self.found(s, nil, tries: 0) } }
+                DispatchQueue.main.async {
+                    guard let s = s, self.session == nil, self.runSession == nil, self.mode == nil, !self.recovering else { return }
+                    let b = s.associatedWorkoutBuilder()
+                    // Only one that has just begun is still his workout; an old one would open with hours on its clock.
+                    if let from = b.startDate, Date().timeIntervalSince(from) < 900 { self.found(s, nil, tries: 0) } else { s.end(); b.discardWorkout() }
+                }
             }
             return
         }
