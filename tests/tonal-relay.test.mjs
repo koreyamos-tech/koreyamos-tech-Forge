@@ -10,6 +10,10 @@ let S, calls;
 globalThis.fetch = async (u, o = {}) => {
   u = String(u); const m = o.method || 'GET', p = u.replace('https://api.tonal.com/v6', ''), j = (x, status = 200) => new Response(JSON.stringify(x), { status }), body = o.body ? JSON.parse(o.body) : null;
   calls.push([m, p, body]);
+  if (/auth0|oauth|login\.|tonal\.auth/.test(u)) return S.auth ? j({ error: 'x', error_description: S.auth === 429 ? 'too many' : 'wrong' }, S.auth) : j({ id_token: 'tok', refresh_token: 'r' });
+  if (S.auth && !u.includes('/movements')) return j({}, 401);
+  if (S.listDown > 0 && p === '/user-workouts' && m === 'GET') { S.listDown--; return j({}, 503); }
+  if (S.oneDown && /^\/user-workouts\/\w+$/.test(p) && m === 'GET') return j({}, 503);
   if (p === '/movements') return j(MOVES);
   if (p === '/user-workouts/estimate') { const rs = body.filter((r) => r.movementId === 'r0'); if (S.level === 'no' && rs.some((r) => r.prescribedResistanceLevel != null)) return j({ message: 'bad set' }, S.code || 400); if (S.warmless && body.some((r, i) => r.movementId === 'r0' && body[i - 1].warmUp)) return j({ message: 'bad round' }, 400); if (S.down) return j({}, 503); if (S.refuse) return j({ message: 'no' }, 400); return j({ duration: body.reduce((t, r) => t + (r.movementId === 'r0' && S.deaf ? 0 : r.prescribedDuration || r.prescribedReps * 4), 0) }); }
   if (p === '/user-workouts' && m === 'GET') return j(S.db);
@@ -46,4 +50,10 @@ r = await send({ deleted: [{ id: 'w9', title: 'Forge Legs A, Dec 29', sets: [] }
 for (const [q, m] of [[{ ...W, title: 'Legs' }, 'only Forge’s titles'], [{ ...W, blocks: [] }, 'no empty workout'], [{ ...W, blocks: [{ id: 'old', sets: 3, reps: 5, rest: 60 }] }, 'no retired move'], [{ ...W, blocks: [{ id: 'sq', sets: 99, reps: 5, rest: 60 }] }, 'nothing out of range']]) { r = await send({}, q); ok(!r.ok && r.status === 400 && !S.db.length && r.error, m); }
 r = await send({}, { ...W, dry: true }); ok(r.dry && r.counted && !S.db.length, 'a trial saves nothing');
 { S = { db: [] }; calls = []; const x = await worker.fetch(new Request('https://r.test/tonal/workout', { method: 'POST', body: '{}' }), env, {}); ok(x.status === 401 && !calls.length, 'no key, no Tonal'); }
+// Sign-in refused or throttled: asked once, not once per way of writing a rest.
+for (const code of [401, 403, 429]) { r = await send({ auth: code }, W); const n = calls.filter(([, p]) => !p.startsWith('/')).length; ok(!r.ok && r.code === 'auth' && n <= 2 && !S.db.length && (code === 429 ? /limiting sign-ins/ : /didn’t accept the sign-in/).test(r.error), `sign-in ${code}: ${n} tries at it, and it says so`); }
+// His list can't be read for a moment: nothing new is made, so nothing is there twice.
+const mineW = { id: 'w1', title: W.title, sets: [], createdAt: new Date().toISOString() };
+r = await send({ db: [{ ...mineW }], listDown: 2 }, { ...W, id: 'w1' }); ok(!r.ok && r.code === 'down' && S.db.length === 1 && !S.db[0].sets.length, 'his list can’t be read: nothing made, send it again'); r = await send({ db: [{ ...mineW }], listDown: 1 }, { ...W, id: 'w1' }); ok(r.ok && r.id === 'w1' && S.db.length === 1, 'one hiccup: asked again, the same workout');
+r = await send({ db: [{ ...mineW }], oneDown: true }, { ...W, id: 'w1' }); ok(!r.ok && r.code === 'down' && S.db.length === 1, 'the workout itself can’t be read: no copy “(2)”');
 console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);

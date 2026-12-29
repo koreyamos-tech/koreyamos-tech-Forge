@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-14', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-15', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -279,7 +279,8 @@ async function signIn(env) {
     const why = r.status === 429 || /too many|blocked/i.test(e.error_description || '') ? 'Tonal is limiting sign-ins right now — Forge keeps your last data and retries later'
       : r.status === 403 || r.status === 401 ? 'Tonal rejected the login — check TONAL_EMAIL / TONAL_PASSWORD in Cloudflare' : `Tonal sign-in failed (${r.status})`;
     if (KV) ctx_put(KV, 'tonal:authLog', { at: new Date().toISOString(), ok: false, how, status: r.status, error: e.error || null, description: (e.error_description || '').slice(0, 160) });
-    throw new Error(why);
+    // (Marked: nothing that asks Tonal several times in a row may go on signing in.)
+    throw Object.assign(new Error(why), { status: r.status === 429 || /limiting/.test(why) ? 429 : 401, auth: true });
   }
   const t = await r.json();
   const tok = { id_token: t.id_token, exp: jwtExp(t.id_token), refresh_token: t.refresh_token || saved?.refresh_token || null, at: new Date().toISOString(), how };
@@ -354,7 +355,7 @@ async function tonalWorkout(env, ctx, q) {
   const send = (method, path, body) => api(env, ctx, path, {}, { method, body }), estimate = async (rows) => +(await send('POST', '/user-workouts/estimate', rows))?.duration || null;
   // Ways Tonal may want a rest: with the resistance level its other timed moves carry, or plain seconds; and in case a rest can't
   // stand in a round with a warm-up set, none after the warm-up. The first one it takes is used.
-  const ways = [{}, { level: false }, { warmRest: false }, { level: false, warmRest: false }], refused = (e) => ({ error: e?.status >= 500 || !e?.status ? 'Tonal isn’t answering right now. Nothing was saved. Try again in a few minutes.' : 'Tonal refused this workout. Nothing was saved.', code: e?.status >= 500 || !e?.status ? 'down' : 'refused', detail: String(e?.message || '').slice(0, 300), status: 502 });
+  const ways = [{}, { level: false }, { warmRest: false }, { level: false, warmRest: false }], refused = (e) => (e?.auth ? { error: e.status === 429 ? 'Tonal is limiting sign-ins right now. Nothing was saved. Try again in an hour.' : 'Tonal didn’t accept the sign-in, so nothing was saved. Check the Tonal email and password in Cloudflare.', code: 'auth', status: 502 } : { error: e?.status >= 500 || !e?.status ? 'Tonal isn’t answering right now. Nothing was saved. Try again in a few minutes.' : 'Tonal refused this workout. Nothing was saved.', code: e?.status >= 500 || !e?.status ? 'down' : 'refused', detail: String(e?.message || '').slice(0, 300), status: 502 });
   let rows = null, secs = null, why = null, way = 0;
   const next = async () => { for (rows = null; way < ways.length && !rows; way++) { const x = tonalRows(bs, moves, rest, ways[way]); try { secs = await estimate(x); rows = x; } catch (e) { why = e; if (e.status === 401 || e.status === 429) return; } } };
   await next();
@@ -364,16 +365,19 @@ async function tonalWorkout(env, ctx, q) {
   const counted = secs != null && dry != null ? secs - dry >= 0.5 * restSum : null;
   if (q.dry) return { ok: true, dry: true, secs, without: dry, rests: asked.length, counted };
   let id = null, name = title;
-  const mine = async () => { const l = await soft(api(env, ctx, '/user-workouts', { 'pg-offset': '0', 'pg-limit': '100' })); return Array.isArray(l) ? l : []; };
+  // null: his list couldn't be read. Then nothing new is made (it could be there already).
+  const mine = async () => { for (let k = 0; k < 2; k++) { const l = await soft(api(env, ctx, '/user-workouts', { 'pg-offset': '0', 'pg-limit': '100' })); if (Array.isArray(l)) return l; } return null; };
+  const again = { error: 'Tonal isn’t answering right now. Send it again in a few minutes; it won’t be there twice.', code: 'down', status: 502 };
   // Into the one Forge sent before — by its id, or by its title (day and focus) when the answer to the first try got lost, so
   // sending again never makes a second one. (Tonal still answers for a workout he has deleted: only one on his list counts.)
-  const list = await mine(), young = (w) => !w.createdAt || Date.now() - Date.parse(w.createdAt) < 3 * 864e5, before = (q.id && list.find((w) => w.id === q.id)) || list.find((w) => w.title === title && young(w));
+  const list = await mine(); if (!list) return again;
+  const young = (w) => !w.createdAt || Date.now() - Date.parse(w.createdAt) < 3 * 864e5, before = (q.id && list.find((w) => w.id === q.id)) || list.find((w) => w.title === title && young(w));
   const tries = async (call) => { for (;;) { try { return await call(); } catch (e) { why = e; if (!(e.status === 400 || e.status === 422) || way >= ways.length) throw e; await next(); if (!rows) throw e; asked = rows.filter((r) => r.movementId === rest.id); restSum = asked.reduce((t, r) => t + r.prescribedDuration, 0); } } };
   if (before) {
-    const cur = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(before.id)}`));
+    let cur = null; try { cur = await api(env, ctx, `/user-workouts/${encodeURIComponent(before.id)}`); } catch (e) { if (e.auth) return refused(e); if (e.status !== 404 && e.status !== 410) return again; }
     if (cur && /^Forge /.test(cur.title || '')) {      // only ever one of Forge's own
       name = cur.title;
-      try { await tries(() => send('PUT', `/user-workouts/${encodeURIComponent(before.id)}`, { title: name, description: cur.description || '', coachId: cur.coachId || '00000000-0000-0000-0000-000000000000', level: cur.level || '', ...(cur.assetId ? { assetId: cur.assetId } : {}), sets: rows, createdSource: 'WorkoutBuilder' })); } catch (e) { return { ...refused(e), error: e.status >= 500 || !e.status ? 'Tonal isn’t answering right now. Send it again in a few minutes.' : 'Tonal refused the change. What you sent before is still there.' }; }
+      try { await tries(() => send('PUT', `/user-workouts/${encodeURIComponent(before.id)}`, { title: name, description: cur.description || '', coachId: cur.coachId || '00000000-0000-0000-0000-000000000000', level: cur.level || '', ...(cur.assetId ? { assetId: cur.assetId } : {}), sets: rows, createdSource: 'WorkoutBuilder' })); } catch (e) { if (e.auth) return refused(e); return { ...refused(e), error: e.status >= 500 || !e.status ? 'Tonal isn’t answering right now. Send it again in a few minutes.' : 'Tonal refused the change. What you sent before is still there.' }; }
       id = before.id;
     }
   }
@@ -384,7 +388,7 @@ async function tonalWorkout(env, ctx, q) {
       // No clear answer: looked up before it's called a failure.
       if (e.status && e.status < 500) return refused(e);
     }
-    id ||= (await mine()).find((w) => w.title === name)?.id || null;
+    id ||= (await mine() || []).find((w) => w.title === name)?.id || null;
     if (!id) return { error: 'Tonal gave no answer. Send it again in a few minutes; it won’t be there twice.', code: 'unknown', status: 502 };
   }
   const saved = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(id)}`)), sets = Array.isArray(saved?.sets) ? saved.sets : null;

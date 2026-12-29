@@ -8,6 +8,8 @@ import { EXERCISES, byId } from './exercises.js';
 // to look for by hand while Tonal's list isn't here. Lifts that aren't in here never come up on the Tonal.
 const M = (name, want, not = null) => ({ name, want, not });
 const ODD = /\b(iso(metric)?|hold|pulse|jump|hop|slam|explosive|aero|burpee|stretch|mobility|eccentric only)\b/i;
+// Two moves in one ("RDL to High Pull", "Lat Pulldown w/ Crunch") are never one of Forge's lifts.
+const TWO = /\bw\/|\bwith\b|\bto\b|\binto\b|\band\b|[+&]/i;
 export const WANT = {
   'bb-front-squat': M('Barbell Front Squat', [/barbell front squat/, /front squat/], /split|heel|press/),
   'db-goblet-squat': M('Goblet Squat', [/^goblet squat$/, /goblet squat/], /split|curtsy|press|heel|sumo|lateral|curl/),
@@ -23,7 +25,7 @@ export const WANT = {
   'bb-hip-thrust': M('Barbell Hip Thrust', [/barbell hip thrust/, /hip thrust/, /barbell (glute )?bridge/, /glute bridge/], /single|march|side|copenhagen|press|pullover|pillar|lateral/),
   'sl-hip-thrust': M('Single Leg Bridge', [/single.?leg.*(bridge|thrust)/], /press|pullover/),
   'bb-good-morning': M('Good Morning', [/good morning/]),
-  'cable-pull-through': M('Pull Through', [/pull ?-?through/]),
+  'cable-pull-through': M('Pull Through', [/pull ?-?through/], /plank/),
   'db-bulgarian': M('Bulgarian Split Squat', [/bulgarian/, /rear.?foot.?elevated|\brfe/], /barbell|press|\brow\b|curl/),
   'bb-bulgarian': M('Barbell Bulgarian Split Squat', [/barbell.*(bulgarian|rear.?foot|\brfe)/]),
   'bb-reverse-lunge': M('Barbell Reverse Lunge', [/barbell reverse lunge/]),
@@ -35,7 +37,7 @@ export const WANT = {
   'cable-kickback': M('Glute Kickback', [/(glute|hip).*kick ?back/, /standing hip extension/, /donkey kick/], /tricep/),
   'cable-hip-abd': M('Hip Abduction', [/hip abduction/]),
   'cable-hip-flex': M('Hip Flexion', [/hip flexion/, /knee drive/], /plank|lunge/),
-  'cable-leg-curl': M('Hamstring Curl', [/\b(hamstring|leg) curl/], /bridge|slider|ball|single/),
+  'cable-leg-curl': M('Hamstring Curl', [/\b(hamstring|leg) curl/], /bridge|slider|ball|single|walk/),
   'cable-leg-ext': M('Leg Extension', [/leg extension/]),
   'db-calf-raise': M('Single Leg Calf Raise', [/single.?leg.*calf raise/], /seated/),
   'bb-calf-raise': M('Standing Calf Raise', [/(barbell|standing).*calf raise/, /calf raise/], /seated|single/),
@@ -59,7 +61,7 @@ export const WANT = {
   'db-lateral': M('Lateral Raise', [/^(standing )?lateral raise$/, /lateral raise/], /single|lunge|bent|front/),
   'cable-lateral': M('Single Arm Lateral Raise', [/single.?arm.*lateral raise/], /lunge/),
   'cable-face-pull': M('Facepull', [/^(standing )?face ?-?pulls?$/, /face ?-?pull/], /press/),
-  'cable-reverse-fly': M('Reverse Fly', [/^(standing )?reverse fly$/, /reverse fly/, /rear delt/], /bent|single|lunge/),
+  'cable-reverse-fly': M('Reverse Fly', [/^(standing )?reverse fly$/, /reverse fly/, /rear delt/], /bent|single|lunge|\brow\b/),
   'db-bent-fly': M('Bent Over Reverse Fly', [/bent.?over.*(reverse fly|rear delt)/], /single/),
   'cable-er': M('External Rotation', [/external rotation/], /press|\brow\b/),
   'lat-pulldown': M('Seated Lat Pulldown', [/^(seated )?lat pull ?-?down$/, /(seated|wide).*pull ?-?down/, /lat pull ?-?down/], /straight|single|neutral|close|x-|alternating|reverse/),
@@ -71,7 +73,7 @@ export const WANT = {
   'cable-wide-row': M('Wide Grip Seated Row', [/wide.*(seated|cable) \brow\b/, /seated.*wide.*\brow\b/], /single|upright|bent|barbell/),
   'bb-row': M('Barbell Bent Over Row', [/barbell.*bent.?over \brow\b/, /barbell \brow\b/], /upright/),
   'db-bent-row': M('Bent Over Row', [/^(neutral |neutral grip )?bent.?over \brow\b$/, /bent.?over \brow\b/], /barbell|single|alternating/),
-  'cable-sa-row': M('Single Arm Row', [/(half kneeling|standing|split).*single.?arm.*\brow\b/, /single.?arm.*\brow\b/], /bent|bench|squat|lunge|rotation/),
+  'cable-sa-row': M('Single Arm Row', [/(half kneeling|standing|split).*single.?arm.*\brow\b/, /single.?arm.*\brow\b/], /bent|bench|squat|lunge|rotation|upright|high/),
   'db-row': M('Single Arm Bent Over Row', [/single.?arm.*bent.?over \brow\b/, /(bench|supported).*\brow\b/], /barbell|rotation/),
   'bb-curl': M('Barbell Biceps Curl', [/barbell.*curl/], /reverse|lunge|squat/),
   'db-curl': M('Biceps Curl', [/^(standing )?biceps? curl$/, /biceps? curl/], /barbell|hammer|single|reverse|squat|lunge|alternating/),
@@ -84,13 +86,13 @@ export const WANT = {
   'cable-pushdown': M('Triceps Extension', [/triceps? (push|press) ?-?down/, /^(standing |rope )?triceps? extension$/, /triceps? extension/], /overhead|lying|single|kneeling skull/),
   'bb-skull': M('Skull Crusher', [/skull ?-?crusher/], /single|press/),
   'db-kickback': M('Triceps Kickback', [/triceps? kick ?-?back/]),
-  'cable-crunch': M('Kneeling Crunch', [/(cable|kneeling|resisted|weighted).*crunch/], /reverse|side/),
+  'cable-crunch': M('Kneeling Crunch', [/(cable|kneeling|resisted|weighted).*crunch/], /reverse|side|bicycle|twist/),
   pallof: M('Pallof Press', [/^(standing |half kneeling )?pallof press$/, /pallof/], /squat|lunge|lateral/),
   woodchop: M('Rotational Chop', [/(rotational|standing|half kneeling).*chop/, /\bchop\b/], /lift/),
-  'hollow-hold': M('Hollow Body', [/hollow/]),
+  'hollow-hold': M('Hollow Body', [/^hollow body( hold)?$/, /^hollow hold$/], /rock/),
   plank: M('Plank', [/^(front |forearm )?plank$/, /^pillar bridge$/]),
   'side-plank': M('Side Plank', [/^(forearm )?side plank$/, /side plank/, /^lateral bridge$/], /\brow\b|rotation|clam/),
-  'dead-bug': M('Dead Bug', [/^dead ?-?bug$/, /dead ?-?bug/], /press|pull/),
+  'dead-bug': M('Dead Bug', [/^dead ?-?bug$/, /dead ?-?bug/], /press|pull|\brow\b/),
   'bird-dog': M('Bird Dog', [/^bird ?-?dog$/], /\brow\b/),
   'reverse-crunch': M('Reverse Crunch', [/reverse crunch/]),
   'russian-twist': M('Russian Twist', [/russian twist/]),
@@ -104,12 +106,15 @@ export const restMove = (list) => (list || []).find((m) => isRest(m) && norm(m.n
 export function matchMoves(list) {
   const out = {};
   if (!list?.length) { for (const [id, w] of Object.entries(WANT)) if (byId[id]) out[id] = { id: null, name: w.name }; return out; }
-  const free = list.filter((m) => m && m.id && m.name && !m.generic && !isRest(m) && !ODD.test(m.name)), taken = new Set();
+  const free = list.filter((m) => m && m.id && m.name && !m.generic && !isRest(m) && !TWO.test(m.name)), taken = new Set();
+  // A lift with weight needs a move on the machine: next to "Resisted Step Up" Tonal can have a plain "Step Up" with nothing in his
+  // hands. (Only when the list says so for enough of them.)
+  const says = free.filter((m) => m.on !== false).length >= 20;
   for (const [id, w] of Object.entries(WANT)) {
     if (!byId[id]) continue;
-    let best = null;
+    let best = null; const air = byId[id].load === 'bw' || id === 'russian-twist', hold = /hold|plank/.test(id);
     w.want.forEach((re, k) => { if (best) return;
-      const c = free.filter((m) => !taken.has(m.id) && re.test(norm(m.name)) && !(w.not && w.not.test(norm(m.name))));
+      const c = free.filter((m) => !taken.has(m.id) && (hold || !ODD.test(m.name)) && (air || !says || m.on !== false) && re.test(norm(m.name)) && !(w.not && w.not.test(norm(m.name))));
       best = c.sort((a, b) => a.name.split(/\s+/).length - b.name.split(/\s+/).length || a.name.length - b.name.length || a.name.localeCompare(b.name))[0] || null; });
     if (best) { out[id] = best; taken.add(best.id); }
   }
