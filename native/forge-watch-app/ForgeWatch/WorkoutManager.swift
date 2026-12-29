@@ -606,7 +606,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         healthAt = now
         guard d >= 1 else { return }
         healthDist = strydDistance
-        keepNow()       // on disk first: a stop right here must not give Health this piece twice
+        keepNow(wait: true)       // on disk first: a stop right here must not give Health this piece twice
         let q = HKQuantity(unit: .meter(), doubleValue: d)
         b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: from, end: now)]) { _, _ in }
     }
@@ -1527,7 +1527,7 @@ extension WorkoutManager {
 
     // MARK: keeping it
     fileprivate func keepSoon() { savedAt = .distantPast }       // with the next second
-    fileprivate func keepNow(all: Bool = false) {
+    fileprivate func keepNow(all: Bool = false, wait: Bool = false) {
         guard let b = builder ?? runBuilder, !holding else { return }
         savedAt = Date()
         // Going well since it was picked up: the next stop is a new one.
@@ -1557,7 +1557,7 @@ extension WorkoutManager {
         case .ride:
             w.mode = "ride"; w.feedSaves = feedSaves; w.feedLabel = feedLabel
         }
-        LiveFile.save(w, add: m == .run ? RunTrack.shared.unkept(all: all) : [])
+        LiveFile.save(w, add: m == .run ? RunTrack.shared.unkept(all: all) : [], wait: wait)
     }
     // Handed to the phone link, which puts it on disk on its next turn: only then does this copy go.
     fileprivate func done(_ start: Date) { DispatchQueue.main.async { LiveFile.clear(start) } }
@@ -1614,7 +1614,9 @@ extension WorkoutManager {
         guard let (w, rows) = f else {
             // Nothing readable on disk: go on with what Apple Health has.
             if LiveFile.there { LiveFile.setAside(); notice = "Forge couldn’t read back your last workout." }
-            if let s = s { if live { resumeBare(s) } else { s.end() } }
+            guard let s = s else { return }
+            // A session with nothing recorded, or one that was finished a moment ago (Apple can still hand it back): only closed.
+            if live, let from = s.associatedWorkoutBuilder().startDate, !LiveFile.closed(from) { resumeBare(s) } else { s.end() }
             return
         }
         // Already sent (Forge stopped right after): only Apple's side is still to be closed.

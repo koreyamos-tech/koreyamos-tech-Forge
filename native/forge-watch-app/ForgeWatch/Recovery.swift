@@ -84,7 +84,7 @@ enum LiveFile {
     private static let state = dir.appendingPathComponent("workout.json"), rows = dir.appendingPathComponent("rows.txt"), tries = dir.appendingPathComponent("tries")
     private static let closedKey = "forge.live.closed"
 
-    static func save(_ w: SavedWorkout, add: [[Double]]) {
+    static func save(_ w: SavedWorkout, add: [[Double]], wait: Bool = false) {
         let fresh = current != w.start
         current = w.start
         let enc = JSONEncoder()
@@ -101,6 +101,7 @@ enum LiveFile {
             }
             try? d.write(to: state, options: .atomic)
         }
+        if wait { q.sync {} }
     }
     private static func lines(_ a: [[Double]]) -> String { a.map { $0.map { "\($0)" }.joined(separator: ",") + "\n" }.joined() }
 
