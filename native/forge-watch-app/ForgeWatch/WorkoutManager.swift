@@ -583,7 +583,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let p = NSCompoundPredicate(andPredicateWithSubpredicates: [HKQuery.predicateForSamples(withStart: since, end: nil, options: .strictStartDate), mine])
         store.execute(HKStatisticsQuery(quantityType: walkRun, quantitySamplePredicate: p, options: .cumulativeSum) { _, s, _ in
             guard let m = s?.sumQuantity()?.doubleValue(for: .meter()) else { return }
-            DispatchQueue.main.async { if self.wrist?.since == since { self.wrist?.found = max(self.wrist?.found ?? 0, m) } }
+            DispatchQueue.main.async { if let x = self.wrist, x.since == since { self.wrist?.found = max(x.found, m) } }
         })
     }
 
