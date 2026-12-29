@@ -18,6 +18,22 @@ import { fractionFor, powerFor } from './runcp.js';
 export const MI = 1609.344;
 // Effort by how far into the race (fraction of the distance → factor on the average).
 export const SHAPE = [[0.1, 0.985], [0.7, 1], [0.9, 1.005], [1, 1.02]];
+// Three ways to run it (Korey, Dec 29 2026: "Add going for it, steady, and safe options and figure out pacing from those"):
+// how the effort is spread, and the finish time against the best his training says he can do (`time`). Going for it isn't a
+// fast start: that's what costs slower runners the second half. It's goal power from the first step with nothing kept back.
+export const WAYS = {
+  go: { time: 0.98, shape: [[0.1, 0.995], [0.8, 1], [1, 1.01]] },
+  steady: { time: 1.005, shape: SHAPE },
+  safe: { time: 1.03, shape: [[0.2, 0.97], [0.5, 0.99], [0.8, 1.01], [1, 1.03]] },
+};
+export const shapeOf = (way) => WAYS[way]?.shape || SHAPE;
+// A finish time to the 10 seconds (30 past an hour, a minute past two).
+export const roundTime = (s) => { const k = s >= 7200 ? 60 : s >= 3600 ? 30 : 10; return Math.round(s / k) * k; };
+// Each way's finish time, from what he can hold on the day (gain = how much stronger he's likely to be by then, 0.03 = 3%).
+export function waysFor({ dist, cp, tau = 60, eff }, gain = 0) {
+  const best = bestTime(dist, { cp: cp * (1 + gain), tau, eff }); if (!best) return null;
+  return Object.fromEntries(Object.entries(WAYS).map(([k, w]) => [k, roundTime(best * w.time)]));
+}
 export const BAND = 0.03;            // on target within ± 3%
 const CHASE = 1.04;                  // before the last fifth: at most this much over the plan to win time back
 const PRIOR = 300;                   // seconds of racing that weigh as much as his training speed-per-watt
@@ -25,10 +41,10 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 // The factor at a distance, and what scales the rest of the race so its average effort comes out right.
-export const shapeAt = (x) => (SHAPE.find(([to]) => x < to) || SHAPE[SHAPE.length - 1])[1];
-export function restNorm(x) {
+export const shapeAt = (x, sh = SHAPE) => (sh.find(([to]) => x < to) || sh[sh.length - 1])[1];
+export function restNorm(x, sh = SHAPE) {
   let from = clamp(x, 0, 0.999), w = 0, t = 0;
-  for (const [to, f] of SHAPE) { if (to <= from) continue; w += to - from; t += (to - from) / f; from = to; }
+  for (const [to, f] of sh) { if (to <= from) continue; w += to - from; t += (to - from) / f; from = to; }
   return t / w;
 }
 
@@ -65,24 +81,24 @@ export function checkGoal({ dist, goal, cp, tau = 60, eff }) {
   return { best: Math.round(best), need: Math.round(need), can: Math.round(can), ratio, verdict, pct: need / cp };
 }
 // The plan: watts by distance, and the clock at each mark (every km or mile, and the finish).
-export function planOf({ dist, goal, eff }, unit = MI) {
-  const avg = dist / goal / eff, n = restNorm(0);
-  const segs = SHAPE.map(([to, f], i) => ({ from: Math.round((i ? SHAPE[i - 1][0] : 0) * dist), to: Math.round(to * dist), w: Math.round(avg * f * n) }));
+export function planOf({ dist, goal, eff, way = null }, unit = MI) {
+  const sh = shapeOf(way), avg = dist / goal / eff, n = restNorm(0, sh);
+  const segs = sh.map(([to, f], i) => ({ from: Math.round((i ? sh[i - 1][0] : 0) * dist), to: Math.round(to * dist), w: Math.round(avg * f * n), v: avg * f * n * eff }));
   const marks = []; for (let m = unit; m < dist - 0.05 * unit; m += unit) marks.push(m); marks.push(dist);
-  return { avg: Math.round(avg), segs, splits: marks.map((m, i) => { const t = planTime(m, dist, goal); return { n: i + 1, m, t: Math.round(t), lap: Math.round(t - (i ? planTime(marks[i - 1], dist, goal) : 0)) }; }) };
+  return { avg: Math.round(avg), segs, splits: marks.map((m, i) => { const t = planTime(m, dist, goal, sh); return { n: i + 1, m, t: Math.round(t), lap: Math.round(t - (i ? planTime(marks[i - 1], dist, goal, sh) : 0)) }; }) };
 }
 // The clock the plan has at a distance.
-export function planTime(d, dist, goal) {
-  const x = clamp(d / dist, 0, 1), n = restNorm(0); let from = 0, t = 0;
-  for (const [to, f] of SHAPE) { if (x <= from) break; t += (Math.min(x, to) - from) / (f * n); from = to; }
+export function planTime(d, dist, goal, sh = SHAPE) {
+  const x = clamp(d / dist, 0, 1), n = restNorm(0, sh); let from = 0, t = 0;
+  for (const [to, f] of sh) { if (x <= from) break; t += (Math.min(x, to) - from) / (f * n); from = to; }
   return t * goal;
 }
 
 // ---------------------------------------------------------------- the race, second by second
 export class RacePacer {
   // steady = a practice at race pace: it keeps to the plan and never empties the tank.
-  constructor({ dist, goal, eff, cp, tau = 60, hrMax = 0, steady = false }) {
-    Object.assign(this, { dist, goal, eff0: eff, cp, tau, hrMax, steady });
+  constructor({ dist, goal, eff, cp, tau = 60, hrMax = 0, steady = false, way = null }) {
+    Object.assign(this, { dist, goal, eff0: eff, cp, tau, hrMax, steady, way, sh: shapeOf(way) });
     // Ahead of the plan: from here on what's left may be used (later the longer the race).
     this.open = dist <= 12000 ? 0.6 : dist <= 25000 ? 0.7 : 0.8;
     this.blind = 0; this.dWas = 0;                                       // metres covered while the pod was gone (no power for them)
@@ -98,7 +114,7 @@ export class RacePacer {
   get d() { return Math.min(this.dist, this.base + (this.raw - this.baseRaw) * this.scale); }
   // Metres per second per watt: his training, with what this race has shown so far (hills and wind even out over it).
   get eff() { return this.workT > 60 && this.work > 0 ? clamp((this.eff0 * PRIOR + (Math.max(0, this.d - this.blind) / this.work) * this.workT) / (PRIOR + this.workT), this.eff0 * 0.88, this.eff0 * 1.12) : this.eff0; }
-  planW(x) { return (this.dist / this.goal / this.eff) * shapeAt(x) * restNorm(0); }
+  planW(x) { return (this.dist / this.goal / this.eff) * shapeAt(x, this.sh) * restNorm(0, this.sh); }
   // The most he can average for the time still to run.
   hold(left) { return this.cpHeld + this.w / Math.max(left, 60); }
   // At a course marker (km or mile): the watch reads a little long (or short) — from here on it's corrected.
@@ -126,14 +142,16 @@ export class RacePacer {
     const x = d / this.dist, left = Math.max(0, this.dist - d), eff = this.eff;
     if (left <= 0) return this.out({ done: true, left: 0, gap: this.goal - t });
     const plan = this.planW(x), clock = this.goal - t;
-    const need = clock > 1 ? (left / clock / eff) * shapeAt(x) * restNorm(x) : Infinity;
+    const need = clock > 1 ? (left / clock / eff) * shapeAt(x, this.sh) * restNorm(x, this.sh) : Infinity;
     const can = this.hold(left / (eff * this.cpHeld));
     // A stretch goal gets its chance: up to 2.5% over what Forge thinks he can hold for the first 40%, unless today says no.
-    const top = x < 0.4 && !this.drops ? can * 1.025 : can;
+    // (Going for it: the goal's power all the way, up to 4.5% over, for as long as he holds it. The first time he can't, it's as
+    // for the others.)
+    const top = this.drops ? can : this.way === 'go' ? Math.max(can * 1.025, Math.min(plan, can * 1.045)) : x < 0.4 ? can * 1.025 : can;
     let aim;
     const run = this.mean(120, 0.8 * this.target, 60), blind = !this.recent.length;
     if (this.steady) aim = Math.min(plan, top);
-    else if (x >= 0.95) aim = can;                                // the last 5%: what's left
+    else if (x >= 0.95) aim = top;                                // the last 5%: what's left
     else if (x < 0.1) aim = Math.min(plan, top);                                       // never chase early
     else if (need <= plan) aim = x < this.open || blind ? Math.min(plan, Math.max(need, 0.985 * can)) : Math.max(Math.min(plan, can), Math.min(0.985 * can, plan * 1.03));   // ahead: keep the plan, late on use what's there (a safe goal stays a safe goal)
     else aim = Math.min(need, top, x < 0.8 ? plan * CHASE : Infinity);                 // behind: spread it over what's left
@@ -163,10 +181,10 @@ export class RacePacer {
     // less; without power, at his pace.
     const now = this.mean(120, 0.8 * this.target, 30), far = this.recent.length ? 0 : this.speed(120);
     // (His watts now belong to this part of the plan: the start is run a little under the average, the end over it.)
-    const v = now ? eff * Math.min(now / (shapeAt(x) * restNorm(x)), can) : far || eff * Math.min(this.target, can), proj = t + left / v;
+    const v = now ? eff * Math.min(now / (shapeAt(x, this.sh) * restNorm(x, this.sh)), can) : far || eff * Math.min(this.target, can), proj = t + left / v;
     this.best = t + left / (eff * top);                                 // the best finish still possible
     this.proj = t < 60 ? this.goal : this.proj + (proj - this.proj) * Math.min(1, dt / 20);
-    return this.out({ done: false, left, gap: planTime(d, this.dist, this.goal) - t });
+    return this.out({ done: false, left, gap: planTime(d, this.dist, this.goal, this.sh) - t });
   }
   mean(secs, floor = 0, least = 1) { let s = 0, n = 0; for (const [at, p] of this.recent) if (this.t - at < secs && p >= floor) { s += p; n++; } return n >= least ? s / n : null; }
   // Metres per second over the last `secs` (0: not enough yet).

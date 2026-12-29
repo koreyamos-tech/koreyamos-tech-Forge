@@ -53,7 +53,7 @@ export function chart(host, spec) {
   for (const s of series.filter((x) => x.kind !== 'bar')) {
     let d = '', pen = false;
     s.ys.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; pen = true; if (s.step && i < n - 1 && s.ys[i + 1] != null) d += `L${X(i + 1).toFixed(1)},${Y(v).toFixed(1)}`; });
-    svg.append(mk('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    svg.append(mk('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...(s.dash ? { 'stroke-dasharray': s.dash } : {}) }));
     if (s.dots) s.ys.forEach((v, i) => v != null && svg.append(mk('circle', { cx: X(i), cy: Y(v), r: 4, fill: s.color, stroke: 'var(--card)', 'stroke-width': 2 })));
   }
   // read-out: tap or drag

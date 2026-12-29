@@ -13,6 +13,7 @@ struct RacePlan: Codable, Hashable {
     var date: String? = nil   // race day, yyyy-mm-dd
     var unit: Double? = nil   // the course's markers: 1609.344 (miles) or 1000 (km)
     var rehearsal: Bool? = nil
+    var way: String? = nil    // go | steady | safe: how the effort is spread (nil = steady)
 }
 
 struct PacerOut {
@@ -28,7 +29,15 @@ struct PacerOut {
 }
 
 final class RacePacer {
-    static let shape: [(Double, Double)] = [(0.1, 0.985), (0.7, 1), (0.9, 1.005), (1, 1.02)]
+    typealias Shape = [(Double, Double)]
+    static let shape: Shape = [(0.1, 0.985), (0.7, 1), (0.9, 1.005), (1, 1.02)]
+    static func shapeOf(_ way: String?) -> Shape {      // racepace.js WAYS
+        switch way {
+        case "go": return [(0.1, 0.995), (0.8, 1), (1, 1.01)]
+        case "safe": return [(0.2, 0.97), (0.5, 0.99), (0.8, 1.01), (1, 1.03)]
+        default: return shape
+        }
+    }
     static let band = 0.03, chase = 1.04, prior = 300.0
 
     static func fraction(_ t: Double) -> Double {      // runcp.js fractionFor
@@ -44,20 +53,20 @@ final class RacePacer {
     }
     static func clamp(_ v: Double, _ a: Double, _ b: Double) -> Double { max(a, min(b, v)) }
     static func round(_ v: Double) -> Int { v.isFinite ? Int((v + 0.5).rounded(.down)) : 0 }
-    static func shapeAt(_ x: Double) -> Double { (shape.first { x < $0.0 } ?? shape[shape.count - 1]).1 }
-    static func restNorm(_ x: Double) -> Double {
+    static func shapeAt(_ x: Double, _ sh: Shape) -> Double { (sh.first { x < $0.0 } ?? sh[sh.count - 1]).1 }
+    static func restNorm(_ x: Double, _ sh: Shape) -> Double {
         var from = clamp(x, 0, 0.999), w = 0.0, t = 0.0
-        for (to, f) in shape { if to <= from { continue }; w += to - from; t += (to - from) / f; from = to }
+        for (to, f) in sh { if to <= from { continue }; w += to - from; t += (to - from) / f; from = to }
         return t / w
     }
-    static func planTime(_ d: Double, _ dist: Double, _ goal: Double) -> Double {
-        let x = clamp(d / dist, 0, 1), n = restNorm(0)
+    static func planTime(_ d: Double, _ dist: Double, _ goal: Double, _ sh: Shape) -> Double {
+        let x = clamp(d / dist, 0, 1), n = restNorm(0, sh)
         var from = 0.0, t = 0.0
-        for (to, f) in shape { if x <= from { break }; t += (min(x, to) - from) / (f * n); from = to }
+        for (to, f) in sh { if x <= from { break }; t += (min(x, to) - from) / (f * n); from = to }
         return t * goal
     }
 
-    let dist: Double, goal: Double, eff0: Double, cp: Double, tau: Double, hrMax: Double, steady: Bool, open: Double
+    let dist: Double, goal: Double, eff0: Double, cp: Double, tau: Double, hrMax: Double, steady: Bool, open: Double, sh: Shape, goAll: Bool
     private(set) var raw = 0.0, scale = 1.0, baseRaw = 0.0, base = 0.0
     private(set) var t = 0.0
     private var work = 0.0, workT = 0.0, w: Double
@@ -69,7 +78,8 @@ final class RacePacer {
     private var blind = 0.0, dWas = 0.0, trail: [(Double, Double)] = []
     private var drops = 0, dropAt = -1e9
 
-    init(dist: Double, goal: Double, eff: Double, cp: Double, tau: Double = 60, hrMax: Double = 0, steady: Bool = false) {
+    init(dist: Double, goal: Double, eff: Double, cp: Double, tau: Double = 60, hrMax: Double = 0, steady: Bool = false, way: String? = nil) {
+        sh = Self.shapeOf(way); goAll = way == "go"
         self.dist = dist; self.goal = goal; eff0 = eff; self.cp = cp; self.tau = tau; self.hrMax = hrMax; self.steady = steady
         open = dist <= 12000 ? 0.6 : dist <= 25000 ? 0.7 : 0.8
         w = tau * cp
@@ -78,14 +88,14 @@ final class RacePacer {
         proj = goal
         target = planW(0)
     }
-    convenience init(_ p: RacePlan) { self.init(dist: p.dist, goal: p.goal, eff: p.eff, cp: p.cp, tau: p.tau, hrMax: p.hrMax ?? 0, steady: p.rehearsal == true) }
+    convenience init(_ p: RacePlan) { self.init(dist: p.dist, goal: p.goal, eff: p.eff, cp: p.cp, tau: p.tau, hrMax: p.hrMax ?? 0, steady: p.rehearsal == true, way: p.way) }
 
     var d: Double { min(dist, base + (raw - baseRaw) * scale) }
     var eff: Double {
         guard workT > 60, work > 0 else { return eff0 }
         return Self.clamp((eff0 * Self.prior + (max(0, d - blind) / work) * workT) / (Self.prior + workT), eff0 * 0.88, eff0 * 1.12)
     }
-    func planW(_ x: Double) -> Double { (dist / goal / eff) * Self.shapeAt(x) * Self.restNorm(0) }
+    func planW(_ x: Double) -> Double { (dist / goal / eff) * Self.shapeAt(x, sh) * Self.restNorm(0, sh) }
     private func hold(_ left: Double) -> Double { cpHeld + w / max(left, 60) }
 
     /// At a course marker: the watch reads a little long or short — corrected from here on. False when he isn't near it.
@@ -114,13 +124,13 @@ final class RacePacer {
         let x = d / dist, left = max(0, dist - d), eff = self.eff
         if left <= 0 { return out(done: true, left: 0, gap: goal - t) }
         let plan = planW(x), clock = goal - t
-        let need = clock > 1 ? (left / clock / eff) * Self.shapeAt(x) * Self.restNorm(x) : Double.infinity
+        let need = clock > 1 ? (left / clock / eff) * Self.shapeAt(x, sh) * Self.restNorm(x, sh) : Double.infinity
         let can = hold(left / (eff * cpHeld))
-        let top = x < 0.4 && drops == 0 ? can * 1.025 : can
+        let top = drops > 0 ? can : goAll ? max(can * 1.025, min(plan, can * 1.045)) : x < 0.4 ? can * 1.025 : can
         var aim: Double
         let run = mean(120, 0.8 * target, 60), noPower = recent.isEmpty
         if steady { aim = min(plan, top) }
-        else if x >= 0.95 { aim = can }
+        else if x >= 0.95 { aim = top }
         else if x < 0.1 { aim = min(plan, top) }
         else if need <= plan { aim = x < open || noPower ? min(plan, max(need, 0.985 * can)) : max(min(plan, can), min(0.985 * can, plan * 1.03)) }
         else { aim = min(need, top, x < 0.8 ? plan * Self.chase : Double.infinity) }
@@ -148,10 +158,10 @@ final class RacePacer {
         offWas = s
         if off >= 6 || s == "hold" { state = s; if s == "hold" { off = 0 } }
         let now2 = mean(120, 0.8 * target, 30), far = recent.isEmpty ? speed(120) : 0
-        let v = now2.map { eff * min($0 / (Self.shapeAt(x) * Self.restNorm(x)), can) } ?? (far > 0 ? far : eff * min(target, can)), pr = t + left / v
+        let v = now2.map { eff * min($0 / (Self.shapeAt(x, sh) * Self.restNorm(x, sh)), can) } ?? (far > 0 ? far : eff * min(target, can)), pr = t + left / v
         best = t + left / (eff * top)
         proj = t < 60 ? goal : proj + (pr - proj) * min(1, dt / 20)
-        return out(done: false, left: left, gap: Self.planTime(d, dist, goal) - t)
+        return out(done: false, left: left, gap: Self.planTime(d, dist, goal, sh) - t)
     }
     private func mean(_ secs: Double, _ floor: Double = 0, _ least: Double = 1) -> Double? {
         var s = 0.0, n = 0.0

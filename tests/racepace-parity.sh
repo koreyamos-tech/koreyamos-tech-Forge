@@ -12,12 +12,15 @@ cat > "$D/races.txt" <<'TXT'
 3218.688 1336 0.01167 212 0 1 1 1609.344
 10000 3600 0.01167 212 0 0 1 1609.344
 10000 4140 0.01167 212 0 2 1.01 1609.344
+10000 3960 0.01167 212 185 0 1.01 1609.344 1
+10000 4180 0.01167 212 0 0 1.02 1609.344 2
+21097.5 9300 0.01167 212 183 0 1.01 1000 2
 TXT
 cat > "$D/j.mjs" <<JS
 import { RacePacer } from '$PWD/js/racepace.js';
 import { readFileSync } from 'fs';
 for (const line of readFileSync('$D/races.txt', 'utf8').trim().split('\\n')) {
-  const [dist, goal, eff, cp, hrMax, mode, long, unit] = line.split(' ').map(Number), P = new RacePacer({ dist, goal, eff, cp, tau: 60, hrMax, steady: mode === 1 }); let raw = 0, next = 1;
+  const [dist, goal, eff, cp, hrMax, mode, long, unit, way = 0] = line.split(' ').map(Number), P = new RacePacer({ dist, goal, eff, cp, tau: 60, hrMax, steady: mode === 1, way: [null, 'go', 'safe'][way] }); let raw = 0, next = 1;
   for (let t = 1; t < 30000; t++) {
     const base = dist / goal / eff, walk = t % 3000 > 1000 && t % 3000 < 1120, stop = t % 5000 > 2500 && t % 5000 < 2540, gone = mode === 2 || (t > 1500 && t < 1800);
     const w = stop ? 0 : walk ? 70 : Math.floor(base + 14 * Math.sin(t / 90) + 9 * Math.sin(t / 7) - (t > 2600 && t < 3000 ? 24 : 0) + 0.5); raw += w * eff * long;
@@ -33,7 +36,7 @@ let file = try! String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8
 var text = ""
 for line in file.split(separator: "\n") {
   let v = line.split(separator: " ").map { Double($0)! }, dist = v[0], goal = v[1], eff = v[2], mode = v[5], long = v[6], unit = v[7]
-  let P = RacePacer(dist: dist, goal: goal, eff: eff, cp: v[3], tau: 60, hrMax: v[4], steady: mode == 1); var raw = 0.0, next = 1
+  let P = RacePacer(dist: dist, goal: goal, eff: eff, cp: v[3], tau: 60, hrMax: v[4], steady: mode == 1, way: v.count > 8 ? [nil, "go", "safe"][Int(v[8])] : nil); var raw = 0.0, next = 1
   for i in 1..<30000 {
     let t = Double(i), base = dist / goal / eff, walk = i % 3000 > 1000 && i % 3000 < 1120, stop = i % 5000 > 2500 && i % 5000 < 2540, gone = mode == 2 || (i > 1500 && i < 1800)
     let bump = 14 * sin(t / 90) + 9 * sin(t / 7) - (i > 2600 && i < 3000 ? 24 : 0)

@@ -335,6 +335,7 @@ struct RaceStart: View {
         ScrollView {
             VStack(spacing: 8) {
                 Text(race.name).font(.headline)
+                if let way = ["go": "Going for it", "steady": "Steady", "safe": "Safe"][race.way ?? ""] { Text(way).font(.callout.weight(.semibold)).foregroundStyle(ice) }
                 Text("Goal \(fmtTime(race.goal)) · \(fmtPace(race.dist / race.goal)) /mi · about \(watts) W").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 StrydRow().padding(.vertical, 2)
                 Button { wm.startRun(nil, outdoor: true, race: race) } label: { Label("Race", systemImage: "flag.checkered") }.buttonStyle(IceButton())
