@@ -1054,7 +1054,7 @@ async function stravaManual(env, { name, sportType = 'WeightTraining', start, se
 
 // A new device starts with a blank plan of its own. However new it is, it never replaces one that has something in it (hitches, moves,
 // skipped days …): `born` tells two plans apart, a plan he emptied himself keeps its own.
-const blankPlan = (p) => !p || (!p.mix && ![p.edits, p.skip].some((x) => x && Object.keys(x).length) && !(p.added || []).length && !(p.hitches || []).length);
+const blankPlan = (p) => !p || (!p.mix && ![p.edits, p.skip, p.locOverride].some((x) => x && Object.keys(x).length) && !(p.added || []).length && !(p.hitches || []).length && !(p.past || []).length && !p.raced);
 const planLead = (a, b) => { const n = (a.planAt || 0) >= (b.planAt || 0) ? a : b, o = n === a ? b : a, id = (x) => x.plan?.born || x.plan?.since || ''; return blankPlan(n.plan) && !blankPlan(o.plan) && id(n) !== id(o) ? o : n; };
 // ---------------- Gym sync ----------------
 // Same rules as mergeState in js/gym/engine.js: sessions are unioned by id (newest edit wins),

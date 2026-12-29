@@ -1194,10 +1194,13 @@ async function shareFile(ride) {
 // ---------------------------------------------------------------- history
 // Everything you did: rides recorded in Forge plus Strava rides/runs (Stryd runs, outdoor rides).
 // Done by hand from the workout's page, until its Strava copy is there.
-// (Tapped in the evening, copied from the morning: the same day and kind is the same workout, one copy for one tap.)
+// (A tap is the workout of its kind that ended last before it, up to 18 hours: tapped in the evening for the morning's too. One copy for
+// one tap, and never one that has its own answer already.)
 const tapTwins = () => {
-  const sv = (strava.cached()?.activities || []), used = new Set(), out = new Map(), day = (t) => P.iso(new Date(t));
-  for (const h of MX.didActs()) { const a = sv.find((x) => !used.has(x.id) && x.sport === h.sport && (strava.sameWorkout(x, h) || day(x.startedAt) === day(h.startedAt))); if (a) { used.add(a.id); out.set(h.id, a); } }
+  const sv = (strava.cached()?.activities || []), said = new Set(fbState().filter((f) => f.feel !== 'skip').map((f) => f.key)), used = new Set(), out = new Map(), H1 = 36e5;
+  for (const h of MX.didActs().sort((x, y) => x.startedAt - y.startedAt)) {
+    const tap = h.startedAt + h.summary.secs * 1000, end = (x) => x.startedAt + (x.summary?.elapsed || x.summary?.secs || 0) * 1000;
+    const a = sv.filter((x) => !used.has(x.id) && !said.has(actKey(x)) && x.sport === h.sport && end(x) <= tap + H1 / 6 && end(x) >= tap - 18 * H1).sort((x, y) => end(y) - end(x))[0]; if (a) { used.add(a.id); out.set(h.id, a); } }
   return out;
 };
 const didEff = () => { const l = MX.didActs(); if (!l.length) return l; const t = tapTwins(); return l.filter((h) => !t.has(h.id)); };

@@ -95,8 +95,8 @@ async function relay(path, body) {
   if (!r.ok) throw new Error(`relay ${r.status}`);
   return r.json();
 }
-// (A new device reads before it writes: its first push is a pull.)
-async function push() { if (joining('gym')) { await pull(); return; } try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: applyEarly() }); } } catch (e) {} }
+// (A new device reads before it writes, however slow the relay: nothing goes out until it has read once.)
+async function push() { if (joining('gym')) { await pull(); if (joining('gym')) return; } try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: applyEarly() }); } } catch (e) {} }
 // Did the last pull reach the relay (or is there no relay)? Missed-session checks wait for it.
 let pullOkFlag = false;
 export const pullOk = () => pullOkFlag;
@@ -105,7 +105,7 @@ export async function pull() {
   try {
     const remote = await relay('/forge/gym');
     pullOkFlag = true;
-    if (!remote?.sessions) { if (remote) joined('gym'); if (applyEarly()) save({ sync: false }); if (state.sessions.length || state.profilesAt || state.planAt) push(); return false; }
+    if (!remote?.sessions) { if (remote) joined('gym'); if (applyEarly()) save({ sync: false }); if (remote && (state.sessions.length || state.profilesAt || state.planAt)) push(); return false; }      // (no relay set: nothing to send to)
     // The first time this device reads its relay: what's there already wins over what it was started with.
     if (joining('gym')) for (const [k, has] of [['planAt', remote.plan], ['prefsAt', remote.prefs], ['profilesAt', remote.profiles], ['activeAt', remote.activeProfile]]) if (has && remote[k]) state[k] = 0;
     joined('gym');
