@@ -44,7 +44,7 @@ export function buildPlan({ fatigue, readiness, tonalWorkouts, history, location
       .map((g) => ({ g, r: ready(g), d: daysSince(lastHit(g)) }))
       .filter((o) => o.r >= 80)
       .sort((a, b) => b.d - a.d || b.r - a.r);
-    if (opts.length) strength = { group: opts[0].g, reason: `${opts[0].g} muscles are ${opts[0].r}% ready${isFinite(opts[0].d) ? ` and were last trained ${Math.round(opts[0].d)} days ago` : ''}.` };
+    if (opts.length) strength = { group: opts[0].g, reason: `${opts[0].g} muscles are ${Math.round(opts[0].r)}% ready${isFinite(opts[0].d) ? ` and were last trained ${Math.round(opts[0].d)} days ago` : ''}.` };
     else strength = { group: 'Core', reason: 'Upper body is still recovering — core work keeps the day productive without digging deeper.' };
   }
   strength.pick = pickTonal(library?.[strength.group], tonalWorkouts, strength.light);

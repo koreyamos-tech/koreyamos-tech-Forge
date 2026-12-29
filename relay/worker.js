@@ -376,7 +376,8 @@ async function tonalWorkout(env, ctx, q) {
   if (before) {
     let cur = null; try { cur = await api(env, ctx, `/user-workouts/${encodeURIComponent(before.id)}`); } catch (e) { if (e.auth) return refused(e); if (e.status !== 404 && e.status !== 410) return again; }
     if (cur && /^Forge /.test(cur.title || '')) {      // only ever one of Forge's own
-      name = cur.title;
+      // (An earlier day's, not done, sent again for today: it gets today's name, unless another has it.)
+      name = cur.title.startsWith(title) || list.some((w) => w.id !== before.id && w.title === title) ? cur.title : title;
       try { await tries(() => send('PUT', `/user-workouts/${encodeURIComponent(before.id)}`, { title: name, description: cur.description || '', coachId: cur.coachId || '00000000-0000-0000-0000-000000000000', level: cur.level || '', ...(cur.assetId ? { assetId: cur.assetId } : {}), sets: rows, createdSource: 'WorkoutBuilder' })); } catch (e) { if (e.auth) return refused(e); return { ...refused(e), error: e.status >= 500 || !e.status ? 'Tonal isn’t answering right now. Send it again in a few minutes.' : 'Tonal refused the change. What you sent before is still there.' }; }
       id = before.id;
     }

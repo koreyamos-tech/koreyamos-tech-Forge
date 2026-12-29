@@ -1531,7 +1531,7 @@ function renderReady(err) {
   if (!settings.relayUrl || (!r && !err)) { card.hidden = true; return; }
   card.hidden = false;
   scheduleGate();
-  if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', String(err)); return; }
+  if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', /failed to fetch|load failed|networkerror/i.test(String(err)) ? 'No connection right now. It loads by itself once you’re online.' : String(err)); return; }
   // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
   const num = r.manual ? null : r.score;
   // A short night that holds the score down comes first; then whose sleep it is.
@@ -3937,7 +3937,9 @@ function syncRaceToPlan() {
 function triAnalysis() {
   const acts = allActivities().filter((a) => a.sport === 'bike' || a.sport === 'run' || a.sport === 'swim');
   const p = cyc().plan;
-  return { r: T.analyze(acts, { ftp: settings.ftp, cp: settings.cp, raceDate: p.event || null, raceName: p.eventName || '', raceType: raceType(), where: whereNow(), swimLevel: swimState().level, bias: T.feedbackBias(fbState()), toGo: fitMode() ? blockNow().toGo : null }), n: acts.length };
+  return { r: T.analyze(acts, { ftp: settings.ftp, cp: settings.cp, raceDate: p.event || null, raceName: p.eventName || '', raceType: raceType(), where: whereNow(), swimLevel: swimState().level, bias: T.feedbackBias(fbState()), toGo: fitMode() ? blockNow().toGo : null,
+    // (Intervals: a run with the jogs in never averages race pace.)
+    reps: (runCpRuns() || []).flatMap((x) => (x.at >= Date.now() - 42 * 864e5 ? x.reps || [] : [])) }), n: acts.length };
 }
 const raceLine = (r) => (r.weeksToGo != null ? `${r.weeksToGo} wk to ${esc(r.raceName || 'race day')} · ${T.PHASE_LABEL[r.phase]}` : 'Set your race date');
 // Which of this week's planned sessions work on a weak spot (Korey: weak spots with their own workout picks were
@@ -4438,7 +4440,7 @@ function renderRaceTab() {
     <div class="card focus">${checks.length ? checks.map((c) => checkHTML(c, true)).join('') : '<div class="fc-e">Nothing stands out — keep building.</div>'}</div>
     ${r.onTrack.length ? `<div class="card"><div class="fc-title">On track</div><div class="fc-e">${esc(r.onTrack.join(' · '))}</div></div>` : ''}` : `<div class="card"><div class="fc-e">Connect Strava in Settings to see how your training lines up with ${F ? 'the plan' : 'the race'}.</div></div>`}
     ${strengthWeekCard()}
-    ${F ? '' : `<div class="card">
+    ${F || (!RT.bike && raceSpec()?.ways) ? '' : `<div class="card">
       <div class="fc-title">Race-day starting points</div>
       ${RT.bike ? `<div class="rc-row"><div class="rc-n">Bike</div><div class="rc-d">${r.race.bike ? `<b>${r.race.bike[0]}–${r.race.bike[1]} W</b> · ${Math.round(RT.bike[0] * 100)}–${Math.round(RT.bike[1] * 100)}% of FTP ${settings.ftp} W` : 'Set your FTP'}</div></div>` : ''}
       ${RT.run ? `<div class="rc-row"><div class="rc-n">Run</div><div class="rc-d">${r.race.run ? `<b>${r.race.run[0]}–${r.race.run[1]} W</b> · ${Math.round(RT.run[0] * 100)}–${Math.round(RT.run[1] * 100)}% of CP ${settings.cp} W (Stryd)` : 'Set your CP'}</div></div>` : ''}
@@ -4955,7 +4957,7 @@ function describe(item) {
     return { kind: `Gym · ${gym.placeName(prof?.name || 'gym')}`, name: gym.splitLabel(r.focus || item.focus), meta: `${r.minutes || strengthMins(prof?.minutes || 45, item)} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
   }
   const focus = r.focus || item.focus;
-  if (r.mine || (item.date !== today && gym.tonalMine(focus))) return { kind: 'Tonal', name: gym.splitLabel(r.split || gym.tonalSplit(focus, item)), meta: `${r.minutes || Math.max(30, item.minutes || gym.tonalPrefs().minutes)} min · built by Forge with rests`, why: r.why };
+  if (r.mine || (item.date !== today && gym.tonalMine(focus))) return { kind: 'Tonal', name: gym.splitLabel(r.split || gym.tonalSplit(focus, item)), meta: `${r.minutes || Math.max(30, strengthMins(gym.tonalPrefs().minutes, item))} min · built by Forge with rests`, why: r.why };
   return { kind: 'Tonal', name: r.pick ? r.pick.title : `${focus} session`, meta: r.pick ? `${r.pick.min} min · ${focus}` : `${focus}${item.minutes ? ` · about ${item.minutes} min` : ''} · coach-led class picked on the day`, why: r.why };
 }
 
@@ -5449,7 +5451,8 @@ gym.init({
   // A place's settings changed on the Lift screen: today's card and the plan's minutes follow.
   // His own change on Lift isn't a new situation: the focus he picked for today stays with it.
   onPlace: () => { try { renderToday(); renderCalendarTab(); if (ui.gymFor) ui.gymFor = gymKey(); } catch (e) { console.warn(e); } },
-  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, movesErr: () => ui.movesErr || '', refresh: () => { ui.movesFresh = true; ui.movesAsked = false; tonalMoves(); }, send: (w) => tonal.sendWorkout(settings, w) } : null; },
+  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, movesErr: () => ui.movesErr || '', // (One Forge built and he did: under its name, or anything done on the Tonal that day.)
+    done: (b) => { const l = tonal.cached()?.workouts; return !l || l.some((w) => +new Date(w.start) >= b.at - 36e5 && (w.name === b.title || P.iso(new Date(w.start)) === P.iso(new Date(b.at)))); }, refresh: () => { ui.movesFresh = true; ui.movesAsked = false; tonalMoves(); }, send: (w) => tonal.sendWorkout(settings, w) } : null; },
   // A session started on the phone opens on the watch too and stays in step with it (native app only).
   mirrorLift: watchLink() ? { start: (state) => startWatchLift(state), sync: (state) => syncWatchLift(state) } : null,
   onChange: () => {

@@ -450,7 +450,9 @@ const liveBanner = () => `<div class="banner warn"><b>Workout in progress:</b> $
 // ---- Home = the Tonal: coach-led classes by focus and length (H.tonal from main.js), its own time and focus saved.
 // type: 'mine' = built by Forge with the rests in it (Korey, Dec 29 2026), 'class' = a coach's class.
 export const tonalPrefs = () => ({ minutes: 45, focus: 'auto', type: 'mine', built: [], ...(state.prefs.tonal || {}) });
-export const tonalSplit = (focus, item) => TB.splitFor(focus, item, tonalPrefs().built);
+// (The ones done before today: one only sent isn't last time's workout.)
+const doneBuilt = (day0 = new Date().setHours(0, 0, 0, 0)) => tonalPrefs().built.filter((b) => b.at < day0 && (!H?.tonal || H.tonal.done(b)));
+export const tonalSplit = (focus, item) => TB.splitFor(focus, item, doneBuilt());
 export const useTonalMine = () => saveTonal({ type: 'mine' });
 export const tonalMine = (focus) => tonalPrefs().type !== 'class' && !!TB.SPLITS[focus];
 function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPrefs(), ...patch } }; state.prefsAt = Date.now(); save(); }
@@ -458,12 +460,12 @@ function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPre
 let tb = null;      // { key, plan, split, map, note }
 function tonalPlan() {
   const pf = tonalPrefs(), t = H.tonal.today(), auto = pf.focus === 'auto' || !!ui.tday, focus = auto ? t.focus : pf.focus, item = auto ? t.item : null;
-  const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus, item, pf.built.filter((b) => b.at < day0)), minutes = Math.max(30, (auto && t.minutes) || pf.minutes);
+  const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus, item, doneBuilt(day0)), minutes = Math.max(30, (auto && t.minutes) || pf.minutes);
   const never = [...new Set([...(state.prefs.exclude || []), ...(pf.never || [])])], goal = goalOf(profile());
   const key = [split, minutes, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, ui.raceDate, goal].join('|');
   if (tb?.key === key) return tb;
   const map = TB.matchMoves(list), place = TB.place(minutes);
-  const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(pf.built, day0), prefs: { exclude: [...never, ...TB.without(map, split)] }, bodyLb: bodyLb(),
+  const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(doneBuilt(day0), day0), prefs: { exclude: [...never, ...TB.without(map, split)] }, bodyLb: bodyLb(),
     easy: auto && !!t.light, seed: `${today}tonal${ui.tseed || 0}`, raceDate: ui.raceDate });
   TB.fill(plan, minutes, map);
   return (tb = { key, plan, split, map, focus, minutes, why: auto ? t.why : '' });
@@ -471,18 +473,19 @@ function tonalPlan() {
 const tonalTitle = (split) => `Forge ${splitLabel(split).split(',')[0]}, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 function renderTonalMine(el) {
   const pf = tonalPrefs(), b = tonalPlan(), ls = TB.lines(b.plan, b.map), day0 = new Date().setHours(0, 0, 0, 0), n = splitLabel(b.split);
-  const sent = [...pf.built].reverse().find((x) => x.at >= day0 && x.split === b.split && x.id), same = sent && sent.sig === TB.sig(ls), ready = !!H.tonal.moves(), S = ui.tsend || {};
+  // One he sent for a day he then skipped or missed is still on his Tonal: sending today's puts it in that one's place, not next to it.
+  const last = [...pf.built].reverse(), sent = last.find((x) => x.at >= day0 && x.split === b.split && x.id), left = !sent && last.find((x) => x.id && x.at < day0 && x.at >= day0 - 6 * 864e5 && x.split === b.split && !H.tonal.done(x)), same = sent && sent.sig === TB.sig(ls), ready = !!H.tonal.moves(), S = ui.tsend || {};
   const total = Math.round(TB.secsOf(ls) / 60), reps = (l) => (l.secs ? `${l.secs} s` : `${l.reps}${l.uni ? ' a side' : ''}`);
   el.innerHTML = `
     <div class="lb-top"><h1 class="${n.length > 7 ? 'long' : ''}">${esc(n)}</h1><div>Built for your Tonal, about ${total} min with the rests</div></div>
     ${live ? liveBanner() : ''}
-    ${tonalFold(pf, b.focus)}
+    ${tonalFold(pf, b.focus, b.minutes)}
     ${b.why ? `<p class="fine">${esc(b.why)}</p>` : ''}
     ${ls.map((l, i) => `<details class="gp-item" ${fold('tn:' + l.ex)}><summary><b>${l.anchor ? '★ ' : ''}${esc(l.name)}</b><span>${l.sets} × ${reps(l)}</span><i class="w">rest ${TB.clock(l.rest)}</i>${CHEV}</summary><div class="gp-b">
       <div class="gp-s"><div class="stones">${Array.from({ length: l.sets }, () => stone(46)).join('')}</div><div>${l.warm ? `Warm-up first: ${l.secs ? reps(l) : `${TB.WARM.reps}${l.uni ? ' a side' : ''}`} at 60% of the weight, rest ${TB.clock(TB.WARM.rest)}.<br>` : ''}${l.sets} sets of ${reps(l)}, ${TB.clock(l.rest)} rest after each. Tonal sets the weight.</div></div>
       <div class="gp-acts"><button class="linkbtn" data-tn="howto" data-ex="${l.ex}" aria-label="How to do ${esc(l.name)}">How to</button><button class="linkbtn" data-tn="swap" data-i="${i}" aria-label="Swap ${esc(l.name)}">Swap</button><button class="linkbtn" data-tn="remove" data-i="${i}" aria-label="Remove ${esc(l.name)} today">Remove</button></div>
     </div></details>`).join('')}
-    ${S.err ? `<p class="fine tn-err" role="alert">${esc(S.err)}</p>` : same ? `<p class="fine tn-ok">On your Tonal as “${esc(sent.title)}”, under Custom.${sent.kept === false ? ' Tonal didn’t keep every rest, so check them there before you start.' : sent.kept ? ` All ${sent.rests} rests are in it.` : ''}</p>` : sent ? '<p class="fine">You changed it since you sent it.</p>' : ''}
+    ${S.err ? `<p class="fine tn-err" role="alert">${esc(S.err)}</p>` : same ? `<p class="fine tn-ok">On your Tonal as “${esc(sent.title)}”, under Custom.${sent.kept === false ? ' Tonal didn’t keep every rest, so check them there before you start.' : sent.kept ? ` All ${sent.rests} rests are in it.` : ''}</p>` : sent ? '<p class="fine">You changed it since you sent it.</p>' : left ? `<p class="fine">“${esc(left.title)}” is still on your Tonal, not done. Sending this one replaces it.</p>` : ''}
     ${ls.length ? '' : '<p class="fine">None of the moves on your Tonal’s list fit this day. Take a coach’s class today.</p>'}
     ${ready ? '' : `<p class="fine">${H.tonal.movesErr() ? `Tonal’s list of moves didn’t load (${esc(H.tonal.movesErr())}). You can still build this by hand in the Tonal app.` : 'Getting Tonal’s list of moves…'}</p>`}
     <button class="go" data-tn="send" ${!ready || S.busy || same || !ls.length ? 'disabled' : ''}>${S.busy ? 'Sending…' : same ? 'On your Tonal ✓' : sent ? 'Send the change' : 'Send to my Tonal'}</button>
@@ -500,7 +503,7 @@ function renderTonalMine(el) {
     else if (a === 'remove') { if (ls.length < 2) { H.toast('That’s the last one in it.'); return; } const [bi] = at(i); b.plan.blocks.splice(bi, 1); again(); }
     else if (a === 'another') { ui.tseed = (ui.tseed || 0) + 1; again(); }
     else if (a === 'class') { saveTonal({ type: 'class' }); again(); H.onPlace?.(); }
-    else if (a === 'send') sendTonal(b, ls, sent, again);
+    else if (a === 'send') sendTonal(b, ls, sent || left, again);
   };
 }
 async function sendTonal(b, ls, sent, again) {
@@ -519,8 +522,8 @@ async function sendTonal(b, ls, sent, again) {
   again();
 }
 // The Home settings, the same for both kinds.
-function tonalFold(pf, focus) {
-  return `<details class="place gym-opts" ${fold('place')}><summary><span><b>Home</b><span>Tonal, about ${pf.minutes} min</span></span>${CHEV}</summary><div class="place-b">
+function tonalFold(pf, focus, min = pf.minutes) {
+  return `<details class="place gym-opts" ${fold('place')}><summary><span><b>Home</b><span>Tonal, ${min === pf.minutes ? `about ${min} min` : `about ${min} min today`}</span></span>${CHEV}</summary><div class="place-b">
       ${placeRows('tonal')}
       <div class="gym-l">Saved for Home</div>
       ${setRow('type', 'Workouts', pf.type === 'class' ? 'Coach’s classes' : 'Built by Forge', `<div class="chips wrap">${chip(pf.type !== 'class', 'data-ttype="mine"', 'Built by Forge')}${chip(pf.type === 'class', 'data-ttype="class"', 'Coach’s classes')}</div><div class="gym-why">Built by Forge: your lifts for the day with a rest after every set, sent to your Tonal. Core days are always a class.</div>`)}
