@@ -39,9 +39,10 @@ export async function getRemoteRide(s, id) {
 // race moved with no signal) survives another device syncing first, and a device that never had a race can't wipe one.
 const BASE = 'forge.syncbase.v1';
 const DOC = ['ftp', 'cp', 'weight', 'location', 'autoPause', 'sounds', 'voice', 'cyc', 'push'];
-// The same whatever order the keys are in (the two devices add them in different orders).
+// The same whatever order the keys are in (the two devices add them in different orders), and whether an empty one is there
+// as null or not at all (else the two send each other the same settings on every open, for ever).
 const stable = (v) => (v && typeof v === 'object' ? (Array.isArray(v) ? `[${v.map((x) => stable(x ?? null)).join()}]`
-  : `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join()}}`) : JSON.stringify(v ?? null));
+  : `{${Object.keys(v).filter((k) => v[k] != null).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join()}}`) : JSON.stringify(v ?? null));
 export const same = (a, b) => stable(a) === stable(b);
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const blank = (x) => x == null || x === '';

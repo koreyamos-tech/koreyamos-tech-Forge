@@ -894,14 +894,17 @@ async function stravaUpload(env, { tcx, fit, name, externalId, description, trai
   // 400 = this file won't do (the app sends the plain activity); anything else (busy, down, signed out) = try again later.
   if (r.status === 400) return { ok: false, error: j.message || 'Strava refused the file' };
   if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
+  // Noted before the wait, not after: if the phone goes away meanwhile, this can be stopped before it gets there.
+  const note = sport && start && j.id && !j.activity_id && !j.error ? pendKey(sport, start) : null;
+  if (note) await env.HEALTH.put(note, String(j.id), { expirationTtl: 6 * 3600 }).catch(() => {});
   // Strava processes uploads for a few seconds; poll briefly for the activity id.
   for (let i = 0; i < (photo && j.photo_metadata ? 14 : 6) && !j.activity_id && !j.error; i++) {
     await new Promise((res) => setTimeout(res, 1500));
     const p = await fetch(`${STRAVA_API}/uploads/${j.id}`, { headers: { Authorization: `Bearer ${tk}` } }).then((x) => x.json());
     Object.assign(j, p);
   }
+  if (note && (j.error || j.activity_id)) await env.HEALTH.delete(note).catch(() => {});
   if (j.error) return uploadResult(j);
-  if (!j.activity_id && sport && j.id && start) await env.HEALTH.put(pendKey(sport, start), String(j.id), { expirationTtl: 6 * 3600 }).catch(() => {});
   // Still being read by Strava: say so (a watch run's file keeps its record and is checked again).
   if (!j.activity_id) return { ok: !sport, pending: true, uploadId: j.id || null, status: j.status, ...(photo && j.photo_metadata ? { photo: await stravaPhoto(j, photo) } : {}) };
   return { ok: true, activityId: j.activity_id, status: j.status, ...(photo ? { photo: await stravaPhoto(j, photo) } : {}) };

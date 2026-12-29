@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const worker = (await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../relay/worker.js', import.meta.url))).toString('base64'))).default;
 let bad = 0; const ok = (c, m) => { if (!c) bad++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const KV = new Map();
-const env = { APP_KEY: 'test', STRAVA_CLIENT_ID: '1', STRAVA_CLIENT_SECRET: 'x', HEALTH: { get: async (k) => (KV.has(k) ? KV.get(k) : k === 'strava:tokens' ? JSON.stringify({ access_token: 'tok', refresh_token: 'r', expires_at: 4e9 }) : null), put: async (k, v) => { KV.set(k, v); }, list: async () => ({ keys: [] }) } };
+const env = { APP_KEY: 'test', STRAVA_CLIENT_ID: '1', STRAVA_CLIENT_SECRET: 'x', HEALTH: { get: async (k) => (KV.has(k) ? KV.get(k) : k === 'strava:tokens' ? JSON.stringify({ access_token: 'tok', refresh_token: 'r', expires_at: 4e9 }) : null), put: async (k, v) => { KV.set(k, v); }, delete: async (k) => { KV.delete(k); }, list: async () => ({ keys: [] }) } };
 let sent, S; const quick = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => quick(f, Math.min(ms, 1), ...a);   // no real waiting
 globalThis.fetch = async (u, o = {}) => {
   u = String(u); const j = (x, status = 200) => new Response(JSON.stringify(x), { status });
@@ -47,4 +47,6 @@ r = await up({ meta: slot, after: 99 }, { photo: jpg }); ok(r.pending && r.photo
 KV.clear(); r = await up({ post: 400, say: 'bad file' }, { sport: 'Run' }); ok(!r.ok && r.error === 'bad file', 'a run’s file refused: said plainly, not as an outage');
 KV.clear(); r = await up({ after: 99 }, { sport: 'Run' }); const again = await up({ after: 99 }, { sport: 'Run' }); ok(r.pending && again.pending && again.uploadId === 5 && !sent.form, 'a run Strava is still reading isn’t sent twice either'); KV.clear();
 { const big = Buffer.concat([Buffer.from([0xFF, 0xD8]), Buffer.alloc(350e3, 7)]).toString('base64'), t = process.cpuUsage(); for (let i = 0; i < 5; i++) await up({ meta: slot }, { photo: big }); const ms = (process.cpuUsage(t).user) / 5e3; ok(sent.put.n === 350002, 'a full-size picture arrives whole'); console.log(`     (${ms.toFixed(1)} ms of work per upload with one)`); }
+KV.clear(); { let seen = 0; S = { after: 3 }; sent = { polls: 0 }; const of = globalThis.fetch; globalThis.fetch = async (u, o) => { if (String(u).includes('/uploads/5')) seen = seen || [...KV.keys()].filter((k) => k.startsWith('strava:pend')).length; return of(u, o); };
+  await worker.fetch(new Request('https://r.test/strava/upload', { method: 'POST', headers: { 'X-Forge-Key': 'test' }, body: JSON.stringify({ fit, sport: 'WeightTraining', start: 1.8e12, secs: 2700, name: 'Legs' }) }), env, { waitUntil() {} }); globalThis.fetch = of; ok(seen === 1 && ![...KV.keys()].some((k) => k.startsWith('strava:pend')), 'noted before the wait, cleared once it’s done'); }
 console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);
