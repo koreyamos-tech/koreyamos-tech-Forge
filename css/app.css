@@ -1024,7 +1024,7 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .ready .ring::before { display: none; }
 .sheet-body .tag { color: var(--mute); font-size: 16px; }
 #toast { position: fixed; z-index: 60; left: 0; right: 0; top: 0; max-width: 760px; margin: 0 auto; padding: calc(14px + var(--safe-t)) 20px 14px; background: var(--bg2); border-bottom: 1px solid var(--ember); font-size: 16px; line-height: 1.4; animation: down .2s ease-out; }
-#toast .linkbtn { margin-left: 14px; min-height: 32px; font-weight: 600; }
+#toast .linkbtn { margin-left: 8px; min-width: 52px; min-height: 44px; font-weight: 600; }
 @keyframes down { from { transform: translateY(-100%); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 /* The wolf beside the title of every other screen. */

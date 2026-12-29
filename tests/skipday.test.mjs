@@ -45,6 +45,27 @@ const skip = (x, d) => P.compensate(P.skipDay(x.p, d, { today: x.o.today }), x.o
   }
   ok(!Object.keys(broken).length, `${n} skipped days: nothing left on them, never two of a kind on a day, legs apart and never before a key session, hard runs 48 h apart ${JSON.stringify(broken).slice(0, 300)}`);
 }
+{ // From the check of it: an older app's data, undo later on, two skips, what sat on other days, far ahead, no tri week.
+  const isL = (p, a, b) => P.itemsIn(p, a, b, 'home').filter(P.legsItem).length, strengthNow = (p, a, b) => P.itemsIn(p, a, b, 'home').filter(isS).map((i) => `${i.date} ${G(i)[0]}`).join(', ');
+  const x = lived('2027-01-05', { some: 1 }), old = structuredClone(x.p); delete old.comp.where.skip;
+  const s1 = P.skipDay(old, '2027-01-05', { today: '2027-01-05' }); ok(P.placeChanged(s1, x.o), 'data from the version before: the skip is noticed'); const q1 = P.compensate(s1, x.o).plan;
+  ok(names(q1, '2027-01-05') === 'runI' && P.itemsIn(q1, '2027-01-05', '2027-01-11', 'home').filter((i) => i.role === 'runI').length === 1, 'and the run done today isn’t planned again'); ok(!P.placeChanged(q1, x.o) && !P.placeChanged(old, x.o), 'then it is quiet');
+  let n = 0, off = 0, legsLost = 0;
+  for (const hit of [null, ['2027-01-06', '2027-01-20'], ['2026-12-23', '2027-01-06']]) for (const t of [4, 7]) for (const k of [1, 2, 4]) {
+    const y = lived(`2027-01-0${t}`, { hit }), S = P.addDays(y.o.today, k); let a = skip(y, S), b = y.p; const acts = structuredClone(y.acts), D = P.addDays(y.o.today, 1), o = { ...y.o, today: D, acts };
+    for (const it of on(a, y.o.today)) (acts[y.o.today] ||= []).push(act(it)); const did = strengthNow(a, y.o.today, y.o.today);
+    if (S < D) continue; a = P.compensate(a, o).plan; const before = strengthNow(a, y.o.today, y.o.today); a = P.compensate(P.unskipDay(a, S, { today: D, acts, fallback: 'home' }), o).plan; n++;
+    if (strengthNow(a, y.o.today, y.o.today) !== did || before !== did) off++; if (isL(a, y.o.today, P.addDays(y.o.today, 14)) < isL(b, y.o.today, P.addDays(y.o.today, 14)) - 1) legsLost++;
+  }
+  ok(!off && !legsLost, `undone a day later (${n}): what was trained stays what it was, no leg days lost`);
+  let wrong = 0, m = 0; for (const [t, a, b] of [[4, 5, 6], [4, 7, 8], [5, 7, 9], [6, 8, 9], [7, 8, 10]]) { const y = lived(`2027-01-0${t}`), A = `2027-01-${String(a).padStart(2, '0')}`, B = `2027-01-${String(b).padStart(2, '0')}`; let p = P.compensate(P.skipDay(skip(y, A), B, { today: y.o.today }), y.o).plan; for (const z of [A, B]) p = P.compensate(P.unskipDay(p, z, { today: y.o.today, acts: y.acts, fallback: 'home' }), y.o).plan; m++; if (strengthNow(p, y.o.today, '2027-01-17') !== strengthNow(y.p, y.o.today, '2027-01-17') || Object.values(p.edits).some((e) => /skip!$/.test(e.asBy || ''))) wrong++; }
+  ok(!wrong, `two skips undone in the order they were made (${m}): the muscles as they were, nothing left behind`);
+  const z = lived('2027-01-05', { miss: (i, d) => d === '2027-01-03' && i.role === 'runL' }), mk = P.itemsIn(z.p, '2027-01-05', '2027-01-09', 'home').find((i) => i.madeUp && i.role === 'runL'); if (mk) { const S = mk.date === '2027-01-06' ? '2027-01-07' : '2027-01-06', q = skip(z, S); ok(P.itemsIn(q, '2027-01-05', '2027-01-12', 'home').some((i) => i.id === mk.id), `a long run made up on ${mk.date} stays when ${S} is skipped`); } else ok(false, 'a made-up long run to try it with');
+  const far = lived('2027-01-04'), F = '2027-01-20', mv = P.moveItem(far.p, P.itemsOn(far.p, '2027-01-24', 'home').find((i) => i.role === 'runL'), F), q2 = P.compensate(P.skipDay(mv, F, { today: '2027-01-04' }), far.o).plan; ok(!on(q2, F).length && on(q2, '2027-01-24').some((i) => i.role === 'runL') && !P.placeChanged(q2, far.o), 'over two weeks ahead: what he had moved there goes back to its own day');
+  ok(P.placeChanged(q2, { ...far.o, today: '2027-01-14' }), 'and it is looked at when it comes near');
+  const no = P.normalize({ ...P.defaultPlan(), tri: false, since: '2026-12-01' }), no1 = P.compensate(no, { today: '2027-01-04', fallback: 'home', acts: {} }).plan, no2 = P.compensate(P.skipDay(no1, '2027-01-07', { today: '2027-01-04' }), { today: '2027-01-04', fallback: 'home', acts: {} }).plan; ok(isL(no2, '2027-01-05', '2027-01-24') >= isL(no1, '2027-01-05', '2027-01-24') - 1, 'the plain weekly pattern keeps its leg days');
+  ok(!/oday|omorrow/.test(P.skipSaid(x.p, q1, '2027-01-05', { today: '2027-01-05', fallback: 'home' }).text), 'the log has weekdays, not “today”');
+}
 { // The order the lists have.
   const x = lived('2027-01-05'), o = { ...x.o, last: {} }, F = (d, e = {}) => P.freshOrder(x.p, d, { ...o, ...e });
   for (const d of ['2027-01-05', '2027-01-07', '2027-01-08', '2027-01-11']) ok(F(d)[0].g === G(on(x.p, d).find(isS))[0] && F(d)[0].why === 'already planned this day', `${d}: what the plan trains comes first (${F(d).map((y) => y.g).join(', ')})`);

@@ -75,13 +75,13 @@ export function skipDay(date, ctx) {
   save(P.skipDay(before, date, { today }));
   const p = structuredClone(C.plan()), name = (y) => plain2(C.describe(y).name || P.sessionName(y)), said = P.skipSaid(before, p, date, { today, fallback: C.fallback(), name, done: (y) => did.has(y.id) });
   // The plan's log says it in one line (not also as a "new schedule").
-  p.comp = { ...(p.comp || {}), log: [{ at: today, text: said.text, skip: date }, ...(p.comp?.log || []).filter((x) => !x.skip && !(x.at === today && /^New schedule/.test(x.text)))].slice(0, 12) };
+  p.comp = { ...(p.comp || {}), log: [{ at: today, text: said.text, skip: date }, ...(p.comp?.log || []).filter((x) => !(x.at === today && /^New schedule/.test(x.text)) && !(x.skip && (x.skip === date || !P.skipped(p, x.skip)))).map((x) => (x.skip ? { ...x, text: `${x.text.split('. ')[0].replace(/\.$/, '')}.` } : x))].slice(0, 12) };
   C.setPlan(p); last = { date, before, after: JSON.stringify(C.plan()) };
   C.redraw(); C.toast(said.short, { label: 'Undo', fn: () => undoSkip(date) }, true);
 }
 export function undoSkip(date, ctx) {
   if (ctx) C = ctx;
-  save(last?.date === date && last.after === JSON.stringify(C.plan()) ? last.before : P.unskipDay(C.plan(), date)); last = null;
+  save(last?.date === date && last.after === JSON.stringify(C.plan()) ? last.before : P.unskipDay(C.plan(), date, { today: P.iso(), acts: C.acts(P.addDays(P.iso(), -1), P.iso()), fallback: C.fallback() })); last = null;
   C.toast(`${fmtDay(date, { weekday: 'long' })} is back in the plan`, null, true);
 }
 const plain2 = (t) => String(t || '').replace(/ · /g, ', ');
