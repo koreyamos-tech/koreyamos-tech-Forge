@@ -38,4 +38,23 @@ const skip = (x, d) => P.compensate(P.skipDay(x.p, d, { today: x.o.today }), x.o
   const x = lived('2027-01-07'), q = P.compensate(P.skipDay(x.p, '2027-01-07', { today: '2027-01-07', fallback: 'home' }), x.o).plan, it = P.itemsIn(q, '2027-01-08', '2027-01-10', 'home').filter(isS).pop(), c = P.compensate(P.changeItem(q, it, { focus: G(it)[0] === 'pull' ? 'Push' : 'Pull' }), x.o).plan;
   ok(on(c, it.date).some((i) => i.id === it.id) && P.itemsIn(c, '2027-01-04', '2027-01-17', 'home').filter(isS).length === P.itemsIn(q, '2027-01-04', '2027-01-17', 'home').filter(isS).length, `a moved strength day changed to another one stays on its day (${it.date} ${on(c, it.date).map((i) => i.focus || i.role).join('+')})`);
 }
+{ // Skipped on build 72, then updated: the week stays as that build showed it (it was laid out again around what he had trained).
+  const { readFileSync } = await import('node:fs');
+  for (const f of JSON.parse(readFileSync(new URL('./skip72.json', import.meta.url)))) { const o = { today: f.today, fallback: 'home', acts: f.acts, raceDate: RACE }, wk = (q) => P.itemsIn(q, P.addDays(f.today, -4), P.addDays(f.today, 10), 'home').map((i) => `${i.date} ${i.id} ${i.focus || i.ref}`), p = P.normalize(f.plan), c = P.compensate(p, o);
+    ok(wk(p).join() === f.week.join() && wk(c.plan).join() === f.week.join() && !c.notes.length, `skipped ${f.skip} on build 72: the same week after the update, nothing called missed ${c.notes.join(' / ')}`);
+    const later = P.addDays(f.today, 2), q = P.compensate(P.skipDay(c.plan, later, { today: f.today, fallback: 'home' }), o).plan; ok(names(q, f.today) === names(p, f.today), 'and a new skip on top leaves today alone'); }
+}
+{ // Legs moved to Monday by a skip and trained: the day comes back without its intervals right after them.
+  const x = lived('2026-12-31'); let p = P.compensate(P.skipDay(x.p, '2027-01-05', { today: '2026-12-31', fallback: 'home' }), x.o).plan; const acts = structuredClone(x.acts);
+  for (let d = '2026-12-31'; d <= '2027-01-04'; d = P.addDays(d, 1)) { const o = { ...x.o, today: d, acts }; p = P.compensate(p, o).plan; p.comp.ran = d; acts[d] = on(p, d).map(act); }
+  const o = { ...x.o, today: '2027-01-04', acts }, legs = acts['2027-01-04'].some((a) => a.legs), u = P.compensate(P.unskipDay(p, '2027-01-05', { today: '2027-01-04', acts, fallback: 'home' }), o).plan;
+  ok(!legs || !on(u, '2027-01-05').some((i) => P.keyItem(i)), `legs trained on Monday (${legs}), Tuesday brought back: no hard run right after them (${names(u, '2027-01-05')})`); ok(names(u, '2027-01-04') === names(p, '2027-01-04'), 'and today as it was');
+}
+{ // The Sunday before an offshore week: that week stays as it is, and the message counts what changed.
+  const hit = ['2027-01-06', '2027-01-20'], x = lived('2027-01-07', { hit }), q = P.compensate(P.skipDay(x.p, '2027-01-10', { today: '2027-01-07', fallback: 'home' }), x.o).plan, next = (z) => P.itemsIn(z, '2027-01-13', '2027-01-17', 'home').filter((i) => !isS(i)).map((i) => i.date + i.id).join();
+  ok(next(q) === next(x.p), 'a skipped Sunday leaves the runs of the week after alone');
+  const y = lived('2027-01-05', { miss: (it, d) => d === '2027-01-04' && isS(it) }), z = P.compensate(P.skipDay(y.p, '2027-01-07', { today: '2027-01-05', fallback: 'home' }), y.o).plan, said = P.skipSaid(y.p, z, '2027-01-07', { today: '2027-01-05', fallback: 'home' }).short;
+  const at = (q) => new Map(P.itemsIn(q, '2027-01-05', '2027-01-27', 'home').map((i) => [i.id, i.date])), a = at(y.p), b = at(z), other = [...new Set([...a.keys(), ...b.keys()])].filter((id) => a.get(id) !== '2027-01-07' && a.get(id) !== b.get(id)).length;
+  ok(other > 0 && other === +(said.match(/(\d+) other session/)?.[1] || 0), `the message counts every other change (${other}): ${said}`);
+}
 console.log(bad ? bad + ' FAILED' : 'ALL PASS'); process.exit(bad ? 1 : 0);
