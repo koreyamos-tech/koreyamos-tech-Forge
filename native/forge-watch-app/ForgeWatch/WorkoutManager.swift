@@ -223,6 +223,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var timeOver = Carried(), distOver = Carried(), swimOver = Carried(), kcalOver = Carried(), awayFor = 0.0
     // Back in a run: until the pod's counter says how far he really went meanwhile (at most 20 s), nothing is recorded.
     private var bridging: Date?
+    // The wrist's own distance in a pod dropout after a restart (askWrist): since when, when last asked, metres found and metres used.
+    private var wrist: (since: Date, asked: Date, found: Double, used: Double)?
 
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
@@ -490,7 +492,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
         efP = []; efH = []; runStart = Date(); marks = []; owed = []; owedAt = nil; planCp = nil; savedAt = .distantPast; resumedAt = nil; notice = nil
-        timeOver = Carried(); distOver = Carried(); swimOver = Carried(); kcalOver = Carried(); awayFor = 0; bridging = nil
+        timeOver = Carried(); distOver = Carried(); swimOver = Carried(); kcalOver = Carried(); awayFor = 0; bridging = nil; wrist = nil
         liftIdx = 0; liftDone = []; miss = nil; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
@@ -562,10 +564,27 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if gapAt == nil { gapAt = now }
         gapSinceBase = true
         if !strydHealth && gapWristAt == nil { gapWristAt = now }
-        if let w = gapWristAt, outdoor || now.timeIntervalSince(w) >= 3 {
+        if let w = gapWristAt, !outdoor, timeOver.was > 0, now.timeIntervalSince(w) >= 3 {
+            askWrist(since: w.addingTimeInterval(3), now)
+            if let x = wrist, x.found > x.used { strydDistance += x.found - x.used; wrist?.used = x.found }
+        } else if let w = gapWristAt, outdoor || now.timeIntervalSince(w) >= 3 {
             if let last = gapWrist, builderDistance > last { strydDistance += builderDistance - last }
             gapWrist = builderDistance
         } else if let g = gapAt, now.timeIntervalSince(g) < 20 { strydDistance += podSpeed * dt }
+    }
+
+    // On a treadmill after a restart: Apple's live total stays with the pod's pieces from before and never counts the wrist's
+    // (seen Dec 28 2026; without a restart it does). So the wrist's own samples are added up here, every 4 s.
+    private func askWrist(since: Date, _ now: Date) {
+        if wrist?.since != since { wrist = (since, .distantPast, 0, 0) }
+        guard let x = wrist, now.timeIntervalSince(x.asked) >= 4 else { return }
+        wrist?.asked = now
+        let mine = NSCompoundPredicate(notPredicateWithSubpredicate: HKQuery.predicateForObjects(from: HKSource.default()))
+        let p = NSCompoundPredicate(andPredicateWithSubpredicates: [HKQuery.predicateForSamples(withStart: since, end: nil, options: .strictStartDate), mine])
+        store.execute(HKStatisticsQuery(quantityType: walkRun, quantitySamplePredicate: p, options: .cumulativeSum) { _, s, _ in
+            guard let m = s?.sumQuantity()?.doubleValue(for: .meter()) else { return }
+            DispatchQueue.main.async { if self.wrist?.since == since { self.wrist?.found = max(self.wrist?.found ?? 0, m) } }
+        })
     }
 
     // Back after a dropout: the pod kept counting, so its own distance replaces the wrist's for that stretch.
@@ -1211,7 +1230,7 @@ extension WorkoutManager {
             if self.mode == .lift, n % 4 == 0 { if self.askIndex != nil, n % 8 == 0 { self.answer(1) } else { self.completeSet() } }
             if let k = self.nearMark, k > self.marks.count { self.atMarker() }
             let line: [String] = ["LIVE", "\(ProcessInfo.processInfo.processIdentifier)", self.recovering ? "recovering" : self.mode.map { "\($0)" } ?? "none", "s=\(self.session.map { "\($0.state.rawValue)" } ?? "-")", "t=\(Int(self.elapsed))", "d=\(Int(self.distance))", "p=\(self.power3 ?? 0)", "avg=\(self.powerN > 0 ? Int(self.powerSum / Double(self.powerN)) : 0)/\(self.powerN)", "hr=\(self.hr ?? 0)", "step=\(self.stepIndex)", "rows=\(RunTrack.shared.rows.count)",
-                  "sets=\(self.liftDone.count)@\(self.liftIdx)", "left=\(self.liftDone.filter { $0.left != nil }.count)", "swim=\(Int(self.swimDist))", "race=\(self.pace.map { "\(Int($0.d))/\($0.target)/\($0.proj)/\(String(format: "%.4f", $0.tank))" } ?? "-")", "marks=\(self.marks.count)", "kcal=\(self.activeKcal(self.builder) ?? 0)", "ask=\(self.runAsk != nil ? 1 : 0)", "owed=\(self.owed.count)", "auto=\(Int(self.autoSaveAt?.timeIntervalSinceNow ?? 0))", "sum=\(self.summary != nil ? 1 : 0)\(self.liftSummary != nil ? 1 : 0)\(self.swimSummary != nil ? 1 : 0)", "out=\(PhoneLink.shared.demoOut())", "bd=\(Int(self.builderDistance))/\(self.strydHealth ? "pod" : "wrist")", self.notice ?? "", self.error ?? ""]
+                  "sets=\(self.liftDone.count)@\(self.liftIdx)", "left=\(self.liftDone.filter { $0.left != nil }.count)", "swim=\(Int(self.swimDist))", "race=\(self.pace.map { "\(Int($0.d))/\($0.target)/\($0.proj)/\(String(format: "%.4f", $0.tank))" } ?? "-")", "marks=\(self.marks.count)", "kcal=\(self.activeKcal(self.builder) ?? 0)", "ask=\(self.runAsk != nil ? 1 : 0)", "owed=\(self.owed.count)", "auto=\(Int(self.autoSaveAt?.timeIntervalSinceNow ?? 0))", "sum=\(self.summary != nil ? 1 : 0)\(self.liftSummary != nil ? 1 : 0)\(self.swimSummary != nil ? 1 : 0)", "out=\(PhoneLink.shared.demoOut())", "w=\(Int(self.wrist?.found ?? -1)) bd=\(Int(self.builderDistance))/\(self.strydHealth ? "pod" : "wrist")", self.notice ?? "", self.error ?? ""]
             Demo.log(line.joined(separator: " "))
         }
     }
