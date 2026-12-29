@@ -72,7 +72,7 @@ let last = null;      // { date, before, after }: undone exactly as long as noth
 export function skipDay(date, ctx) {
   if (ctx) C = ctx;
   const before = C.plan(), today = P.iso(), acts = C.acts(today, today)[today] || [], did = new Set(date === today ? P.matchDay(P.itemsOn(before, today, C.fallback()), acts).planned.filter((x) => x.act).map((x) => x.item.id) : []);
-  save(P.skipDay(before, date, { today }));
+  save(P.skipDay(before, date, { today, fallback: C.fallback() }));
   const p = structuredClone(C.plan()), name = (y) => plain2(C.describe(y).name || P.sessionName(y)), said = P.skipSaid(before, p, date, { today, fallback: C.fallback(), name, done: (y) => did.has(y.id) });
   // The plan's log says it in one line (not also as a "new schedule").
   p.comp = { ...(p.comp || {}), log: [{ at: today, text: said.text, skip: date }, ...(p.comp?.log || []).filter((x) => !(x.at === today && /^New schedule/.test(x.text)) && !(x.skip && (x.skip === date || !P.skipped(p, x.skip)))).map((x) => (x.skip ? { ...x, text: `${x.text.split('. ')[0].replace(/\.$/, '')}.` } : x))].slice(0, 12) };
