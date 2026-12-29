@@ -357,5 +357,8 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const p0 = defaultState().profiles[0], low = []; for (const goal of ['tri', 'muscle']) for (const split of ['lowerA', 'push', 'lowerB', 'pull', 'upper']) for (let k = 0; k < 12; k++) { const x = buildWorkout({ profile: { ...p0, dbLead: true }, goal, split, minutes: 30, bodyLb: 180, seed: 'f' + k, now, sessions: [] }); low.push(estimate({ blocks: x.blocks }) / 60); }
   ok(low.filter((x) => x >= 29.9).length >= low.length * 0.9 && Math.min(...low) >= 29 && Math.max(...low) <= 32.6, `"30 min" is at least 30 (${Math.min(...low).toFixed(1)}–${Math.max(...low).toFixed(1)}, ${low.filter((x) => x < 29.9).length} of ${low.length} under)`);
 }
+{ // Race week is lighter than usual but never under half an hour, whatever length was asked for.
+  const E = await import('../js/gym/engine.js'), nw = Date.parse('2027-03-18T10:00:00'), low = [], lighter = []; for (const split of ['pull', 'push', 'lowerA', 'upper']) for (const minutes of [30, 35, 40, 45, 60]) { const o = { profile, goal: 'tri', split, minutes, sessions: [], prefs: { exclude: [] }, bodyLb: 185, seed: 'x', now: nw }, w = E.estimate(E.buildWorkout({ ...o, raceDate: '2027-03-21' })) / 60, n = E.estimate(E.buildWorkout(o)) / 60; low.push(w); if (minutes >= 40) lighter.push(n - w); }
+  ok(Math.min(...low) >= 29.5 && Math.min(...lighter) > 3, `race week: at least 30 min (${Math.min(...low).toFixed(1)}–${Math.max(...low).toFixed(1)}), and lighter than a normal week from 40 min up`); }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

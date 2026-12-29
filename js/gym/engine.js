@@ -484,7 +484,9 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   // is kept, never dropped (Rønnestad 2010: one heavy session a week keeps the gains).
   const raceT = raceDate ? Date.parse(raceDate + 'T23:59:59') : NaN;
   const isDeload = raceT - now >= 0 && raceT - now <= 7 * DAY;
-  if (isDeload) budget *= Math.max(0.75, Math.min(1, 30 / minutes));   // race week: less total work, not just fewer sets per lift — but never under 30 min (Korey)
+  // Race week: less total work, not just fewer sets per lift — but never under 30 min (Korey). aim = the minutes to fill.
+  const aim = isDeload ? Math.max(30, 0.75 * minutes) : minutes;
+  if (isDeload) budget *= Math.min(1, aim / minutes);
   const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(prefs.exclude || []).includes(ex.id)
     && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
     && (ex.pattern !== 'power' || periodized) && ex.pattern !== 'hyrox');   // no HIIT / Hyrox stations offshore (Korey: no space)
@@ -601,9 +603,9 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   for (const i of items) { delete i.at; delete i.must; }
   const blocks = items.map((it) => ({ kind: 'single', items: [it], rest: it.rest }));
 
-  // Time left over: another set on the main lifts first (up to 4), then on the rest (up to 3). Never on easy days; in race week only up to 30 min.
+  // Time left over: another set on the main lifts first (up to 4), then on the rest (up to 3). Never on easy days; in race week up to its shorter length (aim).
   const fill = (stretch = 1) => {
-    if (easy || (isDeload && minutes > 40)) return;   // (a race-week session planned short is filled to its 30 min)
+    if (easy) return;
     const inPlan = blocks.map((b) => b.items[0]), order = [...inPlan.filter((i) => i.anchor), ...inPlan.filter((i) => !i.anchor && byId[i.ex].pattern !== 'power')], roof = minutes >= 75 ? 1.5 : 1;
     for (let more = true; more;) {
       more = false;
@@ -611,7 +613,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
         const ex = byId[it.ex], mus = Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
         if (it.sets >= (it.anchor ? (minutes <= 35 && stretch === 1 ? 3 : 4) : stretch > 1.2 ? 4 : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
         it.sets++; it.plan.push({ ...it.plan[0] });
-        if (est() > minutes * 60 + (stretch > 1 ? (minutes <= 30 ? 150 : 90) : 45)) { it.sets--; it.plan.pop(); continue; }
+        if (est() > aim * 60 + (stretch > 1 ? (minutes <= 30 ? 150 : 90) : 45)) { it.sets--; it.plan.pop(); continue; }
         for (const m of mus) perSession[m] = (perSession[m] || 0) + 1;
         more = true; break;
       }
@@ -620,7 +622,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   fill();
 
   // Trim to the time you have: drop sets from the end first (never below 2), then whole exercises.
-  const over = () => est() > minutes * 60 + 90;
+  const over = () => est() > aim * 60 + 90;
   for (let guard = 0; guard < 30 && over(); guard++) {
     const its = blocks.flatMap((b) => b.items).reverse();
     const most = Math.max(...its.map((i) => i.sets));
@@ -630,9 +632,9 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     break;
   }
   fill();   // dropping a whole exercise can leave minutes over
-  const floor = minutes <= 30 ? 60 : 57;      // half an hour is his minimum ("no shorter"), not a target
-  if (est() < minutes * floor) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
-  if (est() < minutes * floor && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
+  const floor = aim <= 30 ? 60 : 57;      // half an hour is his minimum ("no shorter"), not a target
+  if (est() < aim * floor) fill(1.2);   // still more than 5% short: one set past the usual per-muscle ceiling
+  if (est() < aim * floor && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
   // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
   // An easy day is lighter, so shorter than the card — but never under half an hour (Korey: "no shorter"). Race week stays short.
   for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? 30 : minutes) * (blocks.length > maxLifts && !easy ? 54 : easy ? 57 : floor); k++) {

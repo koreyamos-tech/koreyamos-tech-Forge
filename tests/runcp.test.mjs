@@ -33,6 +33,8 @@ assert.ok(tf.blocks.length >= 1 && Math.abs(tf.blocks[0].v - 3) < 0.01, 'speed f
   // The rest follows after two weeks from the same efforts, no new test needed; Undo takes both back.
   const a1 = R.acceptEstimate({}, res, 230, NOW), soon = R.estimateCp(runs, { cp: res.cp, ...a1 }, { now: NOW + 5 * DAY }), later = R.estimateCp(runs, { cp: res.cp, ...a1 }, { now: NOW + 15 * DAY });
   assert.ok(!soon.ready && soon.waitUntil === NOW + 14 * DAY && later.ready && later.cp > res.cp && Math.abs(later.cp - CP) <= 4, `then the rest: ${soon.ready} ${later.cp}`);
+  // A test 8% over: the last step is under 5%, and it still says it's waiting, not that CP is right.
+  const l8 = R.estimateCp(runs, { cp: 241, ...R.acceptEstimate({}, { ...res, from: 230, cp: 241 }, 230, NOW) }, { now: NOW + 3 * DAY }); assert.ok(!l8.ready && l8.waitUntil && (l8.goal || l8.cp) > 245, 'waiting for the rest');
   const un = R.undoChange(a1, a1.log[0].at, res.cp, NOW + 60e3); assert.ok(un.cp === 230 && !un.state.capAt && !un.state.since);
   assert.ok(!R.estimateCp(runs, { cp: 254 }, { now: NOW }).ready || R.estimateCp(runs, { cp: 254 }, { now: NOW }).change > 0);
   assert.ok(res.ready && res.change > 0);

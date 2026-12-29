@@ -182,19 +182,18 @@ export function autoItems(plan, date, fallback) {
 // A hitch ending that week used to put legs on race day, and then call them missed.
 function nearRaceWeek(plan, out, fallback) {
   const race = plan.race?.date, days = Object.keys(out).sort();
-  if (!race || plan.tri === false || !days.includes(race)) return out;
+  if (!race || plan.tri === false || !days.some((d) => { const k = dayNum(race) - dayNum(d); return k >= 0 && k <= 2; })) return out;
   const own = (y) => y.auto && !plan.edits?.[y.id]?.lived, on = (d) => (out[d] || []).filter(isStr);
-  for (const y of out[race].filter((z) => isStr(z) && own(z))) {
+  const asUpper = (y, d) => { const by = [-1, 1].flatMap((n) => on(addDays(d, n))).map((z) => String(z.focus).toLowerCase()); return { ...y, focus: TRI_FOCUS[by.includes('push') ? 'upper' : 'upper2'][y.kind === 'gym' ? 0 : 1] }; };
+  for (const k of [2, 1]) { const d = addDays(race, -k); if (out[d]) out[d] = out[d].map((y) => (isStr(y) && isLegs(y) && own(y) ? asUpper(y, d) : y)); }
+  for (const y of (out[race] || []).filter((z) => isStr(z) && own(z))) {
     out[race] = out[race].filter((z) => z !== y);
-    const x = days.filter((d) => dayNum(race) - dayNum(d) >= 3 && !isNoGo(plan, d, fallback) && !on(d).length && !(isLegs(y) && [-1, 1].some((k) => on(addDays(d, k)).some(isLegs)))).pop();
-    const f = x && fitTo({ ...y, date: x, autoDate: x }, plan, x, fallback); if (f) out[x] = [...out[x], { ...f, keyDay: out[x].some(isKey) }];
+    const free = days.filter((d) => d < race && !isNoGo(plan, d, fallback) && !on(d).length), far = free.filter((d) => dayNum(race) - dayNum(d) >= 3), put = (z, d) => fitTo({ ...z, date: d, autoDate: d }, plan, d, fallback);
+    // As it is, 3 days or more before; legs with no room for legs, or nothing that early free: upper body on the best day left.
+    const as = far.filter((d) => !isLegs(y) || ![-1, 1].some((k) => on(addDays(d, k)).some(isLegs))).pop(), up = as ? null : far.pop() || free[0];
+    let f = as ? put(y, as) : up ? put(y, up) : null; if (f && up && isLegs(f)) f = asUpper(f, up);
+    if (f) out[f.date] = [...out[f.date], { ...f, keyDay: out[f.date].some(isKey) }];
   }
-  for (const k of [2, 1]) { const d = addDays(race, -k); if (!out[d]) continue;
-    out[d] = out[d].map((y) => {
-      if (!isStr(y) || !isLegs(y) || !own(y)) return y;
-      const by = [-1, 1].flatMap((n) => on(addDays(d, n))).map((z) => String(z.focus).toLowerCase()), half = by.includes('push') ? 'upper' : 'upper2';
-      return { ...y, focus: TRI_FOCUS[half][y.kind === 'gym' ? 0 : 1] };
-    }); }
   return out;
 }
 function weekAuto(plan, mon, fallback, depth = 3) {

@@ -1032,12 +1032,13 @@ async function setRideStrava(ride, info) {
   if (!$('#summary').hidden && ui.sumRide === ride.id) { const el = $('#strava-state'); if (el) { el.innerHTML = rideStravaHtml(ride); bindRideStrava(ride); } }
 }
 // Rides finished here that aren't on Strava: a failed upload is tried again like a run or a strength session.
-const rideStravaCand = (now, days) => history.filter((h) => !h.source && (h.summary?.secs || 0) >= 300 && now - h.startedAt < days && !rideOn(h) && !h.away);
+const rideStravaCand = (now, days) => history.filter((h) => !h.source && (h.summary?.secs || 0) >= 300 && now - h.startedAt < days && !rideOn(h) && !ui.rideAway?.has(h.id));
 // Which of them are really unsent: a ride kept on another device can't go from here, and one sent before history kept the mark has it on the ride.
 async function checkRideMarks() {
   for (const h of rideStravaCand(Date.now(), MANUAL_DAYS)) {
     const x = await store.getRide(h.id).catch(() => null);
-    history = history.map((y) => (y.id !== h.id ? y : !x ? { ...y, away: true } : rideOn(x) ? { ...y, strava: x.strava } : y));
+    if (!x) (ui.rideAway ||= new Set()).add(h.id);
+    else if (rideOn(x)) { history = history.map((y) => (y.id === h.id ? { ...y, strava: x.strava } : y)); store.saveHistory(history); }
   }
   ui.ridesChecked = true; renderStravaSend();
 }
@@ -1051,9 +1052,13 @@ const bindRideStrava = (ride) => $('#strava-ride-up')?.addEventListener('click',
 async function uploadToStrava(ride, auto) {
   const el = $('#strava-state'); if (el) el.innerHTML = 'Uploading to Strava…';
   await pushToStrava({ ...(auto ? {} : { manual: true }), only: { ride: ride.id } }).catch((e) => console.warn('ride to Strava', e));
-  if (stravaBusy) return;   // waiting its turn: setRideStrava shows how it went
-  const now = await store.getRide(ride.id).catch(() => null) || ride, box = $('#strava-state');
-  if (box && ui.sumRide === ride.id) { box.innerHTML = rideOn(now) || now.strava?.up || now.strava?.refused ? rideStravaHtml(now) : `Not on Strava yet. ${settings.stravaAuto === false ? '' : 'Forge tries again by itself. '}<button class="chip" id="strava-ride-up">Try now</button>`; bindRideStrava(ride); }
+  if (!stravaBusy) await drawRideBox();   // (busy: its turn comes, and draws it then)
+}
+// The open ride summary's Strava line, as things stand now.
+async function drawRideBox() {
+  if ($('#summary').hidden || !ui.sumRide) return;
+  const ride = await store.getRide(ui.sumRide).catch(() => null), now = ride, box = $('#strava-state');
+  if (box && ride && ui.sumRide === ride.id) { box.innerHTML = rideOn(now) || now.strava?.up || now.strava?.refused ? rideStravaHtml(now) : `Not on Strava yet. ${settings.stravaAuto === false ? '' : 'Forge tries again by itself. '}<button class="chip" id="strava-ride-up">Try now</button>`; bindRideStrava(ride); }
 }
 
 // ---------------------------------------------------------------- graph
@@ -1867,7 +1872,7 @@ async function pushToStrava(opts = {}) {
       ui.stravaManualQ = !q ? opts : !q.only || !opts.only ? { manual: true, ...(q.follow && opts.follow ? { follow: true } : {}) }
         : { manual: true, only: [...[].concat(q.only), ...[].concat(opts.only)], ...(q.follow && opts.follow ? { follow: true } : {}) };
       if (!opts.follow) toast('Sending to Strava…');
-    }
+    } else if (opts.only) ui.stravaAutoQ = [...(ui.stravaAutoQ || []), ...[].concat(opts.only)];   // a ride just finished: right after this push
     return null;
   }
   // Not sending now, but the Settings button and the rows still follow what's waiting (auto-upload off = the button is the way).
@@ -1897,7 +1902,9 @@ async function pushToStrava(opts = {}) {
     const swimList = (ui.stravaRuns ? swimStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS) : []).filter((l) => want('swim', l.at) && due(l.at));
     // Check against a fresh Strava list first, so a run Strava already has (Stryd / Apple Health) isn't sent again.
     const rides = [];
-    for (const h of rideStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS)) {
+    // One he asks for (or has just finished) goes whatever its length or age, as it always did.
+    const asked = (onlyList || []).map((o) => o.ride).filter(Boolean);
+    for (const h of asked.length ? history.filter((x) => !x.source && asked.includes(x.id) && !rideOn(x)) : rideStravaCand(now, manual ? MANUAL_DAYS : RUN_DAYS)) {
       if (!want('ride', h.id) || (h.strava?.refused && !manual)) continue;
       const x = await store.getRide(h.id).catch(() => null); if (!x) continue;
       if (rideOn(x)) await setRideStrava(x, x.strava); else rides.push(x);
@@ -2011,7 +2018,8 @@ async function pushToStrava(opts = {}) {
   } finally {
     stravaBusy = false;
     // A tap that came in while this push ran goes next (also if this one threw).
-    if (ui.stravaManualQ) { const q = ui.stravaManualQ; ui.stravaManualQ = null; setTimeout(() => pushToStrava(q), 0); }
+    if (ui.stravaManualQ) { const q = ui.stravaManualQ; ui.stravaManualQ = null; setTimeout(() => pushToStrava(q).finally(drawRideBox), 0); }
+    else if (ui.stravaAutoQ) { const q = ui.stravaAutoQ; ui.stravaAutoQ = null; setTimeout(() => pushToStrava({ only: q }).finally(drawRideBox), 0); }
   }
   renderStravaNote(); refreshStravaRows();
   // Something still waiting out its 20 min: come back for it then (also on open / when the app comes back). A manual
@@ -2668,7 +2676,7 @@ function updateRunCp() {
   const st = runCpState(); st.cpSeen = settings.cp;
   const est = RCP.estimateCp(runCpRuns(), { ...st, cp: settings.cp }, { kg: settings.weight || 80 });
   // A test that says CP is right is proof too: what came before it is settled.
-  if (est.method === 'test' && est.confidence >= 0.9 && !est.ready && est.evidenceAt > (cyc().cpProven || 0)) { cyc().cpProven = est.evidenceAt; saveCyc(); }
+  if (est.method === 'test' && est.confidence >= 0.9 && !est.ready && !est.waitUntil && est.evidenceAt > (cyc().cpProven || 0)) { cyc().cpProven = est.evidenceAt; saveCyc(); }
   const sig = ui.runSig = runSigNow(est.trend);
   const res = CPS.withSignal(est, sig, settings.cp);
   ui.runCpRes = res;
@@ -2695,7 +2703,7 @@ function acceptRunCp() {
   const step = runStepNow();
   // Raised by the runs themselves: the steps they had earned carry on from the new number.
   // (After a test or an all-out effort too: without them a higher CP gave a shorter run at fewer watts than the last one.)
-  noteCp(settings.cp, res.cp, res.method, res.change > 0 ? { carry: CPS.carryStep(step.v, res.change / settings.cp, pushSetting(), res.method === 'runs' ? 1 : 0) } : {});
+  noteCp(settings.cp, res.cp, res.method, res.change > 0 ? { carry: CPS.carryStep(step.v, res.change / settings.cp, pushSetting(), res.method === 'runs' ? 1 : 0), ...(res.goal && res.evidenceAt ? { rest: (res.evidenceFrom || res.evidenceAt) - 1 } : {}) } : {});   // rest: only part of what a test showed, the efforts since then still count
   const before = { ftp: settings.ftp, cp: settings.cp };
   setRunCp({ ...next, cpSeen: res.cp }); settings.cp = res.cp;
   noteFitness(before); triCache.at = 0; saveCyc(); fillSettings();
@@ -2725,7 +2733,7 @@ function undoRunCp(at) {
 // synced: it came with another device's settings, which say what changed it (cyc.cpLog); otherwise it goes into that log.
 function runCpSetByYou(from, synced = false) {
   const c = synced ? cpLog().find((l) => !l.undone && l.to === settings.cp) : null, next = RCP.setByYou(runCpState(), from, settings.cp, ui.runCpRes);
-  if (c) { Object.assign(next.log[0], { method: c.method, at: c.at, from: c.from }); next.since = c.at; }
+  if (c) { Object.assign(next.log[0], { method: c.method, at: c.at, from: c.from }); next.since = c.rest || c.at; if (c.rest) next.capAt = c.at; }
   else if (synced && cpLog().some((l) => l.undone && l.from === settings.cp)) { next.log.shift(); next.since = cpChanges().since; }   // taken back on the other device: nothing new to note
   else noteCp(from, settings.cp, 'you');
   setRunCp({ ...next, cpSeen: settings.cp });
@@ -2761,7 +2769,7 @@ function runCpCard() {
     : ui.stravaConnected === undefined && !have ? (ui.stravaStatusFailed ? 'Couldn’t reach Strava just now — Forge checks your runs again next time.' : 'Checking your runs…') 
     : ui.stravaConnected && !ui.stravaStreams && !have ? 'Your relay needs its update (Cloudflare → forge-relay, version app-8) before Forge can read your runs’ power.'
     : !res ? 'Checking your runs…'
-    : res.waitUntil && res.goal ? `Your test showed about ${res.goal} W. CP goes up 5% at a time; the next step comes on ${dt(res.waitUntil)}.`
+    : res.waitUntil ? `Your test showed about ${res.goal || res.cp} W. CP goes up 5% at a time; the next step comes on ${dt(res.waitUntil)}.`
     : res.near ? `Your CP looks right: your test showed ${res.near} W, and one test is only good to 2 or 3%.`
     : res.need ? res.need
     : res.ready && st.dismiss ? `You turned down ${st.dismiss.cp} W on ${dt(st.dismiss.at)} — Forge asks again if the estimate moves or after 2 weeks.`
@@ -3726,8 +3734,8 @@ function runFor(item, rd, g = null) {
 const RUN_KIND = { runQ: 'race', runI: 'int' };
 function runStepTxt(power, role) {
   const o = triOpts(), s = o.runStep || 0, m = RP.MAX_STEP[pushSetting()], ph = raceCtx().phase, back = o.back?.[RUN_KIND[role]] || 0;
+  if (ph === 'race') return '';   // race week has its own power, nothing goes on top or comes off
   if (back) return ` ${back === 1 ? 'A notch' : 'Two notches'} down: you couldn’t hold the last ${back === 1 ? 'one' : 'ones'}. It climbs back as soon as one goes right.`;
-  if (ph === 'race') return '';   // race week has its own power, nothing earned goes on top
   return s ? ` Step ${s} of ${m}: ${power(s)}${s >= 2 && ph !== 'taper' ? ' and one more rep' : ''}, because you’ve handled your last quality runs.` : '';
 }
 function runForPlan(item, rd) {
@@ -5344,8 +5352,11 @@ async function pullSync() {
   const r = await sync.pull(settings, history);
   // A workout saved while the pull was on its way (✓ on the finish screen) isn't in its list: keep it.
   const got = new Set(r.history.map((h) => h.id)), fresh = history.filter((h) => !got.has(h.id));
-  history = fresh.length ? [...fresh, ...r.history].sort((a, b) => b.startedAt - a.startedAt) : r.history;
-  if (fresh.length) store.saveHistory(history);
+  // (Its rides come without their Strava marks: those found here are kept, and new ones are looked at.)
+  const marks = new Map(history.filter((h) => h.strava).map((h) => [h.id, h.strava]));
+  history = (fresh.length ? [...fresh, ...r.history].sort((a, b) => b.startedAt - a.startedAt) : r.history).map((h) => (h.strava || !marks.has(h.id) ? h : { ...h, strava: marks.get(h.id) }));
+  if (fresh.length || marks.size) store.saveHistory(history);
+  checkRideMarks().catch((e) => console.warn('ride marks', e));
   noteLoaded('sync', r.ok !== false);   // once the other device's rides are in
   renderHistory(); renderToday();
   if (r.settingsChanged) { triCache.at = 0; if (loaded.gym) raceToPlan(); raceTabLabel(); if (ui.view === 'race') renderRaceTab(); fillSettings(); renderList(); updateRunCp(); }
