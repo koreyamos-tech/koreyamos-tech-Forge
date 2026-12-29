@@ -27,10 +27,10 @@ export const cachedMoves = () => { const x = safe(() => JSON.parse(localStorage.
 async function relayTonal(settings, path, body = null) {
   if (!settings.relayUrl || !settings.relayKey) throw new Error('Add your relay address and key in Settings');
   const r = await fetch(settings.relayUrl.replace(/\/+$/, '') + path, { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), headers: { 'X-Forge-Key': settings.relayKey, ...(body ? { 'Content-Type': 'application/json' } : {}) } })
-    .catch(() => { throw new Error('No connection. Try again when you’re online.'); });
+    .catch(() => { throw new Error(body ? 'No answer. It may already be on your Tonal. Sending it again is safe: it won’t be there twice.' : 'no connection'); });
   const x = await r.json().catch(() => ({}));
   if (r.status === 404) throw Object.assign(new Error('Your relay doesn’t know this yet. It updates by itself in a minute or two.'), { old: true });
-  if (!r.ok) throw Object.assign(new Error(x.error || `Relay error ${r.status}`), { code: x.code || null });
+  if (!r.ok) throw Object.assign(new Error(x.error || `Relay error ${r.status}`), { code: x.code || null, move: x.move || null });
   return x;
 }
 export async function fetchMoves(settings, { fresh = false } = {}) {

@@ -11,9 +11,9 @@ globalThis.fetch = async (u, o = {}) => {
   u = String(u); const m = o.method || 'GET', p = u.replace('https://api.tonal.com/v6', ''), j = (x, status = 200) => new Response(JSON.stringify(x), { status }), body = o.body ? JSON.parse(o.body) : null;
   calls.push([m, p, body]);
   if (p === '/movements') return j(MOVES);
-  if (p === '/user-workouts/estimate') { if (S.level && body.some((r) => r.movementId === 'r0' && r.prescribedResistanceLevel == null)) return j({ message: 'bad set' }, 400); if (S.refuse) return j({ message: 'no' }, 400); return j({ duration: body.reduce((t, r) => t + (r.movementId === 'r0' && S.deaf ? 0 : r.prescribedDuration || r.prescribedReps * 4), 0) }); }
+  if (p === '/user-workouts/estimate') { const rs = body.filter((r) => r.movementId === 'r0'); if (S.level === 'no' && rs.some((r) => r.prescribedResistanceLevel != null)) return j({ message: 'bad set' }, S.code || 400); if (S.warmless && body.some((r, i) => r.movementId === 'r0' && body[i - 1].warmUp)) return j({ message: 'bad round' }, 400); if (S.down) return j({}, 503); if (S.refuse) return j({ message: 'no' }, 400); return j({ duration: body.reduce((t, r) => t + (r.movementId === 'r0' && S.deaf ? 0 : r.prescribedDuration || r.prescribedReps * 4), 0) }); }
   if (p === '/user-workouts' && m === 'GET') return j(S.db);
-  if (p === '/user-workouts' && m === 'POST') { const w = { id: 'w' + (S.db.length + 1), title: body.title, sets: S.drop ? body.sets.filter((r) => r.movementId !== 'r0') : body.sets, duration: 1500 }; if (!S.lost) S.db.push(w); if (S.lost === 'late') S.db.push(w); return S.lost ? j({}, 503) : j({ id: w.id }); }
+  if (p === '/user-workouts' && m === 'POST') { if (S.picky && body.sets.some((r, i) => r.movementId === 'r0' && body.sets[i - 1].warmUp)) return j({ message: 'no rest there' }, 400); const w = { id: 'w' + (S.db.length + 1), title: body.title, sets: S.drop ? body.sets.filter((r) => r.movementId !== 'r0') : body.sets, duration: 1500 }; if (!S.lost) S.db.push(w); if (S.lost === 'late') S.db.push(w); return S.lost ? j({}, 503) : j({ id: w.id }); }
   const id = p.match(/^\/user-workouts\/(\w+)$/)?.[1], w = S.db.find((x) => x.id === id) || S.deleted?.find((x) => x.id === id);
   if (id && m === 'PUT') { Object.assign(w, body); return j(w); }
   if (id) return w ? j(w) : j({}, 404);
@@ -27,11 +27,17 @@ ok(r.ok && r.id === 'w1' && r.kept === true && r.rests === 5 && r.sets === 6 && 
 ok(rows.map((x) => (x.movementId === 'r0' ? `rest${x.prescribedDuration}` : x.movementId + (x.prescribedReps || x.prescribedDuration + 's') + (x.warmUp ? 'w' : ''))).join(' ') === 'sq8w rest60 sq5 rest150 sq5 rest150 sq5 rest150 pl45s rest60 pl45s', 'warm-up, sets and rests in order, none after the last set');
 ok(rows.every((x) => x.movementId && Number.isInteger(x.weightPercentage) && !Object.values(x).includes(null)) && rows.filter((x) => x.blockStart).length === 2 && rows[1].setGroup === 2 && rows[1].round === 1 && rows[2].round === 2 && rows[0].weightPercentage === 60, 'rows as Tonal wants them');
 ok(calls.filter(([m, p]) => m === 'POST' && p === '/user-workouts').length === 1, 'one workout made, once');
-r = await send({ level: true }, W); ok(r.ok && r.kept && S.db[0].sets[1].prescribedResistanceLevel === 5, 'Tonal wants a level on the rest: found out before anything is saved');
-r = await send({ refuse: true }, W); ok(!r.ok && r.code === 'refused' && !S.db.length && /didn’t take it/.test(r.error), 'refused: said so, nothing saved');
+ok(rows[1].prescribedResistanceLevel === 5, 'a rest looks like Tonal’s other timed moves');
+r = await send({ level: 'no' }, W); ok(r.ok && r.kept && S.db.length === 1 && S.db[0].sets[1].prescribedResistanceLevel === undefined, 'Tonal wants plain seconds: found out before anything is saved');
+r = await send({ level: 'no', code: 500 }, W); ok(r.ok && r.kept && S.db.length === 1, 'also when it answers a wrong row with a server error');
+r = await send({ warmless: true }, W); ok(r.ok && r.kept && r.rests === 4 && !S.db[0].sets[1].warmUp && S.db[0].sets[1].movementId === 'sq' && S.db[0].sets[2].movementId === 'r0' && S.db[0].sets[2].repetition === 1, 'no rest allowed beside a warm-up: left out there, kept everywhere else');
+r = await send({ picky: true }, W); ok(r.ok && r.kept && r.rests === 4 && S.db.length === 1, 'the same when only the saving refuses it: the next way, still one workout');
+r = await send({ down: true }, W); ok(!r.ok && r.code === 'down' && /isn’t answering/.test(r.error) && !S.db.length, 'Tonal down: says that, not that it refused');
+r = await send({ refuse: true }, W); ok(!r.ok && r.code === 'refused' && !S.db.length && r.error === 'Tonal refused this workout. Nothing was saved.' && /400/.test(r.detail), 'refused: said so, nothing saved');
 r = await send({ drop: true }, W); ok(r.ok && r.kept === false, 'Tonal drops the rests: it is told, not hidden');
 r = await send({ deaf: true }, W); ok(r.ok && r.counted === false && r.kept === true, 'a time without the rests is passed on too');
-r = await send({ db: [{ id: 'a', title: W.title }] }, W); ok(r.title === 'Forge Legs A, Dec 29 (2)' && S.db.length === 2, 'a title that is there already gets a number');
+r = await send({ db: [{ id: 'a', title: W.title, sets: [], createdAt: new Date().toISOString() }] }, W); ok(r.id === 'a' && r.title === W.title && S.db.length === 1 && S.db[0].sets.length === 11, 'sent again after a lost answer (no number known): into the same one, never two');
+r = await send({ db: [{ id: 'a', title: W.title, sets: [1], createdAt: '2025-12-29T10:00:00Z' }] }, W); ok(r.title === 'Forge Legs A, Dec 29 (2)' && S.db.length === 2 && S.db[0].sets.length === 1, 'last year’s stays as it is');
 r = await send({ lost: 'late' }, W); ok(r.ok && r.id === 'w1' && S.db.length === 1, 'no clear answer, but it is there: found, not sent twice');
 r = await send({ lost: true }, W); ok(!r.ok && r.code === 'unknown' && calls.filter(([m, p]) => m === 'POST' && p === '/user-workouts').length === 1, 'no answer and not there: said so, not tried again by itself');
 r = await send({ db: [{ id: 'w9', title: 'Forge Legs A, Dec 29', sets: [] }] }, { ...W, id: 'w9' }); ok(r.ok && r.id === 'w9' && S.db.length === 1 && S.db[0].sets.length === 11, 'a change goes into the same workout');

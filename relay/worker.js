@@ -324,16 +324,16 @@ async function tonalMoves(env, ctx) {
 }
 const moveLine = (m) => ({ id: m.id, name: m.name, family: m.family || '', groups: m.muscleGroups || [], reps: m.countReps !== false, alt: !!m.isAlternating, on: m.onMachine !== false, generic: !!m.isGeneric });
 const REST = (m) => /^rest$/i.test(m.name || '') || /^rest$/i.test(m.family || '');
-function tonalRows(blocks, moves, rest, { level = false } = {}) {
+function tonalRows(blocks, moves, rest, { level = true, warmRest = true } = {}) {
   const by = new Map(moves.map((m) => [m.id, m])), rows = [];
   const base = { burnout: false, spotter: false, eccentric: false, chains: false, flex: false, warmUp: false, dropSet: false, weightPercentage: 100, description: '' };
   blocks.forEach((b, bi) => {
-    const m = by.get(b.id), warm = b.warm ? 1 : 0, rounds = b.sets + warm, last = bi === blocks.length - 1, rests = b.rest > 0 && rest ? rounds - (last ? 1 : 0) : 0;
+    const m = by.get(b.id), warm = b.warm ? 1 : 0, rounds = b.sets + warm, last = bi === blocks.length - 1, rests = b.rest > 0 && rest ? rounds - (last ? 1 : 0) : 0, skip = warm && !warmRest ? 1 : 0;
     for (let r = 1; r <= rounds; r++) {
       const w = warm && r === 1, timed = m.countReps === false;
       rows.push({ movementId: b.id, ...base, blockStart: r === 1, blockNumber: bi + 1, setGroup: 1, round: r, repetition: r, repetitionTotal: rounds, warmUp: !!w, weightPercentage: w ? 60 : 100,
         ...(timed ? { prescribedDuration: b.secs || 30, prescribedResistanceLevel: 5 } : b.secs ? { prescribedDuration: b.secs } : { prescribedReps: w ? b.warm.reps || b.reps : b.reps }) });
-      if (r <= rests) rows.push({ movementId: rest.id, ...base, blockStart: false, blockNumber: bi + 1, setGroup: 2, round: r, repetition: r, repetitionTotal: rests,
+      if (r <= rests && r > skip) rows.push({ movementId: rest.id, ...base, blockStart: false, blockNumber: bi + 1, setGroup: 2, round: r, repetition: r - skip, repetitionTotal: rests - skip,
         prescribedDuration: w ? Math.min(b.rest, b.warm.rest || 60) : b.rest, ...(level ? { prescribedResistanceLevel: 5 } : {}) });
     }
   });
@@ -352,36 +352,40 @@ async function tonalWorkout(env, ctx, q) {
   }
   if (!rest) return { error: 'Tonal’s list has no Rest right now, so the rests can’t be put in.', code: 'norest', status: 502 };
   const send = (method, path, body) => api(env, ctx, path, {}, { method, body }), estimate = async (rows) => +(await send('POST', '/user-workouts/estimate', rows))?.duration || null;
-  // Which way Tonal takes a rest row: plain seconds, else with the resistance level its other timed moves carry.
-  let rows = null, secs = null, why = null;
-  for (const level of [false, true]) {
-    const x = tonalRows(bs, moves, rest, { level });
-    try { secs = await estimate(x); rows = x; break; } catch (e) { why = e; if (e.status !== 400 && e.status !== 422) break; }
-  }
-  if (!rows) return { error: `Tonal didn’t take it: ${why?.message || 'no answer'}`, code: 'refused', status: 502 };
-  const asked = rows.filter((r) => r.movementId === rest.id), dry = await soft(estimate(rows.filter((r) => r.movementId !== rest.id))), restSum = asked.reduce((t, r) => t + r.prescribedDuration, 0);
+  // Ways Tonal may want a rest: with the resistance level its other timed moves carry, or plain seconds; and in case a rest can't
+  // stand in a round with a warm-up set, none after the warm-up. The first one it takes is used.
+  const ways = [{}, { level: false }, { warmRest: false }, { level: false, warmRest: false }], refused = (e) => ({ error: e?.status >= 500 || !e?.status ? 'Tonal isn’t answering right now. Nothing was saved. Try again in a few minutes.' : 'Tonal refused this workout. Nothing was saved.', code: e?.status >= 500 || !e?.status ? 'down' : 'refused', detail: String(e?.message || '').slice(0, 300), status: 502 });
+  let rows = null, secs = null, why = null, way = 0;
+  const next = async () => { for (rows = null; way < ways.length && !rows; way++) { const x = tonalRows(bs, moves, rest, ways[way]); try { secs = await estimate(x); rows = x; } catch (e) { why = e; if (e.status === 401 || e.status === 429) return; } } };
+  await next();
+  if (!rows) return refused(why);
+  let asked = rows.filter((r) => r.movementId === rest.id); const dry = await soft(estimate(rows.filter((r) => r.movementId !== rest.id)));
+  let restSum = asked.reduce((t, r) => t + r.prescribedDuration, 0);
   const counted = secs != null && dry != null ? secs - dry >= 0.5 * restSum : null;
   if (q.dry) return { ok: true, dry: true, secs, without: dry, rests: asked.length, counted };
   let id = null, name = title;
   const mine = async () => { const l = await soft(api(env, ctx, '/user-workouts', { 'pg-offset': '0', 'pg-limit': '100' })); return Array.isArray(l) ? l : []; };
-  // (Tonal still answers for a workout he has deleted: only one that is on his list is changed.)
-  if (q.id && (await mine()).some((w) => w.id === q.id)) {
-    const cur = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(q.id)}`));
+  // Into the one Forge sent before — by its id, or by its title (day and focus) when the answer to the first try got lost, so
+  // sending again never makes a second one. (Tonal still answers for a workout he has deleted: only one on his list counts.)
+  const list = await mine(), young = (w) => !w.createdAt || Date.now() - Date.parse(w.createdAt) < 3 * 864e5, before = (q.id && list.find((w) => w.id === q.id)) || list.find((w) => w.title === title && young(w));
+  const tries = async (call) => { for (;;) { try { return await call(); } catch (e) { why = e; if (!(e.status === 400 || e.status === 422) || way >= ways.length) throw e; await next(); if (!rows) throw e; asked = rows.filter((r) => r.movementId === rest.id); restSum = asked.reduce((t, r) => t + r.prescribedDuration, 0); } } };
+  if (before) {
+    const cur = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(before.id)}`));
     if (cur && /^Forge /.test(cur.title || '')) {      // only ever one of Forge's own
       name = cur.title;
-      await send('PUT', `/user-workouts/${encodeURIComponent(q.id)}`, { title: name, description: cur.description || '', coachId: cur.coachId || '00000000-0000-0000-0000-000000000000', level: cur.level || '', ...(cur.assetId ? { assetId: cur.assetId } : {}), sets: rows, createdSource: 'WorkoutBuilder' });
-      id = q.id;
+      try { await tries(() => send('PUT', `/user-workouts/${encodeURIComponent(before.id)}`, { title: name, description: cur.description || '', coachId: cur.coachId || '00000000-0000-0000-0000-000000000000', level: cur.level || '', ...(cur.assetId ? { assetId: cur.assetId } : {}), sets: rows, createdSource: 'WorkoutBuilder' })); } catch (e) { return { ...refused(e), error: e.status >= 500 || !e.status ? 'Tonal isn’t answering right now. Send it again in a few minutes.' : 'Tonal refused the change. What you sent before is still there.' }; }
+      id = before.id;
     }
   }
   if (!id) {
-    // Tonal wants every title once.
-    const have = new Set((await mine()).map((w) => w.title)); for (let k = 2; have.has(name); k++) name = `${title} (${k})`;
-    try { id = (await send('POST', '/user-workouts', { title: name, sets: rows, createdSource: 'WorkoutBuilder' })).id || null; } catch (e) {
-      // No clear answer: looked up before it's called a failure (sent again it would be there twice).
-      if (e.status && e.status < 500) return { error: `Tonal didn’t take it: ${e.message}`, code: 'refused', status: 502 };
+    // Tonal wants every title once (last year's may still be there).
+    const have = new Set(list.map((w) => w.title)); for (let k = 2; have.has(name); k++) name = `${title} (${k})`;
+    try { id = (await tries(() => send('POST', '/user-workouts', { title: name, sets: rows, createdSource: 'WorkoutBuilder' }))).id || null; } catch (e) {
+      // No clear answer: looked up before it's called a failure.
+      if (e.status && e.status < 500) return refused(e);
     }
     id ||= (await mine()).find((w) => w.title === name)?.id || null;
-    if (!id) return { error: 'Tonal gave no answer. Look under Custom in the Tonal app before you send it again.', code: 'unknown', status: 502 };
+    if (!id) return { error: 'Tonal gave no answer. Send it again in a few minutes; it won’t be there twice.', code: 'unknown', status: 502 };
   }
   const saved = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(id)}`)), sets = Array.isArray(saved?.sets) ? saved.sets : null;
   const got = sets && sets.filter((s) => s.movementId === rest.id), sum = (l) => l.reduce((t, s) => t + (+s.prescribedDuration || 0), 0);

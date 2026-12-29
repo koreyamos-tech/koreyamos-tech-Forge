@@ -2452,7 +2452,7 @@ function todayContext() {
       // Built by Forge with the rests in it (Korey, Dec 29 2026), or a coach's class: his choice under Lift, Home.
       const mine = gym.tonalMine(group), mins = item.minutes ? Math.max(30, item.minutes) : rc ? sMin(gym.tonalPrefs().minutes, item) : Math.max(30, gym.tonalPrefs().minutes);
       if (pick && !mine) noteTonalSeen(pick.id, today);
-      ui.todayRes[item.id] = { focus: group, pick, alts, mine, minutes: mins, split: mine ? gym.tonalSplit(group, item) : null, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(mine ? gym.tonalSplit(group, item) : group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min ${mine ? 'session' : 'class'}.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter ${mine ? 'session' : 'class'} (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
+      ui.todayRes[item.id] = { focus: group, pick, alts, mine, minutes: mine && auto && plan.strength.light ? Math.max(30, 5 * Math.round(mins * 0.7 / 5)) : mins, split: mine ? gym.tonalSplit(group, item) : null, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(mine && group === 'Legs' ? `tn-${gym.tonalSplit(group, item)}` : group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min ${mine ? 'session' : 'class'}.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter ${mine ? 'session' : 'class'} (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
       if (!act && !(auto && plan.strength.light)) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, group, keyToday);
     }
   }
@@ -3779,6 +3779,8 @@ function runForPlan(item, rd) {
 const STRENGTH_WHY = {
   lower: 'Heavy legs: 3 × 4–6 squats, deadlifts/RDLs and split squats, 2 reps in reserve, jumps first. Makes cycling and running cheaper. Lift after today’s endurance session.',
   lowerA: 'Legs A — heavy: jumps first, then 4 × 4–6 on a squat and a hinge (the block’s main lifts — same for about two hitches so the weight can go up), then rotating single-leg/hamstring, calf and core work. Makes cycling and running cheaper. Lift after today’s endurance session.',
+  'tn-lowerA': 'Heavy legs: a squat and a hip hinge at 4–6 reps, then single-leg, calf and core work. It makes running and cycling cheaper. The main lifts stay the same for a few weeks.',
+  'tn-lowerB': 'Single-leg strength and a hip hinge, with other lifts than on Legs A. It builds stability for running.',
   lowerB: 'Legs B — power + single-leg: two jump exercises, then single-leg strength and a different hinge, never the same lifts as Legs A. Builds the spring and stability for running.',
   push: 'Push + core: presses at 8–12 reps, shoulders, triceps and core — posture late in the run. Accessories change every session.',
   Legs: 'Heavy legs: a strength class (heavier, fewer reps) is picked over HIIT/burn classes — heavy lifting makes cycling and running cheaper without adding bulk, high-rep burn just adds fatigue. Lift after today’s endurance session.',
@@ -4527,7 +4529,9 @@ function tonalToday() {
 function tonalMoves() {
   if (!ui.movesAsked && settings.relayUrl && settings.relayKey) {
     ui.movesAsked = true;
-    tonal.fetchMoves(settings).then(() => { ui.movesErr = ''; }, (e) => { ui.movesErr = e.message || 'no connection'; if (e.old) setTimeout(() => { ui.movesAsked = false; }, 60e3); }).then(() => { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') gym.renderBuilder($('#gym-panel')); });
+    const show = () => { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') gym.renderBuilder($('#gym-panel')); };
+    // It failed: asked again in a minute while Lift is open, when he opens it, and as soon as there's a connection.
+    tonal.fetchMoves(settings, { fresh: !!ui.movesFresh }).then(() => { ui.movesErr = ''; ui.movesFresh = false; }, (e) => { ui.movesErr = e.message || 'no connection'; const again = () => { clearTimeout(ui.movesT); removeEventListener('online', again); if (ui.movesErr) { ui.movesAsked = false; show(); } }; ui.movesT = setTimeout(again, 60e3); addEventListener('online', again); }).then(show);
   }
   return tonal.moves();
 }
@@ -4728,7 +4732,7 @@ function swimSVG(w, cls = 'profile') {
 }
 function tonalSheet(item) {
   const r = ui.todayRes[item.id] || {}, pk = r.pick;
-  if (r.mine && item.date === P.iso()) { gym.prepare({ tonal: true }); ui.gymFor = gymKey(); openLib('strength'); return; }
+  if (r.mine && item.date === P.iso()) { gym.prepare({ tonal: true, today: true }); ui.gymFor = gymKey(); openLib('strength'); return; }
   const lvl = (x) => (x ? x[0] + x.slice(1).toLowerCase() : '');
   const alts = (r.alts || []).filter((w) => w.id !== pk?.id);
   sheet(`<div class="tag">Tonal · ${esc(r.focus || '')}</div>
@@ -5350,7 +5354,7 @@ gym.init({
   // A place's settings changed on the Lift screen: today's card and the plan's minutes follow.
   // His own change on Lift isn't a new situation: the focus he picked for today stays with it.
   onPlace: () => { try { renderToday(); renderCalendarTab(); if (ui.gymFor) ui.gymFor = gymKey(); } catch (e) { console.warn(e); } },
-  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, movesErr: () => ui.movesErr || '', send: (w) => tonal.sendWorkout(settings, w) } : null; },
+  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, movesErr: () => ui.movesErr || '', refresh: () => { ui.movesFresh = true; ui.movesAsked = false; tonalMoves(); }, send: (w) => tonal.sendWorkout(settings, w) } : null; },
   // A session started on the phone opens on the watch too and stays in step with it (native app only).
   mirrorLift: watchLink() ? { start: (state) => startWatchLift(state), sync: (state) => syncWatchLift(state) } : null,
   onChange: () => {

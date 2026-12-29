@@ -308,7 +308,8 @@ export function planState() {
 export function setPlan(p) { state.plan = P.prune(p); state.planAt = Date.now(); save(); }
 export const profiles = () => state.profiles.map((p) => ({ id: p.id, name: p.name, minutes: p.minutes }));
 // Point the builder at a place, and at a calendar day's focus and length when the plan has a gym session (planned).
-export function prepare({ profile: pid, split, minutes, planned = false, tonal = false } = {}) {
+export function prepare({ profile: pid, split, minutes, planned = false, tonal = false, today = false } = {}) {
+  ui.tday = today;      // the Tonal opened from Today: today's session, whatever focus Home has saved
   if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { setActive(pid); save({ sync: false }); }
   ui.split = split && (split === 'auto' || G.SPLITS[split]) ? split : null;
   ui.minutes = minutes || null; ui.planned = planned; ui.tonal = tonal;
@@ -456,10 +457,10 @@ function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPre
 // Today's (or the picked) focus as a workout for the Tonal. Kept while nothing it depends on changes, so a swap stays.
 let tb = null;      // { key, plan, split, map, note }
 function tonalPlan() {
-  const pf = tonalPrefs(), t = H.tonal.today(), auto = pf.focus === 'auto', focus = auto ? t.focus : pf.focus, item = auto ? t.item : null;
+  const pf = tonalPrefs(), t = H.tonal.today(), auto = pf.focus === 'auto' || !!ui.tday, focus = auto ? t.focus : pf.focus, item = auto ? t.item : null;
   const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus, item, pf.built.filter((b) => b.at < day0)), minutes = Math.max(30, (auto && t.minutes) || pf.minutes);
   const never = [...new Set([...(state.prefs.exclude || []), ...(pf.never || [])])], goal = goalOf(profile());
-  const key = [split, minutes, ui.tseed || 0, never.join(','), today, list ? list.length : 0, ui.raceDate, goal].join('|');
+  const key = [split, minutes, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, ui.raceDate, goal].join('|');
   if (tb?.key === key) return tb;
   const map = TB.matchMoves(list), place = TB.place(minutes);
   const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(pf.built, day0), prefs: { exclude: [...never, ...TB.without(map, split)] }, bodyLb: bodyLb(),
@@ -482,6 +483,7 @@ function renderTonalMine(el) {
       <div class="gp-acts"><button class="linkbtn" data-tn="howto" data-ex="${l.ex}" aria-label="How to do ${esc(l.name)}">How to</button><button class="linkbtn" data-tn="swap" data-i="${i}" aria-label="Swap ${esc(l.name)}">Swap</button><button class="linkbtn" data-tn="remove" data-i="${i}" aria-label="Remove ${esc(l.name)} today">Remove</button></div>
     </div></details>`).join('')}
     ${S.err ? `<p class="fine tn-err" role="alert">${esc(S.err)}</p>` : same ? `<p class="fine tn-ok">On your Tonal as “${esc(sent.title)}”, under Custom.${sent.kept === false ? ' Tonal didn’t keep every rest, so check them there before you start.' : sent.kept ? ` All ${sent.rests} rests are in it.` : ''}</p>` : sent ? '<p class="fine">You changed it since you sent it.</p>' : ''}
+    ${ls.length ? '' : '<p class="fine">None of the moves on your Tonal’s list fit this day. Take a coach’s class today.</p>'}
     ${ready ? '' : `<p class="fine">${H.tonal.movesErr() ? `Tonal’s list of moves didn’t load (${esc(H.tonal.movesErr())}). You can still build this by hand in the Tonal app.` : 'Getting Tonal’s list of moves…'}</p>`}
     <button class="go" data-tn="send" ${!ready || S.busy || same || !ls.length ? 'disabled' : ''}>${S.busy ? 'Sending…' : same ? 'On your Tonal ✓' : sent ? 'Send the change' : 'Send to my Tonal'}</button>
     <div class="btnrow tn-more"><button class="linkbtn" data-tn="another">Another workout</button><button class="linkbtn" data-tn="class">Coach’s class instead</button></div>`;
@@ -492,7 +494,7 @@ function renderTonalMine(el) {
     if (placeClick(t, el) || tonalClick(t, el)) return;
     const a = t.dataset.tn, i = +t.dataset.i, at = (k) => { let n2 = -1; for (const bl of b.plan.blocks) for (const [j] of bl.items.entries()) if (++n2 === k) return [b.plan.blocks.indexOf(bl), j]; return null; };
     if (t.dataset.g === 'resume') { openLive(); return; }
-    if (a) ui.tsend = S.busy ? S : null;
+    if (a && a !== 'howto') { if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return; } ui.tsend = null; }
     if (a === 'howto') howToSheet(t.dataset.ex);
     else if (a === 'swap') { const [bi, ii] = at(i); swapSheet(b.plan, bi, ii, again, { p: TB.place(b.minutes), exclude: [...(pf.never || []), ...TB.without(b.map)], name: (id) => b.map[id]?.name, where: 'Tonal' }); }
     else if (a === 'remove') { if (ls.length < 2) { H.toast('That’s the last one in it.'); return; } const [bi] = at(i); b.plan.blocks.splice(bi, 1); again(); }
@@ -508,7 +510,12 @@ async function sendTonal(b, ls, sent, again) {
     const row = { at: Date.now(), split: b.split, goal: b.plan.goal, title: r.title, id: r.id, ex: ls.map((l) => l.ex), sig: TB.sig(ls), rests: r.rests, kept: r.kept, list: ls.map((l) => `${l.name} ${l.sets}×${l.secs ? `${l.secs} s` : l.reps}`).join(', ') };
     saveTonal({ built: [...tonalPrefs().built.filter((x) => x.id !== r.id), row].slice(-24) });
     ui.tsend = null; H.toast(r.kept === false ? 'It’s on your Tonal, but check the rests there' : `“${r.title}” is on your Tonal`);
-  } catch (e) { ui.tsend = { err: e.message || 'It didn’t go through.' }; }
+  } catch (e) {
+    // One of the moves has gone from Tonal's list: a fresh list, and the workout is built again with what's there.
+    const gone = e.code === 'move' && ls.find((l) => l.id === e.move);
+    if (gone) H.tonal.refresh();
+    ui.tsend = { err: gone ? `“${gone.name}” isn’t on your Tonal any more, so Forge builds this again without it. Have a look, then send it.` : e.message || 'It didn’t go through.' };
+  }
   again();
 }
 // The Home settings, the same for both kinds.
@@ -518,18 +525,20 @@ function tonalFold(pf, focus) {
       <div class="gym-l">Saved for Home</div>
       ${setRow('type', 'Workouts', pf.type === 'class' ? 'Coach’s classes' : 'Built by Forge', `<div class="chips wrap">${chip(pf.type !== 'class', 'data-ttype="mine"', 'Built by Forge')}${chip(pf.type === 'class', 'data-ttype="class"', 'Coach’s classes')}</div><div class="gym-why">Built by Forge: your lifts for the day with a rest after every set, sent to your Tonal. Core days are always a class.</div>`)}
       ${setRow('time', 'Time', `${pf.minutes} min`, `<div class="chips wrap">${[30, 45, 60].map((d) => chip(d === pf.minutes, `data-min="${d}"`, `${d} min`)).join('')}</div>`)}
-      ${setRow('focus', 'Focus', pf.focus === 'auto' ? `Auto, ${focus.toLowerCase()} today` : esc(pf.focus), `<div class="chips wrap">${chip(pf.focus === 'auto', 'data-split="auto"', 'Auto')}${H.tonal.focuses.map((f) => chip(pf.focus === f, `data-split="${esc(f)}"`, esc(f))).join('')}</div>`)}
+      ${setRow('focus', 'Focus', pf.focus === 'auto' ? `Auto, ${focus.toLowerCase()} today` : ui.tday && focus !== pf.focus ? `${focus} from today’s plan` : esc(pf.focus), `<div class="chips wrap">${chip(pf.focus === 'auto', 'data-split="auto"', 'Auto')}${H.tonal.focuses.map((f) => chip(pf.focus === f, `data-split="${esc(f)}"`, esc(f))).join('')}</div>`)}
       <div class="gym-why">Changes save by themselves, for Home only.</div>
     </div></details>`;
 }
 function tonalClick(t, el) {
   const p = t.dataset.min ? { minutes: +t.dataset.min } : t.dataset.split ? { focus: t.dataset.split } : t.dataset.ttype ? { type: t.dataset.ttype } : null;
   if (!p) return false;
+  if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return true; }
+  if (p.focus) ui.tday = false;
   ui.tsend = null; saveTonal(p); renderBuilder(el); if (p.type || p.minutes) H.onPlace?.();
   return true;
 }
 function renderTonalPlace(el) {
-  const pf0 = tonalPrefs(); if (tonalMine(pf0.focus === 'auto' ? H.tonal.today().focus : pf0.focus)) { renderTonalMine(el); return; }
+  const pf0 = tonalPrefs(); if (tonalMine(pf0.focus === 'auto' || ui.tday ? H.tonal.today().focus : pf0.focus)) { renderTonalMine(el); return; }
   const pf = tonalPrefs(), T = H.tonal.classes(pf.focus, pf.minutes, !!state.prefs.tonal?.minutes), first = T.list[0];
   el.innerHTML = `
     <div class="lb-top"><h1 class="${T.focus.length > 7 ? 'long' : ''}">${esc(T.focus)}</h1><div>On your Tonal, ${first?.min || pf.minutes} min</div></div>
