@@ -20,10 +20,14 @@ async function call(s, path, body) {
 // reaches history, the 70.3 analysis, load, fatigue, feedback or duplicate checks.
 export const isPeloton = (a) => /peloton/i.test(`${a?.summary?.device || ''} ${a?.external || ''} ${a?.name || ''}`);
 // Someone else's week can have them (js/mix.js): Peloton classes and rows then come in like any other workout.
-let allow = { peloton: false, row: false };
-export function setAllow(a) { const same = a.peloton === allow.peloton && a.row === allow.row; allow = a; if (!same) cachedNow = null; return !same; }
+let allow = { peloton: false, row: false, max: 0 };
+export function setAllow(a) { const same = a.peloton === allow.peloton && a.row === allow.row && !!a.max === !!allow.max; if (same && a.max !== allow.max) cachedNow = null; allow = a; if (!same) cachedNow = null; return !same; }
 const wanted = (a) => (allow.peloton || !isPeloton(a)) && (allow.row || a.sport !== 'row');
-const noPeloton = (c) => (c && Array.isArray(c.activities) ? { ...c, activities: c.activities.filter(wanted) } : c);
+// `max` (their highest heart rate) is only there for someone without a power meter of their own: a bike's or a watch's watts mean nothing next
+// to a threshold nobody measured. The load is then Strava's relative effort, else heart rate, else time.
+const plain = (a) => { if (!allow.max) return a; const s = a.summary || {}, h = (s.secs || 0) / 3600, x = s.avgHr ? s.avgHr / (0.89 * allow.max) : 0.68, tss = s.effort || (s.tssFrom === 'relative effort' ? s.tss : 0) || Math.round(h * x * x * 100);
+  return { ...a, summary: { ...s, np: null, avgPower: null, IF: null, tss, tssFrom: s.effort ? 'relative effort' : s.avgHr ? 'heart rate' : 'time' } }; };
+const noPeloton = (c) => (c && Array.isArray(c.activities) ? { ...c, activities: c.activities.filter(wanted).map(plain) } : c);
 // Read for every activity on every screen: parsed once per stored version (150 upload ids and two months of activities
 // parsed over and over blocked the phone for seconds).
 const parsed = (key, make) => { let raw, val; return () => { const now = safe(() => localStorage.getItem(key), null); if (now !== raw || val === undefined) { raw = now; val = make(safe(() => JSON.parse(now), null)); } return val; }; };

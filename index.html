@@ -126,7 +126,7 @@
         <label>Bike FTP <span class="unit">watts</span><input name="ftp" type="number" inputmode="numeric" min="50" max="600"></label>
         <label>Run Critical Power <span class="unit">watts · from Stryd</span><input name="cp" type="number" inputmode="numeric" min="50" max="700"></label>
         <label>Weight <span class="unit">lb</span><input name="weightLb" type="number" inputmode="decimal" min="80" max="400"></label>
-        <label class="row">Auto-pause when you stop pedaling<input name="autoPause" type="checkbox"></label>
+        <label class="row off-own">Auto-pause when you stop pedaling<input name="autoPause" type="checkbox"></label>
         <label class="row">Interval beeps<input name="sounds" type="checkbox"></label>
         <label class="row">Spoken interval cues<input name="voice" type="checkbox"></label>
         <label class="row">Simulate devices <span class="unit">try the app without Bluetooth</span><input name="simulate" type="checkbox"></label>
@@ -135,9 +135,9 @@
       <div class="card">
         <h3>Training plan</h3>
         <div id="plan-status"><p class="help-p">Checking…</p></div>
-        <div class="btnrow"><button class="btn primary" id="plan-setup">Offshore dates &amp; equipment</button><button class="btn" id="mix-setup">Focus, days and cardio</button></div>
+        <div class="btnrow"><button class="btn primary off-own" id="plan-setup">Offshore dates &amp; equipment</button><button class="btn" id="mix-setup">Focus, days and cardio</button></div>
       </div>
-      <div class="card" id="offline-card">
+      <div class="card off-own" id="offline-card">
         <h3>Ready for offshore</h3>
         <div id="offline-box"><p class="help-p">Checking…</p></div>
         <div class="btnrow"><button class="btn primary" id="offline-save">Download everything for offshore</button></div>
@@ -159,7 +159,7 @@
       <div class="card" id="health-setup">
         <h3>Apple Health</h3>
         <p class="help-p" id="health-native" hidden>Forge reads your HRV, resting heart rate, sleep, breathing rate, blood oxygen, wrist temperature and VO₂ max straight from Apple Health — no Shortcut needed. It syncs when you open the app (at most every 2 hours) or when you tap the button. The first time, iPhone asks what Forge may read: tap <b>Turn On All</b>, then <b>Allow</b>.</p>
-        <div class="wake-times">
+        <div class="wake-times off-own">
           <p class="help-p"><b>When readiness updates.</b> It uses the sleep that ends at your wake-up time — offshore nights not before 4:30 PM, offshore days not before 4:30 AM, at home as soon as last night's sleep is in Apple Health. Apple doesn't let apps read your Sleep Schedule, so set your wake-up times here.</p>
           <div class="row inline"><label class="stack">Offshore nights — wake up<input type="time" id="wake-nights" value="16:30"></label><label class="stack">Offshore days — wake up<input type="time" id="wake-days" value="04:30"></label></div>
         </div>
@@ -207,7 +207,7 @@
           <p class="help-p"><b>Run it automatically:</b> Shortcuts → <b>Automation</b> → <b>+</b> → <b>App</b> → choose <b>Bluefy</b>, tick <b>Is Opened</b> → <b>Run Immediately</b> → Next → pick <b>Forge Health</b>. iPhone only lets Shortcuts read Health while the phone is unlocked, so a time-of-day automation can fail at night. Any other time, tap <b>Sync Apple Health</b> on the Health page (under Body), then tap <b>◀</b> at the top-left to come back.</p>
         </details>
       </div>
-      <div class="card help">
+      <div class="card help off-own">
         <h3>Connecting devices</h3>
         <p>Tap <b>KICKR</b> (or <b>BikeErg</b>/<b>Stryd</b>) and <b>HR</b> at the top of the screen to connect. A green dot means connected; the small symbol shows whether it’s over Bluetooth or WiFi. Tap again to disconnect.</p>
         <p id="bluefy-tip">Safari can’t talk to Bluetooth trainers. Install the free <b>Bluefy</b> browser from the App Store and open this page in it for workouts. Settings and history are kept per browser, so set your FTP in Bluefy too.</p>

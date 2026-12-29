@@ -50,6 +50,8 @@ export function effectOf(a, { ftp, cp, rest, max, race = null } = {}) {
   const I = intensityOf(a, { ftp, cp, rest, max });
   const x = I?.x ?? 0.7, mins = (a.summary?.secs || 0) / 60;
   const longish = mins >= (sport === 'run' ? 75 : 120);
+  // Someone's own week: by effort, in plain words, whatever the machine.
+  if (R.own) return x >= 0.88 ? { label: 'Hard', why: 'Lifts your fitness the most' } : x >= 0.78 ? { label: 'Steady', why: 'Stronger and longer at a good clip' } : { label: mins >= 40 ? 'Long and easy' : 'Easy', why: 'Builds the base everything harder stands on' };
   const what = sport === 'run' ? 'run' : 'bike';
   // Bike for a run-only race still builds the engine without the pounding.
   if (sport === 'bike' && R.sports && !R.sports.includes('bike')) return { label: x >= 0.85 ? 'Hard aerobic' : 'Aerobic', why: F ? 'Aerobic fitness without running impact' : `Aerobic fitness for the ${R.short} without running impact` };

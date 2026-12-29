@@ -914,7 +914,7 @@ async function stravaActivities(env, days) {
         external: a.external_id || null, ref,
         summary: { secs, elapsed: a.elapsed_time || secs, tss: tss ?? 0, IF: IF ? +IF.toFixed(2) : null, np: a.weighted_average_watts ? Math.round(a.weighted_average_watts) : null,
           avgPower: a.average_watts ? Math.round(a.average_watts) : null, avgHr: a.average_heartrate ? Math.round(a.average_heartrate) : null,
-          distance: Math.round(a.distance || 0), tssFrom: how, device: a.device_name || null },
+          distance: Math.round(a.distance || 0), tssFrom: how, device: a.device_name || null, ...(a.suffer_score ? { effort: Math.round(a.suffer_score) } : {}) },
       });
     }
     if (list.length < 100) break;
@@ -1051,6 +1051,10 @@ async function stravaManual(env, { name, sportType = 'WeightTraining', start, se
   return { ok: true, activityId: j.id || null };
 }
 
+// A new device starts with a blank plan of its own. However new it is, it never replaces one that has something in it (hitches, moves,
+// skipped days …): `born` tells two plans apart, a plan he emptied himself keeps its own.
+const blankPlan = (p) => !p || (!p.mix && ![p.edits, p.skip].some((x) => x && Object.keys(x).length) && !(p.added || []).length && !(p.hitches || []).length);
+const planLead = (a, b) => { const n = (a.planAt || 0) >= (b.planAt || 0) ? a : b, o = n === a ? b : a, id = (x) => x.plan?.born || x.plan?.since || ''; return blankPlan(n.plan) && !blankPlan(o.plan) && id(n) !== id(o) ? o : n; };
 // ---------------- Gym sync ----------------
 // Same rules as mergeState in js/gym/engine.js: sessions are unioned by id (newest edit wins),
 // profiles and preferences go to whichever side changed them last.
@@ -1070,6 +1074,6 @@ function mergeGym(a, b) {
   const ac = (a.activeAt || 0) === (b.activeAt || 0) ? pa : (a.activeAt || 0) > (b.activeAt || 0) ? a : b;
   const activeProfile = profiles.some((p) => p.id === ac.activeProfile) ? ac.activeProfile : pa.activeProfile;
   const pr = (a.prefsAt || 0) >= (b.prefsAt || 0) ? a : b;
-  const pl = (a.planAt || 0) >= (b.planAt || 0) ? a : b;   // training calendar: newest edit wins
+  const pl = planLead(a, b);   // training calendar: newest edit wins
   return { v: 1, profiles, profilesAt: pa.profilesAt || 0, activeProfile, activeAt: Math.max(a.activeAt || 0, b.activeAt || 0), prefs: pr.prefs, prefsAt: pr.prefsAt || 0, plan: pl.plan, planAt: pl.planAt || 0, sessions };
 }

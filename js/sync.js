@@ -91,6 +91,7 @@ async function syncOnce(s) {
   // An answer older than what this device last sent (the relay's storage can lag a few seconds) says nothing new.
   const stale = !!remote.updatedAt && remote.updatedAt < (s.syncedAt || 0);
   let changed = false;
+  if (store.joining('set')) { if (remote.updatedAt) s.localEditAt = 0; store.joined('set'); }
   if (remote.updatedAt && !stale) {
     const newer = remote.updatedAt > (s.syncedAt || 0) && !(s.localEditAt > remote.updatedAt);
     const doc = mergeDoc(s, remote, loadBase(s), newer), lists = mergeShared(s, remote, newer);

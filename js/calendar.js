@@ -42,12 +42,12 @@ export function renderCalendar(root, ctx) {
     <div class="cal-top">
       <div><b>${loc === 'hitch' ? 'Offshore' : 'Home'}</b> today, strength: ${opts.length ? opts.map((k) => P.KIND_LABEL[k]).join(' + ') : 'off'}
         <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : C.cardio?.() ? `Cardio: ${C.cardio().map((k) => P.KIND_LABEL[k].toLowerCase()).join(', ')}` : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
-      <button class="linkbtn" data-c="setup">Offshore dates and equipment</button>
+      ${C.cardio?.() && !plan.hitches.length ? '' : '<button class="linkbtn" data-c="setup">Offshore dates and equipment</button>'}
     </div>
     ${compCard(plan, today)}
     ${weeks.join('')}
     <div class="btnrow cal-foot"><button class="btn ghost" data-c="more">Show ${ui.weeks < 13 ? '4 more weeks' : 'fewer weeks'}</button><button class="btn ghost" data-c="reset">Undo my changes from today on</button></div>
-    <p class="fine">Strength days follow your switches: ${['home', 'hitch'].map((l) => `${l === 'home' ? 'home' : 'offshore'} → ${P.strengthOptions(plan, l).map((k) => P.KIND_LABEL[k]).join(' + ') || 'none'}`).join(', ')}. Today’s ride adjusts to your readiness; Stryd still plans your runs.</p>`;
+    <p class="fine">${C.cardio?.() ? 'A hard day turns easy when you haven’t recovered. What you miss or skip goes to a free day.' : `Strength days follow your switches: ${['home', 'hitch'].map((l) => `${l === 'home' ? 'home' : 'offshore'} → ${P.strengthOptions(plan, l).map((k) => P.KIND_LABEL[k]).join(' + ') || 'none'}`).join(', ')}. Today’s ride adjusts to your readiness; Stryd still plans your runs.`}</p>`;
   root.querySelector('.cal-last')?.addEventListener('toggle', (e) => { ui.last = e.target.open; });
   root.onclick = (e) => {
     const t = e.target.closest('[data-c]'); if (!t) return;

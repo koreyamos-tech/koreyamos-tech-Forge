@@ -11,7 +11,7 @@ export const mixNow = () => { const p = H.plan(); return M.isMix(p) ? p.mix : nu
 export const isEff = M.isEff;
 
 // What the sessions are built from today: how long she has been at it, and how each kind has felt.
-const optsNow = () => { const m = mixNow() || H.plan().mix || {}, mon = P.mondayOf(P.iso()), week = m.since ? Math.max(0, Math.round((P.dayNum(mon) - P.dayNum(m.since)) / 7)) : 0; return { min: m.min, long: m.long, week, bias: H.bias() }; };
+const optsNow = () => { const m = mixNow() || H.plan().mix || {}, mon = P.mondayOf(P.iso()), week = m.since ? Math.max(0, Math.round((P.dayNum(mon) - P.dayNum(m.since)) / 7)) : 0; return { min: m.min, long: m.long, week, bias: H.bias(), indoor: !!m.peloton && (m.out === false || !m.cardio?.includes('run')) }; };
 export const effWorkout = (id) => M.resolve(id, optsNow());
 export const loadOf = (w) => Math.round(w.steps.reduce((t, s) => { const p = s.p2 ? (s.p + s.p2) / 2 : s.p; return t + s.d * p * p; }, 0) / 36);
 const outside = (w, m) => w.sport === 'run' && (!m?.peloton || (w.eff.level === 'long' && m.out !== false));
@@ -33,6 +33,7 @@ export function todayRef(item, tired) {
 
 // ---------------------------------------------------------------- the workout
 const classes = () => (H.cyc().classes ||= []);
+const near = (x) => M.CLASS_MIN.reduce((k, c) => (Math.abs(c - x) < Math.abs(k - x) ? c : k));      // (a class length)
 const lastTxt = (c) => (c.last ? `last picked ${P.parse(P.iso(new Date(c.last))).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : 'not picked yet');
 export function effSheet(item, why = '') {
   const w = H.workout(item.useRef || item.ref); if (!w) return;
@@ -48,7 +49,7 @@ export function effSheet(item, why = '') {
       ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}
       ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy</p>` : ''}
       ${pel && !out ? `${c ? `<div class="gym-l">One you saved</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
-        <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${w.minutes} min</b>, ${L.map((x) => `<b>${H.esc(x)}</b>`).join(' or ')}</p>
+        <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, ${L.map((x) => `<b>${H.esc(x)}</b>`).join(' or ')}</p>
         <button class="linkbtn" id="eff-save">Save a class you like</button>` : ''}
       ${H.why(why, w.why)}
       <div class="fc-title" style="margin-top:14px">Done? How hard was it?</div><p class="fine">It comes in from Strava by itself. Tap a number here if it didn’t.</p>${H.feelButtons(key, true)}
@@ -112,7 +113,7 @@ export function setupSheet({ first = false } = {}) {
   const now = H.plan().mix || {}, modes = H.plan().modes?.home || {};
   const a = { focus: now.focus || 'both', cardio: now.cardio ? [...now.cardio] : ['run', 'bike'], days: now.days || 5, off: now.off ? [...now.off] : [], min: now.min || 30, long: now.long || 30, peloton: !!now.peloton, out: now.out !== false, tonal: first ? false : !!modes.tonal, gym: first ? false : !!modes.gym, lift: now.lift || 'some', age: now.age || '', lb: first ? '' : H.lb() };
   const one = (k, l) => `<div class="chips wrap">${l.map(([v, t]) => `<button class="chip ${a[k] === v ? 'on' : ''}" data-one="${k}" data-v="${v}" aria-pressed="${a[k] === v}">${t}</button>`).join('')}</div>`, many = (k, l) => `<div class="chips wrap">${l.map(([v, t]) => `<button class="chip ${a[k].includes(v) ? 'on' : ''}" data-many="${k}" data-v="${v}" aria-pressed="${a[k].includes(v)}">${t}</button>`).join('')}</div>`, yes = (l) => `<div class="chips wrap">${l.map(([k, t]) => `<button class="chip ${a[k] ? 'on' : ''}" data-yes="${k}" aria-pressed="${a[k]}">${t}</button>`).join('')}</div>`;
-  const why = () => (!a.cardio.length ? 'Pick at least one kind of cardio.' : 7 - a.off.length < a.days ? `${a.days} training days don’t fit with ${a.off.length} days always off.` : !a.tonal && !a.gym ? 'Pick what you lift with.' : '');
+  const why = () => (!a.cardio.length ? 'Pick at least one kind of cardio.' : 7 - a.off.length < a.days ? `${a.days} training days don’t fit with ${a.off.length} day${a.off.length === 1 ? '' : 's'} always off.` : !a.tonal && !a.gym ? 'Pick what you lift with.' : '');
   const draw = (root) => {
     const bad = why(), y = root.scrollTop, m = bad ? null : M.makeMix(a);
     root.innerHTML = `<h2>${first ? 'Set up your training' : 'Your training'}</h2><div class="desc">Change any of it later, whenever you like.</div>
@@ -133,6 +134,7 @@ export function setupSheet({ first = false } = {}) {
     root.scrollTop = y;
   };
   H.sheet('', (root) => {
+    if (first) H.lock();
     draw(root);
     root.oninput = (e) => { if (e.target.id === 'mx-age') a.age = e.target.value; if (e.target.id === 'mx-lb') a.lb = e.target.value; };
     root.onclick = (e) => {

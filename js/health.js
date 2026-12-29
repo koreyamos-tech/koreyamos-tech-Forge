@@ -276,7 +276,7 @@ function headline(p, days, all) {
     const wk = days.slice(-7).reduce((a, d) => a + (d.load || 0), 0);
     const prev = days.slice(-35, -7);
     const avgWk = prev.length >= 14 ? (prev.reduce((a, d) => a + (d.load || 0), 0) / prev.length) * 7 : null;
-    return { value: String(wk), unit: 'TSS · last 7 days', sub: avgWk != null ? `Your 4-week weekly average is ${Math.round(avgWk)}` : '' };
+    return { value: String(wk), unit: `${document.body.classList.contains('own') ? 'load' : 'TSS'} · last 7 days`, sub: avgWk != null ? `Your 4-week weekly average is ${Math.round(avgWk)}` : '' };
   }
   if (!last) return { value: '–', unit: '', sub: '' };
   const daytime = p.id === 'rhr' || p.id === 'vo2';

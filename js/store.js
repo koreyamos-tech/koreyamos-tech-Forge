@@ -14,6 +14,12 @@ const safe = (fn, fallback) => { try { return fn(); } catch (e) { return fallbac
 
 // Nothing saved on this device yet, when the app started.
 export const isNew = safe(() => !localStorage.getItem(KEY), false);
+// Until such a device has once read its relay, what's on the relay wins over what it was started with: `what` = 'gym' (plan, places) or
+// 'set' (settings), each cleared when that has been read. (A device from before this has no mark and syncs as always.)
+const JOIN = 'forge.join.v1', joins = () => safe(() => JSON.parse(localStorage.getItem(JOIN)), null) || [];
+if (isNew) safe(() => localStorage.setItem(JOIN, JSON.stringify(['gym', 'set'])));
+export const joining = (what) => joins().includes(what);
+export const joined = (what) => safe(() => localStorage.setItem(JOIN, JSON.stringify(joins().filter((x) => x !== what))));
 export function loadSettings() {
   return { ...DEFAULTS, ...safe(() => JSON.parse(localStorage.getItem(KEY)) || {}, {}) };
 }

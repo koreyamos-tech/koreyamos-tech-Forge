@@ -50,6 +50,7 @@ export const shiftOn = (plan, date) => { const h = hitchOn(plan, date); if (!h) 
 // No-go day: one of plan.noGo.hitch's weekdays (Tuesday) while offshore, or the travel day right before a hitch
 // starts / after it ends. The Home switch for that day (locOverride) lifts it. Workouts you add yourself still go there.
 // (A day someone's own week always has off, mix.js, is one too, wherever they are.)
+export const isOwn = (plan) => isMix(plan);
 export const isRestDay = (plan, date) => typeAt(plan, date).raceType === 'own' && !!plan.mix?.off?.includes(weekday(date));
 export const noGoDays = (plan) => (Array.isArray(plan.noGo?.hitch) ? plan.noGo.hitch : [1]);
 // A day Korey skipped (plan.skip[date] = the day he said so) is one too, wherever he is.
@@ -494,6 +495,12 @@ function skipWeek(plan, mon, fallback, depth) {
     const queue = out[s].filter((y) => !stays(y)); out[s] = out[s].filter(stays);
     const open = days.filter((d) => d > plan.skip[s] && !closed.includes(d));
     queue.sort((a, b) => prio(as(a)) - prio(as(b)));
+    // Someone's own week: the whole day moves to the free one; what can't stand there goes the way of a missed one (mixMakeUp).
+    if (isMix(plan)) {
+      const E = open.find((d) => !at(d).length && queue.every((y) => mixFits(at, as(y), d)));
+      for (const y of queue) { const x = E && fitTo({ ...y, date: E, autoDate: E, noGoFrom: s }, plan, E, fallback); if (x) out[E].push(x); else if (isKey(y) || isStr(y)) off.push({ ...y, date: s, off: true }); }
+      continue;
+    }
     for (let n = 0; queue.length && n < 20; n++) {
       const src = queue.shift(), from = src.date; let it = as(src), up = false; v = view();
       const place = (y, o = {}) => { const r = bestDay(plan, y, open.filter((d) => fits(y, d)), v, fallback, from, { legs3: wide, keep: fixed, ...o }); return r && r.pen < 100 ? r : null; };
@@ -617,7 +624,7 @@ function rawItems(plan, date, fallback) {
         // Home = Tonal, offshore = the gym (no alternating on the 70.3 week).
         const kind = loc === 'hitch' ? (opts.includes('gym') ? 'gym' : opts[0]) : (opts.includes('tonal') ? 'tonal' : opts[0]);
         out.push(kind === 'gym'
-          ? { id, date, kind, focus: gymF, fixedFocus: true, profile: shiftOn(plan, date) === 'nights' ? 'nights' : 'days', keyDay: key, auto: true }
+          ? { id, date, kind, focus: gymF, fixedFocus: true, profile: own ? 'own' : shiftOn(plan, date) === 'nights' ? 'nights' : 'days', keyDay: key, auto: true }
           : { id, date, kind, focus: tonalF, fixedFocus: true, keyDay: key, auto: true });
       } else if (own) {
         // Done away from Forge (a class, a run with another watch): mix.js says what to look for.
@@ -930,6 +937,9 @@ export const ROLE_NAME = { Q: 'quality ride', E: 'easy ride', L: 'long ride', R:
 const FOCUS_NAME = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', pull: 'pull', Pull: 'pull', push: 'push', Push: 'push', full: 'full body', Core: 'core' };
 // No race: Thursday's run is tempo, not race pace (main.js raceTabLabel sets it with the race type).
 export const WORDS = { power: 'race power' };
+// Someone's own week says it the way its pages do.
+const OWN_NAME = { Q: 'hard ride', runI: 'hard run', L: 'long ride' }, KOREY_NAME = Object.fromEntries(Object.keys(OWN_NAME).map((k) => [k, ROLE_NAME[k]]));
+export function setOwn(on) { Object.assign(ROLE_NAME, on ? OWN_NAME : KOREY_NAME); }
 export function setFit(on) { ROLE_NAME.runQ = on ? 'tempo run' : 'race-pace run'; WORDS.power = on ? 'tempo' : 'race power'; }
 export const sessionName = (it) => (isStr(it) ? `${it.kind === 'tonal' ? 'Tonal' : 'gym'} ${FOCUS_NAME[it.focus] || 'strength'}` : ROLE_NAME[it.role] || KIND_LABEL[it.kind]?.toLowerCase() || 'workout');
 const wdDay = (d, today) => (Math.abs(dayNum(d) - dayNum(today)) < 7 ? wdName(d) : parse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }));
@@ -1090,7 +1100,7 @@ const hisOwn = (p, y) => { const e = p.edits[y.id] || {}; return !y.auto || !!e.
 const dealAs = (p, y, v, asBy) => { const { as: a, asBy: b, asOld, focus, ...e } = p.edits[y.id] || {}, o = asOld || (a && !SKIP_AS.test(b || '') ? { as: a, asBy: b } : null); p.edits[y.id] = asBy ? { ...e, as: v, asBy, ...(o ? { asOld: o } : {}) } : { ...e, as: v }; };
 // Push and pull shared out over the coming two weeks' upper-body days, so neither waits long after a skipped day (legs stay).
 function evenUpper(p, day, { today, fallback, acts = {}, last = {}, from = today }) {
-  if (p.tri === false) return;
+  if (p.tri === false || isMix(p)) return;
   const end = addDays(today, 21), all = itemsIn(p, addDays(today, -21), end, fallback).filter(isStr), at = { push: [], pull: [] };
   const free = all.filter((y) => y.date >= from && (y.date > today || (y.date === today && !liftedOn(acts, today))) && y.date <= addDays(today, 13) && !hisOwn(p, y) && at[groupOf(y)]).slice(0, 7), N = dayNum;
   if (free.length < 2) return;
@@ -1405,7 +1415,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   if (notes.some((n) => /the plan adapts, freshest/.test(n))) for (let i = 0; i < notes.length; i++) notes[i] = notes[i].replace(/; leg days? (is|are) [^.;]+/, '');
   // A day skipped: the strength days around it are dealt again, by how long each muscle group has waited — never for fewer leg days.
   for (const x of re.flip || []) {
-    if (!nearSkip(x, today) || (!re.unflip?.length && p.skip?.[x] < today)) continue;
+    if (isMix(p) || !nearSkip(x, today) || (!re.unflip?.length && p.skip?.[x] < today)) continue;
     const id = `${x}:skip`, q = redeal(p, { id, date: x, kind: 'tonal', focus: 'Legs', auto: true }, x, { today, fallback, raceDate, doneToday: true, acts, last }, 'age');      // (doneToday: today stays as it is)
     const legs = (z) => itemsIn(z, today, addDays(mondayOf(x), 6), fallback).filter(isLegs).length;
     if (!q || legs(q.plan) < legs(p)) continue;
@@ -1843,6 +1853,7 @@ function redeal(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, l
 // waiting, so the coming days are dealt again. Once per day.
 const otherThan = (g, d, acts = {}) => { const gs = (acts[d] || []).filter((a) => a.kind === 'gym' || a.kind === 'tonal').flatMap((a) => a.groups || []); return !!g && gs.length > 0 && !gs.includes(g); };
 function offPlan(p, { today, fallback, acts = {} }) {
+  if (isMix(p)) return [];
   if (p.tri === false) return [];
   return itemsIn(p, mondayOf(today), today, fallback).filter((y) => {
     if (!isStr(y) || !y.auto || !groupOf(y) || p.comp?.done?.[`${y.id}!${y.date}`]) return false;
@@ -1868,7 +1879,39 @@ const dealtWrong = (p, o) => itemsIn(p, addDays(o.today, -10), addDays(o.today, 
 // The name a moved session had on the day it was missed (it can be dealt another group since).
 export const itemThen = (p, it, fallback = 'home') => { const q = it.madeUp && !it.added ? { ...p, edits: { ...p.edits, [it.id]: p.edits[it.id]?.before || undefined } } : p; if (q !== p && !q.edits[it.id]) delete q.edits[it.id]; return itemsOn(q, it.madeUp || it.date, fallback).find((y) => y.id === it.id) || it; };
 export const nameThen = (p, it, fallback) => sessionName(itemThen(p, it, fallback));
+// Someone's own week (mix.js): what's missed or skipped goes to a free day of the same week — the spare one — or it's let go; nothing is
+// piled up, nothing goes into next week. Legs that can't stand on the free day (right before a hard or long one) change places with an
+// upper-body day. A missed push or pull with no day left: next week starts with it. Hard cardio may take an easy one's place.
+const mixFits = (at, y, x) => { const prev = at(addDays(x, -1)), next = at(addDays(x, 1)); return isLegs(y) ? !next.some(isKey) && ![...prev, ...next].some(isLegs) : isStr(y) || (!prev.some(isLegs) && (!HARD_INT(y) || ![...prev, ...next].some(HARD_INT))); };
+function mixMakeUp(p, item, d, { today, fallback, doneToday, acts = {}, re = null }) {
+  const was = `${wdName(d)}'s ${sessionName(item)}`, on = (x) => (x === d ? '' : x === today ? 'today' : x === addDays(today, 1) ? 'tomorrow' : wdName(x)), out = (note, q = p) => ({ plan: q, note }), gone = 'was missed';
+  // Done a day early or late, as something the plan didn't have that day.
+  const same = (a) => (isStr(item) ? (a.kind === 'gym' || a.kind === 'tonal') && (!a.groups?.length || !groupOf(item) || a.groups.includes(groupOf(item))) : a.kind === item.kind);
+  if (!re) for (const x of [addDays(d, 1), addDays(d, -1), addDays(d, 2)]) if (x <= today && matchDay(itemsOn(p, x, fallback), acts[x] || []).extra.some(same)) return out(`${cap(was)} is done: you did it on ${wdName(x)}.`);
+  if (item.madeUp) return out(`${cap(was)} (already moved once) ${gone} too, so it's let go.`);
+  if (!isStr(item) && !isKey(item)) return out(`${cap(was)} ${gone}. Easy ones aren't made up.`);
+  const sun = addDays(mondayOf(d), 6), at = (x) => itemsOn(p, x, fallback).filter((y) => y.id !== item.id && !(x < today && !doneOn(p, y.id, x, acts, fallback))), days = [];
+  for (let x = re?.skip ? addDays(today, 1) : today; x <= sun; x = addDays(x, 1)) if (!isNoGo(p, x, fallback) && !(x === today && doneToday)) days.push(x);
+  const move = (q, y, x, more = {}) => { const f = fitTo({ ...y, date: x }, q, x, fallback) || y; return { ...q, edits: { ...q.edits, [y.id]: { ...q.edits[y.id], date: x, ...more, before: q.edits[y.id] || null, ...(f.focus !== y.focus && !q.edits[y.id]?.as ? { focus: f.focus } : {}) } } }; };
+  const free = days.filter((x) => !at(x).length), e = free.find((x) => mixFits(at, item, x));
+  if (e) return out(`${cap(was)} ${gone} — moved to ${on(e)}, a free day.`, move(p, item, e, { madeUp: d }));
+  if (isLegs(item)) for (const u of days) {
+    const y = at(u).find((z) => isStr(z) && !isLegs(z) && z.auto && !p.edits[z.id]), to = y && free.find((x) => x !== u);
+    if (to && mixFits((x) => at(x).filter((z) => z.id !== y.id), item, u)) return out(`${cap(was)} ${gone} — legs ${on(u)} instead, and ${sessionName(y)} moves to ${on(to)}.`, move(move(p, item, u, { madeUp: d }), y, to, { shiftedBy: item.id, from: u }));
+  }
+  if (!isStr(item) && HARD_INT(item)) for (const x of days) {
+    const y = at(x).find((z) => !isStr(z)); if (!y || isKey(y) || !y.auto || !mixFits(at, item, x)) continue;
+    const q = move(p, item, x, { madeUp: d }); return out(`${cap(was)} ${gone} — ${on(x)} instead of the ${sessionName(y)}.`, { ...q, edits: { ...q.edits, [y.id]: { ...q.edits[y.id], removed: true, replacedBy: item.id } } });
+  }
+  const g = groupOf(item);
+  if (isStr(item) && (g === 'push' || g === 'pull')) {
+    const ups = itemsIn(p, addDays(sun, 1), addDays(sun, 7), fallback).filter((y) => isStr(y) && ['push', 'pull'].includes(groupOf(y)) && y.auto && !hisOwn(p, y)), other = g === 'push' ? 'pull' : 'push', as = { push: 'upper2', pull: 'upper' };
+    if (ups.length >= 2 && groupOf(ups[0]) !== g && today <= ups[0].date) { const q = clone(p); for (const [y, v] of [[ups[0], g], [ups.find((z) => groupOf(z) === g) || ups[1], other]]) q.edits[y.id] = { ...(q.edits[y.id] || {}), as: as[v] }; return out(`${cap(was)} ${gone} — no free day left this week, so next week starts with ${g}.`, q); }
+  }
+  return out(`${cap(was)} ${gone} — no free day left this week, so it's let go.`);
+}
 function makeUp(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, minutesOf = null, roomOf = null, re = null, last = {} }) {
+  if (isMix(p)) return mixMakeUp(p, item, d, { today, fallback, doneToday, acts, re });
   const name = sessionName(item), was = `${wdName(d)}'s ${name}`;
   const keep = (note) => ({ plan: p, note });
   const fo = { today, fallback, raceDate, doneToday, acts, last }, freeDay = () => (isStr(item) && !re ? redeal(p, item, d, fo) || onFreeDay(p, item, d, fo) : null);

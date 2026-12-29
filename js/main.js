@@ -688,6 +688,7 @@ function openWorkout(w, opts = {}) {
 // ---------------------------------------------------------------- sheet / toast
 function sheet(html, bind) {
   ui.runSheet = null;   // whatever was up before; a watch run's own sheet sets it again
+  ui.sheetLock = false;
   const body = $('#sheet-body');
   body.onclick = null; body.onchange = null; body.oninput = null;   // a handler left by the previous sheet must not fire here
   body.innerHTML = html;
@@ -696,7 +697,7 @@ function sheet(html, bind) {
 }
 function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; ui.runSheet = null; }
 $('#sheet').addEventListener('click', (e) => {
-  if (!e.target.closest('[data-close]')) return;
+  if (!e.target.closest('[data-close]') || ui.sheetLock) return;      // (locked: the first setup, no way past it by a stray tap)
   // Closing the pre-ride check cancels it; closing a sheet opened from it (device, cadence, ERG) goes back to it.
   if ($('#prc')) ui.preRide = null;
   closeSheet();
@@ -1193,7 +1194,20 @@ async function shareFile(ride) {
 // ---------------------------------------------------------------- history
 // Everything you did: rides recorded in Forge plus Strava rides/runs (Stryd runs, outdoor rides).
 // Done by hand from the workout's page, until its Strava copy is there.
-const didEff = () => { const l = MX.didActs(); if (!l.length) return l; const sv = strava.cached()?.activities || []; return l.filter((h) => !sv.some((a) => strava.sameWorkout(a, h))); };
+// (Tapped in the evening, copied from the morning: the same day and kind is the same workout, one copy for one tap.)
+const tapTwins = () => {
+  const sv = (strava.cached()?.activities || []), used = new Set(), out = new Map(), day = (t) => P.iso(new Date(t));
+  for (const h of MX.didActs()) { const a = sv.find((x) => !used.has(x.id) && x.sport === h.sport && (strava.sameWorkout(x, h) || day(x.startedAt) === day(h.startedAt))); if (a) { used.add(a.id); out.set(h.id, a); } }
+  return out;
+};
+const didEff = () => { const l = MX.didActs(); if (!l.length) return l; const t = tapTwins(); return l.filter((h) => !t.has(h.id)); };
+// The copy is here: it takes over the answer, so the question isn't asked again, and the tap goes.
+function settleTaps() {
+  const t = tapTwins(); if (!t.size) return;
+  for (const [id, a] of t) { const f = (settings.fb || []).find((x) => x.key === id && !x.undone), key = actKey(a), at = Date.now(); if (!f) continue;
+    if (!settings.fb.some((x) => x.key === key && !x.undone)) settings.fb.push({ ...f, key, at: a.startedAt, ts: at, name: a.name }); Object.assign(f, { undone: true, ts: at }); }
+  cyc().did = (cyc().did || []).filter((d) => !t.has('d' + d.at)); saveCyc();
+}
 const allActivities = () => {
   const mine = [...history, ...gym.historyEntries(), ...swimLogActs(), ...watchRunActs(), ...didEff()];
   return [...mine, ...strava.extras(mine)].sort((a, b) => b.startedAt - a.startedAt);
@@ -1208,7 +1222,7 @@ const allActivities = () => {
 // history entry, runLog entry or swim log): ":auto" ids resolve against today's phase / level / analysis, so looking
 // one up later gives the *next* version, not the one that was done. Without a snapshot (older entries) a workout is
 // only looked up, and only used when its name still matches the stored one.
-const wLine = (w) => (!w ? '' : w.sport === 'swim' ? (w.sets || []).join(' · ') : w.free ? '' : H.stepsLine(w.steps));
+const wLine = (w) => (!w || w.eff ? '' : w.sport === 'swim' ? (w.sets || []).join(' · ') : w.free ? '' : H.stepsLine(w.steps));
 const snapOf = (w) => (w && !w.free ? { id: w.id, name: w.name, desc: w.desc || '', steps: wLine(w), cat: w.cat || null } : null);
 const wInfo = (w) => (w ? { ...snapOf(w), w } : null);
 const byIdSafe = (id) => { try { return workoutById(id); } catch (e) { return null; } };
@@ -1328,7 +1342,7 @@ function historyData(weeks) {
   for (const list of Object.values(strain)) for (const w of list) wl[w.key] = { ...SX.workoutLoad(w, hb), feel: w.feel, rpe: w.rpe };
   const prs = {};
   try { for (const x of PGM.liftStats(gym.allSessions(), gym.bodyWeightLb()).recentPRs) (prs[x.t] ||= []).push(`${x.name}: ${x.text}`); } catch (e) {}
-  const RT = T.RACES[raceType()], race = { short: RT.short, sports: RT.sports, dist: RT.dist, fit: !!RT.fit };
+  const RT = T.RACES[raceType()], race = { short: RT.short, sports: RT.sports, dist: RT.dist, fit: !!RT.fit, ...(RT.own ? { own: true } : {}) };
   const days = [];
   for (let d = today; d >= from; d = P.addDays(d, -1)) {
     const acts = byDay[d] || [];
@@ -1443,6 +1457,8 @@ $('#relay-save').onclick = async () => {
   store.saveSettings(settings);
   const st = $('#relay-status');
   st.textContent = 'Testing…';
+  // The plan and the settings come first, whether or not Tonal answers.
+  delete settings.setup; await Promise.all([pullPlan(), pullSync()]).catch(() => {}); ownLook(); renderRaceTab(); renderFocus();
   try {
     const d = await tonal.testRelay(settings);
     st.textContent = `Connected ✓ ${d.workouts.length} Tonal workouts in the last 45 days.`;
@@ -2234,6 +2250,7 @@ async function loadStrava(force) {
     if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
+    settleTaps();
     noteLoaded('strava');
     pushStravaSoon();   // after a fresh list, so a run Strava already has isn't sent again
     fetchRunPower();    // run CP: power + heart rate of new Stryd runs, then the estimate
@@ -3809,7 +3826,9 @@ function dealtTxt(item) {
   if (d && P.skipped(gym.planState(), d)) return `You skipped ${P.parse(d).toLocaleDateString([], { weekday: 'long' })}, so the plan changed: the freshest muscles go first. `;
   return d ? `You missed strength on ${P.parse(d).toLocaleDateString([], { weekday: 'long' })}, so the plan changed: the freshest muscles go first. ` : '';
 }
+const OWN_WHY = { legs: 'Legs first while they’re fresh: a squat, a hip hinge, then single-leg work, with full rests.', push: 'Presses, shoulders and triceps.', pull: 'Rows, pulldowns and biceps.', core: 'Core.' };
 function strengthWhy(focus, date = P.iso()) {
+  if (MX.mixNow()) return OWN_WHY[/lower|legs/i.test(focus) ? 'legs' : /push|upper2/i.test(focus) ? 'push' : /pull|upper/i.test(focus) ? 'pull' : 'core'];
   const base = STRENGTH_WHY[focus]; if (!base) return '';
   if (/^pull$/i.test(focus) && !T.raceOf(raceType()).sports.includes('swim')) return `Pull + core: rows, pull-ups/pulldowns and core — a strong back keeps you upright when ${fitMode() ? 'you’re tired' : 'the race gets long'}.`;
   if (!/^(push|upper|Push)$/.test(focus)) return base;
@@ -3931,7 +3950,7 @@ function raceRan(r) {
 function startLegs() {
   if (settings.relayUrl && !gym.pullOk()) return;      // offline: not before this device has the other one's plan
   const pl = gym.planState();
-  if (!pl.legsFrom) gym.setPlan({ ...pl, legsFrom: P.addDays(P.mondayOf(P.iso()), 7) });
+  if (!pl.legsFrom) gym.setPlan({ ...pl, legsFrom: P.addDays(P.mondayOf(P.iso()), 7) }, false);
 }
 function syncRaceToPlan() {
   // No race means no date, whichever device set what.
@@ -3943,7 +3962,7 @@ function syncRaceToPlan() {
   // The plan knows the race: the days after it are easy (plan.restAfter). The one just run is kept when the next is set.
   const was = pl.race || null, same = (was?.date || null) === (ev || null) && (!ev || was.type === t || ev < P.iso()), race = same ? was : ev ? { date: ev, type: t } : null;
   const raced = !same && was && (was.date < P.iso() || (was.date === P.iso() && raceRan(was))) && !was.missed ? was : pl.raced || null;
-  if ((pl.raceType || '703') !== t || tri !== pl.tri || !same) gym.setPlan({ ...pl, raceType: t, tri, race, raced });
+  if ((pl.raceType || '703') !== t || tri !== pl.tri || !same) gym.setPlan({ ...pl, raceType: t, tri, race, raced }, false);
 }
 function triAnalysis() {
   const acts = allActivities().filter((a) => a.sport === 'bike' || a.sport === 'run' || a.sport === 'swim');
@@ -4319,11 +4338,12 @@ function raceTabLabel() { P.setFit(fitMode()); ownLook(); $$('[data-race]').forE
 // hitch is entered). And Strava: rows and Peloton classes come in only for them (Korey: "Ignore all Peloton workouts").
 function ownLook() {
   const m = MX.mixNow(), on = !!m, two = !on || !!gym.planState().hitches?.length || settings.location === 'hitch';
-  document.body.classList.toggle('own', on); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
-  if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row') }) && settings.relayUrl) loadStrava(true);
+  P.setOwn(on); document.body.classList.toggle('own', on); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
+  if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row'), max: on ? settings.maxHr || 180 : 0 }) && settings.relayUrl) loadStrava(true);
 }
 // A week set up or changed (mix-ui.js setupSheet).
 function applyMix(mix, a) {
+  delete settings.setup;
   const pl = gym.planState(), was = raceType(), since = pl.mix?.since || P.mondayOf(P.iso());
   gym.setPlan({ ...pl, mix: { ...mix, since }, modes: { ...pl.modes, home: { ...pl.modes?.home, tonal: a.tonal, gym: a.gym } }, comp: { ...(pl.comp || {}), log: [] } });
   if (+a.lb >= 80 && +a.lb <= 400) settings.weight = Math.round((+a.lb / 2.20462) * 10) / 10;
@@ -4429,7 +4449,7 @@ const FIT_SAY = {
 // Someone's own week (js/mix.js): the block, the week as they set it up, and the way to change it.
 function renderOwn(root) {
   root.innerHTML = `${raceHero()}${MX.weekCard()}
-    <div class="card" id="fit-form"><div class="gym-l">Train for something else</div><div class="chips wrap"><button class="chip" data-kind="race">A race</button>${Object.entries(T.RACES).filter(([, x]) => x.fit).map(([k, x]) => `<button class="chip ${k === raceType() ? 'on' : ''}" data-kind="${k}" aria-pressed="${k === raceType()}">${esc(x.label)}</button>`).join('')}</div></div>`;
+    <details class="card" id="fit-form"><summary class="fc-title">Train for a race or another plan${CHEV}</summary><p class="fine">Your week is kept: “My own mix” brings it back.</p><div class="chips wrap"><button class="chip" data-kind="race">A race</button>${Object.entries(T.RACES).filter(([, x]) => x.fit).map(([k, x]) => `<button class="chip ${k === raceType() ? 'on' : ''}" data-kind="${k}" aria-pressed="${k === raceType()}">${esc(x.label)}</button>`).join('')}</div></details>`;
   root.querySelector('#fit-form').onclick = (e) => { const k = e.target.closest('[data-kind]')?.dataset.kind; if (k && k !== raceType()) trainFor(k); };
   root.querySelector('#mix-card')?.addEventListener('click', (e) => { const k = e.target.closest('[data-mix]')?.dataset.mix; if (k === 'setup') MX.setupSheet(); else if (k === 'classes') MX.saveClassSheet(); });
 }
@@ -4670,7 +4690,6 @@ function openLib(sport) {
 function closeLib() { if ($('#lib').hidden) return; $('#lib').hidden = true; $('#home').hidden = false; renderPills(); markTabs(); window.scrollTo(0, 0); }
 $$('[data-open-lib]').forEach((b) => (b.onclick = () => openLib(b.dataset.openLib)));
 $('#home [data-add-strength]').onclick = () => addStrengthSheet();
-const loadTxt = (n, run) => (MX.mixNow() ? `load ${n}` : `${n} ${run ? 'RSS' : 'TSS'}`);      // (plain for someone without a power meter)
 const EXTRA_KIND = { gym: 'Strength', tonal: 'Tonal', run: 'Run', bike: 'Ride', swim: 'Swim', row: 'Row' };
 function renderToday() {
   const el = $('#today');
@@ -4967,7 +4986,7 @@ function actsByDate(from, to) {
   const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
   for (const h of allActivities()) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : h.sport === 'row' ? 'row' : 'bike';
-    const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${loadTxt(h.summary.tss, kind === 'run')}` : ''}`;
+    const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${MX.mixNow() ? (h.summary.avgHr ? ` · ${h.summary.avgHr} bpm` : '') : h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
     const a = { kind, name: h.name, meta, h, ...(h.part ? { part: true } : {}) };
     add(h.startedAt, kind === 'gym' ? { ...a, legs: trainedLegs(a), groups: trainedGroups(a) } : a);
   }
@@ -5135,7 +5154,7 @@ function runCompensate() {
   };
   const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan, last: lastTrained(today) });
   r.plan.comp.ran = r.plan.comp.mine = today;      // (`mine`: an older version leaves it alone, plan.js compensate)
-  gym.setPlan(r.plan);
+  gym.setPlan(r.plan, false);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);
     toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more under Plan)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go, see Plan`);
@@ -5253,6 +5272,7 @@ function renderPlanSettings() {
   const nx = P.hitchOn(pl, today) || pl.hitches.find((h) => h.start > today);
   const fmt = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sw = (loc) => P.strengthOptions(pl, loc).map((k) => P.KIND_LABEL[k]).join(' + ') || 'off';
+  if (MX.mixNow() && !pl.hitches.length) { box.innerHTML = `<p class="help-p">Strength: <b>${sw('home')}</b>. Your week is on the plan page, under Fitness.</p>`; return; }
   box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}${nx.swapAt ? ` → ${P.shiftOn(pl, nx.swapAt)}` : ''}` : 'No offshore dates entered — the plan uses the place picked at the top of Today.'}</p>`;
 }
 $('#plan-setup').onclick = () => setupSheet(calCtx);
@@ -5373,7 +5393,7 @@ function renderBody() {
     ...(tc?.workouts || []).filter((w) => Date.parse(w.start) >= cutoff).map((w) => ({ t: Date.parse(w.start), name: w.name, meta: `Tonal · ${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, ms: musclesOf(w) })),
     ...allActivities().filter((h) => h.startedAt >= cutoff).map((h) => (h.source === 'gym'
       ? { t: h.startedAt, name: h.name, meta: `Gym · ${fmtDur(h.summary.secs)} · ${h.summary.sets} sets`, ms: Object.entries(h.muscleSets || {}).sort((a, b) => b[1] - a[1]).map(([m]) => m) }
-      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : h.source === 'watch-run' ? 'Watch · ' : ''}${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : h.sport === 'row' ? 'Row' : 'Ride'} · ${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${loadTxt(h.summary.tss, h.sport === 'run')}` : ''}`,
+      : { t: h.startedAt, name: h.name, meta: `${h.source === 'strava' ? 'Strava · ' : h.source === 'watch-run' ? 'Watch · ' : ''}${h.sport === 'run' ? 'Run' : h.sport === 'swim' ? 'Swim' : h.sport === 'row' ? 'Row' : 'Ride'} · ${fmtDur(h.summary.secs)}${h.summary.tss && !MX.mixNow() ? ` · ${h.summary.tss} ${h.sport === 'run' ? 'RSS' : 'TSS'}` : ''}`,
         ms: h.sport === 'run' ? ['Calves', 'Quads', 'Hamstrings', 'Glutes'] : ['Quads', 'Glutes', 'Hamstrings', 'Calves'] })),
   ].sort((a, b) => b.t - a.t);
   $('#recent-work').innerHTML = items.length ? items.map((i) => `<div class="rw"><div class="t"><b>${esc(i.name)}</b><span>${tonal.ago(new Date(i.t).toISOString())}</span></div>
@@ -5492,6 +5512,7 @@ MX.init({
   plan: () => gym.planState(), cyc, save: saveCyc, esc, toast: (m, x) => toast(m, x), sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), workout: workoutById, graph: (w, h) => profileHtml(w, h),
   why: (t, p) => whyBlock(t, p), feelButtons, feel: (f) => recordFeel({ ...f, feel: null }), bias: () => T.feedbackBias(fbState()), hr: () => ({ max: settings.maxHr || (hrBounds().max > 180 ? hrBounds().max : 0), about: !!settings.maxHrAbout }),
   acts: () => allActivities(), lb: () => (settings.weight ? Math.round(settings.weight * 2.20462) : ''), redraw: () => { renderToday(); renderHistory(); renderCalendarTab(); renderStrain(); }, apply: applyMix,
+  lock: () => { ui.sheetLock = true; },
   haveForge: () => { openTab('settings'); setTimeout(() => $('#relay-form')?.scrollIntoView({ block: 'center' }), 60); },
 });
 gym.init({
@@ -5579,7 +5600,9 @@ function pullPlan() {
 }
 refreshDay();
 // A new phone with nothing on it: set the training up first (someone who already uses Forge goes to Settings from there).
-if (store.isNew && !settings.relayKey && !history.length) MX.setupSheet({ first: true });
+// (It comes back until a week is saved or the relay is connected.)
+if (store.isNew && !settings.relayKey && !history.length) { settings.setup = 'wait'; store.saveSettings(settings); }
+if (settings.setup === 'wait' && !settings.relayKey) MX.setupSheet({ first: true });
 ownLook();
 if (location.hash === '#health') openTab('health');
 if (location.hash === '#calendar') openTab('calendar');

@@ -1,4 +1,5 @@
 // Gym strength sessions: equipment profiles, workout builder, live session with rest timer and set ratings.
+import { joining, joined } from '../store.js';
 import { put } from '../store.js';
 import * as TB from './tonalbuild.js';
 import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo } from './exercises.js';
@@ -103,7 +104,10 @@ export async function pull() {
   try {
     const remote = await relay('/forge/gym');
     pullOkFlag = true;
-    if (!remote?.sessions) { if (applyEarly()) save({ sync: false }); if (state.sessions.length || state.profilesAt) push(); return false; }
+    if (!remote?.sessions) { if (remote) joined('gym'); if (applyEarly()) save({ sync: false }); if (state.sessions.length || state.profilesAt || state.planAt) push(); return false; }
+    // The first time this device reads its relay: what's there already wins over what it was started with.
+    if (joining('gym')) for (const [k, has] of [['planAt', remote.plan], ['prefsAt', remote.prefs], ['profilesAt', remote.profiles], ['activeAt', remote.activeProfile]]) if (has && remote[k]) state[k] = 0;
+    joined('gym');
     const before = JSON.stringify(state);
     state = G.mergeState(state, remote); applyEarly();
     save({ sync: false });
@@ -304,15 +308,21 @@ export function goalOnce(goal, flag) {
 export const START_K = { new: 0.55, some: 0.75, lots: 1 };
 export function setLift(goal, lift) {
   if (G.GOALS[goal]) { state.prefs.goal = goal; state.prefs.triGoalSet = true; }
-  if (START_K[lift]) state.profiles = state.profiles.map((p) => ({ ...p, startK: START_K[lift] }));
+  if (START_K[lift]) {
+    const had = state.profiles.find((p) => p.id === 'own');
+    state.profiles = had ? state.profiles.map((p) => (p === had ? { ...p, startK: START_K[lift], at: Date.now() } : p)) : [{ ...G.ownPlace(START_K[lift]), at: Date.now() }, ...state.profiles];
+    state.profilesAt = Date.now(); setActive('own');
+  }
   state.prefsAt = Date.now(); save();
 }
 // Training calendar state lives with the gym data so it syncs through the same relay route.
 export function planState() {
-  if (!state.plan) { state.plan = P.defaultPlan(); safe(() => localStorage.setItem(KEY, JSON.stringify(state))); }
+  if (!state.plan) { state.plan = { ...P.defaultPlan(), born: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }; safe(() => localStorage.setItem(KEY, JSON.stringify(state))); }
   return P.normalize(state.plan);
 }
-export function setPlan(p) { state.plan = P.prune(p); state.planAt = Date.now(); save(); }
+// own = false: Forge's own upkeep (the week's race, the daily check). On a device that has no plan of its own yet that isn't an edit,
+// so a real plan coming from the relay always replaces it.
+export function setPlan(p, own = true) { state.plan = P.prune(p); if (own || state.planAt) state.planAt = Date.now(); save(); }
 export const profiles = () => state.profiles.map((p) => ({ id: p.id, name: p.name, minutes: p.minutes }));
 // Point the builder at a place, and at a calendar day's focus and length when the plan has a gym session (planned).
 export function prepare({ profile: pid, split, minutes, planned = false, tonal = false, today = false } = {}) {
@@ -348,7 +358,7 @@ const placeLine = (p) => `${G.dbLead(p) ? 'Mostly dumbbells' : p.equipment.lengt
 // Where to train: the home Tonal (when the plan does strength on it) and every gym. The one in use is lit.
 function placeRows(on) {
   const row = (attrs, name, sub, lit) => `<button class="pl-row${lit ? ' on' : ''}" ${attrs}>${esc(name)}<span>${esc(sub)}</span></button>`;
-  return `${H.tonal ? row('data-g="tonal"', 'Home', `Tonal, ${tonalPrefs().minutes} min`, on === 'tonal') : ''}${state.profiles.map((x) => row(`data-profile="${esc(x.id)}"`, placeName(x.name), `${G.dbLead(x) ? 'mostly dumbbells' : x.equipment.length === EQUIPMENT.length ? 'all equipment' : `${x.equipment.length} pieces`}, ${Math.max(30, x.minutes || 45)} min`, x.id === on)).join('')}
+  return `${H.tonal ? row('data-g="tonal"', 'Home', `Tonal, ${tonalPrefs().minutes} min`, on === 'tonal') : ''}${state.profiles.filter((x) => !P.isOwn(state.plan) || !/^(days|nights)$/.test(x.id)).map((x) => row(`data-profile="${esc(x.id)}"`, placeName(x.name), `${G.dbLead(x) ? 'mostly dumbbells' : x.equipment.length === EQUIPMENT.length ? 'all equipment' : `${x.equipment.length} pieces`}, ${Math.max(30, x.minutes || 45)} min`, x.id === on)).join('')}
     <button class="linkbtn" data-g="new-profile">Add a place</button>`;
 }
 function focusHtml(p, sug) {

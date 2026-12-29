@@ -28,7 +28,8 @@ function cardioFor({ focus, cardio, out }, n) {
   if (long) l.push(CARDIO[longKind].long);
   const turn = [...kinds.slice(k0 + 1), ...kinds.slice(0, k0 + 1)];
   // Hard: running first when it's there (the most to gain), then what's left; easy: what has no session yet.
-  const hardKinds = [...(kinds.includes('run') ? ['run'] : []), ...(kinds.includes('bike') ? ['bike'] : []), ...turn.filter((k) => k !== 'run' && k !== 'bike')];
+  // (As many sessions as kinds: each kind once.)
+  const hardKinds = n <= kinds.length ? turn : [...(kinds.includes('run') ? ['run'] : []), ...(kinds.includes('bike') ? ['bike'] : []), ...turn.filter((k) => k !== 'run' && k !== 'bike')];
   for (let i = 0; i < hard; i++) l.push(CARDIO[hardKinds[i % hardKinds.length]].hard);
   const used = new Set(l.map(kindOf)), rest = [...turn.filter((k) => !used.has(k)), ...turn];
   for (let i = 0; l.length < n; i++) l.push(CARDIO[rest[i % rest.length]].easy);
@@ -86,7 +87,8 @@ export const makeMix = (a) => { const m = { focus: a.focus || 'both', cardio: (a
 // ---------------------------------------------------------------- what one of those sessions is
 // Effort in words first (it works on any machine, with any watch), heart rate and pace when they're known. `steps` only draw the graph
 // and estimate the load: fractions like every other workout's, never shown as watts.
-const m = (x) => Math.round(x * 60), CLASS_MIN = [10, 15, 20, 30, 45, 60];
+export const CLASS_MIN = [10, 15, 20, 30, 45, 60];
+const m = (x) => Math.round(x * 60);
 const EASY_P = { run: 0.76, bike: 0.66, row: 0.66, swim: 0.66 };
 export const EFFORT = {
   easy: { rpe: [3, 4], say: 'Easy enough to talk in full sentences the whole time.' },
@@ -100,8 +102,8 @@ export function minutesFor(sport, level, o = {}) {
   const b = Math.max(-1, Math.min(1, o.bias?.[sport] || 0)), base = o.min || 30;
   if (level !== 'long') { const i = CLASS_MIN.reduce((k, x, j) => (Math.abs(x - base) < Math.abs(CLASS_MIN[k] - base) ? j : k), 0); return CLASS_MIN[Math.max(1, Math.min(CLASS_MIN.length - 1, i + (b >= 0.75 ? 1 : b <= -0.75 ? -1 : 0)))]; }
   // The long one grows a little every week, with an easier fourth week; slower or quicker by how it has felt.
-  const w = Math.max(0, o.week || 0), up = w - Math.floor((w + 1) / 4), grow = (o.long || 40) * (1 + Math.min(up, 12) * (0.07 + 0.02 * b));
-  return Math.max(20, Math.min(90, 5 * Math.round((grow * (w % 4 === 3 ? 0.8 : 1)) / 5)));
+  const onClass = (x) => (o.indoor ? CLASS_MIN.reduce((k, c) => (Math.abs(c - x) < Math.abs(k - x) ? c : k)) : x), w = Math.max(0, o.week || 0), up = w - Math.floor((w + 1) / 4), grow = (o.long || 40) * (1 + Math.min(up, 12) * (0.07 + 0.02 * b));
+  return onClass(Math.max(20, Math.min(90, 5 * Math.round((grow * (w % 4 === 3 ? 0.8 : 1)) / 5))));
 }
 export function resolve(id, o = {}) {
   const [, sport, level, arg] = String(id).split(':'); if (!CARDIO[sport] || !EFFORT[level]) return null;
@@ -144,6 +146,9 @@ export function parseClass(text) {
   try { const u = new URL(raw); if (u.protocol === 'https:' && /(^|\.)onepeloton\.(com|co\.uk|ca|de|com\.au)$/i.test(u.hostname)) url = u.href; } catch (e) {}
   if (!url) return null;
   const words = `${t.replace(raw, ' ')} ${decodeURIComponent(new URL(url).pathname).replace(/[-_/]+/g, ' ')}`, title = t.replace(raw, '').replace(/^(check out|join me (for|in)|i (just )?(took|love)|take)\b[^:]*:?/i, '').replace(/\s+/g, ' ').replace(/^["“”\s:,-]+|["“”\s:,-]+$/g, '').slice(0, 80);
+  const min0 = +(words.match(/\b(\d{1,2}) ?min/i)?.[1] || 0), kind0 = WORDS.find(([, re]) => re.test(words))?.[0];
+  // (Shared text without a real name: called by its length and kind.)
+  if (!title || /^https?:|^(on|with|at) peloton\b/i.test(title)) return { url, title: `${min0 ? `${min0} min ` : ''}${kind0 ? SPORT_NAME[kind0].toLowerCase() : 'class'}`.replace(/^./, (c) => c.toUpperCase()), min: min0 || null, sport: kind0 || null, level: HARDW.test(words) ? 'hard' : EASYW.test(words) ? 'easy' : null };
   return { url, title, min: +(words.match(/\b(\d{1,2}) ?min/i)?.[1] || 0) || null, sport: WORDS.find(([, re]) => re.test(words))?.[0] || null, level: HARDW.test(words) ? 'hard' : EASYW.test(words) ? 'easy' : null };
 }
 // The one to suggest: right kind and effort, length within ten minutes, and the one she hasn't had for longest.

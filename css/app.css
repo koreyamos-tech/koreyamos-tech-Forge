@@ -1097,7 +1097,7 @@ a.btn { color: inherit; text-decoration: none; }
 .cp-sig dt { color: var(--soft); font-size: 13px; } .cp-sig dd { margin: 0; font-weight: 600; font-size: 17px; line-height: 1.25; } .cp-sig dd.fine { font-weight: 400; font-size: 13px; text-align: left; }
 
 /* Someone's own week (js/mix-ui.js) */
-.own #settings label:has([name=ftp]), .own #settings label:has([name=cp]), .own .home-more [data-go=run], .own .home-more [data-open-lib=bike] { display: none; }
+.own .off-own, .own #settings label:has([name=ftp]), .own #settings label:has([name=cp]), .own .home-more [data-go=run], .own .home-more [data-open-lib=bike] { display: none; }
 .mx-week { margin: 6px 0 4px; }
 .mx-d { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 16px; }
 .mx-d b { flex: 0 0 44px; font-weight: 600; }

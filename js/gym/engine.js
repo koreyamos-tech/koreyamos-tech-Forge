@@ -120,6 +120,8 @@ const baseReps = (l) => { const z = lastOf(l), low = Math.min(...l.map((x) => x.
 const wasEasy = (l) => (lastOf(l).left != null ? isEasy(lastOf(l)) : l.some(isEasy));
 
 export const DEFAULT_EQUIP = ['dumbbells', 'bench', 'incline', 'barbell', 'rack', 'ghd', 'cable', 'pullup'];
+// Someone's own gym (mix-ui.js): everything a normal gym has; they untick what theirs doesn't.
+export const ownPlace = (startK = 1) => ({ id: 'own', name: 'Gym', equipment: [...DEFAULT_EQUIP].filter((e) => e !== 'ghd'), minutes: 45, dbMin: 5, dbMax: 75, dbStep: 5, cableStep: 10, barStep: 5, kb: [18, 26, 35, 44, 53, 62, 70], dbFirst: false, startK });
 export function defaultState() {
   const p = (id, name) => ({ id, name, equipment: [...DEFAULT_EQUIP], minutes: 45, dbMin: 5, dbMax: 100, dbStep: 5, cableStep: 10, barStep: 5, kb: [18, 26, 35, 44, 53, 62, 70] });
   return { v: 1, profiles: [p('days', 'Offshore · days'), p('nights', 'Offshore · nights')], profilesAt: 0, activeProfile: 'days',
@@ -767,6 +769,10 @@ export function historyEntry(session, bodyLb) {
   return { id: session.id, source: 'gym', sport: 'strength', name: session.name, split: session.split || null, light: !!session.light, startedAt: session.startedAt, summary: { secs: sum.secs, tss: 0, sets: sum.sets, volume: sum.volume, avgHr: session.avgHr || null, maxHr: session.maxHr || null }, muscleSets: sum.muscles };
 }
 
+// A new device starts with a blank plan of its own. However new it is, it never replaces one that has something in it (hitches, moves,
+// skipped days …): `born` tells two plans apart, a plan he emptied himself keeps its own.
+const blankPlan = (p) => !p || (!p.mix && ![p.edits, p.skip].some((x) => x && Object.keys(x).length) && !(p.added || []).length && !(p.hitches || []).length);
+const planLead = (a, b) => { const n = (a.planAt || 0) >= (b.planAt || 0) ? a : b, o = n === a ? b : a, id = (x) => x.plan?.born || x.plan?.since || ''; return blankPlan(n.plan) && !blankPlan(o.plan) && id(n) !== id(o) ? o : n; };
 // ---------------------------------------------------------------- sync merge
 export function mergeState(a, b) {
   if (!b) return a; if (!a) return b;
@@ -784,6 +790,6 @@ export function mergeState(a, b) {
   const ac = (a.activeAt || 0) === (b.activeAt || 0) ? pa : (a.activeAt || 0) > (b.activeAt || 0) ? a : b;
   const activeProfile = profiles.some((p) => p.id === ac.activeProfile) ? ac.activeProfile : pa.activeProfile;
   const pr = (a.prefsAt || 0) >= (b.prefsAt || 0) ? a : b;
-  const pl = (a.planAt || 0) >= (b.planAt || 0) ? a : b;
+  const pl = planLead(a, b);
   return { v: 1, profiles, profilesAt: pa.profilesAt || 0, activeProfile, activeAt: Math.max(a.activeAt || 0, b.activeAt || 0), prefs: pr.prefs, prefsAt: pr.prefsAt || 0, plan: pl.plan, planAt: pl.planAt || 0, sessions };
 }
