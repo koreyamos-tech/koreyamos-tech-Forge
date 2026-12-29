@@ -1006,6 +1006,11 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 .pl-class { display: block; width: 100%; text-align: left; padding: 14px 0; }
 .pl-class b { display: block; font-size: 18px; font-weight: 600; line-height: 1.2; }
 .pl-class span { font-size: 15px; color: var(--mute); }
+/* A workout built for the Tonal: the rest beside every lift */
+.gp-item > summary i.w { white-space: nowrap; }
+.tn-err { color: var(--bad); }
+.tn-ok { color: var(--good); }
+.tn-more { justify-content: center; gap: 22px; margin-top: 14px; }
 .gp-more { border-top: 1px solid var(--line); padding: 6px 0; }
 #race-form > summary, .gym-science > summary, details.card > summary { display: flex; justify-content: space-between; align-items: center; min-height: 48px; }
 .run-live h3 { font-size: 24px; margin: 14px 0; }

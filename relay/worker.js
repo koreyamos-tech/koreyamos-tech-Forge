@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-13', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-14', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -212,6 +212,17 @@ export default {
       } catch (e) { return json({ error: String(e.message || e) }, 502); }
     }
 
+    // Workouts built in Forge for the Tonal, with the rests in them (Korey: "I want you to build the workouts with rest").
+    // GET /tonal/moves: Tonal's own list, what Forge matches its lifts to. POST /tonal/workout: see tonalWorkout.
+    if (url.pathname === '/tonal/moves' || (url.pathname === '/tonal/workout' && req.method === 'POST')) {
+      if (!env.TONAL_EMAIL || !env.TONAL_PASSWORD) return json({ error: 'Tonal login not set on the relay' }, 500);
+      try {
+        if (url.pathname === '/tonal/moves') return json({ moves: (await tonalMoves(env, ctx)).filter((m) => m.active !== false).map(moveLine) });
+        const r = await tonalWorkout(env, ctx, await req.json().catch(() => ({})));
+        return json(r, r.error ? r.status || 400 : 200);
+      } catch (e) { return json({ error: String(e.message || e) }, 502); }
+    }
+
     if (url.pathname === '/tonal/library') {
       if (!env.TONAL_EMAIL || !env.TONAL_PASSWORD) return json({ error: 'Tonal login not set on the relay' }, 500);
       try {
@@ -278,12 +289,15 @@ async function signIn(env) {
 }
 const ctx_put = (KV, k, v) => KV.put(k, JSON.stringify(v)).catch(() => {});
 
-async function api(env, ctx, path, headers = {}) {
-  let tk = await token(env, ctx);
-  let r = await fetch(API + path, { headers: { Authorization: `Bearer ${tk}`, ...headers } });
-  if (r.status === 401) { tk = await token(env, ctx, true); r = await fetch(API + path, { headers: { Authorization: `Bearer ${tk}`, ...headers } }); }
-  if (!r.ok) throw new Error(`Tonal ${path.split('/').slice(-1)[0]} failed (${r.status})`);
-  return r.json();
+async function api(env, ctx, path, headers = {}, send = null) {
+  const opts = (tk) => ({ ...(send ? { method: send.method, body: JSON.stringify(send.body) } : {}), headers: { Authorization: `Bearer ${tk}`, ...(send ? { 'Content-Type': 'application/json' } : {}), ...headers } });
+  let r = await fetch(API + path, opts(await token(env, ctx)));
+  if (r.status === 401) r = await fetch(API + path, opts(await token(env, ctx, true)));
+  if (!r.ok) {
+    const why = send ? (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200) : '';
+    throw Object.assign(new Error(`Tonal ${send ? 'workout' : path.split('/').slice(-1)[0]} failed (${r.status})${why ? `: ${why}` : ''}`), { status: r.status });
+  }
+  return send ? r.json().catch(() => ({})) : r.json();
 }
 
 const soft = (p) => p.then((v) => v, () => null);
@@ -294,6 +308,84 @@ async function movementCatalog(env, ctx) {
   const all = await soft(api(env, ctx, '/movements'));
   if (Array.isArray(all)) { moveCache = Object.fromEntries(all.map((m) => [m.id, m.muscleGroups || []])); moveCacheAt = Date.now(); }
   return moveCache || {};
+}
+
+// ---------------- a workout for the Tonal, with rests ----------------
+// Tonal has no public way in: these are the calls its own app makes for a custom workout (as open-source tools write them:
+// pytonal-unofficial, ts-tonal-client). One row per set. A rest is a row too, with Tonal's own "Rest" move and seconds, so in a
+// block with one lift it comes after every set, as when Rest is added inside a block in Tonal's app.
+let listCache = null, listAt = 0;
+async function tonalMoves(env, ctx) {
+  if (listCache && Date.now() - listAt < 6 * 3600e3) return listCache;
+  const all = await api(env, ctx, '/movements');
+  if (!Array.isArray(all) || !all.length) throw new Error('Tonal sent no list of moves');
+  listCache = all; listAt = Date.now();
+  return all;
+}
+const moveLine = (m) => ({ id: m.id, name: m.name, family: m.family || '', groups: m.muscleGroups || [], reps: m.countReps !== false, alt: !!m.isAlternating, on: m.onMachine !== false, generic: !!m.isGeneric });
+const REST = (m) => /^rest$/i.test(m.name || '') || /^rest$/i.test(m.family || '');
+function tonalRows(blocks, moves, rest, { level = false } = {}) {
+  const by = new Map(moves.map((m) => [m.id, m])), rows = [];
+  const base = { burnout: false, spotter: false, eccentric: false, chains: false, flex: false, warmUp: false, dropSet: false, weightPercentage: 100, description: '' };
+  blocks.forEach((b, bi) => {
+    const m = by.get(b.id), warm = b.warm ? 1 : 0, rounds = b.sets + warm, last = bi === blocks.length - 1, rests = b.rest > 0 && rest ? rounds - (last ? 1 : 0) : 0;
+    for (let r = 1; r <= rounds; r++) {
+      const w = warm && r === 1, timed = m.countReps === false;
+      rows.push({ movementId: b.id, ...base, blockStart: r === 1, blockNumber: bi + 1, setGroup: 1, round: r, repetition: r, repetitionTotal: rounds, warmUp: !!w, weightPercentage: w ? 60 : 100,
+        ...(timed ? { prescribedDuration: b.secs || 30, prescribedResistanceLevel: 5 } : b.secs ? { prescribedDuration: b.secs } : { prescribedReps: w ? b.warm.reps || b.reps : b.reps }) });
+      if (r <= rests) rows.push({ movementId: rest.id, ...base, blockStart: false, blockNumber: bi + 1, setGroup: 2, round: r, repetition: r, repetitionTotal: rests,
+        prescribedDuration: w ? Math.min(b.rest, b.warm.rest || 60) : b.rest, ...(level ? { prescribedResistanceLevel: 5 } : {}) });
+    }
+  });
+  return rows;
+}
+// { title, blocks: [{ id, sets, reps | secs, rest, warm? }], id? } → saved in his Tonal account's custom workouts; id = one Forge
+// put there before, changed in place. Tonal is asked first how long it takes (nothing saved), which also shows whether it takes
+// the rests; afterwards the workout is read back and its rests are counted.
+async function tonalWorkout(env, ctx, q) {
+  const n = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi, title = String(q.title || '').trim().slice(0, 60), bs = Array.isArray(q.blocks) ? q.blocks : [];
+  if (!/^Forge /.test(title) || !bs.length || bs.length > 14) return { error: 'Not a workout from Forge' };
+  const moves = await tonalMoves(env, ctx), by = new Map(moves.map((m) => [m.id, m])), rest = moves.find((m) => /^rest$/i.test(m.name || '')) || moves.find(REST);
+  for (const b of bs) {
+    if (!by.has(b.id) || by.get(b.id).active === false) return { error: 'One of the moves isn’t on your Tonal any more. Swap it and send again.', code: 'move', move: b.id };
+    if (!n(b.sets, 1, 10) || !(n(b.reps, 1, 60) || n(b.secs, 5, 300)) || !n(b.rest, 0, 300)) return { error: 'Sets, reps or rest are out of range' };
+  }
+  if (!rest) return { error: 'Tonal’s list has no Rest right now, so the rests can’t be put in.', code: 'norest', status: 502 };
+  const send = (method, path, body) => api(env, ctx, path, {}, { method, body }), estimate = async (rows) => +(await send('POST', '/user-workouts/estimate', rows))?.duration || null;
+  // Which way Tonal takes a rest row: plain seconds, else with the resistance level its other timed moves carry.
+  let rows = null, secs = null, why = null;
+  for (const level of [false, true]) {
+    const x = tonalRows(bs, moves, rest, { level });
+    try { secs = await estimate(x); rows = x; break; } catch (e) { why = e; if (e.status !== 400 && e.status !== 422) break; }
+  }
+  if (!rows) return { error: `Tonal didn’t take it: ${why?.message || 'no answer'}`, code: 'refused', status: 502 };
+  const asked = rows.filter((r) => r.movementId === rest.id), dry = await soft(estimate(rows.filter((r) => r.movementId !== rest.id))), restSum = asked.reduce((t, r) => t + r.prescribedDuration, 0);
+  const counted = secs != null && dry != null ? secs - dry >= 0.5 * restSum : null;
+  if (q.dry) return { ok: true, dry: true, secs, without: dry, rests: asked.length, counted };
+  let id = null, name = title;
+  const mine = async () => { const l = await soft(api(env, ctx, '/user-workouts', { 'pg-offset': '0', 'pg-limit': '100' })); return Array.isArray(l) ? l : []; };
+  // (Tonal still answers for a workout he has deleted: only one that is on his list is changed.)
+  if (q.id && (await mine()).some((w) => w.id === q.id)) {
+    const cur = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(q.id)}`));
+    if (cur && /^Forge /.test(cur.title || '')) {      // only ever one of Forge's own
+      name = cur.title;
+      await send('PUT', `/user-workouts/${encodeURIComponent(q.id)}`, { title: name, description: cur.description || '', coachId: cur.coachId || '00000000-0000-0000-0000-000000000000', level: cur.level || '', ...(cur.assetId ? { assetId: cur.assetId } : {}), sets: rows, createdSource: 'WorkoutBuilder' });
+      id = q.id;
+    }
+  }
+  if (!id) {
+    // Tonal wants every title once.
+    const have = new Set((await mine()).map((w) => w.title)); for (let k = 2; have.has(name); k++) name = `${title} (${k})`;
+    try { id = (await send('POST', '/user-workouts', { title: name, sets: rows, createdSource: 'WorkoutBuilder' })).id || null; } catch (e) {
+      // No clear answer: looked up before it's called a failure (sent again it would be there twice).
+      if (e.status && e.status < 500) return { error: `Tonal didn’t take it: ${e.message}`, code: 'refused', status: 502 };
+    }
+    id ||= (await mine()).find((w) => w.title === name)?.id || null;
+    if (!id) return { error: 'Tonal gave no answer. Look under Custom in the Tonal app before you send it again.', code: 'unknown', status: 502 };
+  }
+  const saved = await soft(api(env, ctx, `/user-workouts/${encodeURIComponent(id)}`)), sets = Array.isArray(saved?.sets) ? saved.sets : null;
+  const got = sets && sets.filter((s) => s.movementId === rest.id), sum = (l) => l.reduce((t, s) => t + (+s.prescribedDuration || 0), 0);
+  return { ok: true, id, title: name, secs: +saved?.duration || secs, rests: asked.length, sets: rows.length - asked.length, kept: got ? got.length === asked.length && sum(got) === restSum : null, counted };
 }
 
 async function tonalSummary(env, ctx, last) {

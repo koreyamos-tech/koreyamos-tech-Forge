@@ -2,7 +2,7 @@
 // Only page navigations fall back to index.html — scripts never get HTML in their place.
 // Every new version saves the whole app (SHELL, ~2.9 MB) in the background, so nothing depends on which screens were opened.
 // The 2 MB anatomy model lives in its own cache that survives app updates; Settings → "Ready for offshore" fetches it.
-const CACHE = 'forge-v80';
+const CACHE = 'forge-v81';
 const MODELS = 'forge-models-v1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
@@ -11,7 +11,7 @@ const SHELL = [
   'js/ble.js', 'js/body.js', 'js/calendar.js', 'js/card.js', 'js/cpsignal.js', 'js/strengthfit.js', 'js/dircon.js', 'js/cycling.js', 'js/effort.js', 'js/engine.js', 'js/fatigue.js', 'js/health.js', 'js/lifter.js', 'js/main.js',
   'js/metrics.js', 'js/native-ble.js', 'js/native-health.js', 'js/native-watch.js', 'js/plan.js', 'js/progress.js', 'js/racepace.js', 'js/progress-ui.js', 'js/history.js', 'js/sim.js', 'js/smooth.js', 'js/stones.js', 'js/store.js', 'js/strain.js', 'js/support.js', 'js/stress.js', 'js/runs.js', 'js/runpush.js', 'js/runcp.js', 'js/strava.js', 'js/sync.js', 'js/today.js', 'js/tri.js',
   'js/tonal.js', 'js/workouts.js', 'js/readiness.js', 'js/guard.js', 'js/howwent.js',
-  'js/gym/demo3d.js', 'js/gym/engine.js', 'js/gym/exercises.js', 'js/gym/howto.js', 'js/gym/moves.js', 'js/gym/nextset.js', 'js/gym/ui.js',
+  'js/gym/demo3d.js', 'js/gym/engine.js', 'js/gym/exercises.js', 'js/gym/howto.js', 'js/gym/tonalbuild.js', 'js/gym/moves.js', 'js/gym/nextset.js', 'js/gym/ui.js',
   'js/vendor/OrbitControls.js', 'js/vendor/three.module.min.js',
 ];
 const MODEL_FILES = ['models/lifter.bin.gz', 'models/body.bin.gz'];

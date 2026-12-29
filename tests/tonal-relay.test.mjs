@@ -1,0 +1,43 @@
+// node tests/tonal-relay.test.mjs — the real relay code against a pretend Tonal: a workout with rests is asked about, saved once,
+// read back and counted; only Forge's own is ever changed.
+import { readFileSync } from 'node:fs';
+const worker = (await import('data:text/javascript;base64,' + Buffer.from(readFileSync(new URL('../relay/worker.js', import.meta.url))).toString('base64'))).default;
+let bad = 0; const ok = (c, m) => { if (!c) bad++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
+const KV = new Map([['tonal:token', JSON.stringify({ id_token: 'tok', exp: Date.now() + 9e6 })]]);
+const env = { APP_KEY: 'k', TONAL_EMAIL: 'a', TONAL_PASSWORD: 'b', HEALTH: { get: async (k) => KV.get(k) ?? null, put: async (k, v) => { KV.set(k, v); } } };
+const MOVES = [{ id: 'sq', name: 'Barbell Front Squat', family: 'Squat', countReps: true, muscleGroups: ['Quads'], active: true }, { id: 'pl', name: 'Plank', family: 'Plank', countReps: false, active: true }, { id: 'old', name: 'Gone', active: false }, { id: 'r0', name: 'Rest', family: 'Rest', countReps: false, active: true }];
+let S, calls;
+globalThis.fetch = async (u, o = {}) => {
+  u = String(u); const m = o.method || 'GET', p = u.replace('https://api.tonal.com/v6', ''), j = (x, status = 200) => new Response(JSON.stringify(x), { status }), body = o.body ? JSON.parse(o.body) : null;
+  calls.push([m, p, body]);
+  if (p === '/movements') return j(MOVES);
+  if (p === '/user-workouts/estimate') { if (S.level && body.some((r) => r.movementId === 'r0' && r.prescribedResistanceLevel == null)) return j({ message: 'bad set' }, 400); if (S.refuse) return j({ message: 'no' }, 400); return j({ duration: body.reduce((t, r) => t + (r.movementId === 'r0' && S.deaf ? 0 : r.prescribedDuration || r.prescribedReps * 4), 0) }); }
+  if (p === '/user-workouts' && m === 'GET') return j(S.db);
+  if (p === '/user-workouts' && m === 'POST') { const w = { id: 'w' + (S.db.length + 1), title: body.title, sets: S.drop ? body.sets.filter((r) => r.movementId !== 'r0') : body.sets, duration: 1500 }; if (!S.lost) S.db.push(w); if (S.lost === 'late') S.db.push(w); return S.lost ? j({}, 503) : j({ id: w.id }); }
+  const id = p.match(/^\/user-workouts\/(\w+)$/)?.[1], w = S.db.find((x) => x.id === id) || S.deleted?.find((x) => x.id === id);
+  if (id && m === 'PUT') { Object.assign(w, body); return j(w); }
+  if (id) return w ? j(w) : j({}, 404);
+  throw new Error('unexpected ' + m + ' ' + p);
+};
+const send = async (s, q, path = '/tonal/workout') => { S = { db: [], ...s }; calls = []; const r = await worker.fetch(new Request('https://r.test' + path, { method: q ? 'POST' : 'GET', headers: { 'X-Forge-Key': 'k' }, ...(q ? { body: JSON.stringify(q) } : {}) }), env, { waitUntil() {} }); return { status: r.status, ...(await r.json()) }; };
+const W = { title: 'Forge Legs A, Dec 29', blocks: [{ id: 'sq', sets: 3, reps: 5, rest: 150, warm: { reps: 8, rest: 60 } }, { id: 'pl', sets: 2, secs: 45, rest: 60 }] };
+let r = await send({}, null, '/tonal/moves'); ok(r.moves.length === 3 && r.moves[0].name === 'Barbell Front Squat' && r.moves.some((m) => m.name === 'Rest' && m.reps === false) && !r.moves.some((m) => m.id === 'old'), 'the list of moves, without the retired ones');
+r = await send({}, W); const rows = S.db[0]?.sets || [];
+ok(r.ok && r.id === 'w1' && r.kept === true && r.rests === 5 && r.sets === 6 && r.counted === true, `saved with every rest in it (${r.rests} rests, ${r.sets} sets)`);
+ok(rows.map((x) => (x.movementId === 'r0' ? `rest${x.prescribedDuration}` : x.movementId + (x.prescribedReps || x.prescribedDuration + 's') + (x.warmUp ? 'w' : ''))).join(' ') === 'sq8w rest60 sq5 rest150 sq5 rest150 sq5 rest150 pl45s rest60 pl45s', 'warm-up, sets and rests in order, none after the last set');
+ok(rows.every((x) => x.movementId && Number.isInteger(x.weightPercentage) && !Object.values(x).includes(null)) && rows.filter((x) => x.blockStart).length === 2 && rows[1].setGroup === 2 && rows[1].round === 1 && rows[2].round === 2 && rows[0].weightPercentage === 60, 'rows as Tonal wants them');
+ok(calls.filter(([m, p]) => m === 'POST' && p === '/user-workouts').length === 1, 'one workout made, once');
+r = await send({ level: true }, W); ok(r.ok && r.kept && S.db[0].sets[1].prescribedResistanceLevel === 5, 'Tonal wants a level on the rest: found out before anything is saved');
+r = await send({ refuse: true }, W); ok(!r.ok && r.code === 'refused' && !S.db.length && /didn’t take it/.test(r.error), 'refused: said so, nothing saved');
+r = await send({ drop: true }, W); ok(r.ok && r.kept === false, 'Tonal drops the rests: it is told, not hidden');
+r = await send({ deaf: true }, W); ok(r.ok && r.counted === false && r.kept === true, 'a time without the rests is passed on too');
+r = await send({ db: [{ id: 'a', title: W.title }] }, W); ok(r.title === 'Forge Legs A, Dec 29 (2)' && S.db.length === 2, 'a title that is there already gets a number');
+r = await send({ lost: 'late' }, W); ok(r.ok && r.id === 'w1' && S.db.length === 1, 'no clear answer, but it is there: found, not sent twice');
+r = await send({ lost: true }, W); ok(!r.ok && r.code === 'unknown' && calls.filter(([m, p]) => m === 'POST' && p === '/user-workouts').length === 1, 'no answer and not there: said so, not tried again by itself');
+r = await send({ db: [{ id: 'w9', title: 'Forge Legs A, Dec 29', sets: [] }] }, { ...W, id: 'w9' }); ok(r.ok && r.id === 'w9' && S.db.length === 1 && S.db[0].sets.length === 11, 'a change goes into the same workout');
+r = await send({ db: [{ id: 'his', title: 'My own legs', sets: [1] }] }, { ...W, id: 'his' }); ok(r.ok && r.id !== 'his' && S.db[0].sets.length === 1, 'his own workouts are never touched');
+r = await send({ deleted: [{ id: 'w9', title: 'Forge Legs A, Dec 29', sets: [] }] }, { ...W, id: 'w9' }); ok(r.ok && r.id === 'w1' && S.db.length === 1, 'one he deleted on the Tonal comes as a new one');
+for (const [q, m] of [[{ ...W, title: 'Legs' }, 'only Forge’s titles'], [{ ...W, blocks: [] }, 'no empty workout'], [{ ...W, blocks: [{ id: 'old', sets: 3, reps: 5, rest: 60 }] }, 'no retired move'], [{ ...W, blocks: [{ id: 'sq', sets: 99, reps: 5, rest: 60 }] }, 'nothing out of range']]) { r = await send({}, q); ok(!r.ok && r.status === 400 && !S.db.length && r.error, m); }
+r = await send({}, { ...W, dry: true }); ok(r.dry && r.counted && !S.db.length, 'a trial saves nothing');
+{ S = { db: [] }; calls = []; const x = await worker.fetch(new Request('https://r.test/tonal/workout', { method: 'POST', body: '{}' }), env, {}); ok(x.status === 401 && !calls.length, 'no key, no Tonal'); }
+console.log(bad ? `${bad} FAILED` : 'ALL PASS'); process.exit(bad ? 1 : 0);

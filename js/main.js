@@ -1254,7 +1254,8 @@ function actInfo(a, item) {
   const named = (w, name) => (w && w.name === name ? wInfo(w) : null);
   if (a.kind === 'tonal') {
     const t = a.tonal, cls = Object.values(ui.lib || {}).flat().find((c) => c.title === t.name);
-    return of(t.name, null, { desc: cls?.desc || '', steps: [t.targetArea, t.type && !/^custom$/i.test(t.type) ? t.type : '', (t.muscles || []).slice(0, 4).map((m) => m.group).join(', ')].filter(Boolean).join(' · ') });
+    const own = gym.tonalPrefs().built.find((x) => x.title === t.name);      // one Forge built
+    return of(t.name, null, { desc: cls?.desc || (own ? own.list : ''), steps: [t.targetArea, t.type && !/^custom$/i.test(t.type) ? t.type : '', (t.muscles || []).slice(0, 4).map((m) => m.group).join(', ')].filter(Boolean).join(' · ') });
   }
   if (h.source === 'gym') {
     const s = gym.sessionById(h.id);
@@ -2448,8 +2449,10 @@ function todayContext() {
           ...(item.minutes ? { minMin: Math.max(28, tMax - 12), maxMin: tMax + 5 } : rc ? { minMin: 28, maxMin: tMax < 45 ? tMax + 5 : 45 } : {}) });
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
       const pick = chosen || alts[0] || null;
-      if (pick) noteTonalSeen(pick.id, today);
-      ui.todayRes[item.id] = { focus: group, pick, alts, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min class.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter class (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
+      // Built by Forge with the rests in it (Korey, Dec 29 2026), or a coach's class: his choice under Lift, Home.
+      const mine = gym.tonalMine(group), mins = item.minutes ? Math.max(30, item.minutes) : rc ? sMin(gym.tonalPrefs().minutes, item) : Math.max(30, gym.tonalPrefs().minutes);
+      if (pick && !mine) noteTonalSeen(pick.id, today);
+      ui.todayRes[item.id] = { focus: group, pick, alts, mine, minutes: mins, split: mine ? gym.tonalSplit(group, item) : null, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(mine ? gym.tonalSplit(group, item) : group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min ${mine ? 'session' : 'class'}.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter ${mine ? 'session' : 'class'} (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
       if (!act && !(auto && plan.strength.light)) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, group, keyToday);
     }
   }
@@ -3565,7 +3568,7 @@ function plannedStrainLoad(planned) {
     if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) L += plannedLoad(w, refFor(w.sport)).TSS; }
     else if (item.kind === 'swim') L += (workoutById(item.ref)?.minutes || 30) * 0.9;
     else if (item.kind === 'gym') L += (r.minutes || 45) * 1.15;
-    else if (item.kind === 'tonal') L += (r.pick?.min || 40) * 1.2;
+    else if (item.kind === 'tonal') L += ((r.mine ? r.minutes : r.pick?.min) || 40) * 1.2;
   }
   return Math.round(L);
 }
@@ -4515,6 +4518,19 @@ function tonalClasses(focus, minutes, picked) {
   const first = auto && res?.pick && (!picked || Math.abs(res.pick.min - minutes) <= 12 || !list.length) ? res.pick : null;
   return { focus: group, why: String((auto && (res?.why || plan.strength.reason)) || '').replace(/<[^>]+>/g, ''), list: [...(first ? [first] : []), ...list.filter((w) => w.id !== first?.id)].slice(0, 6), loading: !!ui.libLoading };
 }
+// Today's Tonal session for the workouts Forge builds: { focus, item, minutes, light, why }.
+function tonalToday() {
+  const { plan, planned } = todayContext(), it = planned.find(({ item, act }) => item.kind === 'tonal' && !act)?.item || null, res = it && ui.todayRes[it.id];
+  return { focus: res?.focus || plan.strength.group, item: it, minutes: res?.minutes || null, light: res ? !!res.light : !!plan.strength.light, why: String(res?.why || plan.strength.reason || '').replace(/<[^>]+>/g, '') };
+}
+// Tonal's own list of moves: what there is now; asked for once when it's missing or a week old.
+function tonalMoves() {
+  if (!ui.movesAsked && settings.relayUrl && settings.relayKey) {
+    ui.movesAsked = true;
+    tonal.fetchMoves(settings).then(() => { ui.movesErr = ''; }, (e) => { ui.movesErr = e.message || 'no connection'; if (e.old) setTimeout(() => { ui.movesAsked = false; }, 60e3); }).then(() => { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') gym.renderBuilder($('#gym-panel')); });
+  }
+  return tonal.moves();
+}
 function classSheet(w) {
   sheet(`<h2>${esc(w.title)}</h2><div class="desc">Tonal, ${w.min} min${w.level ? `, ${esc(w.level.toLowerCase())}` : ''}</div>
     ${w.desc ? `<p class="desc">${esc(w.desc)}</p>` : ''}${w.regions?.length ? `<p class="fine">Works ${esc(w.regions.join(', '))}.</p>` : ''}
@@ -4558,6 +4574,7 @@ function renderToday() {
       return { legs: /^lower/.test(r.focus || ''), min: r.minutes, name: gym.splitLabel(r.focus), kind: `Gym, ${esc(gym.placeName(r.profileName))}`, meta: `${r.minutes} min, built from your equipment and last weights`, why: r.why, go: `Build ${gym.splitLabel(r.focus)}`, btn: `data-today-gym="${item.id}"` };
     }
     if (item.kind === 'tonal') {
+      if (r.mine) return { legs: r.focus === 'Legs', min: r.minutes, name: gym.splitLabel(r.split), kind: `Tonal, ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}, rests built in`, meta: `${r.minutes} min, built by Forge with a rest after every set`, why: r.why, go: 'Open the workout', btn: `data-today-tonal="${item.id}"` };
       const pk = r.pick;
       return { legs: r.focus === 'Legs', min: pk?.min || item.minutes || 40, name: pk ? esc(pk.title) : `${r.focus} session`, kind: `Tonal, ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}`,
         meta: pk ? `${pk.min} min${pk.level ? `, ${pk.level.toLowerCase()}` : ''}: ${pk.regions.slice(0, 4).join(', ')}` : ui.libLoading ? 'Finding a Tonal workout…' : `Pick any ${r.focus.toLowerCase()} workout on Tonal`, why: r.why,
@@ -4711,6 +4728,7 @@ function swimSVG(w, cls = 'profile') {
 }
 function tonalSheet(item) {
   const r = ui.todayRes[item.id] || {}, pk = r.pick;
+  if (r.mine && item.date === P.iso()) { gym.prepare({ tonal: true }); ui.gymFor = gymKey(); openLib('strength'); return; }
   const lvl = (x) => (x ? x[0] + x.slice(1).toLowerCase() : '');
   const alts = (r.alts || []).filter((w) => w.id !== pk?.id);
   sheet(`<div class="tag">Tonal · ${esc(r.focus || '')}</div>
@@ -4723,11 +4741,13 @@ function tonalSheet(item) {
     ${whyBlock(r.why, item.fixedFocus && !String(r.why || '').startsWith(strengthWhy(r.focus, item.date)) ? strengthWhy(r.focus, item.date) : '')}
     ${alts.length ? `<div class="fc-title" style="margin-top:12px">Other classes</div>${alts.map((w) => `<button class="card alt-class" data-alt="${w.id}"><b>${esc(w.title)}</b><span class="meta">${w.min} min · ${lvl(w.level)}${w.regions?.length ? ' · ' + esc(w.regions.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}` : ''}
     ${!pk && !ui.libLoading ? '<div class="btnrow"><button class="btn" id="lib-retry">Try loading classes again</button></div>' : ''}
+    ${item.date === P.iso() && r.focus !== 'Core' ? '<div class="btnrow"><button class="btn" id="tonal-mine">Build one with rests instead</button></div>' : ''}
     <div class="btnrow"><button class="btn ghost" data-close>Done</button></div>`, (b) => {
     b.querySelectorAll('[data-alt]').forEach((x) => (x.onclick = () => {
       settings.tonalChoice = { [item.id]: x.dataset.alt }; store.saveSettings(settings);
       renderToday(); tonalSheet(item);
     }));
+    $('#tonal-mine', b)?.addEventListener('click', () => { closeSheet(); gym.useTonalMine(); renderToday(); tonalSheet(item); });
     $('#lib-retry', b)?.addEventListener('click', async () => { closeSheet(); ui.lib = null; localStorage.removeItem('forge.tonallib.v3'); await loadToday(); });
   });
 }
@@ -4849,6 +4869,7 @@ function describe(item) {
     return { kind: `Gym · ${gym.placeName(prof?.name || 'gym')}`, name: gym.splitLabel(r.focus || item.focus), meta: `${r.minutes || strengthMins(prof?.minutes || 45, item)} min${item.date > today && item.auto ? ' · focus may shift with recovery' : ''}`, why: r.why };
   }
   const focus = r.focus || item.focus;
+  if (r.mine || (item.date !== today && gym.tonalMine(focus))) return { kind: 'Tonal', name: gym.splitLabel(r.split || gym.tonalSplit(focus, item)), meta: `${r.minutes || Math.max(30, item.minutes || gym.tonalPrefs().minutes)} min · built by Forge with rests`, why: r.why };
   return { kind: 'Tonal', name: r.pick ? r.pick.title : `${focus} session`, meta: r.pick ? `${r.pick.min} min · ${focus}` : `${focus}${item.minutes ? ` · about ${item.minutes} min` : ''} · coach-led class picked on the day`, why: r.why };
 }
 
@@ -5318,7 +5339,7 @@ gym.init({
   readiness: () => tonal.cachedReadiness()?.readiness || null,
   tonalWorkouts: () => tonal.cached()?.workouts || [],
   noLegs: () => noLegsWhy(),
-  sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m) => toast(m),
+  sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), toast: (m, act) => toast(m, act),
   beep, say, keepAwake, releaseWake: () => { if (session) return; try { wakeLock?.release(); } catch (e) {} wakeLock = null; },
   // "How did that feel?" in the gym summary right after a session (feeds strain and learning).
   stravaRow: (key) => stravaRowHtml(key),
@@ -5329,7 +5350,7 @@ gym.init({
   // A place's settings changed on the Lift screen: today's card and the plan's minutes follow.
   // His own change on Lift isn't a new situation: the focus he picked for today stays with it.
   onPlace: () => { try { renderToday(); renderCalendarTab(); if (ui.gymFor) ui.gymFor = gymKey(); } catch (e) { console.warn(e); } },
-  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet } : null; },
+  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, movesErr: () => ui.movesErr || '', send: (w) => tonal.sendWorkout(settings, w) } : null; },
   // A session started on the phone opens on the watch too and stays in step with it (native app only).
   mirrorLift: watchLink() ? { start: (state) => startWatchLift(state), sync: (state) => syncWatchLift(state) } : null,
   onChange: () => {

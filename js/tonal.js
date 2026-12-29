@@ -20,6 +20,32 @@ export async function fetchTonal(settings, { fresh = false } = {}) {
   return body;
 }
 
+// ---- workouts built in Forge for the Tonal (js/gym/tonalbuild.js) ----
+// Tonal's own list of moves, kept a week on this device (an older one is used while there's no connection).
+const MOVES = 'forge.tonalmoves.v1';
+export const cachedMoves = () => { const x = safe(() => JSON.parse(localStorage.getItem(MOVES)), null); return x?.moves?.length ? x : null; };
+async function relayTonal(settings, path, body = null) {
+  if (!settings.relayUrl || !settings.relayKey) throw new Error('Add your relay address and key in Settings');
+  const r = await fetch(settings.relayUrl.replace(/\/+$/, '') + path, { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), headers: { 'X-Forge-Key': settings.relayKey, ...(body ? { 'Content-Type': 'application/json' } : {}) } })
+    .catch(() => { throw new Error('No connection. Try again when you’re online.'); });
+  const x = await r.json().catch(() => ({}));
+  if (r.status === 404) throw Object.assign(new Error('Your relay doesn’t know this yet. It updates by itself in a minute or two.'), { old: true });
+  if (!r.ok) throw Object.assign(new Error(x.error || `Relay error ${r.status}`), { code: x.code || null });
+  return x;
+}
+export async function fetchMoves(settings, { fresh = false } = {}) {
+  const c = cachedMoves();
+  if (c && !fresh && Date.now() - c.at < 7 * 864e5) return c.moves;
+  const x = await relayTonal(settings, '/tonal/moves');
+  if (!x.moves?.length) throw new Error('Tonal sent no list of moves');
+  safe(() => localStorage.setItem(MOVES, JSON.stringify({ at: Date.now(), moves: x.moves })));
+  memMoves = x.moves;
+  return x.moves;
+}
+let memMoves = null;      // (also without room in storage)
+export const moves = () => memMoves || cachedMoves()?.moves || null;
+export const sendWorkout = (settings, w) => relayTonal(settings, '/tonal/workout', w);
+
 export async function testRelay(settings) {
   const base = (settings.relayUrl || '').replace(/\/+$/, '');
   if (!base) throw new Error('fill in the Relay address first');
