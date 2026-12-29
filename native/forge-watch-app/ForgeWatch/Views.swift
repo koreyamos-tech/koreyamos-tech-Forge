@@ -81,8 +81,8 @@ struct RootView: View {
         }
         .task {
             #if DEBUG
-            if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-live") {
-                let a = ProcessInfo.processInfo.arguments
+            if let i = Demo.args.firstIndex(of: "-live") {
+                let a = Demo.args
                 await wm.requestAuth()
                 wm.demoLive(i + 1 < a.count ? a[i + 1] : ""); return
             }

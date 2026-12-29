@@ -153,3 +153,27 @@ enum LiveFile {
         }
     }
 }
+
+#if DEBUG
+/// Simulator tests only. watchOS starts Forge again after a crash without its launch arguments: they are kept in a file, and the
+/// lines go to one too (Documents/demo.args, demo.log).
+enum Demo {
+    static let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    static let args: [String] = {
+        let a = ProcessInfo.processInfo.arguments, f = docs.appendingPathComponent("demo.args")
+        if a.contains("-live") { try? a.dropFirst().joined(separator: " ").write(to: f, atomically: true, encoding: .utf8); return a }
+        guard let old = try? String(contentsOf: f, encoding: .utf8) else { return a }
+        var b = old.split(separator: " ").map(String.init)
+        if let i = b.firstIndex(of: "-live"), i + 1 < b.count { b[i + 1] = "none" }
+        if let i = b.firstIndex(of: "-endAt"), i + 1 < b.count { b[i + 1] = "-1" }
+        return a + b
+    }()
+    static func has(_ k: String) -> Bool { args.contains(k) }
+    static func value(_ k: String) -> Double? { args.firstIndex(of: k).flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } }
+    static func log(_ s: String) {
+        print(s); fflush(stdout)
+        let f = docs.appendingPathComponent("demo.log")
+        if let h = try? FileHandle(forWritingTo: f) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data((s + "\n").utf8)); try? h.close() } else { try? (s + "\n").write(to: f, atomically: true, encoding: .utf8) }
+    }
+}
+#endif

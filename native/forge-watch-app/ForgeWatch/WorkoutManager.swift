@@ -700,7 +700,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         lastTick = now
         elapsed = builder.map { clock($0, now) } ?? (elapsed + dt)
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-fakeSession") { awayFor += dt }      // (its clock stands still)
+        if Demo.has("-fakeSession") { awayFor += dt }      // (its clock stands still)
         #endif
 
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
@@ -1181,7 +1181,7 @@ extension WorkoutManager {
         default: break
         }
         var n = 0
-        let args = ProcessInfo.processInfo.arguments, endAt = args.firstIndex(of: "-endAt").flatMap { Int(args[$0 + 1]) } ?? -1
+        let args = Demo.args, endAt = Int(Demo.value("-endAt") ?? -1)
         // `-stale`: the phone's last word on a mirrored session, from before anything was done here.
         if args.contains("-stale"), let id = lift?.id { l = LiftWorkout(id: id, name: l.name, mins: 45, exercises: ex, sets: l.sets, mirror: true); applyLiftState(l) }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
@@ -1193,9 +1193,9 @@ extension WorkoutManager {
             if self.holding, n > 2 { self.startHeld() }
             if self.mode == .lift, n % 4 == 0 { if self.askIndex != nil, n % 8 == 0 { self.answer(1) } else { self.completeSet() } }
             if let k = self.nearMark, k > self.marks.count { self.atMarker() }
-            print("LIVE", ProcessInfo.processInfo.processIdentifier, self.recovering ? "recovering" : self.mode.map { "\($0)" } ?? "none", "s=\(self.session.map { "\($0.state.rawValue)" } ?? "-")", "t=\(Int(self.elapsed))", "d=\(Int(self.distance))", "p=\(self.power3 ?? 0)", "avg=\(self.powerN > 0 ? Int(self.powerSum / Double(self.powerN)) : 0)/\(self.powerN)", "hr=\(self.hr ?? 0)", "step=\(self.stepIndex)", "rows=\(RunTrack.shared.rows.count)",
-                  "sets=\(self.liftDone.count)@\(self.liftIdx)", "left=\(self.liftDone.filter { $0.left != nil }.count)", "swim=\(Int(self.swimDist))", "race=\(self.pace.map { "\(Int($0.d))/\($0.target)/\($0.proj)/\(String(format: "%.4f", $0.tank))" } ?? "-")", "marks=\(self.marks.count)", "kcal=\(self.activeKcal(self.builder) ?? 0)", "ask=\(self.runAsk != nil ? 1 : 0)", "owed=\(self.owed.count)", "auto=\(Int(self.autoSaveAt?.timeIntervalSinceNow ?? 0))", "sum=\(self.summary != nil ? 1 : 0)\(self.liftSummary != nil ? 1 : 0)\(self.swimSummary != nil ? 1 : 0)", "out=\(PhoneLink.shared.demoOut())", self.notice ?? "", self.error ?? "")
-            fflush(stdout)
+            let line: [String] = ["LIVE", "\(ProcessInfo.processInfo.processIdentifier)", self.recovering ? "recovering" : self.mode.map { "\($0)" } ?? "none", "s=\(self.session.map { "\($0.state.rawValue)" } ?? "-")", "t=\(Int(self.elapsed))", "d=\(Int(self.distance))", "p=\(self.power3 ?? 0)", "avg=\(self.powerN > 0 ? Int(self.powerSum / Double(self.powerN)) : 0)/\(self.powerN)", "hr=\(self.hr ?? 0)", "step=\(self.stepIndex)", "rows=\(RunTrack.shared.rows.count)",
+                  "sets=\(self.liftDone.count)@\(self.liftIdx)", "left=\(self.liftDone.filter { $0.left != nil }.count)", "swim=\(Int(self.swimDist))", "race=\(self.pace.map { "\(Int($0.d))/\($0.target)/\($0.proj)/\(String(format: "%.4f", $0.tank))" } ?? "-")", "marks=\(self.marks.count)", "kcal=\(self.activeKcal(self.builder) ?? 0)", "ask=\(self.runAsk != nil ? 1 : 0)", "owed=\(self.owed.count)", "auto=\(Int(self.autoSaveAt?.timeIntervalSinceNow ?? 0))", "sum=\(self.summary != nil ? 1 : 0)\(self.liftSummary != nil ? 1 : 0)\(self.swimSummary != nil ? 1 : 0)", "out=\(PhoneLink.shared.demoOut())", "bd=\(Int(self.builderDistance))/\(self.strydHealth ? "pod" : "wrist")", self.notice ?? "", self.error ?? ""]
+            Demo.log(line.joined(separator: " "))
         }
     }
     func demoLift(_ screen: String) {
@@ -1556,7 +1556,7 @@ extension WorkoutManager {
     private func ask(_ k: Int, _ then: @escaping (HKWorkoutSession?) -> Void) {
         #if DEBUG
         // Simulator tests only: a session of our own in the place of the one Apple hands back.
-        if ProcessInfo.processInfo.arguments.contains("-fakeSession"), let w = LiveFile.load()?.0 {
+        if Demo.has("-fakeSession"), let w = LiveFile.load()?.0 {
             let c = HKWorkoutConfiguration(); c.activityType = w.mode == "run" ? .running : w.mode == "swim" ? .swimming : w.mode == "lift" ? .traditionalStrengthTraining : .cycling
             c.locationType = w.outdoor ? .outdoor : .indoor; if w.mode == "swim" { c.swimmingLocationType = .pool; c.lapLength = HKQuantity(unit: .meter(), doubleValue: 25) }
             then(try? HKWorkoutSession(healthStore: store, configuration: c)); return
@@ -1572,7 +1572,7 @@ extension WorkoutManager {
     private func found(_ s: HKWorkoutSession?, _ f: (SavedWorkout, [[Double]])?, tries: Int) {
         var live = s.map { $0.state == .running || $0.state == .paused } ?? false
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-fakeSession") { live = s != nil }
+        if Demo.has("-fakeSession") { live = s != nil }
         #endif
         guard let (w, rows) = f else {
             // Nothing readable on disk: go on with what Apple Health has.
