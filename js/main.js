@@ -4169,7 +4169,7 @@ const ADD_FOCUS = {
     ['pull', 'Pull', 'Back and biceps — posture, and the swim muscles'], ['push', 'Push', 'Chest, shoulders, triceps and core'],
     ['lower', 'Lower body', 'Squat, hinge, lunge'], ['lowerA', 'Legs A · heavy', 'Heavy 4–6 reps — the big strength day'],
     ['lowerB', 'Legs B · power + single-leg', 'Jumps and single-leg work for running spring']],
-  tonal: [['Push', 'Push', 'Chest, shoulders, triceps'], ['Pull', 'Pull', 'Back and biceps'], ['Legs', 'Legs', 'A legs class (strength over HIIT)'], ['Core', 'Core', 'Short core class — easy on the legs']],
+  tonal: [['Push', 'Push', 'Chest, shoulders, triceps'], ['Pull', 'Pull', 'Back and biceps'], ['Legs', 'Legs', 'Quads, glutes, hamstrings'], ['Core', 'Core', 'Short core class — easy on the legs']],
 };
 function addStrengthSheet() {
   const pl = gym.planState(), from = P.iso(), days = Array.from({ length: 8 }, (_, i) => P.addDays(from, i));
@@ -4890,7 +4890,7 @@ function planOptions(kind, loc, date) {
     const prof = P.shiftOn(gym.planState(), date || P.iso()) === 'nights' ? 'nights' : 'days';
     return gym.SPLIT_KEYS.map((k) => ({ name: gym.splitLabel(k), meta: 'Built from your gym equipment', patch: { kind, focus: k, profile: prof } }));
   }
-  return Object.keys(P.TONAL_FOCUS).map((g) => ({ name: `${g} session`, meta: 'Tonal · coach-led class', patch: { kind: 'tonal', focus: g } }));
+  return Object.keys(P.TONAL_FOCUS).map((g) => ({ name: `${g} session`, meta: gym.tonalMine(g) ? 'Tonal · built by Forge with rests' : 'Tonal · coach-led class', patch: { kind: 'tonal', focus: g } }));
 }
 
 // No-go day (travel / shift swap / offshore Tuesday): nothing is planned, but if Korey has time these fit best —
