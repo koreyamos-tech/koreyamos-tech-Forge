@@ -53,7 +53,7 @@ export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastU
   const marks = [...fb].filter((e) => e.sport === 'run' && valid(e.rpe) && e.at <= now).sort((a, b) => b.at - a.at).slice(0, 10), kinds = new Set(marks.map((e) => e.int || ''));
   const flat = marks.length >= 6 && kinds.size > 1 && marks.some((e) => marks.filter((x) => +x.rpe === +e.rpe).length >= 0.8 * marks.length);
   for (const e of [...fb].sort((a, b) => a.at - b.at)) {
-    if (e.sport !== 'run' || !(e.at > from) || e.at > now || e.test || e.race || !e.feel || e.feel === 'skip') continue;
+    if (e.sport !== 'run' || !(e.at > from) || e.at > now || e.test || e.race || e.cut || !e.feel || e.feel === 'skip') continue;
     const short = e.feel === 'fail' || e.how === 'struggle', near = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map((x) => (x.reps || []).filter((y) => y.secs >= 285 && y.p >= 0.85 * cp)).sort((a, b) => b.length - a.length)[0] || [];
     // Held at first and gone at the end, and it felt like it: the last reps 2% or more under the first, at a 9 or 10.
     const faded = near.length >= 3 && +e.rpe >= 9 && (near[near.length - 1].p + near[near.length - 2].p) / 2 <= 0.98 * near[0].p, miss = short || faded;

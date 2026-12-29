@@ -67,7 +67,7 @@ export function stepVote(e, n, room = null) {
 export function runStep(fb, { now = Date.now(), since = 0, start = 0, mode = 'aggressive', numbers, room = () => null } = {}) {
   const max = MAX_STEP[mode] ?? 2;
   const l = (fb || []).filter((e) => e && e.sport === 'run' && (e.int === 'mod' || e.int === 'hard') && e.feel && e.feel !== 'skip'
-    && !isCpTest(e.name) && e.at > since && e.at <= now && now - e.at < 42 * DAY).sort((a, b) => a.at - b.at);
+    && !e.cut && !isCpTest(e.name) && e.at > since && e.at <= now && now - e.at < 42 * DAY).sort((a, b) => a.at - b.at);
   let v = Math.min(max, start || 0), last = start ? since : null;
   for (const e of l) {
     if (last && e.at - last > 14 * DAY) v = Math.max(0, v - 1);   // two weeks without a quality run

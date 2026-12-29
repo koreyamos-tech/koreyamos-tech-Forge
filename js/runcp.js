@@ -108,7 +108,7 @@ export const RACES = [['5k', '5K', 5000], ['10k', '10K', 10000], ['half', 'Half 
 
 // A named CP test only ("CP test", "Critical power test", "3/9 test", "3/12 test") or one of Forge's own test workouts.
 // A date in a title ("Easy run 12/3") is not a test.
-const isTest = (r) => !!r.test || /\b(cp|critical\s*power)\s*test\b|\b(3\s*[/+&]\s*(9|12)|(9|12)\s*[/+&]\s*3)\s*(min(ute)?s?\s*)?test\b/i.test(r.name || '');
+const isTest = (r) => !r.cut && (!!r.test || /\b(cp|critical\s*power)\s*test\b|\b(3\s*[/+&]\s*(9|12)|(9|12)\s*[/+&]\s*3)\s*(min(ute)?s?\s*)?test\b/i.test(r.name || ''));      // cut: Forge stopped before the test was over
 const testLong = (r) => (/\b(3\s*[/+&]\s*12|12\s*[/+&]\s*3)\b/.test(r.name || '') ? 720 : 540);
 
 // Same run recorded twice (Stryd + watch, two apps): keep the Stryd one, then the one with more data.

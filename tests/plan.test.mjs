@@ -716,6 +716,18 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   const wk = Array.from({ length: 7 }, (_, i) => P.itemsOn(pl, P.addDays(mon, i), 'home').filter((y) => y.kind === 'gym' || y.kind === 'tonal'));
   if (at(0).length || at(-1).some((y) => P.legsItem(y)) || at(-2).some((y) => P.legsItem(y)) || wk.some((d) => d.length > 1)) bad.push(`${type} race day ${rd} hitch ends ${he}`); if (wk.flat().length < 4 && Array.from({ length: rd }, (_, i) => P.addDays(mon, i)).some((d, i) => !wk[i].length && !P.isNoGo(pl, d, 'home'))) few.push(`${type} ${rd}/${he}: ${wk.map((d) => d.length).join('')}`); }
   ok(!bad.length, `${n} race weeks: nothing on race day, no legs right before ${bad.slice(0, 5).join(' · ')}`); ok(!few.length, `four sessions, or every open day before the race used ${few.length} ${few.slice(0, 6).join(' · ')}`); }
+// A run Forge had to cut short after a small part (part) ticks nothing off; the whole one after it does.
+{ const it = [{ id: 'a', kind: 'run', role: 'runI' }], m = P.matchDay(it, [{ kind: 'run', part: true, name: 'cut' }]), n = P.matchDay(it, [{ kind: 'run', part: true }, { kind: 'run', name: 'again' }]);
+  ok(!m.planned[0].act && m.extra.length === 1 && n.planned[0].act?.name === 'again', 'a small part of a run is not that run'); }
+// From a race to just fitness in the middle of a week (and between races): no intervals the day after the ones just done.
+{ let bad = [], eased = 0, n = 0; for (const [from, to] of [['10k', 'fit'], ['10k', 'fitrun'], ['fit', '10k'], ['10k', 'duathlon'], ['703', '10k'], ['half', 'fit']]) for (const off of [false, true]) for (let k = 0; k < 7; k++) {
+    const mon = '2027-02-15', today = P.addDays(mon, k), y = P.addDays(today, -1); n++;
+    const base = P.normalize({ ...P.defaultPlan(), since: '2027-01-04', legsFrom: '2027-01-04', raceType: from, hitches: off ? [{ id: 'h', start: '2027-02-10', end: '2027-02-24', shift: 'days' }] : [] }), acts = {};
+    for (let d = P.addDays(today, -6); d < today; d = P.addDays(d, 1)) acts[d] = P.itemsOn(base, d, 'home').map((x) => ({ kind: x.kind, name: x.role || x.focus, int: ['runI', 'runQ', 'Q'].includes(x.role), legs: false }));
+    const a = P.compensate(base, { today, fallback: 'home', acts, phase: 'build' }).plan, b = P.compensate({ ...a, raceType: to, comp: { ...a.comp, ran: null } }, { today, fallback: 'home', acts, phase: 'build' });
+    const hard = (x) => x.kind === 'run' && ['runI', 'runQ'].includes(x.role), ran = (acts[y] || []).some((x) => x.kind === 'run' && x.int);
+    if (ran && P.itemsOn(b.plan, today, 'home').some(hard)) bad.push(`${from}→${to} ${off ? 'offshore' : 'home'} day ${k}`); eased += Object.values(b.plan.edits).filter((e) => e.calm).length; }
+  ok(!bad.length && eased > 0, `${n} mid-week switches: no hard run the day after one (${eased} made easy) ${bad.join(' · ')}`); }
 // Race week after a hitch: strength four times, none on race day, no legs in the two days before.
 { for (const [race, hitches] of [['2027-03-21', [{ id: 'h', start: '2027-02-24', end: '2027-03-16', shift: 'nights' }]], ['2027-03-21', []], ['2027-03-20', []]]) { const pl = P.normalize({ ...P.defaultPlan(), since: '2027-01-04', legsFrom: '2027-01-04', raceType: '10k', race: { date: race, type: '10k' }, hitches }), mon = P.mondayOf(race);
   const wk = Array.from({ length: 7 }, (_, i) => P.itemsOn(pl, P.addDays(mon, i), 'home').filter((y) => y.kind === 'gym' || y.kind === 'tonal')), at = P.dayNum(race) - P.dayNum(mon); ok(wk.flat().length === 4 && !wk[at].length && ![at - 1, at - 2].some((k) => wk[k].some((y) => P.legsItem(y))) && wk.every((d) => d.length < 2), `race week ${race}: ${wk.map((d) => d.map((y) => y.focus).join('+') || '–').join(' ')}`); } }

@@ -616,7 +616,8 @@ export function tally(list) {
   if (b === 0 && l.length && l[l.length - 1].feel === 'fail') b = -0.25;
   return { up, down, net, bias: Math.max(-1, Math.min(1, b)) || 0, n: l.length };
 }
-const recentFb = (fb, now) => fb.filter((f) => f && now - f.at < 21 * DAY && FEEL_SCORE[f.feel] != null).sort((a, b) => a.at - b.at);
+// (cut: Forge stopped on the watch in the middle of it. That says nothing about him.)
+const recentFb = (fb, now) => fb.filter((f) => f && !f.cut && now - f.at < 21 * DAY && FEEL_SCORE[f.feel] != null).sort((a, b) => a.at - b.at);
 // Which quality run an answer was about: the race-power / tempo run, or the intervals (null = neither).
 export const runKind = (f) => (f?.sport !== 'run' || f.test ? null : /run power \d|^Tempo run \d/i.test(f.name || '') ? 'race' : f.int === 'hard' && !/long run|brick|strides|opener|test\b/i.test(f.name || '') ? 'int' : null);
 // Notches off the next one of each kind (0–2): one for every one of that kind he couldn't finish or fell well short of, one
@@ -624,7 +625,7 @@ export const runKind = (f) => (f?.sport !== 'run' || f.test ? null : /run power 
 // (they used to outvote them, and the same workout came back week after week). since: a new CP starts it again.
 export function backOff(fb = [], { now = Date.now(), since = 0 } = {}) {
   const out = { int: 0, race: 0 };
-  for (const f of [...fb].filter((x) => x && x.at > since && x.at <= now && now - x.at < 28 * DAY && x.feel && x.feel !== 'skip').sort((a, b) => a.at - b.at)) {
+  for (const f of [...fb].filter((x) => x && !x.cut && x.at > since && x.at <= now && now - x.at < 28 * DAY && x.feel && x.feel !== 'skip').sort((a, b) => a.at - b.at)) {
     const k = runKind(f); if (!k) continue;
     const short = f.feel === 'fail' || numbersOf({ ...f, room: null, reVs: null, drift: null }).how === 'struggle';
     out[k] = Math.max(0, Math.min(2, out[k] + (short ? 1 : -1)));

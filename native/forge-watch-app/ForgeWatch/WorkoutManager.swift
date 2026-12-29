@@ -1108,7 +1108,7 @@ extension WorkoutManager {
         guard w.mirror == true, session != nil else { return }
         // A session that is over on either side never comes back (the phone's last word on it can still arrive).
         if WorkoutManager.over.contains(w.id), lift?.id != w.id { return }
-        if mode == .lift, lift?.id == w.id, w.ended != true, let n = w.n { if n < stateN { return }; stateN = n }
+        if mode == .lift, lift?.id == w.id, w.ended != true, let n = w.n { if n <= stateN { return }; stateN = n }
         if w.ended == true {
             if mode == .lift, lift?.id == w.id { discardNext = w.discard == true; endedByPhone = true; end() }
             else if strengthFeed, let ms = Double(w.id.dropFirst()), runStart.timeIntervalSince1970 * 1000 > ms - 120_000 {
@@ -1541,7 +1541,7 @@ extension WorkoutManager {
 // what was done is saved and sent, as if he had ended it there.
 extension WorkoutManager {
     // What was done, as the finish screens and the phone get it.
-    fileprivate func runNow(kcal: Int?) -> RunSummary {
+    fileprivate func runNow(kcal: Int?, cut: Bool = false) -> RunSummary {
         let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
         return RunSummary(
             name: race?.name ?? workout?.name ?? "Free run", time: elapsed, miles: distance / 1609.344,
@@ -1549,7 +1549,8 @@ extension WorkoutManager {
             avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
             inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
             saved: false, kcal: kcal, workoutId: workout?.id, plan: workout, race: race,
-            finish: (pace?.d ?? 0) >= 0.92 * (race?.dist ?? .infinity) ? raceFinish ?? raceClock : nil)
+            // (Cut short by a stop of Forge before the distance was covered: when he finished isn't known.)
+            finish: (pace?.d ?? 0) >= 0.92 * (race?.dist ?? .infinity) && (!cut || raceDoneD != nil) ? raceFinish ?? raceClock : nil)
     }
     fileprivate func swimNow(at: Date) -> SwimSummary {
         SwimSummary(id: swim?.id, name: swim?.name ?? "Pool swim", level: swim?.level ?? ContextStore.shared.ctx.swimLevel ?? 1,
@@ -1820,8 +1821,7 @@ extension WorkoutManager {
         switch w.mode {
         case "run" where w.elapsed >= 120:
             keep = true
-            if raceFinish == nil, race != nil { raceFinish = w.at.timeIntervalSince(w.start) }
-            let sum = runNow(kcal: w.kcal)
+            let sum = runNow(kcal: w.kcal, cut: true)
             RunTrack.shared.resume(outdoor: w.outdoor, store: store, rows: rows, start: w.start, go: false)
             RunTrack.shared.takeRoute()?.discard()
             let at = sendRun(sum, ended: w.at, cut: true)

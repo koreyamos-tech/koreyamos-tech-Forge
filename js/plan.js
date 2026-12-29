@@ -475,6 +475,8 @@ export function itemsIn(plan, from, to, fallback) {
       const x = e ? { ...here, ...e, ...(fit ? { kind: here.kind, focus: here.focus, profile: here.profile, ref: here.ref } : {}), ...(rpRef ? { ref: `${e.ref || it.ref}:rp${e.rp}` } : {}), ...(ext ? { extend: len, ref: `gen:Endurance:auto:${len}` } : {}), auto: own, moved: !!e.date && e.date !== it.date && !e.pin, origin: it.date } : it;
       // A long run right after one that was made up late in the week is an easy run (longAgain).
       if (e?.short && it.role === 'runL' && own) { x.role = 'runE'; x.ref = TRI_REF.runE; }
+      // Another kind of training from today, the day after hard intervals (calmAfter).
+      if (e?.calm && own && it.kind === 'run') { x.role = 'runE'; x.ref = TRI_REF.runE; x.quality = false; }
       // Dealt again after a missed strength day: the freshest muscles first (redeal).
       if (e?.as && !e.picked && !e.focus && isStr(x)) x.focus = TRI_FOCUS[e.as][x.kind === 'gym' ? 0 : 1];
       // A missed leg day made up as upper body (makeUp).
@@ -605,7 +607,8 @@ export function prune(plan, today = iso()) {
 // ---------------------------------------------------------------- matching what you actually did
 // acts: [{ kind:'bike'|'run'|'gym'|'tonal', date, name, ... }]. Each planned item claims one matching activity.
 export function matchDay(items, acts) {
-  const left = [...acts];
+  // (A run Forge had to cut short after a small part of it, `part`, ticks nothing off: main.js partRun.)
+  const left = acts.filter((a) => !a.part), part = acts.filter((a) => a.part);
   const strength = (k) => k === 'gym' || k === 'tonal';
   const cardio = (k) => k === 'bike' || k === 'run';
   const res = items.map((it) => ({ item: it, act: null }));
@@ -620,7 +623,7 @@ export function matchDay(items, acts) {
   take((it, a) => a.kind === it.kind && a.int === false && !HARD_INT(it));
   take((it, a) => a.kind === it.kind);
   take((it, a) => (strength(it.kind) && strength(a.kind)) || (cardio(it.kind) && cardio(a.kind) && !(it.kind === 'run' && HARD_INT(it) && a.int === false)));   // an easy spin isn't the intervals
-  return { planned: res, extra: left };
+  return { planned: res, extra: [...left, ...part] };
 }
 
 // ---------------------------------------------------------------- making up missed sessions
@@ -714,6 +717,20 @@ function longAgain(p, { today, fallback, acts }) {
     }
   }
   for (const id of was) if (!p.edits[id]?.short) { const y = itemsIn(p, today, addDays(today, 7), fallback).find((z) => z.id === id); if (y) notes.push(`${cap(dayName(y.date, today))}'s long run is back at its full length.`); }
+  return notes;
+}
+// Race ↔ just fitness (or another race) in the middle of a week: the new week can put its intervals right after the ones he has
+// just done for the old one. That run is an easy one.
+function calmAfter(p, { today, fallback, acts }) {
+  const was = Object.keys(p.edits).filter((id) => p.edits[id].calm && (p.edits[id].date || id.split(':')[0]) >= today), last = (p.past || []).at(-1), notes = [];
+  for (const id of was) { const { calm, ...rest } = p.edits[id]; if (Object.keys(rest).length) p.edits[id] = rest; else delete p.edits[id]; }
+  if (!last || last.to < addDays(today, -1) || ((last.raceType ?? null) === (p.raceType ?? null) && last.tri === (p.tri !== false))) return notes;
+  for (const y of itemsIn(p, today, addDays(today, 1), fallback)) {
+    if (y.kind !== 'run' || !HARD_INT(y) || !y.auto || y.madeUp || p.edits[y.id]?.picked || doneOn(p, y.id, y.date, acts, fallback)) continue;
+    const d = [y.date, addDays(y.date, -1)].find((x) => (acts[x] || []).some((a) => a.kind === 'run' && a.int === true)); if (!d) continue;
+    p.edits[y.id] = { ...(p.edits[y.id] || {}), calm: true };
+    if (!was.includes(y.id)) notes.push(`${wdName(y.date)}'s ${ROLE_NAME[y.role]} ${/s$/.test(ROLE_NAME[y.role]) ? 'are' : 'is'} an easy run instead: you ran hard on ${wdName(d)}.`);
+  }
   return notes;
 }
 // Legs trained the day before a planned leg day (a session of his own, or the builder's Auto): that leg day is done, so the
@@ -991,7 +1008,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
     p.edits[item.id] = { ...(p.edits[item.id] || {}), ...(r.kept || d >= today ? { removed: true } : { date: d }), pin: true };
     if (!r.kept) p.comp.done[`${item.id}@${d}`] = today;
   }
-  notes.push(...longAgain(p, o));
+  notes.push(...longAgain(p, o), ...calmAfter(p, o));
   oneADay(p, o);
   const swapped = legsAgain(p, o);
   if (swapped.length) for (let i = 0; i < notes.length; i++) notes[i] = notes[i].replace(/; leg days? (is|are) [^.;]+/, '');      // where the legs were going to be

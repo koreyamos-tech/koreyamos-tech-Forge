@@ -2255,6 +2255,7 @@ function guardShape(a, now) {
   // watch said it ran; a Strava run with no watch record is the run the plan had in that slot.
   const r = a.source === 'watch-run' ? (settings.runLog || []).find((x) => 'wr' + x.at === a.id)
     : a.source === 'strava' && a.sport === 'run' ? (settings.runLog || []).find((x) => x.start && Math.abs(x.start - a.startedAt) < 30 * 60e3) : null;
+  if (partRun(r)) return { ...a, wk: null, cat: null, w: null };
   if (r) {
     const w = recent && r.workoutId ? sameW({ name: runNameOf(r) }, byIdSafe(r.workoutId)) : null;
     return { ...a, wk: r.wk || null, cat: r.wk?.cat || r.cat || w?.cat || null, w, ...(r.race && !r.race.rehearsal ? { race: true } : {}), brick: a.brick || /brick-run/.test(r.workoutId || '') };
@@ -2663,7 +2664,7 @@ function runTestDue() {
 function runCpRuns() {
   const log = settings.runLog || [];
   return Object.entries(runPwStore()).filter(([, x]) => !x.none && x.mmp).map(([id, x]) => {
-    if (id.startsWith('wr') && !x.name) { const r = log.find((y) => Math.round(y.at) === Math.round(x.runAt ?? +id.slice(2))); if (r) return { id, ...x, name: r.wk?.name || r.name || '' }; }
+    if (id.startsWith('wr') && !x.name) { const r = log.find((y) => Math.round(y.at) === Math.round(x.runAt ?? +id.slice(2))); if (r) return { id, ...x, name: r.wk?.name || r.name || '', ...(r.cut ? { cut: true } : {}) }; }
     return { id, ...x };
   });
 }
@@ -3079,7 +3080,7 @@ function watchGymDone(x) {
   // A session started on the phone and mirrored on the watch, finished on the watch: one session, the phone's.
   const m = x.mirror || x.sets?.some((st) => st.ref) ? gym.finishFromWatch(x) : null;
   if (m?.skipped) return;
-  if (m?.cut) { toast(`Forge stopped on your watch. Every set you did there is in ${m.name}, carry on here.`); return; }
+  if (m?.cut) { if (gym.persist()) toast(`Forge stopped on your watch. Every set you did there is in ${m.name}, carry on here.`); return; }
   // A separate watch session (the phone's start reached the watch late) while the phone's session runs or just ran:
   // its sets and heart rate join the phone's session instead of logging the workout twice.
   if (!m && gym.dropWanted(x)) { /* the phone's copy the watch had asked for, too late: the workout itself is logged below */ }
@@ -3096,7 +3097,7 @@ function watchGymDone(x) {
   setTimeout(checkPlan, 1500);
   const key = 'f' + s.id;
   if (answerOf(x)) recordFeel({ key, sport: 'strength', ...answerOf(x), at: s.startedAt, name: s.name }, true);
-  toast(`${s.name} saved from your watch — added to today’s strain`);
+  toast(`${s.name} saved from your watch${P.iso(new Date(s.startedAt)) === P.iso() ? ' — added to today’s strain' : ''}`);
   renderRateCard();
 }
 // A run finished on the watch: its numbers (on target ±8%, under/over, HR, drift) and "How did that feel?".
@@ -3143,6 +3144,8 @@ function watchRunDone(x) {
     row.wk = { id: null, name: row.name, desc: raceResult(row.race), steps: '', cat: row.race.rehearsal ? 'Tempo' : 'Threshold' };
   } else  if (!idNow.free && row.name && (wDesc || wSteps)) row.wk = { id: row.workoutId || null, name: row.name, desc: wDesc || '', steps: H.stepsLine(wSteps), cat: wCat || null };
   else if (idNow.w) row.wk = snapOf(idNow.w);
+  // Cut short by a stop of Forge on the watch: how long the workout should have been, so a small part of it isn't taken for it.
+  if (row.cut && wSteps?.length) row.of = Math.round(wSteps.reduce((t, st) => t + (+st.d || 0), 0));
   x = { ...row, gotAt: Date.now() };
   settings.runLog = [...(settings.runLog || []), x].slice(-60); store.saveSettings(settings);
   // It counts at once: Today ✓, Body fatigue, history, strain.
@@ -3150,13 +3153,13 @@ function watchRunDone(x) {
   const xi = x.wk ? { name: x.wk.name, wk: x.wk } : runIdOf(x);   // its workout ("Free run" when there was none)
   setTimeout(checkPlan, 1500);      // the day's run is in: the plan is looked at again (a make-up for it comes off)
   if (x.recovered) { toast(`${xi.name} from ${new Date(x.start).toLocaleDateString([], { weekday: 'short' })} recovered from your watch`); return; }
-  if (fbState().some((f) => f.sport === 'run' && Math.abs(f.at - x.start) < 30 * 60e3)) return;
+  if (feelNear('wr' + x.at, 'run', x.start)) return;
   // One that comes in a day late, or during a ride: no question popping up now (the Train tab asks).
   if (session || Date.now() - x.at > 864e5) { toast(`${xi.name} is in from your watch`); return; }
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) }, eff = effortOf('run', effIn);
   const meta = { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn, how: howOfRun(x) };
-  const show = () => sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.${x.cut ? ' Forge stopped on the watch there, so this is your run up to then.' : ''}</div>
+  const show = () => sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.${x.cut ? ` Forge stopped on the watch there, so this is your run up to then.${partRun(x) && P.iso(new Date(x.at)) === P.iso() ? ' It doesn’t count as today’s workout: that’s still on your watch if you want to run it.' : ''}` : ''}</div>
     ${xi.wk ? infoHtml(xi.wk) : ''}
     ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp }, true)}
     ${feelCardHtml(meta, eff)}
@@ -3199,6 +3202,10 @@ const FEEL_LABEL = Object.fromEntries(T.FEELS);
 // An answer taken back stays in the list as { key, at, ts, undone }, so another copy of it (the relay's, a second device's)
 // can't bring it back; everything that reads answers sees the list without it.
 const fbState = () => (settings.fb ||= []).filter((f) => !f.undone);
+// The answer for a workout: its own, else one within half an hour of its start (the same run's Strava copy) — but never
+// another watch run's (run again after a stop: the second got no question and the first one's answer).
+const feelNear = (key, sport, at, fb = fbState()) => fb.find((f) => f.key === key)
+  || fb.filter((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3 && !(/^wr/.test(f.key) && /^wr/.test(key))).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0] || null;
 const swimState = () => settings.swim || (settings.swim = { level: 1, credit: 0, log: [] });
 // The ':auto' 70.3 workouts depend on the analysis; it's re-run whenever activities, feedback, swim level or place change.
 let triCache = { at: 0, key: '', opts: null };
@@ -3232,9 +3239,11 @@ function fatigueActs() {
     return { ...h, summary: { ...x, tss: Math.round(load) } };
   });
 }
+// A run Forge had to cut short with less than 70% of its workout done: a run, but not that workout.
+const partRun = (r) => !!r?.cut && r.of > 0 && (r.secs || 0) < 0.7 * r.of;
 function watchRunActs() {
   const sv = strava.cached()?.activities || [];
-  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runNameOf(r), startedAt: r.start, ref: r.workoutId || null,
+  return (settings.runLog || []).filter((r) => r.start && r.secs).map((r) => ({ id: 'wr' + r.at, source: 'watch-run', sport: 'run', name: runNameOf(r), startedAt: r.start, ref: r.workoutId || null, ...(r.cut ? { cut: true } : {}), ...(partRun(r) ? { part: true } : {}),
     summary: { secs: r.secs, distance: (+r.miles || 0) * 1609.34, avgPower: r.avgPower || null, avgHr: r.avgHr || null, tss: watchRunTss(r) || 0, compliance: r.comp ?? null } }))
     .filter((h) => !sv.some((a) => !strava.isOwn(a) && strava.sameWorkout(a, h)));   // Forge's own upload never stands in for it
 }
@@ -3254,7 +3263,7 @@ function recordFeel(f, quiet) {
   const list = (settings.fb || []).filter((x) => x.key !== f.key);
   const entry = { key: f.key, sport: f.sport, feel: f.feel, at: f.at || Date.now(), ts: Date.now(), name: f.name || '', ...(f.said ? { said: f.said } : {}),
     ...(comp != null ? { comp, under: f.under ?? hw.under ?? null, over: f.over ?? hw.over ?? null } : {}), ...(drift != null ? { drift } : {}), ...effortFields(f),
-    ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}), ...(hw.rep ? { room: hw.rep.room } : {}) };
+    ...(hw.done != null && hw.done < 1 ? { done: hw.done } : {}), ...(hw.lowered != null ? { lowered: hw.lowered } : {}), ...(hw.rep ? { room: hw.rep.room } : {}), ...(hw.cut ? { cut: true } : {}) };
   if (hw.rep?.misread) for (const k of ['room', 're', 'reRatio', 'reIf', 'reVs', 'drift']) delete entry[k];   // heart rate the watch misread
   const an = f.how && f.feel !== 'skip' ? howAnalysis(f.how, { reVs: entry.reVs }) : null;
   if (an?.intended) entry.int = an.intended;
@@ -3269,7 +3278,7 @@ function recordFeel(f, quiet) {
   settings.fb = list.sort((a, b) => a.at - b.at).slice(-120);
   if (an) {
     const a = howAnalysis(f.how, { reVs: entry.reVs, feel: f.feel, label: f.feelLabel, rpe: entry.rpe, state: T.feedbackState(fbState(), f.sport) });
-    entry.an = { match: a.match, intended: a.intended, text: a.text, matchText: a.matchText, v: a.vote };
+    entry.an = { match: a.match, intended: a.intended, text: a.text, matchText: hw.cut ? 'Forge stopped on your watch during this one, so it changes nothing about your next runs.' : a.matchText, v: hw.cut ? 0 : a.vote };
   }
   let msg = '';
   // A swim also moves the swim level.
@@ -3303,17 +3312,17 @@ function runCheckHtml(x, merged = false) {
 }
 // "How hard was it?" 1 to 10, one tap, after every run, ride, swim and strength session (js/effort.js).
 const effortWord = (f) => (EF.valid(f?.rpe) ? `${f.rpe} of 10` : FEEL_LABEL[f?.feel] || '');
-function feelButtons(key) {
+function feelButtons(key, cut = false) {
   const k = esc(key);
   return `<div class="rpe" role="group" aria-label="How hard was it, 1 to 10">${Array.from({ length: 10 }, (_, i) => `<button class="rpe-b" data-rpe="${i + 1}" data-key="${k}" aria-label="${i + 1}, ${EF.WORD[i + 1].toLowerCase()}"><b>${i + 1}</b>${stone(8 + i * 4, false)}</button>`).join('')}</div>
     <div class="rpe-w"><span>1 barely moving</span><span>5 some work</span><span>10 everything</span></div>
-    <button class="linkbtn rpe-no" data-feel="fail" data-key="${k}">I couldn’t finish it</button>`;
+    ${cut ? '' : `<button class="linkbtn rpe-no" data-feel="fail" data-key="${k}">I couldn’t finish it</button>`}`;      // (cut: it was Forge that stopped)
 }
 const HOW_HARD = 'How hard was it?';
 function feelCardHtml(w, eff = null) {
   const had = fbState().find((f) => f.key === w.key);
   ui.feelMeta = { ...(ui.feelMeta || {}), [w.key]: w };
-  if (w.how) return howCardHtml(had?.an ? null : howAnalysis(w.how, { eff, feel: had?.feel }), { entry: had, eff, ask: `<h3 class="hw-q">${HOW_HARD}</h3>${feelButtons(w.key)}` });
+  if (w.how) return howCardHtml(had?.an ? null : howAnalysis(w.how, { eff, feel: had?.feel }), { entry: had, eff, ask: `<h3 class="hw-q">${HOW_HARD}</h3>${feelButtons(w.key, w.how.cut)}` });
   if (had) return `<div class="card survey done"><h3>${EF.valid(had.rpe) ? `Effort ${had.rpe} of 10` : `Felt ${FEEL_LABEL[had.feel]?.toLowerCase() || 'noted'}`}</h3><div class="fine">Forge uses this to set your next ${w.sport === 'run' ? 'runs' : w.sport === 'swim' ? 'swims' : 'rides'}.</div></div>`;
   return `<div class="card survey"><h3>${HOW_HARD}</h3><p class="fine" style="margin-top:0">The whole session, not the hardest minute. It shapes what Forge gives you next.</p>${feelButtons(w.key)}</div>`;
 }
@@ -3371,7 +3380,7 @@ function unrated() {
     rated: !!h.summary?.cyc?.rating, ...watchRunNear(h), ...effortInput(h) }));
   const tw = (tonal.cached()?.workouts || []).filter((w) => Date.parse(w.start) >= since)
     .map((w) => ({ key: 't' + (w.id || w.start), sport: 'strength', name: `Tonal · ${w.name || 'workout'}`, at: Date.parse(w.start), secs: w.duration }));
-  const near = (x) => fbState().some((f) => f.sport === x.sport && Math.abs(f.at - x.at) < 30 * 60e3);
+  const near = (x) => !!feelNear(x.key, x.sport, x.at);
   return [...acts, ...tw].filter((x) => !rated.has(x.key) && !x.rated && !near(x)).sort((a, b) => b.at - a.at).slice(0, 3)
     .map((x) => (x.h && (x.sport === 'bike' || x.sport === 'run') ? { ...x, how: howOfAct(x.h, true) } : x));
 }
@@ -3388,7 +3397,7 @@ function renderRateCard() {
   const reTxt = (e) => (e ? ` · relative effort ${e.re}${e.k === 'high' ? ' (high for the watts)' : e.k === 'low' ? ' (low for the watts)' : ''}` : '');
   el.innerHTML = `<div class="fc-head"><span class="fc-title">${list.length ? HOW_HARD : 'How it went'}</span><span class="meta">Forge learns from it</span></div>
     ${done.map((f) => `<div class="rate-it hw-done"><div class="ri-n">${esc(f.name || 'Workout')}<span class="meta"> · ${when(f.at)} · you said ${esc(effortWord(f).toLowerCase())}</span><button class="linkbtn ri-skip" data-hw-close="${esc(f.key)}" aria-label="Close">✕</button></div>${howBody(f.an, f.an)}</div>`).join('')}
-    ${list.slice(0, 1).map((x) => { const a = x.how ? howAnalysis(x.how, { eff: effortOf(x.sport, x) }) : null; return `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${reTxt(effortOf(x.sport, x))}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${a?.text ? `<p class="fine hw-text">${esc(a.text)}</p>` : ''}${feelButtons(x.key)}</div>`; }).join('')}${list.length > 1 ? `<p class="fine">Then ${list.slice(1).map((x) => esc(x.name)).join(' and ')}.</p>` : ''}`;
+    ${list.slice(0, 1).map((x) => { const a = x.how ? howAnalysis(x.how, { eff: effortOf(x.sport, x) }) : null; return `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${reTxt(effortOf(x.sport, x))}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${a?.text ? `<p class="fine hw-text">${esc(a.text)}</p>` : ''}${feelButtons(x.key, x.how?.cut)}</div>`; }).join('')}${list.length > 1 ? `<p class="fine">Then ${list.slice(1).map((x) => esc(x.name)).join(' and ')}.</p>` : ''}`;
   bindFeel(el);
   el.querySelectorAll('[data-hw-close]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); ui.rateShown?.delete(b.dataset.hwClose); renderRateCard(); }));
 }
@@ -3453,7 +3462,7 @@ function howOfRide(ride) {
 function howOfRun(r) {
   const id = r.wk ? null : runIdOf(r);
   return { sport: 'run', cat: r.wk?.cat || (id && !id.free ? id.w?.cat : null) || null, secs: r.secs || 0, comp: r.comp ?? null, under: r.under ?? null, over: r.over ?? null,
-    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp, rep: r.start ? repsAt(r.start) : null, ...(r.race && !r.race.rehearsal ? { race: true } : {}) };
+    drift: r.drift ?? null, avgHr: r.avgHr || null, power: r.avgPower || null, ref: settings.cp, rep: r.start ? repsAt(r.start) : null, ...(r.race && !r.race.rehearsal ? { race: true } : {}), ...(r.cut ? { cut: true } : {}) };
 }
 // Any ride or run as allActivities has it; plan = also look up the plan's workout / role for that day when the
 // activity itself doesn't say what it was (Strava, a nameless watch run).
@@ -3506,7 +3515,7 @@ function howCardHtml(a, { entry = null, eff = null, ask = '', title = 'How it we
 function howForAct(h, I = null) {
   if (h.source === 'gym' || (h.sport !== 'bike' && h.sport !== 'run')) return '';
   const k = actKey(h), sport = actSport(h);
-  const f = fbState().find((x) => x.key === k) || fbState().find((x) => x.sport === sport && Math.abs(x.at - h.startedAt) < 30 * 60e3);
+  const f = feelNear(k, sport, h.startedAt);
   if (!f || f.feel === 'skip' || !FEEL_LABEL[f.feel]) return '';
   const title = `How it went · you said ${(f.said || effortWord(f)).toLowerCase()}`;
   if (f.an?.matchText) return howCardHtml(null, { entry: f, title });
@@ -3520,8 +3529,7 @@ function strainWorkouts(dayIso = P.iso()) {
 // Every workout from `from` on, as strain inputs, by local day (one pass — Progress asks for a year of days).
 function strainByDay(from, only = null) {
   const fb = fbState();
-  const byKey = new Map(fb.map((f) => [f.key, f]));
-  const feelFor = (key, sport, at) => (byKey.get(key) || fb.find((f) => f.sport === sport && Math.abs(f.at - at) < 30 * 60e3)) || null;
+  const feelFor = (key, sport, at) => feelNear(key, sport, at, fb);
   const said = (f) => ({ feel: f?.feel, rpe: f?.rpe, exp: f?.exp });   // his answer, as strain takes it
   const out = {};
   const dayOf = (t) => { if (!t || t < from) return null; const d = P.iso(new Date(t)); return only && d !== only ? null : d; };
@@ -3768,7 +3776,7 @@ function runForPlan(item, rd) {
 const STRENGTH_WHY = {
   lower: 'Heavy legs: 3 × 4–6 squats, deadlifts/RDLs and split squats, 2 reps in reserve, jumps first. Makes cycling and running cheaper. Lift after today’s endurance session.',
   lowerA: 'Legs A — heavy: jumps first, then 4 × 4–6 on a squat and a hinge (the block’s main lifts — same for about two hitches so the weight can go up), then rotating single-leg/hamstring, calf and core work. Makes cycling and running cheaper. Lift after today’s endurance session.',
-  lowerB: 'Legs B — power + single-leg: two jump exercises, then single-leg strength and a different hinge from Tuesday — never the same lifts as Legs A. Builds the spring and stability for running.',
+  lowerB: 'Legs B — power + single-leg: two jump exercises, then single-leg strength and a different hinge, never the same lifts as Legs A. Builds the spring and stability for running.',
   push: 'Push + core: presses at 8–12 reps, shoulders, triceps and core — posture late in the run. Accessories change every session.',
   Legs: 'Heavy legs: a strength class (heavier, fewer reps) is picked over HIIT/burn classes — heavy lifting makes cycling and running cheaper without adding bulk, high-rep burn just adds fatigue. Lift after today’s endurance session.',
   pull: 'Pull + core: rows, pull-ups/pulldowns — the swim muscles — and core for holding position on the bike.',
@@ -3896,6 +3904,8 @@ function raceToPlan() { if (planPull) planPull.finally(checkPlan); else { syncRa
 function raceRan(r) {
   const RT = T.raceOf(r.type), acts = allActivities().filter((a) => RT.sports.includes(a.sport) && P.iso(new Date(a.startedAt)) === r.date);
   if (RT.sports.join() !== 'run') return acts.reduce((t, a) => t + (a.summary?.secs || 0), 0) >= 45 * 60;
+  // Forge stopped on the watch in the middle of it: the pieces of that day together.
+  if (acts.some((a) => a.cut) && acts.reduce((t, a) => t + (a.summary?.distance || 0), 0) >= 0.9 * RT.dist.run) return true;
   return acts.some((a) => { const m = a.summary?.distance || 0; return m > 0 ? m >= 0.9 * RT.dist.run : (a.summary?.secs || 0) >= RT.dist.run / 4; });
 }
 // Leg days keep clear of the weeks around them from the Monday after this version first opened on any device
@@ -4055,7 +4065,7 @@ function fitWas() {
 }
 // A race or just fitness. The race he had is kept and comes back when he wants one again.
 function trainFor(kind) {
-  const p = cyc().plan, was = { raceType: p.raceType, event: p.event || null, eventName: p.eventName || '', goal: p.goal || null, fitFrom: p.fitFrom || null, kept: p.kept || null, fitKept: p.fitKept || null }, pl0 = gym.planState(), wasPl = { tri: pl0.tri, comp: pl0.comp };
+  const p = cyc().plan, was = { raceType: p.raceType, event: p.event || null, eventName: p.eventName || '', goal: p.goal || null, fitFrom: p.fitFrom || null, kept: p.kept || null, fitKept: p.fitKept || null }, pl0 = gym.planState(), wasPl = { tri: pl0.tri, comp: pl0.comp, edits: pl0.edits, past: pl0.past };
   if (T.isFit(kind)) {
     if (!fitMode()) { p.kept = { raceType: raceType(), event: was.event, eventName: was.eventName, goal: was.goal }; p.fitFrom = P.mondayOf(P.iso());
       // Back within two weeks: the same block goes on. Later: a new one, still the same kind of training.
@@ -4801,7 +4811,7 @@ function actsByDate(from, to) {
   for (const h of allActivities()) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : 'bike';
     const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;
-    const a = { kind, name: h.name, meta, h };
+    const a = { kind, name: h.name, meta, h, ...(h.part ? { part: true } : {}) };
     add(h.startedAt, kind === 'gym' ? { ...a, legs: trainedLegs(a), groups: trainedGroups(a) } : a);
   }
   for (const w of tonal.cached()?.workouts || []) add(Date.parse(w.start), { kind: 'tonal', name: w.name, meta: `${Math.round((w.durationSec || 0) / 60)} min${w.volumeLb ? ` · ${w.volumeLb.toLocaleString()} lb` : ''}`, tonal: w, legs: trainedLegs({ kind: 'tonal', tonal: w }), groups: trainedGroups({ kind: 'tonal', tonal: w }) });

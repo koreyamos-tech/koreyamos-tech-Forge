@@ -26,7 +26,8 @@ function load() {
   return s && s.profiles?.length ? s : G.defaultState();
 }
 // Saved on this phone? (Makes room when the storage is full; the watch's results are confirmed only after this.)
-export const persist = () => put(KEY, JSON.stringify(state));
+// The session in progress too: sets the watch sent into it are nowhere else once it's told they are here.
+export const persist = () => put(KEY, JSON.stringify(state)) && (!live || put(LIVE, JSON.stringify(live)));
 function save({ sync = true } = {}) {
   persist();
   if (sync) pushSoon();
