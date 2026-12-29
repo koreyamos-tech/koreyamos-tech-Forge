@@ -1186,6 +1186,14 @@ extension WorkoutManager {
         if args.contains("-stale"), let id = lift?.id { l = LiftWorkout(id: id, name: l.name, mins: 45, exercises: ex, sets: l.sets, mirror: true); applyLiftState(l) }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             n += 1
+            // Every 10 s: the workouts Apple Health has from the last two hours (length, distance, calories).
+            if n % 10 == 0 {
+                let q = HKSampleQuery(sampleType: .workoutType(), predicate: HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-7200), end: nil), limit: 20, sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: true)]) { _, xs, e in
+                    let s = (xs as? [HKWorkout] ?? []).map { x in "\(x.workoutActivityType.rawValue):\(Int(x.duration))s/\(Int(x.statistics(for: self.walkRun)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0))m/\(Int(x.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()) ?? 0))kcal" }
+                    DispatchQueue.main.async { Demo.log("HEALTH " + s.joined(separator: " ") + (e.map { " \($0.localizedDescription)" } ?? "")) }
+                }
+                self.store.execute(q)
+            }
             if n == endAt { self.end() }
             if Double(n) == Demo.value("-crashAt") { fatalError("test crash") }
             if n == endAt + 3, args.contains("-tick") { self.keepRun(true, ask: true) }
