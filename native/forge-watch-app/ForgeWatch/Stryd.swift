@@ -378,9 +378,23 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         guard let data = ch.value, data.count >= 4 else { return }
-        let b = [UInt8](data)
+        take([UInt8](data), power: ch.uuid == cpsMeasure, speed: ch.uuid == rscMeasure)
+    }
+    #if DEBUG
+    // Simulator tests only: a pod at an even pace whose own counter goes on whether Forge runs or not.
+    func demoPod(watts: Int, mps: Double) {
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self, self.want else { return }
+            self.state = .connected
+            let w = UInt16(watts + Int.random(in: -2...2)), v = UInt16(mps * 256), t = UInt32((Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1e6)) * mps * 10)
+            self.take([0, 0, UInt8(w & 255), UInt8(w >> 8)], power: true, speed: false)
+            self.take([2, UInt8(v & 255), UInt8(v >> 8), 88, UInt8(t & 255), UInt8((t >> 8) & 255), UInt8((t >> 16) & 255), UInt8((t >> 24) & 255)], power: false, speed: true)
+        }
+    }
+    #endif
+    private func take(_ b: [UInt8], power isPower: Bool, speed isSpeed: Bool) {
         lastData = Date()
-        if ch.uuid == cpsMeasure {
+        if isPower {
             // flags (2 bytes), then instantaneous power, sint16 little-endian
             let w = max(0, Int(Int16(bitPattern: UInt16(b[2]) | (UInt16(b[3]) << 8))))
             let up = Stryd.clock
@@ -417,7 +431,7 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
                 if let f = c.first, PowerSmooth.shedFirst(c.map({ Double($0.w) }), margin: max(6.0, 0.06 * Double(f.w))) { changeAt = c[1].t }
                 onPower?()
             }
-        } else if ch.uuid == rscMeasure {
+        } else if isSpeed {
             // flags, speed uint16 (1/256 m/s), cadence uint8
             let v = Double(UInt16(b[1]) | (UInt16(b[2]) << 8)) / 256
             let up = Stryd.clock

@@ -1139,6 +1139,33 @@ extension WorkoutManager {
     #if DEBUG
     // Simulator screenshots only (debug builds): `-demoLift warm|set|rest|done|bw` shows a strength screen with sample
     // data and no HealthKit session.
+    // `-live run|race|outdoor|lift|mirror|swim`: a real workout (Apple's session and all) with a pretend pod, for testing that it is
+    // picked up again after a crash. `-watch`: only the pod and the lines, for the start after it. Once a second a line on the console.
+    func demoLive(_ kind: String) {
+        Stryd.shared.demoPod(watts: 210, mps: 2.5)
+        let st = [Step(d: 20, p: 0.7, p2: 0.8, label: "Warm-up"), Step(d: 60, p: 1, p2: 1, label: "Threshold"), Step(d: 30, p: 0.7, p2: 0.7, label: "Easy"), Step(d: 600, p: 1, p2: 1, label: "Threshold")]
+        let ex = [LiftExercise(id: "bb-front-squat", name: "Barbell front squat", unit: "lb", step: 5, bw: false, timed: false, lo: 4, hi: 6, cue: nil), LiftExercise(id: "pullup", name: "Pull-up", unit: "reps", step: 0, bw: true, timed: false, lo: 6, hi: 10, cue: nil)]
+        var l = LiftWorkout(id: kind == "mirror" ? "g\(Int(Date().timeIntervalSince1970 * 1000))" : "w1", name: "Legs A", mins: 45, exercises: ex, sets: (0..<8).map { LiftSet(e: $0 / 4, w: $0 < 4 ? 185 : 0, reps: 5, rest: 20, warm: $0 == 0, ref: "x\($0 / 4 + 1).\($0 % 4)") })
+        if kind == "mirror" { l.mirror = true }
+        switch kind {
+        case "run", "outdoor": startRun(RunWorkout(id: "t1", name: "Threshold test", cat: "Threshold", desc: "d", mins: 12, steps: st), outdoor: kind == "outdoor")
+        case "race": startRun(nil, outdoor: false, race: RacePlan(name: "River 10K", dist: 10000, goal: 4000, eff: 0.0119, cp: 212, tau: 60, hrMax: 185, date: nil, unit: 200))
+        case "lift", "mirror": startLift(l)
+        case "swim": startSwim(nil, pool: .m25)
+        case "ride": startRide()
+        default: break
+        }
+        var n = 0
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            n += 1
+            if self.holding, n > 2 { self.startHeld() }
+            if self.mode == .lift, n % 4 == 0 { if self.askIndex != nil, n % 8 == 0 { self.answer(1) } else { self.completeSet() } }
+            if let k = self.nearMark, k > self.marks.count { self.atMarker() }
+            print("LIVE", ProcessInfo.processInfo.processIdentifier, self.recovering ? "recovering" : self.mode.map { "\($0)" } ?? "none", "s=\(self.session.map { "\($0.state.rawValue)" } ?? "-")", "t=\(Int(self.elapsed))", "d=\(Int(self.distance))", "p=\(self.power3 ?? 0)", "avg=\(self.powerN > 0 ? Int(self.powerSum / Double(self.powerN)) : 0)/\(self.powerN)", "hr=\(self.hr ?? 0)", "step=\(self.stepIndex)", "rows=\(RunTrack.shared.rows.count)",
+                  "sets=\(self.liftDone.count)@\(self.liftIdx)", "left=\(self.liftDone.filter { $0.left != nil }.count)", "swim=\(Int(self.swimDist))", "race=\(self.pace.map { "\(Int($0.d))/\($0.target)/\($0.proj)/\(String(format: "%.4f", $0.tank))" } ?? "-")", "marks=\(self.marks.count)", "kcal=\(self.activeKcal(self.builder) ?? 0)", "sum=\(self.summary != nil ? 1 : 0)\(self.liftSummary != nil ? 1 : 0)\(self.swimSummary != nil ? 1 : 0)", "out=\(PhoneLink.shared.demoOut())", self.notice ?? "", self.error ?? "")
+            fflush(stdout)
+        }
+    }
     func demoLift(_ screen: String) {
         let exs = [LiftExercise(id: "bb-front-squat", name: "Barbell front squat", unit: "lb", step: 5, bw: false, timed: false, lo: 4, hi: 6, cue: nil),
                    LiftExercise(id: "pullup", name: "Pull-up", unit: "reps", step: 0, bw: true, timed: false, lo: 6, hi: 10, cue: nil)]

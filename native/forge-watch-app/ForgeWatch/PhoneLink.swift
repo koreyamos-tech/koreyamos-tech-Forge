@@ -173,6 +173,9 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         guard let d = UserDefaults.standard.data(forKey: outKey), let a = try? JSONDecoder().decode([OutItem].self, from: d) else { return [] }
         return a
     }
+    #if DEBUG
+    func demoOut() -> String { outbox().map { $0.id }.joined(separator: ",") }
+    #endif
     private func saveOut(_ a: [OutItem]) {
         let cut = Date().timeIntervalSince1970 - 14 * 86400
         if let d = try? JSONEncoder().encode(Array(a.filter { $0.t >= cut }.suffix(60))) { UserDefaults.standard.set(d, forKey: outKey) }

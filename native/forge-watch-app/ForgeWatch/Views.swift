@@ -81,6 +81,11 @@ struct RootView: View {
         }
         .task {
             #if DEBUG
+            if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-live") {
+                let a = ProcessInfo.processInfo.arguments
+                await wm.requestAuth()
+                wm.demoLive(i + 1 < a.count ? a[i + 1] : ""); return
+            }
             if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-demoLift") {
                 let a = ProcessInfo.processInfo.arguments
                 wm.demoLift(i + 1 < a.count ? a[i + 1] : "set"); return
