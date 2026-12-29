@@ -1077,6 +1077,8 @@ function finish(opts = {}) {
 export function finishFromWatch(x) {
   if (live && x.id === live.id) {
     watchLiftEvent({ final: true, events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating, t: st.t, ...told(st) })) });
+    // Forge stopped on the watch in the middle (`cut`): its sets are in, and the session goes on here.
+    if (x.cut) { if (x.avgHr && (live.hrN || 0) < 20) { live.hrN = 20; live.hrSum = x.avgHr * 20; live.hrMax = Math.max(live.hrMax || 0, x.maxHr || 0); } saveLive(); return { cut: true, name: live.name }; }
     if (!G.workingSets(live).length) { live = null; saveLive(); closeLive(); H.onChange?.(); return { skipped: true }; }
     return finish({ fromWatch: true, at: x.at, avgHr: x.avgHr, maxHr: x.maxHr });
   }

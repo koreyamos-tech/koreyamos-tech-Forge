@@ -60,7 +60,8 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if wm.mode == .run { RunView() }
+            if wm.recovering { VStack(spacing: 8) { ProgressView(); Text("Getting your workout back").font(.footnote).multilineTextAlignment(.center) } }
+            else if wm.mode == .run { RunView() }
             else if wm.mode == .ride { RideView() }
             else if wm.mode == .swim { SwimView() }
             else if wm.mode == .lift { LiftView() }
@@ -70,6 +71,13 @@ struct RootView: View {
             else if let s = wm.summary { SummaryView(s: s) }
             else if let a = wm.runAsk { EffortPicker(name: a.name) { wm.sendRunEffort(a, $0) } }
             else { HomeView() }
+        }
+        // During a workout: a line for a few seconds, over whatever is on.
+        .overlay(alignment: .bottom) {
+            if wm.running, let n = wm.notice {
+                Text(n).font(.caption2).multilineTextAlignment(.center).padding(6).frame(maxWidth: .infinity).background(Color.black.opacity(0.9))
+                    .onTapGesture { wm.notice = nil }
+            }
         }
         .task {
             #if DEBUG
@@ -95,6 +103,9 @@ struct HomeView: View {
         NavigationStack {
             List {
                 Color.clear.frame(height: WKInterfaceDevice.current().screenBounds.width * 0.45).listRowBackground(Color.clear)   // his face, clear of the first row
+                if let n = wm.notice {
+                    Button { wm.notice = nil } label: { Text(n).font(.caption2) }
+                }
                 if link.waiting > 0 {
                     Button { link.pushOutbox(force: true); WKInterfaceDevice.current().play(.click) } label: {
                         VStack(alignment: .leading, spacing: 2) {

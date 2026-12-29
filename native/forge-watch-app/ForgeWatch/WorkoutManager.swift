@@ -12,7 +12,7 @@ enum TargetState { case inZone, under, over }
 // Korey's rule for runs: within ±8 % of the power target (3 s power) is "in zone" (was ±15 % until Dec 2026).
 let runBand = 0.08
 
-struct RunSummary {
+struct RunSummary: Codable {
     let name: String
     let time: Double
     let miles: Double
@@ -48,7 +48,7 @@ struct SwimSummary {
 
 // A set done on the watch: weight, reps, and the answer during the rest: how many more he could have done (0 / 1 / 2 / 3+),
 // or how many he got when he couldn't do them all (goal = the plan). No answer counts as 2 left.
-struct DoneSet: Hashable {
+struct DoneSet: Codable, Hashable {
     let e: Int
     let w: Double
     var reps: Int
@@ -212,6 +212,15 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var liftSummary: LiftSummary?
     private var restBeeped = 0
     private var hrMax = 0
+    // Kept on disk and picked up again (Recovery.swift, and "Picked up again" below)
+    @Published private(set) var recovering = false
+    @Published var notice: String?               // what became of a workout Forge stopped in
+    private var savedAt = Date.distantPast, resumedAt: Date?
+    private var planCp: Double?                  // the CP the steps were worked out with
+    private var marks: [[Double]] = []           // [race clock, metres] of every marker tapped
+    private var owed = Set<String>()             // sets told again after a restart that the phone hasn't listed yet
+    // What Apple's own counts were before the restart, should they start again from nothing.
+    private var elapsedAdd = 0.0, distAdd = 0.0, swimAdd = 0.0, kcalWas: Int?
 
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
@@ -292,6 +301,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         }
         markAsk = nil
         guard P.mark(Double(n) * raceUnit) else { WKInterfaceDevice.current().play(.failure); return }
+        marks.append([raceClock, Double(n) * raceUnit]); keepSoon()
         WKInterfaceDevice.current().play(.success)
         if n > raceMark {      // tapped before the watch got there: this is the split
             let clock = raceClock
@@ -385,6 +395,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         swimStepStartT = elapsed
         swimStepStartDist = swimDist
         restWarned = false
+        keepSoon()
         if swimIdx >= w.steps.count {
             finishedPlan = true
             WKInterfaceDevice.current().play(.success)
@@ -430,7 +441,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 
     // Also used when the iPhone launches the watch app with a workout configuration (Ride HR from Forge).
     func begin(_ cfg: HKWorkoutConfiguration, mode m: Mode, workout w: RunWorkout?, race r: RacePlan? = nil) {
-        guard session == nil else { return }
+        guard session == nil, !recovering else { return }
         // A finished run still waiting for ✓ (e.g. the phone starts the next one within the 3 min): save it first,
         // or the new workout would wipe it — never sent, its record and route lost.
         if summary != nil && runChoice == nil { keepRun(true) }
@@ -444,7 +455,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             reset()
             mode = m
             workout = w
-            steps = w.map { compile($0, cp: ContextStore.shared.ctx.cp) } ?? []
+            planCp = w == nil ? nil : ContextStore.shared.ctx.cp
+            steps = w.map { compile($0, cp: planCp ?? 0) } ?? []
             if m == .run, let r = r, r.dist > 0, r.goal > 0, r.eff > 0, r.cp > 0 { race = r; pacer = RacePacer(r); target = pacer?.target } else { race = nil; pacer = nil }
             if m != .swim { swim = nil }
             if m != .lift { lift = nil; liftSets = [] }
@@ -475,7 +487,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
-        efP = []; efH = []; runStart = Date()
+        efP = []; efH = []; runStart = Date(); marks = []; owed = []; planCp = nil; savedAt = .distantPast; resumedAt = nil; notice = nil
+        elapsedAdd = 0; distAdd = 0; swimAdd = 0; kcalWas = nil
         liftIdx = 0; liftDone = []; miss = nil; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
@@ -492,6 +505,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         }
         b.beginCollection(withStart: start) { _, _ in }
         WKInterfaceDevice.current().play(.start)
+        keepSoon()
     }
 
     // Start tapped on the Stryd check (or on the phone).
@@ -568,6 +582,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let q = HKQuantity(unit: .meter(), doubleValue: d)
         b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: healthAt, end: now)]) { _, _ in }
         healthDist = strydDistance; healthAt = now
+        keepSoon()      // or a restart would give Health this piece twice
     }
 
     // ✓ or 🗑 on the finish screen of a run.
@@ -575,8 +590,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func keepRun(_ save: Bool, ask: Bool = false) {
         guard let sum = summary, runChoice == nil else { return }
         runChoice = save
+        let began = runStart
+        if !save { LiveFile.clear(began) }
         autoSaveTimer?.invalidate(); autoSaveTimer = nil; autoSaveAt = nil
-        if save { let at = sendRun(sum); WKInterfaceDevice.current().play(.success); if ask { runAsk = RunAsk(at: at, name: sum.name) } }
+        if save { let at = sendRun(sum); done(began); WKInterfaceDevice.current().play(.success); if ask { runAsk = RunAsk(at: at, name: sum.name) } }
         summary = nil
         let route = RunTrack.shared.takeRoute()
         guard let s = runSession, let b = runBuilder else { route?.discard(); return }
@@ -594,8 +611,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // Active calories so far in this workout (Apple's estimate from heart rate and movement).
     func activeKcal(_ b: HKLiveWorkoutBuilder?) -> Int? {
         guard let b = b, let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
-              let v = b.statistics(for: t)?.sumQuantity()?.doubleValue(for: .kilocalorie()), v > 0 else { return nil }
-        return Int(v.rounded())
+              let v = b.statistics(for: t)?.sumQuantity()?.doubleValue(for: .kilocalorie()), v > 0 else { return kcalWas }
+        // (After a restart: if Apple's count began again, what was burned before it comes on top.)
+        let n = Int(v.rounded()); return kcalWas.map { n < $0 ? n + $0 : n } ?? n
     }
 
     func end() {
@@ -605,11 +623,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         timer?.invalidate(); timer = nil
         let save = (m != .ride || feedSaves) && !discardNext   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
         if m == .swim {
-            swimSummary = SwimSummary(id: swim?.id, name: swim?.name ?? "Pool swim", level: swim?.level ?? ContextStore.shared.ctx.swimLevel ?? 1,
-                                      time: elapsed, distance: swimDist, unit: pool.unit,
-                                      avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
-                                      stepsDone: finishedPlan ? swimSwimSteps : swimStepsDone, stepsTotal: swimSwimSteps,
-                                      at: Date().timeIntervalSince1970 * 1000)
+            swimSummary = swimNow(at: Date())
             // To the phone now, like a run or a strength session: its effort follows (sendSwimEffort).
             if let ss = swimSummary { sendSwim(ss) }
         }
@@ -620,24 +634,14 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) { PhoneLink.shared.sendInfo(["liftHr": json]) }
             restEnd = nil
         } else if m == .lift, let l = lift {
-            liftSummary = LiftSummary(lift: l, done: liftDone, time: liftClock(),
-                                      avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil, maxHr: hrMax > 0 ? hrMax : nil,
-                                      start: runStart.timeIntervalSince1970 * 1000, at: Date().timeIntervalSince1970 * 1000, kcal: activeKcal(b))
+            liftSummary = liftNow(l, at: Date(), kcal: activeKcal(b))
             // Sent to the phone now, not when "How did that feel?" is answered: a workout ended with the wrist down
             // (or followed by another one, which clears this screen) must still reach Forge (Today, Body, strain).
             if let ls = liftSummary { sendLift(ls, feel: nil, clear: false) }
             restEnd = nil
         }
         if m == .run {
-            let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
-            let sum = RunSummary(
-                name: race?.name ?? workout?.name ?? "Free run", time: elapsed, miles: distance / 1609.344,
-                avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
-                avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
-                inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
-                saved: false, kcal: activeKcal(b), workoutId: workout?.id, plan: workout, race: race,
-                finish: (pace?.d ?? 0) >= 0.92 * (race?.dist ?? .infinity) ? raceFinish ?? raceClock : nil)
-            summary = sum
+            summary = runNow(kcal: activeKcal(b))
             flushDistance(b, upTo: Date())
             Stryd.shared.stop()
             RunTrack.shared.stop()
@@ -648,7 +652,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             autoSaveAt = Date().addingTimeInterval(autoSaveAfter)
             autoSaveTimer?.invalidate()
             autoSaveTimer = Timer.scheduledTimer(withTimeInterval: autoSaveAfter, repeats: false) { [weak self] _ in self?.keepRun(true) }
+            keepNow(all: true)      // waiting for ✓: kept until then
         } else {
+            done(runStart)
             s.end()
             b.endCollection(withEnd: Date()) { _, _ in
                 if save { b.finishWorkout { _, _ in } } else { b.discardWorkout() }
@@ -664,6 +670,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // MARK: every second
     private func tick() {
         guard let m = mode else { lastTick = nil; return }
+        if !holding, Date().timeIntervalSince(savedAt) >= (paused ? 60 : 5) { keepNow() }
         if m == .run && (holding || paused) {
             // The phone's live card shows the Stryd check / "Paused" (and offers Start / Resume).
             lastTick = nil
@@ -686,7 +693,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let now = Date()
         let dt = min(5, lastTick.map { now.timeIntervalSince($0) } ?? 1)
         lastTick = now
-        elapsed = builder?.elapsedTime(at: now) ?? (elapsed + dt)
+        elapsed = builder.map { $0.elapsedTime(at: now) + elapsedAdd } ?? (elapsed + dt)
 
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
         var msg: [String: Any] = ["mode": m == .run ? "run" : strengthFeed ? "lift" : "ride", "t": Int(elapsed)]
@@ -833,6 +840,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             // Ended from outside (another workout app took over, or watchOS stopped it): finished here too, not a frozen clock.
             if toState == .ended || toState == .stopped { self.end(); return }
             self.paused = toState == .paused
+            self.keepSoon()
             if toState == .paused { self.podBase = nil }   // the pod counts on while he walks about in a pause
             // Back from a pause: the next distance sample starts now, not across the pause.
             if toState == .running && self.strydHealth { self.healthAt = max(self.healthAt, Date()) }
@@ -856,12 +864,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let swimType = HKQuantityType(.distanceSwimming)
         if collectedTypes.contains(swimType), let q = workoutBuilder.statistics(for: swimType)?.sumQuantity() {
             let d = q.doubleValue(for: pool.yards ? .yard() : .meter())
-            DispatchQueue.main.async { self.swimDist = d }
+            DispatchQueue.main.async { self.swimDist = self.grown(d, self.swimDist, &self.swimAdd) }
         }
         let distType = HKQuantityType(.distanceWalkingRunning)
         if collectedTypes.contains(distType), let q = workoutBuilder.statistics(for: distType)?.sumQuantity() {
             let m = q.doubleValue(for: .meter())
-            DispatchQueue.main.async { self.builderDistance = m }
+            DispatchQueue.main.async { self.builderDistance = self.grown(m, self.builderDistance, &self.distAdd) }
         }
     }
 
@@ -883,7 +891,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
 // patchy wrist reading can be told apart from a real change: seconds with a reading (`n`) and without (`stale`), the
 // average and largest age of the reading in use (`age`, `maxAge`, s), the longest wait between new samples (`maxGap`),
 // and seconds with heart rate within 2 of the Stryd cadence (`lock`: an optical sensor can lock onto the footstrike).
-struct HrStats {
+struct HrStats: Codable {
     var fresh = 0, stale = 0, lock = 0
     var ageSum = 0.0, maxAge = 0.0, maxGap = 0.0
     mutating func note(hr: Int?, age: TimeInterval?, cadence: Int?) {
@@ -934,8 +942,9 @@ extension WorkoutManager {
     }
 
     // The run's numbers → Forge on the phone (queued until the phone app opens): it shows a run check and asks how it felt.
-    @discardableResult func sendRun(_ s: RunSummary) -> Double {
-        let at = (Date().timeIntervalSince1970 * 1000).rounded()
+    // `ended`: when it really ended, for one sent later; `cut`: Forge stopped in the middle, this is everything up to then.
+    @discardableResult func sendRun(_ s: RunSummary, ended: Date = Date(), cut: Bool = false) -> Double {
+        let at = (ended.timeIntervalSince1970 * 1000).rounded()
         var d: [String: Any] = ["at": at, "start": runStart.timeIntervalSince1970 * 1000,
                                 "name": s.name, "secs": Int(s.time.rounded()), "miles": (s.miles * 100).rounded() / 100]
         if let v = s.avgPower { d["avgPower"] = v }
@@ -946,6 +955,7 @@ extension WorkoutManager {
         if let v = s.drift { d["drift"] = v }
         if let v = s.kcal { d["kcal"] = v }
         d["outdoor"] = outdoor      // treadmill vs outdoor, for the Strava upload
+        if cut { d["cut"] = true }
         if let r = s.race {
             var x: [String: Any] = ["dist": r.dist, "goal": r.goal]
             if let f = s.finish { x["finish"] = Int(f.rounded()) }
@@ -972,7 +982,7 @@ extension WorkoutManager {
         if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) {
             PhoneLink.shared.sendInfo(["runDone": json])
         }
-        if s.time >= 600 { ContextStore.shared.noteRunDone() }
+        if s.time >= 600, localDay(ended) == localDay() { ContextStore.shared.noteRunDone() }
         RunHistory.add(s, at: at / 1000)
         return at
     }
@@ -1047,6 +1057,12 @@ extension WorkoutManager {
         lift = w
         var sets = w.sets
         let old = Dictionary(liftDone.compactMap { d in d.ref.map { ($0, d) } }, uniquingKeysWith: { a, _ in a })
+        // After a restart the phone's last word can be older than what was done here: those sets stay until it lists them.
+        let keepLast = owed.isEmpty ? nil : lastRef, catching = !owed.isEmpty
+        for i in sets.indices { guard let r = sets[i].ref, owed.contains(r) else { continue }
+            if sets[i].d != nil { owed.remove(r) }
+            else if let d = old[r] { sets[i].d = LiftSetDone(w: d.w, reps: d.reps, rating: d.rating, a: d.rated ? true : nil, left: d.left, goal: d.goal) }
+        }
         liftDone = sets.compactMap { s in
             guard let d = s.d, let r = s.ref else { return nil }
             if d.a == true || (d.rating.map { $0 != "right" } ?? false) { answered.insert(r) }
@@ -1055,7 +1071,7 @@ extension WorkoutManager {
             return DoneSet(e: s.e, w: d.w, reps: mine?.goal != nil ? mine!.reps : d.reps, rating: mine?.left != nil ? mine!.rating : d.rating ?? "right", t: old[r]?.t ?? Date().timeIntervalSince1970 * 1000, warm: s.isWarm, ref: r,
                            rated: (old[r]?.rated ?? false) || answered.contains(r), left: d.left ?? mine?.left, goal: d.goal ?? mine?.goal)
         }
-        if let l = w.last { lastRef = l }
+        if let l = keepLast ?? w.last { lastRef = l }
         // The current set is the one the phone shows (its open block), else the first not done.
         let undone = sets.indices.filter { sets[$0].d == nil }
         let next = w.next.flatMap { n in sets.firstIndex { $0.ref == n && $0.d == nil } } ?? (undone.first ?? sets.count)
@@ -1066,7 +1082,7 @@ extension WorkoutManager {
         if let re = w.restEnd, re > Date().timeIntervalSince1970 * 1000 {
             let end = Date(timeIntervalSince1970: re / 1000)
             if restEnd == nil || abs(end.timeIntervalSince(restEnd!)) > 2 { restFor = max(restFor, end.timeIntervalSinceNow); restEnd = end; restBeeped = 0 }
-        } else if w.restEnd == nil, let e = restEnd, !finishedPlan, e.timeIntervalSinceNow > 2 {
+        } else if w.restEnd == nil, !catching, let e = restEnd, !finishedPlan, e.timeIntervalSinceNow > 2 {
             restEnd = nil   // skipped on the phone (a rest that is just running out ends here with its own alert)
         }
     }
@@ -1095,10 +1111,7 @@ extension WorkoutManager {
         lift = w; liftSets = w.sets; liftIdx = 0; liftDone = []; miss = nil
         restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; lastRef = nil; finishedPlan = false; endedByPhone = false; discardNext = false
         for (r, d) in placed {
-            var m: [String: Any] = ["ev": "done", "ref": r, "w": d.w, "reps": d.reps, "rating": d.rating, "t": d.t]
-            if let l = d.left { m["left"] = l }
-            if let g = d.goal { m["goal"] = g }
-            tell(m)
+            tell(doneMsg(r, d))
             lastRef = r
         }
         let keepLast = lastRef
@@ -1106,6 +1119,12 @@ extension WorkoutManager {
         if lastRef == nil { lastRef = keepLast }
         // A Just right given here before the phone's session took over stays answered (the phone only says "right").
         for (r, d) in placed where d.rated { answered.insert(r); if let k = liftDone.lastIndex(where: { $0.ref == r }) { liftDone[k].rated = true } }
+    }
+    private func doneMsg(_ r: String, _ d: DoneSet) -> [String: Any] {
+        var m: [String: Any] = ["ev": "done", "ref": r, "w": d.w, "reps": d.reps, "rating": d.rating, "t": d.t]
+        if let l = d.left { m["left"] = l }
+        if let g = d.goal { m["goal"] = g }
+        return m
     }
     private func tellEdits(e: Int) {
         let list = liftSets.indices.filter { $0 >= liftIdx && liftSets[$0].e == e }.compactMap { i -> [String: Any]? in
@@ -1265,6 +1284,7 @@ extension WorkoutManager {
             restEnd = nil
             finishedPlan = true
             WKInterfaceDevice.current().play(.success)
+            keepNow()
             return
         }
         liftIdx = n
@@ -1275,6 +1295,7 @@ extension WorkoutManager {
             restBeeped = 0
         }
         WKInterfaceDevice.current().play(.start)
+        keepNow()
     }
 
     // How many more he could have done (Korey: "ask how many more reps could have been done in a one, two, 3+ format"), or
@@ -1305,6 +1326,7 @@ extension WorkoutManager {
                             base: ex.body ?? 0, target: target, bw: ex.bw, timed: ex.timed, o: ex.weights)
         for j in liftSets.indices where liftSets[j].e == d.e && !liftSets[j].isWarm && liftSets[j].d == nil && j >= liftIdx { liftSets[j].w = n.w; liftSets[j].reps = n.reps }
         WKInterfaceDevice.current().play(.click)
+        keepNow()
     }
 
     func askMissed() {
@@ -1350,12 +1372,13 @@ extension WorkoutManager {
             PhoneLink.shared.sendInfo(["gymDone": json])
         }
     }
-    func sendLift(_ s: LiftSummary, feel: String?, clear: Bool = true) {
+    func sendLift(_ s: LiftSummary, feel: String?, clear: Bool = true, cut: Bool = false) {
         var d: [String: Any] = ["at": s.at, "start": s.start, "secs": Int(s.time.rounded()), "id": s.lift.id, "name": s.lift.name, "lv": 1]   // lv: sets carry reps left
         if let v = s.avgHr { d["avgHr"] = v }
         if let v = s.maxHr { d["maxHr"] = v }
         if let v = s.kcal { d["kcal"] = v }
         if let f = feel { d["feel"] = f }
+        if cut { d["cut"] = true }      // Forge stopped in the middle: a session still going on the phone goes on there
         d["exercises"] = s.lift.exercises.map { ex -> [String: Any] in
             var x: [String: Any] = ["id": ex.id, "name": ex.name]
             if let lo = ex.lo { x["lo"] = lo }
@@ -1374,6 +1397,339 @@ extension WorkoutManager {
             PhoneLink.shared.sendInfo(["gymDone": json])
         }
         if clear { liftSummary = nil }
+    }
+}
+
+// MARK: - Picked up again (Korey, Dec 28 2026: "Fix the watch issue")
+// Forge stopping in the middle of a workout (a crash, the watch restarting) used to lose it. The workout is kept on disk
+// (Recovery.swift). When Forge starts and finds one: Apple's workout still runs → it goes on where it was; it is gone →
+// what was done is saved and sent, as if he had ended it there.
+extension WorkoutManager {
+    // What was done, as the finish screens and the phone get it.
+    fileprivate func runNow(kcal: Int?) -> RunSummary {
+        let pct = { (x: Double) -> Int? in self.workSecs >= 60 ? Int((x / self.workSecs * 100).rounded()) : nil }
+        return RunSummary(
+            name: race?.name ?? workout?.name ?? "Free run", time: elapsed, miles: distance / 1609.344,
+            avgPower: powerN > 0 ? Int((powerSum / Double(powerN)).rounded()) : nil,
+            avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
+            inZone: pct(inZoneSecs), under: pct(underSecs), over: pct(overSecs), drift: hrDrift(),
+            saved: false, kcal: kcal, workoutId: workout?.id, plan: workout, race: race,
+            finish: (pace?.d ?? 0) >= 0.92 * (race?.dist ?? .infinity) ? raceFinish ?? raceClock : nil)
+    }
+    fileprivate func swimNow(at: Date) -> SwimSummary {
+        SwimSummary(id: swim?.id, name: swim?.name ?? "Pool swim", level: swim?.level ?? ContextStore.shared.ctx.swimLevel ?? 1,
+                    time: elapsed, distance: swimDist, unit: pool.unit,
+                    avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil,
+                    stepsDone: finishedPlan ? swimSwimSteps : swimStepsDone, stepsTotal: swimSwimSteps,
+                    at: at.timeIntervalSince1970 * 1000)
+    }
+    fileprivate func liftNow(_ l: LiftWorkout, at: Date, kcal: Int?) -> LiftSummary {
+        LiftSummary(lift: l, done: liftDone, time: liftClock(at: at),
+                    avgHr: hrN > 0 ? Int((hrSum / Double(hrN)).rounded()) : nil, maxHr: hrMax > 0 ? hrMax : nil,
+                    start: runStart.timeIntervalSince1970 * 1000, at: at.timeIntervalSince1970 * 1000, kcal: kcal)
+    }
+
+    // MARK: keeping it
+    fileprivate func keepSoon() { savedAt = .distantPast }       // with the next second
+    fileprivate func keepNow(all: Bool = false) {
+        guard let b = builder ?? runBuilder, !holding else { return }
+        savedAt = Date()
+        // Going well since it was picked up: the next stop is a new one.
+        if let r = resumedAt, savedAt.timeIntervalSince(r) > 120 { resumedAt = nil; LiveFile.fine() }
+        var w = SavedWorkout()
+        w.start = runStart; w.at = savedAt; w.elapsed = elapsed; w.paused = paused; w.outdoor = outdoor; w.kcal = activeKcal(b)
+        w.hrSum = hrSum; w.hrN = hrN; w.hrMax = hrMax; w.finishedPlan = finishedPlan
+        let m = mode ?? .run
+        switch m {
+        case .run:
+            w.mode = "run"; w.workout = workout; w.cp = planCp
+            w.distance = distance; w.builderDistance = builderDistance; w.strydDistance = strydDistance; w.podSpeed = podSpeed
+            if let p = podBase { w.podTotal = p.total; w.podDist = p.dist; w.podAt = p.at }
+            w.gapSinceBase = gapSinceBase; w.strydHealth = strydHealth; w.healthDist = healthDist; w.healthAt = healthAt
+            w.powerSum = powerSum; w.powerN = powerN; w.inZone = inZoneSecs; w.work = workSecs; w.under = underSecs; w.over = overSecs
+            w.hrStats = hrStats; w.pod = Stryd.shared.stats
+            w.race = race; w.marks = marks; w.raceMark = raceMark; w.raceMarkT = raceMarkT; w.raceBest = raceBest; w.raceBestAt = raceBestAt
+            w.raceMoveD = raceMoveD; w.raceMoveT = raceMoveT; w.outOfReach = outOfReach; w.raceDoneD = raceDoneD; w.raceFinish = raceFinish
+            w.saidReach = saidReach; w.saidLast = saidLast; w.saidEnd = saidEnd; w.saidDone = saidDone
+            w.summary = summary; w.autoSaveAt = autoSaveAt
+        case .swim:
+            w.mode = "swim"; w.swim = swim; w.pool = pool.rawValue; w.swimIdx = swimIdx; w.swimDist = swimDist
+            w.swimStepStartT = swimStepStartT; w.swimStepStartDist = swimStepStartDist
+        case .lift:
+            w.mode = "lift"; w.lift = lift; w.liftSets = liftSets; w.liftIdx = liftIdx; w.liftDone = liftDone
+            w.restEnd = restEnd; w.restFor = restFor; w.answered = Array(answered); w.lastRef = lastRef
+        case .ride:
+            w.mode = "ride"; w.feedSaves = feedSaves; w.feedLabel = feedLabel
+        }
+        LiveFile.save(w, add: m == .run ? RunTrack.shared.unkept(all: all) : [])
+    }
+    // Handed to the phone link, which puts it on disk on its next turn: only then does this copy go.
+    fileprivate func done(_ start: Date) { DispatchQueue.main.async { LiveFile.clear(start) } }
+
+    // Apple's running total; should it have begun again after a restart, what was there before comes on top.
+    fileprivate func grown(_ v: Double, _ was: Double, _ add: inout Double) -> Double {
+        if resumedAt != nil, add == 0, v < 0.5 * was { add = was - v }
+        return v + add
+    }
+
+    // MARK: finding it
+    /// At every start of the app, and when watchOS says it started Forge again after a crash in a workout.
+    func recover(relaunched: Bool = false) {
+        guard session == nil, runSession == nil, mode == nil, !recovering, LiveFile.there || relaunched else { return }
+        recovering = true
+        let found = LiveFile.load(), n = found == nil ? 0 : LiveFile.tried()
+        let recent = relaunched || (found.map { Date().timeIntervalSince($0.0.at) < 6 * 3600 } ?? false)
+        var answered = false
+        let go = { (s: HKWorkoutSession?) in
+            guard !answered else { return }
+            answered = true
+            self.found(s, found, tries: n)
+            self.recovering = false
+        }
+        ask(recent ? 0 : 3, go)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { go(nil) }     // no answer at all: his sets and miles don't wait for one
+    }
+    // Apple's side can need a moment after the start: asked four times over six seconds before it counts as gone.
+    private func ask(_ k: Int, _ then: @escaping (HKWorkoutSession?) -> Void) {
+        store.recoverActiveWorkoutSession { s, _ in
+            DispatchQueue.main.async {
+                if s != nil || k >= 3 { then(s); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.ask(k + 1, then) }
+            }
+        }
+    }
+    private func found(_ s: HKWorkoutSession?, _ f: (SavedWorkout, [[Double]])?, tries: Int) {
+        let live = s.map { $0.state == .running || $0.state == .paused } ?? false
+        guard let (w, rows) = f else {
+            // Nothing readable on disk: go on with what Apple Health has.
+            if LiveFile.there { LiveFile.setAside() }
+            if let s = s { if live { resumeBare(s) } else { s.end() } }
+            return
+        }
+        // Already sent (Forge stopped right after): only Apple's side is still to be closed.
+        if LiveFile.closed(w.start) { finish(s, nil); LiveFile.clear(w.start); return }
+        // Picking it up stopped Forge three times: put away, and Apple Health keeps its part.
+        if tries > 3 { finish(s, nil); LiveFile.setAside(); notice = "Forge couldn’t read back your last workout. Its time and heart rate are in Apple Health."; return }
+        if let sum = w.summary { waiting(w, rows, sum, live ? s : nil) }
+        // Away too long to be the same workout still (Apple's clock ran on all the while): what was done, not a three-hour run.
+        else if live, let s = s, tries < 3, Date().timeIntervalSince(w.at) < (w.paused ? 3600 : w.mode == "lift" ? 1800 : 900) { resume(s, w, rows) }
+        else { saveCut(s, w, rows) }
+    }
+
+    // MARK: going on with it
+    private func attach(_ s: HKWorkoutSession) -> HKLiveWorkoutBuilder {
+        let b = s.associatedWorkoutBuilder()
+        b.dataSource = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: s.workoutConfiguration)
+        s.delegate = self; b.delegate = self
+        session = s; builder = b
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        return b
+    }
+    // Every number back as it was written.
+    private func restore(_ w: SavedWorkout, _ rows: [[Double]]) {
+        reset()
+        runStart = w.start; elapsed = w.elapsed; outdoor = w.outdoor; kcalWas = w.kcal; finishedPlan = w.finishedPlan
+        hrSum = w.hrSum; hrN = w.hrN; hrMax = w.hrMax
+        workout = w.workout; planCp = w.cp; steps = w.workout.map { compile($0, cp: w.cp ?? ContextStore.shared.ctx.cp) } ?? []
+        stepIndex = steps.lastIndex { $0.start <= elapsed } ?? 0
+        distance = w.distance; builderDistance = w.builderDistance; strydDistance = w.strydDistance; podSpeed = w.podSpeed
+        podBase = w.podTotal.map { ($0, w.podDist, w.podAt) }; gapSinceBase = w.gapSinceBase
+        strydHealth = w.strydHealth; healthDist = w.healthDist; healthAt = w.healthAt
+        powerSum = w.powerSum; powerN = w.powerN; inZoneSecs = w.inZone; workSecs = w.work; underSecs = w.under; overSecs = w.over
+        hrStats = w.hrStats; Stryd.shared.setStats(w.pod)
+        for r in rows where r[2] > 0 && r[3] > 60 { efP.append(r[2]); efH.append(r[3]) }
+        race = w.race; pacer = nil
+        if let r = w.race {
+            // The pacer sees the race once more, second by second, with the markers where he tapped them.
+            let P = RacePacer(r); var left = w.marks, last = 0.0, clock = 0.0
+            for x in rows {
+                clock = r.rehearsal == true ? clock + (x[0] - last <= 5 ? x[0] - last : 1) : x[0]; last = x[0]
+                while let m = left.first, m[0] <= clock { P.mark(m[1]); left.removeFirst() }
+                pace = P.tick(t: clock, raw: x[1], p: x[2] >= 0 ? x[2] : nil, hr: x[3] > 0 ? x[3] : nil)
+            }
+            pacer = P; target = P.target; marks = w.marks
+            raceMark = w.raceMark; raceMarkT = w.raceMarkT; raceBest = w.raceBest; raceBestAt = w.raceBestAt; raceMoveD = w.raceMoveD; raceMoveT = w.raceMoveT
+            outOfReach = w.outOfReach; raceDoneD = w.raceDoneD; raceFinish = w.raceFinish
+            saidReach = w.saidReach; saidLast = w.saidLast; saidEnd = w.saidEnd; saidDone = w.saidDone
+        }
+        swim = w.swim; pool = Pool(rawValue: w.pool) ?? .m25; swimIdx = w.swimIdx; swimDist = w.swimDist
+        swimStepStartT = w.swimStepStartT; swimStepStartDist = w.swimStepStartDist
+        lift = w.lift; liftSets = w.liftSets; liftDone = w.liftDone; answered = Set(w.answered); lastRef = w.lastRef
+        liftIdx = min(max(0, w.liftIdx), w.liftSets.count)
+        if let e = w.restEnd, e > Date() { restEnd = e; restFor = w.restFor }
+        feedSaves = w.feedSaves; feedLabel = w.feedLabel; endedByPhone = false; discardNext = false
+    }
+    private func resume(_ s: HKWorkoutSession, _ w: SavedWorkout, _ rows: [[Double]]) {
+        restore(w, rows)
+        let now = Date(), away = max(0, now.timeIntervalSince(w.at)), b = attach(s)
+        resumedAt = now
+        paused = s.state == .paused
+        let e = b.elapsedTime(at: now)
+        if e < w.elapsed - 2 { elapsedAdd = w.elapsed - e }
+        elapsed = e + elapsedAdd
+        LiveFile.adopt(w.start, rows: rows)
+        switch w.mode {
+        case "run":
+            mode = .run
+            RunTrack.shared.resume(outdoor: w.outdoor, store: store, rows: rows, start: w.start, go: true)
+            Stryd.shared.onPower = { [weak self] in self?.livePower() }
+            Stryd.shared.start()
+            if !w.paused, !paused, strydDistance > 0 {
+                // He ran on meanwhile, at the pod's last speed as far as anyone knows; the pod's own counter puts it right (settleGap).
+                strydDistance += podSpeed * away; gapSinceBase = true
+                distance = strydDistance
+                RunTrack.shared.bridge(to: now.timeIntervalSince(w.start), dist: distance) { t in
+                    let el = self.elapsed - (now.timeIntervalSince(w.start) - t)
+                    return self.steps.isEmpty || el >= self.total ? -1 : self.steps.lastIndex { $0.start <= el } ?? 0
+                }
+            }
+            if strydHealth { b.dataSource.map { ds in ds.disableCollection(for: walkRun) }; flushDistance(b, upTo: now) }
+        case "swim":
+            mode = .swim
+            WKInterfaceDevice.current().enableWaterLock()
+        case "lift":
+            mode = .lift
+            tellAgain()
+        default:
+            mode = .ride
+        }
+        WKInterfaceDevice.current().play(.start)
+        say("Forge restarted. Your \(w.mode == "ride" ? "heart rate" : w.mode == "lift" ? "workout" : w.mode) is still going.")
+        keepNow()
+    }
+    // A mirrored session: every set done here is told to the phone again (it skips those it has), and its last known state
+    // doesn't take them away meanwhile.
+    private func tellAgain() {
+        guard mirrored else { return }
+        for d in liftDone { if let r = d.ref { owed.insert(r); tell(doneMsg(r, d)) } }
+        if let st = PhoneLink.shared.lastLiftState, st.id == lift?.id { applyLiftState(st) }
+    }
+    private func say(_ s: String) {
+        notice = s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if self.notice == s { self.notice = nil } }
+    }
+    // Apple's workout runs but nothing of ours is left: a free run, a free swim, or heart rate for a strength session.
+    private func resumeBare(_ s: HKWorkoutSession) {
+        reset()
+        let c = s.workoutConfiguration
+        workout = nil; steps = []; race = nil; pacer = nil; swim = nil; lift = nil; liftSets = []
+        feedSaves = false; feedLabel = "RIDE HR"; endedByPhone = false; discardNext = false; lastRef = nil
+        outdoor = c.locationType == .outdoor
+        let b = attach(s)
+        runStart = b.startDate ?? Date(); resumedAt = Date(); paused = s.state == .paused
+        switch c.activityType {
+        case .running:
+            mode = .run
+            RunTrack.shared.resume(outdoor: outdoor, store: store, rows: [], start: runStart, go: true)
+            Stryd.shared.onPower = { [weak self] in self?.livePower() }
+            Stryd.shared.start()
+        case .swimming: mode = .swim
+        case .cycling: mode = .ride
+        default: mode = .ride; feedSaves = true; feedLabel = "STRENGTH HR"; askPhoneToMirror()
+        }
+        keepNow()
+    }
+
+    // MARK: saving what was done
+    // The run was over and waited for ✓: so it does again, or it is saved now.
+    private func waiting(_ w: SavedWorkout, _ rows: [[Double]], _ sum: RunSummary, _ s: HKWorkoutSession?) {
+        restore(w, rows)
+        race = nil; pacer = nil; pace = nil
+        RunTrack.shared.resume(outdoor: w.outdoor, store: store, rows: rows, start: w.start, go: false)
+        guard let s = s else {
+            RunTrack.shared.takeRoute()?.discard()
+            sendRun(sum, ended: w.at); done(w.start); health(w, rows)
+            tidy(); notice = "Your run is saved."
+            return
+        }
+        LiveFile.adopt(w.start, rows: rows)
+        runSession = s; runBuilder = s.associatedWorkoutBuilder(); runChoice = nil
+        summary = sum
+        let left = max(30, w.autoSaveAt?.timeIntervalSinceNow ?? 0)
+        autoSaveAt = Date().addingTimeInterval(left)
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = Timer.scheduledTimer(withTimeInterval: left, repeats: false) { [weak self] _ in self?.keepRun(true) }
+    }
+    // The workout is gone (the watch restarted, or watchOS closed it): what was done up to then is saved and sent.
+    private func saveCut(_ s: HKWorkoutSession?, _ w: SavedWorkout, _ rows: [[Double]]) {
+        restore(w, rows)
+        let fresh = Date().timeIntervalSince(w.at) < 1800
+        var keep = false
+        switch w.mode {
+        case "run" where w.elapsed >= 120:
+            keep = true
+            if raceFinish == nil, race != nil { raceFinish = w.at.timeIntervalSince(w.start) }
+            let sum = runNow(kcal: w.kcal)
+            RunTrack.shared.resume(outdoor: w.outdoor, store: store, rows: rows, start: w.start, go: false)
+            RunTrack.shared.takeRoute()?.discard()
+            let at = sendRun(sum, ended: w.at, cut: true)
+            if fresh { runAsk = RunAsk(at: at, name: sum.name) }
+            notice = "Forge stopped during your run. The \(String(format: "%.1f", sum.miles)) miles up to then are saved."
+        case "swim" where w.swimDist > 0:
+            keep = true
+            let sum = swimNow(at: w.at)
+            sendSwim(sum)
+            if fresh { swimSummary = sum }
+            notice = "Forge stopped during your swim. The \(Int(sum.distance)) \(sum.unit) up to then are saved."
+        case "lift" where w.liftDone.contains { !$0.warm }:
+            guard let l = w.lift else { break }
+            keep = true
+            let sum = liftNow(l, at: w.at, kcal: w.kcal)
+            sendLift(sum, feel: nil, clear: false, cut: true)
+            if fresh, l.mirror != true { liftSummary = sum }
+            notice = "Forge stopped during your workout. The \(sum.sets) set\(sum.sets == 1 ? "" : "s") you did are saved\(l.mirror == true ? ", and it goes on on your iPhone" : "")."
+        default: break
+        }
+        done(w.start)
+        finish(s, keep || (w.mode == "ride" && w.feedSaves) ? w : nil, rows)
+        tidy()
+    }
+    // Apple Health's side: its own workout closed if there still is one, else one made from what we kept (nil: none).
+    private func finish(_ s: HKWorkoutSession?, _ w: SavedWorkout?, _ rows: [[Double]] = []) {
+        guard let s = s else { if let w = w { health(w, rows) }; return }
+        let b = s.associatedWorkoutBuilder(), ride = s.workoutConfiguration.activityType == .cycling
+        s.end()
+        b.endCollection(withEnd: w?.at ?? Date()) { _, _ in if ride { b.discardWorkout() } else { b.finishWorkout { _, _ in } } }
+    }
+    private func health(_ w: SavedWorkout, _ rows: [[Double]]) {
+        let c = HKWorkoutConfiguration()
+        c.locationType = w.mode == "run" && w.outdoor ? .outdoor : .indoor
+        switch w.mode {
+        case "run": c.activityType = .running
+        case "swim":
+            guard let p = Pool(rawValue: w.pool) else { return }
+            c.activityType = .swimming; c.swimmingLocationType = .pool; c.lapLength = HKQuantity(unit: p.yards ? .yard() : .meter(), doubleValue: p.length)
+        default: c.activityType = .traditionalStrengthTraining
+        }
+        let b = HKWorkoutBuilder(healthStore: store, configuration: c, device: .local())
+        // It lasted `elapsed`: when the pauses were isn't known any more, so they go in as one, at the end.
+        let from = w.start, off = w.at.timeIntervalSince(w.start) - w.elapsed
+        b.beginCollection(withStart: from) { ok, _ in
+            guard ok else { return }
+            var add: [HKSample] = []
+            if let k = w.kcal { add.append(HKQuantitySample(type: HKQuantityType(.activeEnergyBurned), quantity: HKQuantity(unit: .kilocalorie(), doubleValue: Double(k)), start: from, end: w.at)) }
+            if w.mode == "run", w.distance > 0 { add.append(HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: HKQuantity(unit: .meter(), doubleValue: w.distance), start: from, end: w.at)) }
+            if w.mode == "swim", let p = Pool(rawValue: w.pool) { add.append(HKQuantitySample(type: HKQuantityType(.distanceSwimming), quantity: HKQuantity(unit: p.yards ? .yard() : .meter(), doubleValue: w.swimDist), start: from, end: w.at)) }
+            let close = { b.endCollection(withEnd: w.at) { _, _ in
+                b.finishWorkout { x, _ in
+                    let ls = RunTrack.fixes(rows, start: w.start)
+                    guard let x = x, !ls.isEmpty else { return }
+                    let r = HKWorkoutRouteBuilder(healthStore: self.store, device: nil)
+                    r.insertRouteData(ls) { ok, _ in if ok { r.finishRoute(with: x, metadata: nil) { _, _ in } } else { r.discard() } }
+                }
+            } }
+            let stops = off < 5 ? [] : [HKWorkoutEvent(type: .pause, dateInterval: DateInterval(start: w.at.addingTimeInterval(-off), duration: 0), metadata: nil),
+                                        HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: w.at.addingTimeInterval(-0.5), duration: 0), metadata: nil)]
+            let events = { if stops.isEmpty { close() } else { b.addWorkoutEvents(stops) { _, _ in close() } } }
+            if add.isEmpty { events() } else { b.add(add) { _, _ in events() } }
+        }
+    }
+    // Back to the watch home, with nothing of the old workout behind.
+    private func tidy() {
+        mode = nil; restEnd = nil; race = nil; pacer = nil; pace = nil; target = nil; steps = []; workout = nil
+        if swimSummary == nil { swim = nil }
+        lift = nil; liftSets = []; liftDone = []
     }
 }
 
@@ -1428,9 +1784,38 @@ final class RunTrack: NSObject, CLLocationManagerDelegate {
     private var gps = false
     private var route: HKWorkoutRouteBuilder?
     var live = false        // recording (not on the Stryd check, not paused): only then do fixes go into the route
+    private var kept = 0    // rows already on disk
+    /// Rows not on disk yet. The newest one can still change within its second, so it waits (unless the run is over).
+    func unkept(all: Bool) -> [[Double]] {
+        let n = all ? rows.count : max(kept, rows.count - 1)
+        defer { kept = n }
+        return Array(rows[kept..<n])
+    }
+    /// After a restart: the record so far; outdoors GPS goes on (`go`) and the route is laid again from the record.
+    func resume(outdoor: Bool, store: HKHealthStore, rows old: [[Double]], start: Date, go: Bool) {
+        prepare(outdoor: outdoor && go, store: store)
+        rows = old; kept = old.count
+        guard outdoor else { return }
+        if route == nil { route = HKWorkoutRouteBuilder(healthStore: store, device: nil) }
+        let ls = RunTrack.fixes(old, start: start)
+        if !ls.isEmpty { route?.insertRouteData(ls) { _, _ in } }
+    }
+    static func fixes(_ rows: [[Double]], start: Date) -> [CLLocation] {
+        rows.compactMap { r in
+            r.count < 9 ? nil : CLLocation(coordinate: CLLocationCoordinate2D(latitude: r[6], longitude: r[7]), altitude: r[8] > -9999 ? r[8] : 0,
+                                           horizontalAccuracy: 10, verticalAccuracy: r[8] > -9999 ? 10 : -1, timestamp: start.addingTimeInterval(r[0]))
+        }
+    }
+    /// The time Forge was away while he ran on: distance spread evenly, nothing else known.
+    func bridge(to t: Double, dist: Double, step: (Double) -> Int) {
+        guard let l = rows.last, t - l[0] > 5, dist >= l[1] else { return }
+        for k in stride(from: l[0] + 5, to: t - 1, by: 5) {
+            rows.append([k.rounded(), ((l[1] + (dist - l[1]) * (k - l[0]) / (t - l[0])) * 10).rounded() / 10, -1, -1, -1, Double(step(k))])
+        }
+    }
 
     func prepare(outdoor: Bool, store: HKHealthStore) {
-        rows = []; last = nil; live = false; gps = outdoor
+        rows = []; kept = 0; last = nil; live = false; gps = outdoor
         route?.discard(); route = nil
         guard outdoor else { return }
         loc.delegate = self

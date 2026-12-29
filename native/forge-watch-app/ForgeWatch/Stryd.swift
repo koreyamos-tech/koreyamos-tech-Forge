@@ -137,7 +137,7 @@ enum PowerSmooth {
 
 /// How the pod's power came in during a run (sent with the run, kept in the phone's run log): tells a noisy pod from
 /// a patchy Bluetooth link the next time the numbers look wrong.
-struct StrydStats {
+struct StrydStats: Codable {
     var n = 0            // power readings
     var gaps = 0         // waits over 2.5 s between two readings
     var maxGap = 0.0     // the longest wait, s
@@ -225,6 +225,8 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     /// At the start of a run (`stats` stay after `stop()`, so the finished run can send them).
     func resetStats() { stats = StrydStats(); statW = nil }
+    /// After a restart in the middle of a run: the count goes on.
+    func setStats(_ s: StrydStats) { stats = s; statW = nil }
 
     // Use when a different pod should be found next time.
     func forget() {

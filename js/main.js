@@ -3079,6 +3079,7 @@ function watchGymDone(x) {
   // A session started on the phone and mirrored on the watch, finished on the watch: one session, the phone's.
   const m = x.mirror || x.sets?.some((st) => st.ref) ? gym.finishFromWatch(x) : null;
   if (m?.skipped) return;
+  if (m?.cut) { toast(`Forge stopped on your watch. Every set you did there is in ${m.name}, carry on here.`); return; }
   // A separate watch session (the phone's start reached the watch late) while the phone's session runs or just ran:
   // its sets and heart rate join the phone's session instead of logging the workout twice.
   if (!m && gym.dropWanted(x)) { /* the phone's copy the watch had asked for, too late: the workout itself is logged below */ }
@@ -3155,7 +3156,7 @@ function watchRunDone(x) {
   const key = 'wr' + x.at;
   const effIn = { secs: x.secs, avgHr: x.avgHr, powerTss: watchRunTss(x) }, eff = effortOf('run', effIn);
   const meta = { key, sport: 'run', name: xi.name, at: x.start, comp: x.comp, under: x.under, over: x.over, drift: x.drift, ...effIn, how: howOfRun(x) };
-  const show = () => sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.</div>
+  const show = () => sheet(`<h2>${esc(xi.name)}</h2><div class="desc">${fmtDur(x.secs || 0)}${x.miles ? ` · ${(+x.miles).toFixed(2)} mi` : ''}${x.avgPower ? ` · ${x.avgPower} W` : ''} — recorded on your watch.${x.cut ? ' Forge stopped on the watch there, so this is your run up to then.' : ''}</div>
     ${xi.wk ? infoHtml(xi.wk) : ''}
     ${runCheckHtml({ comp: x.comp, under: x.under, over: x.over, drift: x.drift, avgHr: x.avgHr, avgPower: x.avgPower, cp: settings.cp }, true)}
     ${feelCardHtml(meta, eff)}

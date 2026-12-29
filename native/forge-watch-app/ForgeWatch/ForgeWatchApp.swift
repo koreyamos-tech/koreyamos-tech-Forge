@@ -9,7 +9,11 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
         PhoneLink.shared.onStopRide = {
             if WorkoutManager.shared.mode == .ride { WorkoutManager.shared.end() }
         }
+        WorkoutManager.shared.recover()
     }
+
+    // watchOS started Forge again after it crashed in a workout.
+    func handleActiveWorkoutRecovery() { WorkoutManager.shared.recover(relaunched: true) }
 
     // Forge on the iPhone launched us through HealthKit (HKHealthStore.startWatchApp):
     //  • cycling → "Ride HR": an indoor-cycling session that streams heart rate to the phone;
@@ -19,6 +23,8 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
     func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
         Task { @MainActor in
             let wm = WorkoutManager.shared
+            // A workout being picked up after a restart comes first.
+            for _ in 0..<80 where wm.recovering { try? await Task.sleep(nanoseconds: 250_000_000) }
             await wm.requestAuth()
             if workoutConfiguration.activityType == .traditionalStrengthTraining {
                 // Strength from the phone: "Do it on Apple Watch", or a session started on the phone that the watch
