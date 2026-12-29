@@ -1550,7 +1550,7 @@ extension WorkoutManager {
         #endif
         guard let (w, rows) = f else {
             // Nothing readable on disk: go on with what Apple Health has.
-            if LiveFile.there { LiveFile.setAside() }
+            if LiveFile.there { LiveFile.setAside(); notice = "Forge couldn’t read back your last workout." }
             if let s = s { if live { resumeBare(s) } else { s.end() } }
             return
         }
