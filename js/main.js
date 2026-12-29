@@ -5134,7 +5134,7 @@ function runCompensate() {
     } catch { return 0; }
   };
   const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan, last: lastTrained(today) });
-  r.plan.comp.ran = today;
+  r.plan.comp.ran = r.plan.comp.mine = today;      // (`mine`: an older version leaves it alone, plan.js compensate)
   gym.setPlan(r.plan);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);

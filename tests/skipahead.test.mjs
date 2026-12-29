@@ -57,4 +57,14 @@ const skip = (x, d) => P.compensate(P.skipDay(x.p, d, { today: x.o.today }), x.o
   const at = (q) => new Map(P.itemsIn(q, '2027-01-05', '2027-01-27', 'home').map((i) => [i.id, i.date])), a = at(y.p), b = at(z), other = [...new Set([...a.keys(), ...b.keys()])].filter((id) => a.get(id) !== '2027-01-07' && a.get(id) !== b.get(id)).length;
   ok(other > 0 && other === +(said.match(/(\d+) other session/)?.[1] || 0), `the message counts every other change (${other}): ${said}`);
 }
+{ // Undone with Tuesday's intervals just run: the race-pace run keeps its 48 h, also at the second check.
+  const x = lived('2027-01-04', { some: 1 }); let p = P.compensate(P.skipDay(x.p, '2027-01-07', { today: '2027-01-04', fallback: 'home' }), x.o).plan; const acts = structuredClone(x.acts); acts['2027-01-04'] = on(p, '2027-01-04').filter((i) => !isS(i)).map(act);
+  let o = { ...x.o, today: '2027-01-05', acts }; p = P.compensate(p, o).plan; p.comp.ran = '2027-01-05'; acts['2027-01-05'] = on(p, '2027-01-05').map(act); const r = P.compensate(P.unskipDay(p, '2027-01-07', { today: '2027-01-05', acts, fallback: 'home' }), o); p = r.plan;
+  for (const d of ['2027-01-06', '2027-01-07']) { o = { ...o, today: d }; p = P.compensate(p, o).plan; p.comp.ran = d; acts[d] = on(p, d).map(act); }
+  const wk = P.itemsIn(p, '2027-01-04', '2027-01-10', 'home'), legs = wk.filter(P.legsItem).map((i) => i.date), key = wk.filter((i) => P.keyItem(i)).map((i) => i.date); ok(!legs.some((d) => key.includes(P.addDays(d, 1))), `a day brought back after a hard run: no hard run after legs (legs ${legs.map((d) => d.slice(8))}, hard ${key.map((d) => d.slice(8))})`);
+}
+{ // Build 72 on another device looked at the plan in between: the week is the one it showed, nothing trained is asked for again.
+  const x = lived('2027-01-04', { some: 9 }); let p = P.compensate(P.skipDay(x.p, '2027-01-05', { today: '2027-01-04', fallback: 'home' }), x.o).plan; p.comp.ran = p.comp.mine = '2027-01-04';
+  const same = P.compensate(p, { ...x.o, today: '2027-01-05' }).plan; ok(!!same.skipSeen, 'checked by this version last: its own layout stays'); const q = structuredClone(p); q.comp.ran = '2027-01-06'; const c = P.compensate(q, { ...x.o, today: '2027-01-07' }).plan; ok(!c.skipSeen && !c.skipUndo && !!c.skip['2027-01-05'], 'checked by build 72 since: its layout is used, the day stays skipped');
+}
 console.log(bad ? bad + ' FAILED' : 'ALL PASS'); process.exit(bad ? 1 : 0);

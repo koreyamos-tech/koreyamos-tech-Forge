@@ -178,7 +178,7 @@ const weekCache = new Map();
 const LEGS_FROM = '2026-12-28';
 export function autoItems(plan, date, fallback) {
   const lived = Object.entries(plan.edits || {}).filter(([, e]) => e.lived).map(([id, e]) => id + e.lived);
-  const sig = JSON.stringify([fallback, plan.hitches, plan.modes, plan.locOverride, plan.noGo, plan.skip || null, plan.tri, plan.raceType, plan.past || null, plan.race || null, plan.raced || null, plan.legsFrom || null, lived, ...(plan.mix ? [plan.mix] : []), ...(plan.skip && Object.keys(plan.skip).length ? [plan.skipSeen || null, Object.entries(plan.edits || {}).filter(([, e]) => e.date || e.removed || e.stay).map(([id, e]) => id + (e.stay || ''))] : [])]);
+  const sig = JSON.stringify([fallback, plan.hitches, plan.modes, plan.locOverride, plan.noGo, plan.skip || null, plan.tri, plan.raceType, plan.past || null, plan.race || null, plan.raced || null, plan.legsFrom || null, lived, ...(plan.mix ? [plan.mix] : []), ...(plan.skip && Object.keys(plan.skip).length ? [plan.skipSeen || null, ownPicks(plan), Object.entries(plan.edits || {}).filter(([, e]) => e.date || e.removed || e.stay).map(([id, e]) => id + (e.stay || ''))] : [])]);
   let c = weekCache.get(sig);
   if (!c) { if (weekCache.size > 6) weekCache.delete(weekCache.keys().next().value); weekCache.set(sig, (c = {})); }
   const mon = mondayOf(date);
@@ -808,9 +808,13 @@ export function unskipDay(plan, date, { today = iso(), acts = {}, fallback } = {
   if (p.comp?.log) p.comp.log = p.comp.log.filter((x) => x.skip !== date);
   // Legs trained the day before meanwhile: a key session that would come back to this day stays where the skip had put it.
   const eve = addDays(date, -1);
-  if (eve <= today && itemsOn(plan, eve, fallback).some((y) => isLegs(y) && doneOn(plan, y.id, eve, acts, fallback))) for (const y of itemsOn(p, date, fallback)) { const x = at.get(y.id); if (isKey(y) && y.kind !== 'swim' && y.auto && x > date && !over(y.id)) p.edits[y.id] = { ...(p.edits[y.id] || {}), date: x }; }
+  if (eve <= today && itemsOn(plan, eve, fallback).some((y) => isLegs(y) && doneOn(plan, y.id, eve, acts, fallback))) {
+    let any = false; for (const y of itemsOn(p, date, fallback)) { const x = at.get(y.id); if (isKey(y) && y.kind !== 'swim' && y.auto && x > date && !over(y.id)) { p.edits[y.id] = { ...(p.edits[y.id] || {}), date: x }; any = true; } }
+    // Then the week's other hard and strength sessions stay where the skip had them too, or two would meet.
+    if (any) for (const y of itemsIn(p, addDays(date, 1), addDays(mondayOf(date), 6), fallback)) { const x = at.get(y.id); if ((isKey(y) || isStr(y)) && y.kind !== 'swim' && y.auto && x && x !== y.date && x > today && !over(y.id) && !p.edits[y.id]?.date) p.edits[y.id] = { ...(p.edits[y.id] || {}), date: x }; }
+  }
   // What was dealt for skipped days comes off the days still ahead (the check deals the others again); what's trained or over keeps it.
-  for (const [k, e] of Object.entries(p.edits)) if (SKIP_AS.test(e.asBy || '')) { const { as, asBy, asOld, ...b } = e, x = at.get(k) || e.date || k.split(':')[0], c = x < today || (x === today && doneOn(plan, k, x, acts, fallback)) ? { ...b, as } : { ...b, ...(asOld || {}) }; if (Object.keys(c).length) p.edits[k] = c; else delete p.edits[k]; }
+  for (const [k, e] of Object.entries(p.edits)) if (SKIP_AS.test(e.asBy || '')) { const { as, asBy, asOld, ...b } = e, x = at.get(k) || e.date || k.split(':')[0], c = x < today || (x === today && (date !== today || doneOn(plan, k, x, acts, fallback))) ? { ...b, as } : { ...b, ...(asOld || {}) }; if (Object.keys(c).length) p.edits[k] = c; else delete p.edits[k]; }
   return p;
 }
 // What skipping a day did, from the plan before and after: `text` in full (the plan's log), `short` for the message.
@@ -1272,6 +1276,8 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   if (raceDate && raceDate < today) raceDate = null;      // a race that has passed limits nothing
   let p = clone(plan);
   p.comp = { ...(p.comp || {}), done: { ...(p.comp?.done || {}) }, log: [...(p.comp?.log || [])] };
+  // Build 72 on another device looked at the plan last (`mine` = our last check): he has trained by its layout of the skipped weeks.
+  if (p.skipSeen && p.comp.mine && p.comp.ran && p.comp.ran !== p.comp.mine) { delete p.skipSeen; delete p.skipUndo; }
   const notes = [];
   // The race of the last days: run, or not (then there's nothing to recover from and the normal week stays).
   for (const k of ['race', 'raced']) {
@@ -1288,7 +1294,8 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
   if ((re.flip?.length || re.unflip?.length) && !re.unflip?.includes(today)) still = true;
   const done = (id) => doneOn(p, id, p.edits[id]?.date || id.split(':')[0], acts, fallback), doneToday = still || (acts[today] || []).length > 0, had = { done, doneToday, fallback };
   // Sessions still shifted for a make-up that's gone (an older version of the app took it off and left them) go back.
-  for (const id of new Set(Object.values(p.edits).map((e) => e.shiftedBy).filter(Boolean))) if (!p.edits[id]?.madeUp && !p.edits[id]?.date && !p.edits[id]?.lived) { if (unshift(p, id, today, had)) giveBack(p, id); }
+  for (const id of new Set(Object.values(p.edits).map((e) => e.shiftedBy).filter(Boolean))) if (!p.edits[id]?.madeUp && !p.edits[id]?.date && !p.edits[id]?.lived
+    && !itemsIn(p, addDays(today, -lookback), today, fallback).some((y) => y.id === id && doneOn(p, id, y.date, acts, fallback))) { if (unshift(p, id, today, had)) giveBack(p, id); }      // (shifted for one that's done: they keep their 48 h)
   // A make-up called missed was done after all: the runs it had shifted keep their 48 h — if nothing happened since.
   for (const [id, e] of lateMade(p, { fallback, acts })) {
     const { put, ...rest } = e, same = (k) => (/:S:/.test(k) && (p.edits[k]?.madeUp || p.edits[k]?.as)) || JSON.stringify(p.edits[k] || null) === JSON.stringify(put.now[k] || null);

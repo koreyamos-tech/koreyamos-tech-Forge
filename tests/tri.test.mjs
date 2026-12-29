@@ -257,7 +257,7 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
 // ---- no race, just fitness: 12-week blocks (Korey, Dec 28 2026)
 {
   const from = '2026-12-28', day = (n) => new Date(Date.parse(from + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10), types = Object.keys(T.RACES).filter(T.isFit);
-  ok(types.join() === 'fit,fitdu,fitrun,fitbike,fittri', 'five ways to build fitness: ' + types.join());
+  ok(types.join() === 'fit,fitdu,fitrun,fitbike,fittri,own', 'the five ways to build fitness, and someone’s own mix: ' + types.join());
   const ph = (n, t = 'fit') => T.phaseFor(T.blockAt(from, day(n)).toGo, t);
   ok([0, 27, 28, 55, 56, 83, 84, 111, 112].map((n) => ph(n)).join() === 'base,base,build,build,specific,specific,base,base,build', '4 weeks base, 4 build, 4 peak, and round again');
   ok(T.blockAt(from, day(83)).week === 12 && T.blockAt(from, day(84)).week === 1 && T.blockAt(from, day(84)).n === 2, 'week 12, then week 1 of block 2');
