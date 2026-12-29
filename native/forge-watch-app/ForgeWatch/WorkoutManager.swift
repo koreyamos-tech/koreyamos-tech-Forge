@@ -217,6 +217,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     @Published var notice: String?               // what became of a workout Forge stopped in
     private var savedAt = Date.distantPast, resumedAt: Date?
     private var planCp: Double?                  // the CP the steps were worked out with
+    private var stateN = 0.0                     // when the phone wrote the newest state of its session taken in here
     private var marks: [[Double]] = []           // [race clock, metres] of every marker tapped
     private var owed = Set<String>(), owedAt: Date?     // sets told again after a restart that the phone hasn't listed yet
     // Apple's own counts, carried over a restart (Recovery.swift), and how long Forge was away.
@@ -492,7 +493,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
-        efP = []; efH = []; runStart = Date(); marks = []; owed = []; owedAt = nil; planCp = nil; savedAt = .distantPast; resumedAt = nil
+        efP = []; efH = []; runStart = Date(); marks = []; owed = []; owedAt = nil; stateN = 0; planCp = nil; savedAt = .distantPast; resumedAt = nil
         timeOver = Carried(); distOver = Carried(); swimOver = Carried(); kcalOver = Carried(); awayFor = 0; bridging = nil; wrist = nil
         liftIdx = 0; liftDone = []; miss = nil; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
@@ -626,6 +627,15 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: from, end: now)]) { _, _ in }
     }
 
+    // The finished run saves itself after 3 minutes, or `secs`.
+    func autoSave(_ secs: TimeInterval? = nil) {
+        guard summary != nil, runSession != nil, runChoice == nil else { return }
+        let t = secs ?? autoSaveAfter
+        autoSaveAt = Date().addingTimeInterval(t)
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = Timer.scheduledTimer(withTimeInterval: t, repeats: false) { [weak self] _ in self?.keepRun(true) }
+    }
+
     // ✓ or 🗑 on the finish screen of a run.
     // `ask`: he tapped ✓ himself, so the watch asks how hard it was next (saved by itself, Forge on the iPhone asks).
     func keepRun(_ save: Bool, ask: Bool = false) {
@@ -660,6 +670,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if holding { cancelHeld(); return }
         guard let s = session, let b = builder, let m = mode else { return }
         miss = nil      // (a Save after the end would come too late for the summary)
+        if m == .lift, mirrored, let id = lift?.id { WorkoutManager.noteOver(id) }
         timer?.invalidate(); timer = nil
         let save = (m != .ride || feedSaves) && !discardNext   // Ride HR is only a heart-rate feed: Forge on the phone records the ride itself.
         if m == .swim {
@@ -677,7 +688,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             liftSummary = liftNow(l, at: Date(), kcal: activeKcal(b))
             // Sent to the phone now, not when "How did that feel?" is answered: a workout ended with the wrist down
             // (or followed by another one, which clears this screen) must still reach Forge (Today, Body, strain).
-            if let ls = liftSummary { sendLift(ls, feel: nil, clear: false) }
+            if let ls = liftSummary { sendLift(ls, feel: nil, clear: false); if ls.sets > 0 { ContextStore.shared.noteLiftDone() } }
             restEnd = nil
         }
         if m == .run {
@@ -690,9 +701,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             // saves by itself if neither is tapped. The session is paused (not ended) meanwhile so Forge stays running.
             runSession = s; runBuilder = b; runChoice = nil
             s.pause()
-            autoSaveAt = Date().addingTimeInterval(autoSaveAfter)
-            autoSaveTimer?.invalidate()
-            autoSaveTimer = Timer.scheduledTimer(withTimeInterval: autoSaveAfter, repeats: false) { [weak self] _ in self?.keepRun(true) }
+            autoSave()
             keepNow(all: true)      // waiting for ✓: kept until then
         } else {
             done(runStart)
@@ -730,7 +739,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             PhoneLink.shared.send(msg)
             return
         }
-        guard !paused else { lastTick = nil; return }
+        guard !paused else { if m == .lift { followRest(now: Date()) }; lastTick = nil; return }      // (a rest runs out in a pause too)
         let now = Date()
         let dt = min(5, lastTick.map { now.timeIntervalSince($0) } ?? 1)
         lastTick = now
@@ -1097,6 +1106,9 @@ extension WorkoutManager {
     }
     func applyLiftState(_ w: LiftWorkout) {
         guard w.mirror == true, session != nil else { return }
+        // A session that is over on either side never comes back (the phone's last word on it can still arrive).
+        if WorkoutManager.over.contains(w.id), lift?.id != w.id { return }
+        if mode == .lift, lift?.id == w.id, w.ended != true, let n = w.n { if n < stateN { return }; stateN = n }
         if w.ended == true {
             if mode == .lift, lift?.id == w.id { discardNext = w.discard == true; endedByPhone = true; end() }
             else if strengthFeed, let ms = Double(w.id.dropFirst()), runStart.timeIntervalSince1970 * 1000 > ms - 120_000 {
@@ -1105,7 +1117,7 @@ extension WorkoutManager {
                 if hrN > 0 { d["avgHr"] = Int((hrSum / Double(hrN)).rounded()) }
                 if hrMax > 0 { d["maxHr"] = hrMax }
                 if let data = try? JSONSerialization.data(withJSONObject: d), let json = String(data: data, encoding: .utf8) { PhoneLink.shared.sendInfo(["liftHr": json]) }
-                discardNext = w.discard == true; end()
+                WorkoutManager.noteOver(w.id); discardNext = w.discard == true; end()
             }
             return
         }
@@ -1152,6 +1164,7 @@ extension WorkoutManager {
         guard w0.mirror == true, w0.ended != true, session != nil, mode == .lift || strengthFeed else { return }
         var w = w0
         let before = lift?.mirror == true ? [] : liftDone
+        stateN = 0
         let oldEx = lift?.exercises ?? []
         // Place every set already done here first. If one has no place in the phone's session (an exercise it doesn't
         // have), don't take it over: this session stays, and the phone folds it in at the end (mergeWatchSets).
@@ -1192,6 +1205,10 @@ extension WorkoutManager {
         }
         if !list.isEmpty { tell(["ev": "edit", "sets": list]) }
     }
+
+    // The last phone sessions that ended.
+    static var over: [String] { UserDefaults.standard.stringArray(forKey: "forge.liftsOver") ?? [] }
+    static func noteOver(_ id: String) { UserDefaults.standard.set(Array((over.filter { $0 != id } + [id]).suffix(6)), forKey: "forge.liftsOver") }
 
     var liftSet: LiftSet? { liftIdx < liftSets.count ? liftSets[liftIdx] : nil }
 
@@ -1351,7 +1368,7 @@ extension WorkoutManager {
     func bumpWeight(_ dir: Double, haptic: Bool = true) {
         guard var s = liftSet, let ex = liftExercise(s), !ex.bw else { return }
         let old = s.w
-        s.w = max(0, ((s.w + dir * ex.step) * 2).rounded() / 2)
+        s.w = ex.weights.step(s.w, dir > 0 ? 1 : -1)      // the next weight there is (kettlebells, the lightest and heaviest dumbbell)
         liftSets[liftIdx] = s
         carry(e: s.e, from: liftIdx, warm: s.isWarm) { if $0.w == old { $0.w = s.w } }
         lastLocalEdit = Date(); tellEdits(e: s.e)
@@ -1560,7 +1577,7 @@ extension WorkoutManager {
             w.swimStepStartT = swimStepStartT; w.swimStepStartDist = swimStepStartDist
         case .lift:
             w.mode = "lift"; w.lift = lift; w.liftSets = liftSets; w.liftIdx = liftIdx; w.liftDone = liftDone
-            w.restEnd = restEnd; w.restFor = restFor; w.answered = Array(answered); w.lastRef = lastRef
+            w.restEnd = restEnd; w.restFor = restFor; w.answered = Array(answered); w.lastRef = lastRef; w.stateN = stateN
         case .ride:
             w.mode = "ride"; w.feedSaves = feedSaves; w.feedLabel = feedLabel
         }
@@ -1691,7 +1708,7 @@ extension WorkoutManager {
         }
         swim = w.swim; pool = Pool(rawValue: w.pool) ?? .m25; swimIdx = w.swimIdx; swimDist = w.swimDist
         swimStepStartT = w.swimStepStartT; swimStepStartDist = w.swimStepStartDist
-        lift = w.lift; liftSets = w.liftSets; liftDone = w.liftDone; answered = Set(w.answered); lastRef = w.lastRef
+        lift = w.lift; liftSets = w.liftSets; liftDone = w.liftDone; answered = Set(w.answered); lastRef = w.lastRef; stateN = w.stateN
         liftIdx = min(max(0, w.liftIdx), w.liftSets.count)
         if let e = w.restEnd, e > Date() { restEnd = e; restFor = w.restFor }
         feedSaves = w.feedSaves; feedLabel = w.feedLabel; endedByPhone = false; discardNext = false
@@ -1778,10 +1795,7 @@ extension WorkoutManager {
         LiveFile.adopt(w.start, rows: rows)
         runSession = s; runBuilder = s.associatedWorkoutBuilder(); runChoice = nil
         summary = sum
-        let left = max(30, w.autoSaveAt?.timeIntervalSinceNow ?? 0)
-        autoSaveAt = Date().addingTimeInterval(left)
-        autoSaveTimer?.invalidate()
-        autoSaveTimer = Timer.scheduledTimer(withTimeInterval: left, repeats: false) { [weak self] _ in self?.keepRun(true) }
+        autoSave(max(30, w.autoSaveAt?.timeIntervalSinceNow ?? 0))
     }
     // The workout is gone (the watch restarted, or watchOS closed it): what was done up to then is saved and sent.
     private func saveCut(_ s: HKWorkoutSession?, _ w: SavedWorkout, _ rows: [[Double]]) {

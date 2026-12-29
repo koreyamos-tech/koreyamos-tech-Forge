@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     lift = PhoneLink.shared.takeLift()
                 }
-                if let l = lift ?? ContextStore.shared.ctx.lift { wm.beginLift(workoutConfiguration, lift: l) }
+                if let l = lift ?? ContextStore.shared.todayLift { wm.beginLift(workoutConfiguration, lift: l) }
                 else { wm.beginHrFeed(workoutConfiguration, label: "STRENGTH HR") }
                 return
             }

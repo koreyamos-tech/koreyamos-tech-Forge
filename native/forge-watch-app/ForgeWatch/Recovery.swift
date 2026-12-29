@@ -37,7 +37,7 @@ struct SavedWorkout: Codable {
     // Strength
     var lift: LiftWorkout? = nil
     var liftSets: [LiftSet] = [], liftIdx = 0, liftDone: [DoneSet] = []
-    var restEnd: Date? = nil, restFor = 0.0, answered: [String] = [], lastRef: String? = nil
+    var restEnd: Date? = nil, restFor = 0.0, answered: [String] = [], lastRef: String? = nil, stateN = 0.0
     // Heart rate for the phone
     var feedSaves = false, feedLabel = "RIDE HR"
 
@@ -56,7 +56,7 @@ struct SavedWorkout: Codable {
         g(.outOfReach, &outOfReach); g(.raceDoneD, &raceDoneD); g(.raceFinish, &raceFinish); g(.saidReach, &saidReach); g(.saidLast, &saidLast); g(.saidEnd, &saidEnd); g(.saidDone, &saidDone)
         g(.summary, &summary); g(.autoSaveAt, &autoSaveAt)
         g(.swim, &swim); g(.pool, &pool); g(.swimIdx, &swimIdx); g(.swimDist, &swimDist); g(.swimStepStartT, &swimStepStartT); g(.swimStepStartDist, &swimStepStartDist)
-        g(.lift, &lift); g(.liftSets, &liftSets); g(.liftIdx, &liftIdx); g(.liftDone, &liftDone); g(.restEnd, &restEnd); g(.restFor, &restFor); g(.answered, &answered); g(.lastRef, &lastRef)
+        g(.lift, &lift); g(.liftSets, &liftSets); g(.liftIdx, &liftIdx); g(.liftDone, &liftDone); g(.restEnd, &restEnd); g(.restFor, &restFor); g(.answered, &answered); g(.lastRef, &lastRef); g(.stateN, &stateN)
         g(.feedSaves, &feedSaves); g(.feedLabel, &feedLabel)
     }
 }

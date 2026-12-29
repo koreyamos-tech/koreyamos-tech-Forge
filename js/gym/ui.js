@@ -743,7 +743,7 @@ function liftState({ ended = false, discard = false } = {}) {
   const n = fb >= 0 ? nextIn(live.blocks[fb]) : null;
   let last = null, lastT = 0;
   for (const b of live.blocks) for (const it of b.items) it.done.forEach((d, k) => { if (d && (d.t || 0) >= lastT) { lastT = d.t || 0; last = `${it.u}.${k}`; } });
-  return { id: live.id, name: live.name, mins: live.minutes || 45, exercises, sets, mirror: true, restEnd: live.restEnd || null,
+  return { id: live.id, name: live.name, mins: live.minutes || 45, exercises, sets, mirror: true, n: Date.now(), restEnd: live.restEnd || null,
     ...(n ? { next: n.warm ? `${n.it.u}.w${n.k}` : `${n.it.u}.${n.k}` } : {}), ...(last ? { last } : {}),
     ...(ended ? { ended: true } : {}), ...(discard ? { discard: true } : {}) };
 }
@@ -1052,7 +1052,7 @@ function finish(opts = {}) {
     });
     return;
   }
-  if (!opts.fromWatch) endOnWatch();
+  endOnWatch();      // ended on the watch too: or the open session stays in everything the watch is sent, and its next one takes it for its own
   // Ended on the watch: at the watch's time, not when this page heard of it (a lift grew by the whole run after it).
   const lastSet = Math.max(live.startedAt, ...live.blocks.flatMap((b) => b.items.flatMap((i) => (i.done || []).map((d) => d?.t || 0))));
   const s = { ...live, endedAt: opts.at > 0 ? Math.min(Date.now(), Math.max(lastSet, Math.round(opts.at))) : Date.now() };
@@ -1079,7 +1079,7 @@ export function finishFromWatch(x) {
     watchLiftEvent({ final: true, events: (x.sets || []).filter((st) => st.ref).map((st) => ({ id: live.id, ev: 'done', ref: st.ref, w: st.w, reps: st.reps, rating: st.rating, t: st.t, ...told(st) })) });
     // Forge stopped on the watch in the middle (`cut`): its sets are in, and the session goes on here.
     if (x.cut) { if (x.avgHr && (live.hrN || 0) < 20) { live.hrN = 20; live.hrSum = x.avgHr * 20; live.hrMax = Math.max(live.hrMax || 0, x.maxHr || 0); } saveLive(); return { cut: true, name: live.name }; }
-    if (!G.workingSets(live).length) { live = null; saveLive(); closeLive(); H.onChange?.(); return { skipped: true }; }
+    if (!G.workingSets(live).length) { endOnWatch(true); live = null; saveLive(); closeLive(); H.onChange?.(); return { skipped: true }; }
     return finish({ fromWatch: true, at: x.at, avgHr: x.avgHr, maxHr: x.maxHr });
   }
   const s = state.sessions.find((y) => y.id === x.id);

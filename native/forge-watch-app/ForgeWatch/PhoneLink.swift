@@ -38,11 +38,18 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
     // The phone's state of a mirrored strength session → the watch screen follows it.
     private func parseLiftState(_ json: String) {
         guard let d = json.data(using: .utf8), let w = try? JSONDecoder().decode(LiftWorkout.self, from: d) else { return }
-        DispatchQueue.main.async { self.lastLiftState = w; WorkoutManager.shared.applyLiftState(w) }
+        DispatchQueue.main.async {
+            // The phone hands over its last state with everything it sends (each time Forge opens there): one that was taken in
+            // already would undo a weight or a rest changed here since.
+            let wm = WorkoutManager.shared, again = json == self.lastLiftJson && wm.mode == .lift && wm.lift?.id == w.id
+            self.lastLiftState = w; self.lastLiftJson = json
+            if !again { wm.applyLiftState(w) }
+        }
     }
 
     // Set done / weight changed / rating on the watch → the phone, in order. Queued while the phone is out of reach
     // (in the locker) and sent when it's back, so nothing entered on the watch is lost.
+    private var lastLiftJson = ""
     var lastLiftState: LiftWorkout?   // newest phone state (it can arrive before the watch session has started)
     private var liveQueue: [[String: Any]] = []
     func sendLive(_ msg: [String: Any]) {
@@ -72,7 +79,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         guard let r = pendingLift else { return nil }
         pendingLift = nil; liftUsedAt = r.at
         UserDefaults.standard.set(r.at, forKey: "forge.liftUsedAt")
-        return r.lift
+        return fresh(r.at) ? r.lift : nil
     }
 
     // Main thread only.
@@ -80,8 +87,10 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         guard let r = pending else { return nil }
         pending = nil; usedAt = r.at
         UserDefaults.standard.set(r.at, forKey: "forge.startUsedAt")
-        return r
+        return fresh(r.at) ? r : nil
     }
+    // A request that came after the watch had stopped waiting for it must not start the next workout instead.
+    private func fresh(_ at: Double) -> Bool { Date().timeIntervalSince1970 * 1000 - at < 120_000 }
 
     func start() {
         seedFromRunHistory()

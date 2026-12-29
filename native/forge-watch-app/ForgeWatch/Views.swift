@@ -144,10 +144,10 @@ struct HomeView: View {
                 NavigationLink { RunPicker(outdoor: true) } label: { Label("Outdoor run", systemImage: "figure.run") }
                 NavigationLink { StartView(workout: nil) } label: { Label("Free run", systemImage: "bolt.heart.fill") }
                 NavigationLink { SwimPicker() } label: { Label("Pool swim", systemImage: "figure.pool.swim") }
-                if let l = ctx.ctx.lift {
+                if let l = ctx.todayLift {
                     NavigationLink { ConfirmLift(lift: l) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Strength today").font(.caption2).foregroundStyle(ice)
+                            Text(ctx.liftDoneToday ? "Strength today, done ✓" : "Strength today").font(.caption2).foregroundStyle(ctx.liftDoneToday ? .secondary : ice)
                             Text(l.name).font(.headline).lineLimit(2)
                             Text("\(l.exercises.count) exercises · ~\(l.mins) min").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -774,6 +774,7 @@ struct SummaryView: View {
         }
         .onAppear { if prog.isEmpty { prog = RunHistory.progress(s) } }
         .defaultScrollAnchor(demoAnchor)
+        .onChange(of: trash) { _, asking in wm.autoSave(asking ? 600 : nil) }      // it doesn't save itself while he decides
         .confirmationDialog("Discard this run?", isPresented: $trash) {
             Button("Discard", role: .destructive) { wm.keepRun(false) }
             Button("Keep it", role: .cancel) {}

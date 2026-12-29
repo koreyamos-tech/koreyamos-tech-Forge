@@ -93,6 +93,7 @@ struct LiftWorkout: Codable, Identifiable, Hashable {
     var ended: Bool? = nil       // mirrored: finished on the phone
     var discard: Bool? = nil     // mirrored: discarded on the phone (nothing logged) — not saved to Apple Health either
     var next: String? = nil      // mirrored: the set the phone shows as current (its open block)
+    var n: Double? = nil         // mirrored: when the phone wrote this state (ms), so an older one changes nothing
     var last: String? = nil      // mirrored: the newest set done on either screen (the one a rating is for)
 }
 
@@ -169,6 +170,17 @@ final class ContextStore: ObservableObject {
     var todayWorkout: RunWorkout? {
         guard let id = todayRunId else { return nil }
         return ctx.workouts.first { $0.id == id }
+    }
+
+    // Today's strength: only on the day it was sent for (a night shift's until 4 in the morning).
+    var todayLift: LiftWorkout? {
+        guard let d = ctx.todayDate else { return ctx.lift }
+        return d == localDay() || d == localDay(Date().addingTimeInterval(-4 * 3600)) ? ctx.lift : nil
+    }
+    var liftDoneToday: Bool { UserDefaults.standard.string(forKey: "forge.liftDoneDay") == localDay() }
+    func noteLiftDone() {
+        UserDefaults.standard.set(localDay(), forKey: "forge.liftDoneDay")
+        DispatchQueue.main.async { self.objectWillChange.send() }
     }
 
     // A run of 10 min or more finished on the watch today (so the home shows today's run as done).
