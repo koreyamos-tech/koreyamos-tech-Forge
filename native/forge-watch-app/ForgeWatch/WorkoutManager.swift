@@ -1246,6 +1246,21 @@ extension WorkoutManager {
                 self.store.execute(q)
             }
             if Demo.again, self.session != nil, Double(n) == Demo.value("-finish") ?? 90 { self.end(); DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.keepRun(true) } }
+            // `-again` (with mirror): the phone's state, a weight and a rest changed here, then the same state again and an older one.
+            if args.contains("-again"), kind == "mirror" {
+                let say = { (t: String) in Demo.log("AGAIN \(t): \(self.liftSet.map { "\($0.w) × \($0.reps)" } ?? "-") rest \(self.restEnd == nil ? "off" : "on") mode \(self.mode.map { "\($0)" } ?? "none")") }
+                l.n = 2000; l.restEnd = nil
+                let json = { (w: LiftWorkout) in String(data: try! JSONEncoder().encode(w), encoding: .utf8)! }
+                if n == 5 { PhoneLink.shared.demoState(json(l)) }
+                if n == 6 { self.skipRest(); self.bumpWeight(1); self.bumpWeight(1); say("dialled up twice") }
+                if n == 10 { PhoneLink.shared.demoState(json(l)) }
+                if n == 11 { say("same state again"); l.n = 1000; PhoneLink.shared.demoState(json(l)) }
+                if n == 12 { say("an older state") ; l.n = 3000; PhoneLink.shared.demoState(json(l)) }
+                if n == 13 { say("a newer state"); let id = l.id; self.end(); l.n = 4000; l.ended = true; PhoneLink.shared.demoState(json(l)); self.liftSummary = nil; l = LiftWorkout(id: "w2", name: "Next", mins: 30, exercises: ex, sets: l.sets); self.startLift(l); l = LiftWorkout(id: id, name: "Old", mins: 30, exercises: ex, sets: l.sets, mirror: true) }
+                if n == 16 { l.n = 5000; PhoneLink.shared.demoState(json(l)) }
+                if n == 17 { say("next workout, old session's state comes: still \(self.lift?.id ?? "-")"); self.end() }
+                if n < 18 { return }
+            }
             if n == endAt { self.end() }
             if Double(n) == Demo.value("-crashAt") { fatalError("test crash") }
             if n == endAt + 3, args.contains("-tick") { self.keepRun(true, ask: true) }

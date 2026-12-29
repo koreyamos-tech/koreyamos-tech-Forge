@@ -183,6 +183,7 @@ final class PhoneLink: NSObject, WCSessionDelegate, ObservableObject {
         return a
     }
     #if DEBUG
+    func demoState(_ json: String) { parseLiftState(json) }
     func demoOut() -> String { outbox().map { $0.id }.joined(separator: ",") }
     #endif
     private func saveOut(_ a: [OutItem]) {
