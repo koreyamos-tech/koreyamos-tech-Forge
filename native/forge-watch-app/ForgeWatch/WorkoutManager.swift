@@ -892,6 +892,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             DispatchQueue.main.async { self.swimDist = self.swimOver.total(d) }
         }
         let distType = HKQuantityType(.distanceWalkingRunning)
+        #if DEBUG
+        if Demo.has("-live") {
+            let v = workoutBuilder.statistics(for: distType)?.sumQuantity()?.doubleValue(for: .meter()) ?? -1, on = workoutBuilder.dataSource?.typesToCollect.contains(distType) == true
+            let names = collectedTypes.map { $0.identifier.replacingOccurrences(of: "HKQuantityTypeIdentifier", with: "") }.sorted().joined(separator: ",")
+            DispatchQueue.main.async { Demo.log("GOT \(names) dist=\(Int(v)) on=\(on)") }
+        }
+        #endif
         if collectedTypes.contains(distType), let q = workoutBuilder.statistics(for: distType)?.sumQuantity() {
             let m = q.doubleValue(for: .meter())
             DispatchQueue.main.async { self.builderDistance = self.distOver.total(m) }
@@ -1194,6 +1201,7 @@ extension WorkoutManager {
                 }
                 self.store.execute(q)
             }
+            if Demo.again, self.session != nil, Double(n) == Demo.value("-finish") ?? 90 { self.end(); DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.keepRun(true) } }
             if n == endAt { self.end() }
             if Double(n) == Demo.value("-crashAt") { fatalError("test crash") }
             if n == endAt + 3, args.contains("-tick") { self.keepRun(true, ask: true) }

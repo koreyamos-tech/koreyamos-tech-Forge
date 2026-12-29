@@ -169,6 +169,8 @@ enum Demo {
         for k in ["-endAt", "-crashAt"] { if let i = b.firstIndex(of: k), i + 1 < b.count { b[i + 1] = "-1" } }
         return a + b
     }()
+    /// Started again by watchOS: the workout is ended and kept after a while (`-finish s`, 90), so no session is left behind.
+    static let again = !ProcessInfo.processInfo.arguments.contains("-live")
     static func has(_ k: String) -> Bool { args.contains(k) }
     static func value(_ k: String) -> Double? { args.firstIndex(of: k).flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } }
     static func log(_ s: String) {
