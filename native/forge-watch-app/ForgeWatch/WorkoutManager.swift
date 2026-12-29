@@ -602,12 +602,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // The Stryd distance since the last piece, as one Apple Health sample on the workout.
     private func flushDistance(_ b: HKLiveWorkoutBuilder?, upTo now: Date) {
         guard strydHealth, let b = b, now > healthAt else { return }
-        let d = strydDistance - healthDist
-        guard d >= 1 else { healthAt = now; return }
+        let d = strydDistance - healthDist, from = healthAt
+        healthAt = now
+        guard d >= 1 else { return }
+        healthDist = strydDistance
+        keepNow()       // on disk first: a stop right here must not give Health this piece twice
         let q = HKQuantity(unit: .meter(), doubleValue: d)
-        b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: healthAt, end: now)]) { _, _ in }
-        healthDist = strydDistance; healthAt = now
-        keepSoon()      // or a restart would give Health this piece twice
+        b.add([HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: q, start: from, end: now)]) { _, _ in }
     }
 
     // ✓ or 🗑 on the finish screen of a run.
