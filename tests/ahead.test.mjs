@@ -23,6 +23,7 @@ const look = ({ acts, type = '10k', end = '2027-03-14', now = today, hitches = [
 {
   const v = look({ acts: history(5, 8, 60) }); ok(v.same && v.own.overall >= v.plan.overall - 3 && !v.gap, `training as planned: one number says it (${v.plan.overall}% and ${v.own.overall}%)`);
   const lateOn = look({ acts: history(3), now: '2026-12-29', end: '2027-01-14' }); ok(!lateOn.same && lateOn.own.overall <= lateOn.plan.overall, `three of five runs, 16 days to go: never “the way the plan asks” (${lateOn.plan.overall}% and ${lateOn.own.overall}%${lateOn.late ? ', too late to change much' : ''})`);
+  const some = look({ acts: [...history(5, 8, 60)].filter((_, i) => i % 7 !== 3) }); ok(!some.late && (some.same || !!some.gap), `${Math.round(some.share.run * 100)}% of the runs, 11 weeks to go: never “too close to race day” (${some.same ? 'as planned' : `${some.own.overall}%, and what would help`})`);
   const few = look({ acts: history(3, 1) }); ok(few.own === null && few.share === null, 'one week of history: no second number'); const none = look({ acts: [] }); ok(none.own === null && none.plan.overall > 80, 'no history: only the plan');
   const half = look({ acts: history(2) }), three = look({ acts: history(3) }), five = look({ acts: history(5) }); ok([1, 2, 3, 4, 5].map((n) => look({ acts: history(n) }).own.overall).every((x, i, l) => !i || x >= l[i - 1]) && half.own.overall < five.own.overall, `more runs a week, readier: ${half.own.overall}, ${three.own.overall}, ${five.own.overall}%`);
 }

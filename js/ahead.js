@@ -85,7 +85,7 @@ export function lookAhead({ acts, items, type, end, today, opts, minutesOf, load
   const out = { days, peak, weeks, legs, resting: peak <= today, plan: P.ready, own: own?.ready || null, share, targets: P.targets };
   // Doing (nearly) what the plan asks: one number says it. (Close to the race both numbers meet whatever he does: `late`.)
   const near = !!own && own.ready.overall >= P.ready.overall - 3;
-  out.same = near && legs.every((s) => (share[s] ?? 1) >= 0.9); out.late = near && !out.same;
+  out.same = near && legs.every((s) => (share[s] ?? 1) >= 0.9); out.late = near && !out.same && weeks <= 3;
   // What gets him there: the long session's way up, and sessions a week.
   out.steps = legs.map((s) => {
     const goal = s === 'swim' ? P.targets.swim.long : P.targets[s].long, was = s === 'swim' ? now.disc.swim.longM : now.disc[s].longMin, l = plan.long[s], top = Math.min(goal, l.reduce((m, x) => Math.max(m, x.v), was)), hit = l.find((x) => x.v >= top);
@@ -93,7 +93,7 @@ export function lookAhead({ acts, items, type, end, today, opts, minutesOf, load
   });
   out.hard = train.filter((i) => ['runI', 'runQ', 'Q'].includes(i.role) || i.quality).length;
   // At his own rate, what's missing most on the day: the part of the score lost to it.
-  if (own && !near) {
+  if (own && !out.same && !out.late) {
     const gaps = legs.flatMap((s) => { const d = own.disc[s], t = own.targets[s], w = (own.ready[s] == null ? 0 : { swim: 0.15, bike: 0.5, run: 0.35 }[s]); return [{ sport: s, k: 'often', v: d.perWk, goal: t.n, lost: w * (1 - Math.min(1, d.perWk / t.n)) }, { sport: s, k: 'long', v: s === 'swim' ? d.longM : d.longMin, goal: t.long, lost: w * (1 - Math.min(1, (s === 'swim' ? d.longM : d.longMin) / t.long)) }]; }).sort((a, b) => b.lost - a.lost);
     out.gap = gaps[0].lost > 0.01 ? gaps[0] : null;
   }
