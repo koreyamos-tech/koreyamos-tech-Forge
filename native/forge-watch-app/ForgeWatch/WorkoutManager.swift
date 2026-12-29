@@ -218,9 +218,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var savedAt = Date.distantPast, resumedAt: Date?
     private var planCp: Double?                  // the CP the steps were worked out with
     private var marks: [[Double]] = []           // [race clock, metres] of every marker tapped
-    private var owed = Set<String>()             // sets told again after a restart that the phone hasn't listed yet
-    // What Apple's own counts were before the restart, should they start again from nothing.
-    private var elapsedAdd = 0.0, distAdd = 0.0, swimAdd = 0.0, kcalWas: Int?
+    private var owed = Set<String>(), owedAt: Date?     // sets told again after a restart that the phone hasn't listed yet
+    // Apple's own counts, carried over a restart (Recovery.swift), and how long Forge was away.
+    private var timeOver = Carried(), distOver = Carried(), swimOver = Carried(), kcalOver = Carried(), awayFor = 0.0
+    // Back in a run: until the pod's counter says how far he really went meanwhile (at most 20 s), nothing is recorded.
+    private var bridging: Date?
 
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
@@ -487,8 +489,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         powerSum = 0; powerN = 0; hrSum = 0; hrN = 0; inZoneSecs = 0; workSecs = 0; underSecs = 0; overSecs = 0; offSince = nil; lastNudge = .distantPast; warnedStep = -1; lastCount = 0
         rampStep = -1; rampRef = 0; cue = nil; cueUntil = .distantPast
         pace = nil; raceNote = nil; raceMark = 0; raceMarkT = 0; raceWas = "hold"; raceNudge = .distantPast; raceCalm = 99; raceNudges = 0; raceBest = 0; raceBestAt = 0; markAsk = nil; raceMoveD = 0; raceMoveT = 0; raceDoneD = nil; outOfReach = 0; saidReach = false; saidLast = false; saidEnd = false; saidDone = false; raceFinish = nil
-        efP = []; efH = []; runStart = Date(); marks = []; owed = []; planCp = nil; savedAt = .distantPast; resumedAt = nil; notice = nil
-        elapsedAdd = 0; distAdd = 0; swimAdd = 0; kcalWas = nil
+        efP = []; efH = []; runStart = Date(); marks = []; owed = []; owedAt = nil; planCp = nil; savedAt = .distantPast; resumedAt = nil; notice = nil
+        timeOver = Carried(); distOver = Carried(); swimOver = Carried(); kcalOver = Carried(); awayFor = 0; bridging = nil
         liftIdx = 0; liftDone = []; miss = nil; restEnd = nil; restFor = 0; liftSummary = nil; restBeeped = 0; hrMax = 0
     }
 
@@ -570,7 +572,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private func settleGap() {
         let st = Stryd.shared
         guard let t = st.total, st.totalAt > (podBase?.at ?? .distantPast) else { return }
-        if gapSinceBase, let b = podBase, let d = PodTotal.settle(real: t - b.total, estimate: strydDistance - b.dist) { strydDistance = b.dist + d }
+        if bridging != nil {
+            // After a restart its word counts whatever we guessed (he may have stood still) — unless the counter began again.
+            bridging = .distantPast
+            if let b = podBase, t >= b.total, t - b.total <= 7 * st.totalAt.timeIntervalSince(b.at) + 20 { strydDistance = b.dist + t - b.total }
+        } else if gapSinceBase, let b = podBase, let d = PodTotal.settle(real: t - b.total, estimate: strydDistance - b.dist) { strydDistance = b.dist + d }
         podBase = (t, strydDistance, st.totalAt); gapSinceBase = false
     }
 
@@ -611,9 +617,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     // Active calories so far in this workout (Apple's estimate from heart rate and movement).
     func activeKcal(_ b: HKLiveWorkoutBuilder?) -> Int? {
         guard let b = b, let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
-              let v = b.statistics(for: t)?.sumQuantity()?.doubleValue(for: .kilocalorie()), v > 0 else { return kcalWas }
-        // (After a restart: if Apple's count began again, what was burned before it comes on top.)
-        let n = Int(v.rounded()); return kcalWas.map { n < $0 ? n + $0 : n } ?? n
+              let v = b.statistics(for: t)?.sumQuantity()?.doubleValue(for: .kilocalorie()), v > 0 else { return kcalOver.was > 0 ? Int(kcalOver.was) : nil }
+        return Int(kcalOver.total(v).rounded())
     }
 
     func end() {
@@ -693,9 +698,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let now = Date()
         let dt = min(5, lastTick.map { now.timeIntervalSince($0) } ?? 1)
         lastTick = now
-        elapsed = builder.map { $0.elapsedTime(at: now) + elapsedAdd } ?? (elapsed + dt)
+        elapsed = builder.map { clock($0, now) } ?? (elapsed + dt)
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-fakeSession") { elapsedAdd += dt }      // (its clock stands still)
+        if ProcessInfo.processInfo.arguments.contains("-fakeSession") { awayFor += dt }      // (its clock stands still)
         #endif
 
         // The strength heart-rate feed reports as "lift", so the phone's gym session takes its heart rate.
@@ -712,6 +717,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if m == .swim { followSwim(); return }   // the phone stays in the locker
         if m == .lift {
             followRest(now: now)
+            // A minute with the phone in reach is long enough for it to list the sets told again; from then on its word counts.
+            if !owed.isEmpty {
+                if !PhoneLink.shared.reachable { owedAt = nil } else if now.timeIntervalSince(owedAt ?? now) > 60 { owed = [] } else { owedAt = owedAt ?? now }
+            }
             if mirrored, let h = hr { PhoneLink.shared.send(["mode": "lift", "t": Int(elapsed), "hr": h, "id": lift?.id ?? ""]) }
             return
         }
@@ -727,7 +736,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 powerSum += Double(raw ?? p); powerN += 1
                 msg["power"] = p
             } else { power3 = nil }
-            strydToHealth(now)
+            if bridging == nil { strydToHealth(now) }
             if let v = st.speed, now.timeIntervalSince(st.lastData) < 4 {
                 // A pod that joins late carries on from the wrist's distance instead of starting again at zero.
                 if strydDistance == 0 && v > 0 { strydDistance = builderDistance; if strydHealth { healthDist = strydDistance } }
@@ -739,13 +748,26 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             // Distance takes every speed reading as it comes; the pace shown (here and on the phone) is steadied.
             paceSpeed = st.paceSpeed()
             if let v = paceSpeed { msg["speed"] = v }
-            if race != nil { followRace(now: now, dt: dt, power: raw ?? power3) } else { followPlan(now: now, dt: dt) }
+            if let s = bridging {
+                // The pod has spoken, or 20 s are up: the time away goes into the record, Health and the race pacer in one piece.
+                if now.timeIntervalSince(s) >= 20 {
+                    bridging = nil
+                    let t = now.timeIntervalSince(runStart), e = elapsed
+                    RunTrack.shared.bridge(to: t, dist: distance) { x in
+                        let el = e - (t - x)
+                        return self.steps.isEmpty || el >= self.total ? -1 : self.steps.lastIndex { $0.start <= el } ?? 0
+                    }
+                    flushDistance(builder, upTo: now)
+                    _ = pacer?.tick(t: raceClock, raw: distance, p: nil)
+                }
+            }
+            if bridging != nil, race != nil {} else if race != nil { followRace(now: now, dt: dt, power: raw ?? power3) } else { followPlan(now: now, dt: dt) }
             // Second by second for the Strava file (map, splits, pace graph): wall-clock time since the start, so pauses
             // show as gaps; power = the pod's own readings of the last second, unsmoothed.
             RunTrack.shared.live = true
-            RunTrack.shared.add(t: now.timeIntervalSince(runStart), dist: distance, power: raw,
+            if bridging == nil { RunTrack.shared.add(t: now.timeIntervalSince(runStart), dist: distance, power: raw,
                                 hr: hr, cad: now.timeIntervalSince(st.lastData) < 4 ? st.cadence : nil,
-                                step: !steps.isEmpty && !finishedPlan ? stepIndex : -1)
+                                step: !steps.isEmpty && !finishedPlan ? stepIndex : -1) }
             // So the phone can show the run live (Run tab).
             msg["dist"] = Int(distance.rounded())
             msg["name"] = race?.name ?? workout?.name ?? "Free run"
@@ -867,12 +889,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         let swimType = HKQuantityType(.distanceSwimming)
         if collectedTypes.contains(swimType), let q = workoutBuilder.statistics(for: swimType)?.sumQuantity() {
             let d = q.doubleValue(for: pool.yards ? .yard() : .meter())
-            DispatchQueue.main.async { self.swimDist = self.grown(d, self.swimDist, &self.swimAdd) }
+            DispatchQueue.main.async { self.swimDist = self.swimOver.total(d) }
         }
         let distType = HKQuantityType(.distanceWalkingRunning)
         if collectedTypes.contains(distType), let q = workoutBuilder.statistics(for: distType)?.sumQuantity() {
             let m = q.doubleValue(for: .meter())
-            DispatchQueue.main.async { self.builderDistance = self.grown(m, self.builderDistance, &self.distAdd) }
+            DispatchQueue.main.async { self.builderDistance = self.distOver.total(m) }
         }
     }
 
@@ -1503,10 +1525,10 @@ extension WorkoutManager {
     // Handed to the phone link, which puts it on disk on its next turn: only then does this copy go.
     fileprivate func done(_ start: Date) { DispatchQueue.main.async { LiveFile.clear(start) } }
 
-    // Apple's running total; should it have begun again after a restart, what was there before comes on top.
-    fileprivate func grown(_ v: Double, _ was: Double, _ add: inout Double) -> Double {
-        if resumedAt != nil, add == 0, v < 0.5 * was { add = was - v }
-        return v + add
+    // The workout's clock. Should Apple's have begun again with the restart, the time before it and the time away come on top.
+    fileprivate func clock(_ b: HKLiveWorkoutBuilder, _ now: Date) -> Double {
+        let t = timeOver.total(b.elapsedTime(at: now))
+        return t + (timeOver.add > 0 ? awayFor : 0)
     }
 
     // MARK: finding it
@@ -1518,7 +1540,11 @@ extension WorkoutManager {
         let recent = relaunched || (found.map { Date().timeIntervalSince($0.0.at) < 6 * 3600 } ?? false)
         var answered = false
         let go = { (s: HKWorkoutSession?) in
-            guard !answered else { return }
+            guard !answered else {
+                // An answer after we stopped waiting: what was done is saved already, so Apple's side is closed without a second copy.
+                if let s = s { s.end(); s.associatedWorkoutBuilder().discardWorkout() }
+                return
+            }
             answered = true
             self.found(s, found, tries: n)
             self.recovering = false
@@ -1565,9 +1591,11 @@ extension WorkoutManager {
     }
 
     // MARK: going on with it
-    private func attach(_ s: HKWorkoutSession) -> HKLiveWorkoutBuilder {
-        let b = s.associatedWorkoutBuilder()
-        b.dataSource = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: s.workoutConfiguration)
+    // `pod`: Health was taking the distance from the pod, so not from the wrist too.
+    private func attach(_ s: HKWorkoutSession, pod: Bool = false) -> HKLiveWorkoutBuilder {
+        let b = s.associatedWorkoutBuilder(), ds = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: s.workoutConfiguration)
+        if pod { ds.disableCollection(for: walkRun) }
+        b.dataSource = ds
         s.delegate = self; b.delegate = self
         session = s; builder = b
         timer?.invalidate()
@@ -1577,7 +1605,7 @@ extension WorkoutManager {
     // Every number back as it was written.
     private func restore(_ w: SavedWorkout, _ rows: [[Double]]) {
         reset()
-        runStart = w.start; elapsed = w.elapsed; outdoor = w.outdoor; kcalWas = w.kcal; finishedPlan = w.finishedPlan
+        runStart = w.start; elapsed = w.elapsed; outdoor = w.outdoor; finishedPlan = w.finishedPlan
         hrSum = w.hrSum; hrN = w.hrN; hrMax = w.hrMax
         workout = w.workout; planCp = w.cp; steps = w.workout.map { compile($0, cp: w.cp ?? ContextStore.shared.ctx.cp) } ?? []
         stepIndex = steps.lastIndex { $0.start <= elapsed } ?? 0
@@ -1596,6 +1624,7 @@ extension WorkoutManager {
                 while let m = left.first, m[0] <= clock { P.mark(m[1]); left.removeFirst() }
                 pace = P.tick(t: clock, raw: x[1], p: x[2] >= 0 ? x[2] : nil, hr: x[3] > 0 ? x[3] : nil)
             }
+            for m in left { P.mark(m[1]) }      // tapped in the last seconds, after the last row
             pacer = P; target = P.target; marks = w.marks
             raceMark = w.raceMark; raceMarkT = w.raceMarkT; raceBest = w.raceBest; raceBestAt = w.raceBestAt; raceMoveD = w.raceMoveD; raceMoveT = w.raceMoveT
             outOfReach = w.outOfReach; raceDoneD = w.raceDoneD; raceFinish = w.raceFinish
@@ -1610,12 +1639,12 @@ extension WorkoutManager {
     }
     private func resume(_ s: HKWorkoutSession, _ w: SavedWorkout, _ rows: [[Double]]) {
         restore(w, rows)
-        let now = Date(), away = max(0, now.timeIntervalSince(w.at)), b = attach(s)
+        let now = Date(), away = max(0, now.timeIntervalSince(w.at)), b = attach(s, pod: w.mode == "run" && w.strydHealth)
         resumedAt = now
         paused = s.state == .paused
-        let e = b.elapsedTime(at: now)
-        if e < w.elapsed - 2 { elapsedAdd = w.elapsed - e + (paused || w.paused ? 0 : away) }      // Apple's clock began again
-        elapsed = e + elapsedAdd
+        timeOver.was = w.elapsed; distOver.was = w.builderDistance; swimOver.was = w.swimDist; kcalOver.was = Double(w.kcal ?? 0)
+        awayFor = paused || w.paused ? 0 : away
+        elapsed = clock(b, now)
         LiveFile.adopt(w.start, rows: rows)
         switch w.mode {
         case "run":
@@ -1624,15 +1653,11 @@ extension WorkoutManager {
             Stryd.shared.onPower = { [weak self] in self?.livePower() }
             Stryd.shared.start()
             if !w.paused, !paused, strydDistance > 0 {
-                // He ran on meanwhile, at the pod's last speed as far as anyone knows; the pod's own counter puts it right (settleGap).
-                strydDistance += podSpeed * away; gapSinceBase = true
+                // At the pod's last speed for a moment (never a guess of minutes: he may have stopped); then the pod's own
+                // counter says how far it really was (settleGap).
+                strydDistance += podSpeed * min(away, 20); gapSinceBase = true; bridging = now
                 distance = strydDistance
-                RunTrack.shared.bridge(to: now.timeIntervalSince(w.start), dist: distance) { t in
-                    let el = self.elapsed - (now.timeIntervalSince(w.start) - t)
-                    return self.steps.isEmpty || el >= self.total ? -1 : self.steps.lastIndex { $0.start <= el } ?? 0
-                }
             }
-            if strydHealth { b.dataSource.map { ds in ds.disableCollection(for: walkRun) }; flushDistance(b, upTo: now) }
         case "swim":
             mode = .swim
             WKInterfaceDevice.current().enableWaterLock()
@@ -1738,7 +1763,11 @@ extension WorkoutManager {
         guard let s = s else { if let w = w { health(w, rows) }; return }
         let b = s.associatedWorkoutBuilder(), ride = s.workoutConfiguration.activityType == .cycling
         s.end()
-        b.endCollection(withEnd: w?.at ?? Date()) { _, _ in if ride { b.discardWorkout() } else { b.finishWorkout { _, _ in } } }
+        let close = {
+            if ride { b.discardWorkout() } else { b.finishWorkout { x, e in if x == nil, e != nil, let w = w { self.health(w, rows) } } }
+        }
+        // It ended when Forge stopped; if Apple won't take an end in the past, now.
+        b.endCollection(withEnd: w?.at ?? Date()) { ok, _ in if ok { close() } else { b.endCollection(withEnd: Date()) { _, _ in close() } } }
     }
     private func health(_ w: SavedWorkout, _ rows: [[Double]]) {
         let c = HKWorkoutConfiguration()

@@ -386,9 +386,11 @@ final class Stryd: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self = self, self.want else { return }
             self.state = .connected
-            let w = UInt16(watts + Int.random(in: -2...2)), v = UInt16(mps * 256), t = UInt32((Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1e6)) * mps * 10)
+            // `-podBack m`: its counter m metres lower (he stood still for a while); `-noTotal`: a pod without a counter.
+            let args = ProcessInfo.processInfo.arguments, back = args.firstIndex(of: "-podBack").flatMap { Double(args[$0 + 1]) } ?? 0
+            let w = UInt16(watts + Int.random(in: -2...2)), v = UInt16(mps * 256), t = UInt32(((Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1e6)) * mps - back) * 10)
             self.take([0, 0, UInt8(w & 255), UInt8(w >> 8)], power: true, speed: false)
-            self.take([2, UInt8(v & 255), UInt8(v >> 8), 88, UInt8(t & 255), UInt8((t >> 8) & 255), UInt8((t >> 16) & 255), UInt8((t >> 24) & 255)], power: false, speed: true)
+            self.take([args.contains("-noTotal") ? 0 : 2, UInt8(v & 255), UInt8(v >> 8), 88, UInt8(t & 255), UInt8((t >> 8) & 255), UInt8((t >> 16) & 255), UInt8((t >> 24) & 255)], power: false, speed: true)
         }
     }
     #endif

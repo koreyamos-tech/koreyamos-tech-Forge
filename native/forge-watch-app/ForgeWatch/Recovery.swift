@@ -40,6 +40,40 @@ struct SavedWorkout: Codable {
     var restEnd: Date? = nil, restFor = 0.0, answered: [String] = [], lastRef: String? = nil
     // Heart rate for the phone
     var feedSaves = false, feedLabel = "RIDE HR"
+
+    init() {}
+    // A value this version doesn't find (an update came in the middle of a workout) keeps its default; only the start and the
+    // time it was written must be there. A new value above needs its line here.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        start = try c.decode(Date.self, forKey: .start); at = try c.decode(Date.self, forKey: .at); mode = try c.decode(String.self, forKey: .mode)
+        func g<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
+        g(.v, &v); g(.elapsed, &elapsed); g(.paused, &paused); g(.outdoor, &outdoor); g(.kcal, &kcal); g(.hrSum, &hrSum); g(.hrN, &hrN); g(.hrMax, &hrMax); g(.finishedPlan, &finishedPlan)
+        g(.workout, &workout); g(.cp, &cp); g(.distance, &distance); g(.builderDistance, &builderDistance); g(.strydDistance, &strydDistance); g(.podSpeed, &podSpeed)
+        g(.podTotal, &podTotal); g(.podDist, &podDist); g(.podAt, &podAt); g(.gapSinceBase, &gapSinceBase); g(.strydHealth, &strydHealth); g(.healthDist, &healthDist); g(.healthAt, &healthAt)
+        g(.powerSum, &powerSum); g(.powerN, &powerN); g(.inZone, &inZone); g(.work, &work); g(.under, &under); g(.over, &over); g(.hrStats, &hrStats); g(.pod, &pod)
+        g(.race, &race); g(.marks, &marks); g(.raceMark, &raceMark); g(.raceMarkT, &raceMarkT); g(.raceBest, &raceBest); g(.raceBestAt, &raceBestAt); g(.raceMoveD, &raceMoveD); g(.raceMoveT, &raceMoveT)
+        g(.outOfReach, &outOfReach); g(.raceDoneD, &raceDoneD); g(.raceFinish, &raceFinish); g(.saidReach, &saidReach); g(.saidLast, &saidLast); g(.saidEnd, &saidEnd); g(.saidDone, &saidDone)
+        g(.summary, &summary); g(.autoSaveAt, &autoSaveAt)
+        g(.swim, &swim); g(.pool, &pool); g(.swimIdx, &swimIdx); g(.swimDist, &swimDist); g(.swimStepStartT, &swimStepStartT); g(.swimStepStartDist, &swimStepStartDist)
+        g(.lift, &lift); g(.liftSets, &liftSets); g(.liftIdx, &liftIdx); g(.liftDone, &liftDone); g(.restEnd, &restEnd); g(.restFor, &restFor); g(.answered, &answered); g(.lastRef, &lastRef)
+        g(.feedSaves, &feedSaves); g(.feedLabel, &feedLabel)
+    }
+}
+
+/// One of Apple's running totals over a restart. If it begins again from nothing, what was there before comes on top — and off
+/// again if the old total turns up a moment later.
+struct Carried {
+    var was = 0.0
+    private(set) var add = 0.0
+    private var last: Double?
+    init() {}
+    mutating func total(_ v: Double) -> Double {
+        guard was > 0 else { return v }
+        if let l = last { if add > 0, v - l >= max(15, 0.8 * was) { add = 0 } } else { add = v < 0.5 * was ? was : 0 }
+        last = v
+        return max(was, v + add)
+    }
 }
 
 /// The files. Called from the main thread; the disk work is done one after the other on its own queue.
