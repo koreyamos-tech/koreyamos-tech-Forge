@@ -110,7 +110,7 @@ export default {
         }
         if (url.pathname === '/strava/activities') {
           const days = Math.min(120, +url.searchParams.get('days') || 42);
-          return json(await stravaActivities(env, days));
+          return json(await stravaActivities(env, days, url.searchParams.get('rows') === '1'));
         }
         // app-8: one run's power, heart rate and speed (for Forge's run-CP estimate; the phone does the maths).
         if (url.pathname === '/strava/streams') {
@@ -890,7 +890,8 @@ async function stravaStreams(env, id) {
   return { id, time: j.time?.data || [], watts: j.watts?.data || [], hr: j.heartrate?.data || [], v: j.velocity_smooth?.data || [] };
 }
 
-async function stravaActivities(env, days) {
+// rows: only for an app that knows them (an older one counted a row as a ride).
+async function stravaActivities(env, days, rows = false) {
   const tk = await stravaToken(env);
   const after = Math.floor(Date.now() / 1000 - days * 86400);
   const s = JSON.parse((await env.HEALTH.get('forge:settings')) || '{}');
@@ -902,7 +903,7 @@ async function stravaActivities(env, days) {
     const list = await r.json();
     for (const a of list) {
       const sport = SPORT[a.sport_type || a.type];
-      if (!sport) continue;
+      if (!sport || (sport === 'row' && !rows)) continue;
       const secs = a.moving_time || 0;
       const watts = a.weighted_average_watts || a.average_watts || null;
       const ref = sport === 'run' ? cp : ftp;

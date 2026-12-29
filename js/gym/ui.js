@@ -95,7 +95,8 @@ async function relay(path, body) {
   if (!r.ok) throw new Error(`relay ${r.status}`);
   return r.json();
 }
-async function push() { try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: applyEarly() }); } } catch (e) {} }
+// (A new device reads before it writes: its first push is a pull.)
+async function push() { if (joining('gym')) { await pull(); return; } try { const m = await relay('/forge/gym', state); if (m?.sessions) { state = G.mergeState(state, m); save({ sync: applyEarly() }); } } catch (e) {} }
 // Did the last pull reach the relay (or is there no relay)? Missed-session checks wait for it.
 let pullOkFlag = false;
 export const pullOk = () => pullOkFlag;
@@ -306,6 +307,7 @@ export function goalOnce(goal, flag) {
 
 // Someone's own setup (mix-ui.js): what the lifting is for, and how heavy the very first weights are (Forge only knows body weight then).
 export const START_K = { new: 0.55, some: 0.75, lots: 1 };
+export const goalNow = () => state.prefs.goal;
 export function setLift(goal, lift) {
   if (G.GOALS[goal]) { state.prefs.goal = goal; state.prefs.triGoalSet = true; }
   if (START_K[lift]) {

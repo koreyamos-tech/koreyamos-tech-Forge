@@ -4178,13 +4178,14 @@ function trainFor(kind, quiet = false) {
     if (kind === 'own' && !MX.mixNow() && !gym.planState().mix) { MX.setupSheet(); return; }
     if (!fitMode()) { p.kept = { raceType: raceType(), event: was.event, eventName: was.eventName, goal: was.goal, pace: was.pace }; p.fitFrom = P.mondayOf(P.iso());
       // Back within two weeks: the same block goes on. Later: a new one, still the same kind of training.
-      const f = p.fitKept; if (f && T.isFit(f.raceType)) { if (kind === 'fit') kind = f.raceType; if (f.from && f.left >= P.addDays(P.iso(), -14)) p.fitFrom = f.from; } }
+      const f = p.fitKept; if (f && T.isFit(f.raceType)) { if (kind === 'fit' && f.raceType !== 'own') kind = f.raceType; if (f.from && f.left >= P.addDays(P.iso(), -14)) p.fitFrom = f.from; } }
     p.raceType = kind; p.event = null; p.eventName = ''; p.goal = null; p.pace = null;
   } else {
     if (fitMode()) p.fitKept = { raceType: raceType(), from: p.fitFrom, left: P.iso() };
     const k = p.kept || {}, ahead = k.event && k.event >= P.iso();
     p.raceType = T.RACES[k.raceType] && !T.isFit(k.raceType) ? k.raceType : '703'; p.event = ahead ? k.event : null; p.eventName = ahead ? k.eventName || '' : ''; p.goal = ahead ? k.goal || null : null; p.pace = ahead ? k.pace || null : null; p.kept = null;
   }
+  if (was.raceType === 'own' && p.raceType !== 'own') leaveMix();
   // Notes about sessions moved for the old goal say nothing about the new week.
   const pl = gym.planState(); if (pl.comp?.log?.length) gym.setPlan({ ...pl, comp: { ...pl.comp, log: [] } });
   const done = () => { triCache.at = 0; saveCyc(); raceToPlan(); raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); renderCalendarTab(); };
@@ -4341,18 +4342,26 @@ function ownLook() {
   P.setOwn(on); document.body.classList.toggle('own', on); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
   if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row'), max: on ? settings.maxHr || 180 : 0 }) && settings.relayUrl) loadStrava(true);
 }
+// Leaving it: what the lifting is for and the highest heart rate go back to what they were.
+function leaveMix() {
+  const b = settings.beforeMix; if (!b) return; delete settings.beforeMix;
+  gym.setLift(b.goal, null); if (settings.maxHrAbout) { delete settings.maxHrAbout; if (b.maxHr) settings.maxHr = b.maxHr; else delete settings.maxHr; }
+}
 // A week set up or changed (mix-ui.js setupSheet).
 function applyMix(mix, a) {
   delete settings.setup;
+  // Everything it replaces, for Undo and for the day someone goes back to a race (leaveMix).
+  const before = raceType() === 'own' ? null : { cyc: structuredClone(cyc().plan), plan: gym.planState(), goal: gym.goalNow(), weight: settings.weight, maxHr: settings.maxHr ?? null, had: !!(cyc().plan.event || gym.planState().hitches?.length || allActivities().length) };
+  if (before) settings.beforeMix = { goal: before.goal, maxHr: before.maxHr };
   const pl = gym.planState(), was = raceType(), since = pl.mix?.since || P.mondayOf(P.iso());
   gym.setPlan({ ...pl, mix: { ...mix, since }, modes: { ...pl.modes, home: { ...pl.modes?.home, tonal: a.tonal, gym: a.gym } }, comp: { ...(pl.comp || {}), log: [] } });
-  if (+a.lb >= 80 && +a.lb <= 400) settings.weight = Math.round((+a.lb / 2.20462) * 10) / 10;
+  if (a.lbEdited && +a.lb >= 80 && +a.lb <= 400) settings.weight = Math.round((+a.lb / 2.20462) * 10) / 10;
   if (mix.age && !(settings.maxHr > 0 && !settings.maxHrAbout)) { settings.maxHr = Math.round(208 - 0.7 * mix.age); settings.maxHrAbout = true; }
   gym.setLift({ strength: 'strength', cardio: 'endurance' }[mix.focus] || 'muscle', a.gym ? mix.lift : null);
   if (was !== 'own') trainFor('own', true); else { saveCyc(); checkPlan(); }
   // The first time on a new phone there's no earlier week: nothing of it is shown or made up.
   if (!pl.mix && !allActivities().length) { const { past, comp, ...rest } = gym.planState(); gym.setPlan({ ...rest, since: P.iso() }); }
-  toast('Your week is set');
+  toast('Your week is set', before?.had ? { label: 'Undo', fn: () => { cyc().plan = before.cyc; settings.weight = before.weight; leaveMix(); saveCyc(); gym.setPlan(before.plan); triCache.at = 0; raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); renderCalendarTab(); renderPlanSettings(); toast('Back as it was'); } } : undefined);
   ownLook(); renderToday(); renderCalendarTab(); renderRaceTab(); renderFocus(); renderPlanSettings();
 }
 // ---------------------------------------------------------------- race pacer (js/racepace.js)
@@ -5513,6 +5522,7 @@ MX.init({
   why: (t, p) => whyBlock(t, p), feelButtons, feel: (f) => recordFeel({ ...f, feel: null }), bias: () => T.feedbackBias(fbState()), hr: () => ({ max: settings.maxHr || (hrBounds().max > 180 ? hrBounds().max : 0), about: !!settings.maxHrAbout }),
   acts: () => allActivities(), lb: () => (settings.weight ? Math.round(settings.weight * 2.20462) : ''), redraw: () => { renderToday(); renderHistory(); renderCalendarTab(); renderStrain(); }, apply: applyMix,
   lock: () => { ui.sheetLock = true; },
+  racing: () => (cyc().plan.event && !fitMode() ? T.raceOf(raceType()).short : fitMode() && raceType() !== 'own' ? 'fitness' : ''),
   haveForge: () => { openTab('settings'); setTimeout(() => $('#relay-form')?.scrollIntoView({ block: 'center' }), 60); },
 });
 gym.init({

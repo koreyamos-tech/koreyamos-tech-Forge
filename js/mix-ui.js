@@ -116,7 +116,7 @@ export function setupSheet({ first = false } = {}) {
   const why = () => (!a.cardio.length ? 'Pick at least one kind of cardio.' : 7 - a.off.length < a.days ? `${a.days} training days don’t fit with ${a.off.length} day${a.off.length === 1 ? '' : 's'} always off.` : !a.tonal && !a.gym ? 'Pick what you lift with.' : '');
   const draw = (root) => {
     const bad = why(), y = root.scrollTop, m = bad ? null : M.makeMix(a);
-    root.innerHTML = `<h2>${first ? 'Set up your training' : 'Your training'}</h2><div class="desc">Change any of it later, whenever you like.</div>
+    root.innerHTML = `<h2>${first ? 'Set up your training' : 'Your training'}</h2><div class="desc">${H.racing?.() && !mixNow() ? `Saving this replaces your ${H.esc(H.racing())} plan with a week of your own. Your race is kept, and you can go back to it under Plan.` : 'Change any of it later, whenever you like.'}</div>
       ${first ? '<button class="linkbtn" id="mx-have">I already use Forge on another device</button>' : ''}
       <div class="gym-l">Focus</div>${one('focus', Object.entries(FOCUS))}
       <div class="gym-l">Cardio</div>${many('cardio', Object.entries(CARDIO_NAME))}
@@ -136,7 +136,7 @@ export function setupSheet({ first = false } = {}) {
   H.sheet('', (root) => {
     if (first) H.lock();
     draw(root);
-    root.oninput = (e) => { if (e.target.id === 'mx-age') a.age = e.target.value; if (e.target.id === 'mx-lb') a.lb = e.target.value; };
+    root.oninput = (e) => { if (e.target.id === 'mx-age') a.age = e.target.value; if (e.target.id === 'mx-lb') { a.lb = e.target.value; a.lbEdited = true; } };
     root.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return; const d = b.dataset, num = (v) => (v === 'true' ? true : v === 'false' ? false : /^\d+$/.test(v) ? +v : v);
       if (d.one) a[d.one] = num(d.v); else if (d.many) { const v = num(d.v), l = a[d.many]; a[d.many] = l.includes(v) ? l.filter((x) => x !== v) : [...l, v]; if (d.many === 'cardio') a.cardio = Object.keys(CARDIO_NAME).filter((k) => a.cardio.includes(k)); } else if (d.yes) a[d.yes] = !a[d.yes];
