@@ -20,11 +20,13 @@ export const MI = 1609.344;
 export const SHAPE = [[0.1, 0.985], [0.7, 1], [0.9, 1.005], [1, 1.02]];
 // Three ways to run it (Korey, Dec 29 2026: "Add going for it, steady, and safe options and figure out pacing from those"):
 // how the effort is spread, and the finish time against the best his training says he can do (`time`). Going for it isn't a
-// fast start: that's what costs slower runners the second half. It's goal power from the first step with nothing kept back.
+// fast start: that's what costs slower runners the second half. It's goal power from the first step with nothing kept back. The
+// longer the race, the less there is to gamble with (an empty tank at half way of a marathon costs far more than it can win):
+// `over` = how far past his limit the pacer lets him go on, for as long as he holds it.
 export const WAYS = {
-  go: { time: 0.98, shape: [[0.1, 0.995], [0.8, 1], [1, 1.01]] },
-  steady: { time: 1.005, shape: SHAPE },
-  safe: { time: 1.03, shape: [[0.2, 0.97], [0.5, 0.99], [0.8, 1.01], [1, 1.03]] },
+  go: { time: (d) => (d <= 12000 ? 0.98 : d <= 25000 ? 0.99 : 0.995), over: (d) => (d <= 12000 ? 0.045 : d <= 25000 ? 0.025 : 0), shape: [[0.1, 0.995], [0.8, 1], [1, 1.01]] },
+  steady: { time: () => 1, shape: SHAPE },
+  safe: { time: () => 1.03, shape: [[0.2, 0.97], [0.5, 0.99], [0.8, 1.01], [1, 1.03]] },
 };
 export const shapeOf = (way) => WAYS[way]?.shape || SHAPE;
 // A finish time to the 10 seconds (30 past an hour, a minute past two).
@@ -32,7 +34,7 @@ export const roundTime = (s) => { const k = s >= 7200 ? 60 : s >= 3600 ? 30 : 10
 // Each way's finish time, from what he can hold on the day (gain = how much stronger he's likely to be by then, 0.03 = 3%).
 export function waysFor({ dist, cp, tau = 60, eff }, gain = 0) {
   const best = bestTime(dist, { cp: cp * (1 + gain), tau, eff }); if (!best) return null;
-  return Object.fromEntries(Object.entries(WAYS).map(([k, w]) => [k, roundTime(best * w.time)]));
+  return Object.fromEntries(Object.entries(WAYS).map(([k, w]) => [k, roundTime(best * w.time(dist))]));
 }
 export const BAND = 0.03;            // on target within ± 3%
 const CHASE = 1.04;                  // before the last fifth: at most this much over the plan to win time back
@@ -98,7 +100,7 @@ export function planTime(d, dist, goal, sh = SHAPE) {
 export class RacePacer {
   // steady = a practice at race pace: it keeps to the plan and never empties the tank.
   constructor({ dist, goal, eff, cp, tau = 60, hrMax = 0, steady = false, way = null }) {
-    Object.assign(this, { dist, goal, eff0: eff, cp, tau, hrMax, steady, way, sh: shapeOf(way) });
+    Object.assign(this, { dist, goal, eff0: eff, cp, tau, hrMax, steady, over: WAYS[way]?.over?.(dist) || 0, sh: shapeOf(way) });
     // Ahead of the plan: from here on what's left may be used (later the longer the race).
     this.open = dist <= 12000 ? 0.6 : dist <= 25000 ? 0.7 : 0.8;
     this.blind = 0; this.dWas = 0;                                       // metres covered while the pod was gone (no power for them)
@@ -145,9 +147,9 @@ export class RacePacer {
     const need = clock > 1 ? (left / clock / eff) * shapeAt(x, this.sh) * restNorm(x, this.sh) : Infinity;
     const can = this.hold(left / (eff * this.cpHeld));
     // A stretch goal gets its chance: up to 2.5% over what Forge thinks he can hold for the first 40%, unless today says no.
-    // (Going for it: the goal's power all the way, up to 4.5% over, for as long as he holds it. The first time he can't, it's as
-    // for the others.)
-    const top = this.drops ? can : this.way === 'go' ? Math.max(can * 1.025, Math.min(plan, can * 1.045)) : x < 0.4 ? can * 1.025 : can;
+    // (Going for it: the goal's power all the way, a little over what he should be able to hold (WAYS.go.over), for as long as he
+    // holds it. The first time he can't, it's as for the others.)
+    const top = this.drops ? can : this.over ? Math.max(can * 1.025, Math.min(plan, can * (1 + this.over))) : x < 0.4 ? can * 1.025 : can;
     let aim;
     const run = this.mean(120, 0.8 * this.target, 60), blind = !this.recent.length;
     if (this.steady) aim = Math.min(plan, top);

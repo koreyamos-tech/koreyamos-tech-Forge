@@ -4023,7 +4023,7 @@ function aheadNow(now = true) {
   const end = fitMode() ? P.addDays(cyc().plan.fitFrom || P.mondayOf(P.iso()), blockNow().n * T.BLOCK_WEEKS * 7 - 1) : cyc().plan.event, today = P.iso();
   if (!end || end <= today) return null;
   const acts = allActivities().filter((a) => a.sport === 'bike' || a.sport === 'run' || a.sport === 'swim'), pl = gym.planState();
-  const key = [today, end, raceType(), acts.length, acts[0]?.startedAt, settings.cp, settings.ftp, cyc().plan.goal, cyc().plan.pace, settings.location, swimState().level, fbState().length, gym.allSessions().length, JSON.stringify({ ...pl, comp: 0 })].join('|');
+  const sp = raceSpec(), key = [today, end, raceType(), sp?.eff?.toFixed(6), sp?.tau, pushSetting(), acts.length, acts[0]?.startedAt, settings.cp, settings.ftp, cyc().plan.goal, cyc().plan.pace, settings.location, swimState().level, fbState().length, gym.allSessions().length, JSON.stringify({ ...pl, comp: 0 })].join('|');
   if (aheadCache.key === key) return aheadCache.v;
   if (!now) { clearTimeout(aheadT); aheadT = setTimeout(() => { if (session) return; aheadNow(); renderFocus(); }, 400); return null; }
   let v = null;
@@ -4036,15 +4036,16 @@ function lookAheadNow(acts, pl, end, today) {
   const items = P.itemsIn(pl, today, F ? end : P.addDays(end, -1), settings.location).filter((i) => !done.has(i.id));
   const opts = (d) => ({ ftp: settings.ftp, cp: settings.cp, raceDate: F ? null : end, raceType: raceType(), swimLevel: swimState().level, bias, toGo: F ? Math.max(0.1, T.blockAt(cyc().plan.fitFrom || P.mondayOf(today), d).toGo) : null });
   // One of each kind is worked out, not every session of the coming months.
-  const phase = (d) => (F ? '' : T.phaseFor((P.dayNum(end) - P.dayNum(d)) / 7, raceType())), nextIn = {}, short = (d) => ['taper', 'race'].includes(phase(d));
+  const phase = (d) => (F ? '' : T.phaseFor((P.dayNum(end) - P.dayNum(d)) / 7, raceType())), short = (d) => ['taper', 'race'].includes(phase(d));
   const mins = new Map(), loads = new Map(), kind = (i) => [i.kind, i.role || i.focus || '', i.kind === 'gym' || i.kind === 'tonal' ? '' : i.ref, short(i.date) ? phase(i.date) : ''].join('|');
   // The taper's sessions as they'll be then (shorter), not as they'd be today.
-  const thenW = (i) => { const f = phase(i.date); nextIn[f] ||= T.analyze(acts, { ...opts(i.date), now: Date.parse(i.date + 'T12:00:00') }).next; return T.resolve(i.ref, { ...triOpts(), ramp: T.rampOf((P.dayNum(end) - P.dayNum(i.date)) / 7, raceType()), next: nextIn[f] }); };
+  const thenW = (i, next) => T.resolve(i.ref, { ...triOpts(), ramp: T.rampOf((P.dayNum(end) - P.dayNum(i.date)) / 7, raceType()), next });
   const minutesOf = (i) => { const k = kind(i); if (!mins.has(k)) { let m = 0; try { const w = workoutById(i.ref); m = i.kind === 'swim' ? w?.minutes || 0 : w ? compile(w, 1).total / 60 : 0; } catch (e) { m = 0; } mins.set(k, m); } return mins.get(k); };
-  const loadOf = (i) => { const k = kind(i); if (!loads.has(k)) { let L = 40; try { const w = short(i.date) && String(i.ref || '').startsWith('tri:') && i.kind !== 'swim' ? thenW(i) : null; L = w ? plannedLoad(w, refFor(w.sport)).TSS : itemLoad(i); if ((i.kind === 'gym' || i.kind === 'tonal') && phase(i.date) === 'race') L *= 0.65; } catch (e) { L = 40; } loads.set(k, L); } return loads.get(k); };      // (race week lifts less: fewer sets)
+  const loadOf = (i, next = null) => { const k = kind(i); if (!loads.has(k)) { let L = 40; try { const w = next && short(i.date) && String(i.ref || '').startsWith('tri:') && i.kind !== 'swim' ? thenW(i, next) : null; L = w ? plannedLoad(w, refFor(w.sport)).TSS : itemLoad(i); if ((i.kind === 'gym' || i.kind === 'tonal') && phase(i.date) === 'race') L *= 0.65; } catch (e) { L = 40; } loads.set(k, L); } return loads.get(k); };      // (race week lifts less: fewer sets)
   const now = Date.now(), pm = PGM.pmc(PGM.mergeKept(settings.pgKeep?.loads, dailyLoads(200), { cutoff: now - 40 * 864e5, period: 'day', now }).all, { days: 43, now }), y = pm.at(-2), t = pm.at(-1);
   const v = AH.lookAhead({ acts, items, type: raceType(), end, today, opts, minutesOf, loadOf, fit: y?.ctl ? { ctl: y.ctl, atl: y.atl } : null, loadToday: t?.load || 0, cap: (sim, at) => { const c = GD.longRunCap(sim, at, { push: pushSetting() }); return c && !c.warn ? c.min : null; }, race: spec && !spec.need ? spec : { cp: settings.cp } });
-  return v && { ...v, F, end, past: pm.slice(0, -1).map((x) => ({ date: x.date, ctl: x.ctl })), likely: spec?.ways?.steady || null, way: spec?.way || null, short: T.raceOf(raceType()).short };
+  // One likely time everywhere: rounded, and today's own once there's no training left to gain from.
+  return v && { ...v, likely: v.time ? (v.weeks > 0.5 ? RPC.roundTime(v.time.mid) : Math.round(v.time.now)) : null, F, end, past: pm.slice(0, -1).map((x) => ({ date: x.date, ctl: x.ctl })), way: spec?.way || null, short: T.raceOf(raceType()).short };
 }
 // About: a finish time months ahead isn't known to the second.
 const aboutTime = (s) => { const k = s >= 2 * 3600 ? 60 : s >= 3600 ? 30 : 10; return fmtRace(Math.round(s / k) * k); };
@@ -4059,14 +4060,14 @@ function aheadHTML() {
   const parts = (r) => (v.legs.length > 1 ? v.legs.map((k) => `${k} ${r[k]}%`).join(', ') : '');
   const g = v.gap, own = v.own && !v.same && !v.resting, gap = own && g ? `<p class="ah-p"><b>What would help most:</b> ${g.k === 'often' ? `${LEG[g.sport][0]} ${g.goal}× a week. At your rate it’s ${wk(g.v)}×.` : `the long ${LEG[g.sport][0]}. At your rate it gets to ${long(g.sport, g.v)}, the ${v.F ? 'block' : 'race'} asks for ${long(g.sport, g.goal)}.`}</p>` : '';
   const num = (n, k, e) => `<div><b>${n}</b><span>${k}</span><em>${e}</em></div>`, t = v.time, f = v.fitness, c = v.cp, up = f ? Math.round(f.then) - Math.round(f.now) : 0;
-  const nums = [t ? num(fmtRace(v.likely || Math.round(t.mid)), `${esc(v.short)}, likely`, v.weeks > 0.5 ? `${aboutTime(t.fast)} to ${aboutTime(t.slow)}` : 'what you have now') : v.F && c ? num(`${c.mid} W`, 'Run power (CP)', `${c.low} to ${c.high} W, ${c.now} now`) : '',
+  const nums = [t ? num(fmtRace(v.likely), `${esc(v.short)}, likely`, v.weeks > 0.5 ? `${aboutTime(t.fast)} to ${aboutTime(t.slow)}` : 'what you have now') : v.F && c ? num(`${c.mid} W`, 'Run power (CP)', `${c.low} to ${c.high} W, ${c.now} now`) : '',
     f ? num(Math.round(f.then), 'Fitness', up > 0 ? `up ${up} from now` : up < 0 ? `down ${-up} from now` : 'as now') : '', f && !v.F ? num(`${f.fresh > 0 ? '+' : f.fresh < 0 ? '−' : ''}${Math.abs(Math.round(f.fresh))}`, 'Freshness', FRESH(f.fresh)) : ''].filter(Boolean).join('');
   const w = v.goal && !v.way && GOAL_THEN[v.goal.then.verdict], goal = w ? `<div class="rp-say" style="--c:${w[0]}"><b>${fmtRace(v.goal.t)}: ${w[1].toLowerCase()}</b><div class="sub">It takes ${v.goal.then.need} W for the race. You can hold about ${v.goal.now.can} W that long now, likely ${v.goal.then.can} W by then${v.goal.then.verdict === 'out' && v.goal.best.verdict !== 'out' ? ', a little more if everything goes well' : ''}.</div></div>` : '';
   const steps = v.resting ? [] : [...v.steps.flatMap((s) => [s.by ? [LEG[s.sport][2], `${s.was ? `${long(s.sport, s.was)} now` : 'none yet'}, ${long(s.sport, s.top)} by ${day(s.by)}`] : s.was >= s.goal ? [LEG[s.sport][2], `${long(s.sport, s.was)}, long enough already`] : null,
     s.wkPlan > s.wk + 0.2 ? [`${LEG[s.sport][1]} a week`, `${s.wk ? `${wk(s.wk)} now` : 'none now'}, ${Math.round(s.wkPlan * 2) / 2} with the plan`] : null]).filter(Boolean), ...(v.hard ? [['Hard sessions', `${v.hard} to go`]] : [])];
   return `<div class="ahead"><div class="fc-title">${v.F ? 'By the end of this block' : 'How ready you’ll be on race day'}</div>
-    ${v.resting ? `${row('Race-ready', v.plan.overall, parts(v.plan))}<p class="ah-p">The training is in. From here rest makes you faster, more work doesn’t.</p>` : `${row('If you do the plan', v.plan.overall, parts(v.plan))}${own ? row('Training like the last 4 weeks', v.own.overall, parts(v.own), 'own') : v.same ? '<p class="ah-p">You’re training the way the plan asks. Keep it going.</p>' : ''}${gap}`}
-    <div class="fit-nums ah-n">${nums}</div>${goal}
+    ${v.resting ? `${row('Race-ready', v.plan.overall, parts(v.plan))}<p class="ah-p">The training is in. From here rest makes you faster, more work doesn’t.</p>` : `${row('If you do the plan', v.plan.overall, parts(v.plan))}${own ? row('Training like the last 4 weeks', v.own.overall, [parts(v.own), t ? `about ${aboutTime(t.own)} for the ${esc(v.short)}` : ''].filter(Boolean).join(', '), 'own') : ''}${v.late ? '<p class="ah-p">Too close to race day to change much. Do what’s left of the plan and rest.</p>' : v.same ? '<p class="ah-p">You’re training the way the plan asks. Keep it going.</p>' : ''}${gap}`}
+    <div class="gym-l">${v.F ? 'By then' : 'On the day'}${v.resting ? '' : ', if you do the plan'}</div><div class="fit-nums ah-n">${nums}</div>${goal}
     ${steps.length ? `<div class="gym-l">What gets you there</div><dl class="ah-l">${steps.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>` : ''}
     ${v.line && v.line.length > 7 ? `<div class="gym-l">Fitness until ${v.F ? 'the end of the block' : 'race day'}</div><div id="ahead-chart"></div>` : ''}
     <details class="ah-how"><summary class="meta">How this is worked out</summary><p class="fine">Forge plays your plan forward, session by session, on top of what you’ve really done, then checks it against what ${v.F ? 'the end of the block' : 'race day'} asks for. The second number does the same at the rate you trained the last 4 weeks. It changes as you train, skip days or change the plan.${t ? ' The time is an estimate: runners like you got about 3 to 6% faster over 10K in 10 to 12 weeks of training, some hardly at all, some 9%. Heat, hills, sleep and a bad day aren’t in it.' : ''}</p></details></div>`;
@@ -4315,13 +4316,15 @@ function raceSpec() {
   // race day (ahead.js); a time he typed himself stays as it is.
   const gain = p.event && p.event > P.iso() ? AH.gainOf(P.dayNum(AH.peakOf(p.event, raceType())) - P.dayNum(P.iso()) > 0 ? (P.dayNum(AH.peakOf(p.event, raceType())) - P.dayNum(P.iso())) / 7 : 0).mid : 0, ways = RPC.waysFor(s, gain), way = RPC.WAYS[p.pace] ? p.pace : null;
   const goal = way ? ways[way] : p.goal >= best * 0.6 && p.goal <= best * 2.5 ? p.goal : null;
-  return { ways, way, gain, name: p.eventName || RT.label, short: RT.short, dist, goal, date: p.event || null, unit: p.unit === 'km' ? 1000 : RPC.MI, cp: settings.cp, tau: st.tau || 60, hrMax: hrBounds().max, ...e };
+  // At today's fitness: what a practice at race pace is run at (never quicker than he can race today).
+  const nowT = Math.round(way ? RPC.waysFor(s, 0)[way] : Math.max(goal || 0, best));
+  return { nowT, ways, way, gain, name: p.eventName || RT.label, short: RT.short, dist, goal, date: p.event || null, unit: p.unit === 'km' ? 1000 : RPC.MI, cp: settings.cp, tau: st.tau || 60, hrMax: hrBounds().max, ...e };
 }
-const raceForWatch = (r) => ({ name: r.name, dist: r.dist, goal: r.goal, eff: +r.eff.toFixed(6), cp: r.cp, tau: r.tau, hrMax: r.hrMax || null, date: r.date, unit: r.unit, ...(r.way ? { way: r.way } : {}) });
+const raceForWatch = (r) => ({ name: r.name, dist: r.dist, goal: r.goal, eff: +r.eff.toFixed(6), cp: r.cp, tau: r.tau, hrMax: r.hrMax || null, date: r.date, unit: r.unit, ...(r.way ? { way: r.way } : {}), today: r.nowT, at: Date.now() - (Date.now() % 36e5) });      // (`at` to the hour: the context isn't sent again for every minute)
 // Korey: "Add going for it, steady, and safe options and figure out pacing from those" (racepace.js WAYS: how each spreads the effort).
 const WAY_SAY = {
-  go: { name: 'Going for it', say: 'Goal power from the first step, nothing kept back. Your best day, if everything goes right.', segs: ['straight onto goal power, not over it', 'hold it when it starts to hurt', 'everything that’s left'] },
-  steady: { name: 'Steady', say: 'Even effort all the way. What your training should give you.', segs: ['hold back, let people go', 'steady, the same effort up and down hills', 'hold it, this is where it’s won', 'everything that’s left'] },
+  go: { name: 'Going for it', say: 'Goal power from the first step, nothing kept back. Your best day if it goes right, a hard last part if it doesn’t.', segs: ['straight onto goal power, not over it', 'hold it when it starts to hurt', 'everything that’s left'] },
+  steady: { name: 'Steady', say: 'Near even effort, a touch held back at the start. What your training should give you.', segs: ['hold back, let people go', 'steady, the same effort up and down hills', 'hold it, this is where it’s won', 'everything that’s left'] },
   safe: { name: 'Safe', say: 'Start easy, get quicker in every part, finish strong.', segs: ['easy on purpose, it should feel slow', 'settle in, breathing under control', 'a little quicker, pass people', 'finish strong, you have it'] },
 };
 const GOAL_SAY = {
@@ -4351,7 +4354,7 @@ function racePacerCard() {
   const does = (k, i, n) => (WAY_SAY[k || 'steady'].segs.length === n ? WAY_SAY[k || 'steady'].segs[i] : '');
   return `<div class="card" id="race-pacer">
     <div class="fc-head"><span class="fc-title">How will you run it?</span><span class="meta">paced live on your watch</span></div>
-    <p class="fc-para">Your training says about <b>${fmtRace(best)}</b> for the ${esc(r.short)} right now: ${pace(best)} a mile at ${Math.round(r.dist / best / r.eff)} W.${r.gain > 0.004 ? ` With the plan you should be about ${Math.round(r.gain * 100) || 1}% stronger by race day, and that’s what these are built on. They move as your run power does.` : ''}</p>
+    <p class="fc-para">Your training says about <b>${fmtRace(best)}</b> for the ${esc(r.short)} right now: ${paceV(r.dist / best)} ${per} at ${Math.round(r.dist / best / r.eff)} W.${r.gain > 0.004 ? ` With the plan you should be about ${Math.round(r.gain * 100) || 1}% stronger by race day, and that’s what these are built on. They get quicker as your run power goes up, and slower toward race day if it doesn’t.` : ''}</p>
     <div class="rp-ways" id="race-ways" role="radiogroup" aria-label="How to run the race">${Object.entries(WAY_SAY).map(([k, w]) => `<button class="rp-way ${r.way === k ? 'on' : ''}" role="radio" aria-checked="${r.way === k}" data-way="${k}"><span><b>${w.name}</b><em>${w.say}</em></span><span class="rp-t"><b>${fmtRace(r.ways[k])}</b><em>${paceV(r.dist / r.ways[k])} ${per}, ${Math.round(r.dist / r.ways[k] / r.eff)} W</em></span></button>`).join('')}</div>
     ${r.from === 'reps' && r.rep ? `<p class="fine">From ${r.n} race-pace intervals, like ${new Date(r.rep.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}: ${r.rep.p} W at ${fmtPace(r.rep.v)} a mile${r.rep.hr ? `, heart rate ${r.rep.hr}` : ''}.${room && room.room >= RP.ROOM ? ` Your heart rate there was about ${room.room} beats lower than I’d expect at that effort, so you may be faster than this. A CP test on fresh legs would tell.` : ''}</p>` : '<p class="fine">It gets sharper as you do race-pace runs with the Stryd.</p>'}
     <label class="field"><span>Or your own time</span><input id="race-goal" inputmode="numeric" value="${r.goal && !r.way ? fmtRace(r.goal) : ''}" placeholder="${fmtRace(r.ways.steady)}"></label>
@@ -4510,7 +4513,7 @@ const raceName = () => cyc().plan.eventName || T.raceOf(raceType()).label;
 function raceCard() {
   const run = runWeek(gym.planState()), r = raceSpec();
   return `<div class="slot plain"><span class="sl-n">★</span><span><span class="name">${esc(raceName())}</span><span class="kind">Race day. Nothing else is planned today.</span></span></div>
-    <div class="note">${run ? 'Warm up 10–15 min easy with 3 or 4 short pick-ups, start a touch slower than you want to, then race.' : 'A short, easy warm-up, start a touch slower than you want to, then race.'}${r?.goal ? ` Goal <b>${fmtRace(r.goal)}</b>: start Race pacer on your watch.` : ''}</div>`;
+    <div class="note">${run ? `Warm up 10–15 min easy with 3 or 4 short pick-ups, ${r?.way === 'go' ? 'go straight onto goal power, not over it' : 'start a touch slower than you want to, then race'}.` : 'A short, easy warm-up, start a touch slower than you want to, then race.'}${r?.goal ? ` Goal <b>${fmtRace(r.goal)}</b>: start Race pacer on your watch.` : ''}</div>`;
 }
 // `eased`: what the hard-session guard did to today's key run ('easy' | 'notch'); toRace: days to the race.
 function todayPlanLine(rd, { eased = null, toRace = null } = {}) {

@@ -83,8 +83,9 @@ export function lookAhead({ acts, items, type, end, today, opts, minutesOf, load
   const own = share ? judge(playForward(acts, train, { opts, minutesOf, share, cap }).sim) : null;
   const weeks = Math.max(0, between(today, peak)) / 7, done = share?.run ?? 1, now = T.analyze(acts, { ...opts(today), now: noon(today) + 11 * 36e5 });
   const out = { days, peak, weeks, legs, resting: peak <= today, plan: P.ready, own: own?.ready || null, share, targets: P.targets };
-  // Doing (nearly) what the plan asks: one number says it.
-  out.same = !!own && own.ready.overall >= P.ready.overall - 3;
+  // Doing (nearly) what the plan asks: one number says it. (Close to the race both numbers meet whatever he does: `late`.)
+  const near = !!own && own.ready.overall >= P.ready.overall - 3;
+  out.same = near && legs.every((s) => (share[s] ?? 1) >= 0.9); out.late = near && !out.same;
   // What gets him there: the long session's way up, and sessions a week.
   out.steps = legs.map((s) => {
     const goal = s === 'swim' ? P.targets.swim.long : P.targets[s].long, was = s === 'swim' ? now.disc.swim.longM : now.disc[s].longMin, l = plan.long[s], top = Math.min(goal, l.reduce((m, x) => Math.max(m, x.v), was)), hit = l.find((x) => x.v >= top);
@@ -92,14 +93,16 @@ export function lookAhead({ acts, items, type, end, today, opts, minutesOf, load
   });
   out.hard = train.filter((i) => ['runI', 'runQ', 'Q'].includes(i.role) || i.quality).length;
   // At his own rate, what's missing most on the day: the part of the score lost to it.
-  if (own && !out.same) {
+  if (own && !near) {
     const gaps = legs.flatMap((s) => { const d = own.disc[s], t = own.targets[s], w = (own.ready[s] == null ? 0 : { swim: 0.15, bike: 0.5, run: 0.35 }[s]); return [{ sport: s, k: 'often', v: d.perWk, goal: t.n, lost: w * (1 - Math.min(1, d.perWk / t.n)) }, { sport: s, k: 'long', v: s === 'swim' ? d.longM : d.longMin, goal: t.long, lost: w * (1 - Math.min(1, (s === 'swim' ? d.longM : d.longMin) / t.long)) }]; }).sort((a, b) => b.lost - a.lost);
     out.gap = gaps[0].lost > 0.01 ? gaps[0] : null;
   }
   if (fit) {
     // A long session's load goes by how long it will be by then.
     const grown = (i) => { const x = { runL: 'run', L: 'bike' }[i.role], v = x && plan.long[x].find((z) => z.date === i.date)?.v, m = v && minutesOf(i); return m ? clamp(v / m, 0.4, 3) : 1; };
-    const loads = {}; for (const i of items) loads[i.date] = (loads[i.date] || 0) + loadOf(i) * grown(i);
+    // From the taper on, sessions as they'll be then: their length goes by the training he'll have done.
+    const nx = {}, then = (d) => { if (d < at) return null; const k = T.phaseFor(between(d, end) / 7, type); return (nx[k] ||= T.analyze(plan.sim, { ...opts(d), now: noon(d) }).next); };
+    const loads = {}; for (const i of items) loads[i.date] = (loads[i.date] || 0) + loadOf(i, T.isFit(type) ? null : then(i.date)) * grown(i);
     loads[today] = Math.max(loads[today] || 0, loadToday);
     out.line = carryOn(fit, loads, today, end); const last = out.line.at(-1), top = out.line.reduce((m, x) => Math.max(m, x.ctl), 0);
     out.fitness = { now: fit.ctl, then: last.ctl, top, fresh: last.tsb };

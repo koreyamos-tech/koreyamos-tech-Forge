@@ -14,6 +14,9 @@ struct RacePlan: Codable, Hashable {
     var unit: Double? = nil   // the course's markers: 1609.344 (miles) or 1000 (km)
     var rehearsal: Bool? = nil
     var way: String? = nil    // go | steady | safe: how the effort is spread (nil = steady)
+    var today: Double? = nil  // the same race at today's fitness, seconds: what a practice is run at (goal looks ahead to race day)
+    var at: Double? = nil     // when the phone made this, ms
+    var old: Bool { at.map { Date().timeIntervalSince1970 * 1000 - $0 > 7 * 864e5 } ?? false }
 }
 
 struct PacerOut {
@@ -66,7 +69,7 @@ final class RacePacer {
         return t * goal
     }
 
-    let dist: Double, goal: Double, eff0: Double, cp: Double, tau: Double, hrMax: Double, steady: Bool, open: Double, sh: Shape, goAll: Bool
+    let dist: Double, goal: Double, eff0: Double, cp: Double, tau: Double, hrMax: Double, steady: Bool, open: Double, sh: Shape, over: Double
     private(set) var raw = 0.0, scale = 1.0, baseRaw = 0.0, base = 0.0
     private(set) var t = 0.0
     private var work = 0.0, workT = 0.0, w: Double
@@ -79,7 +82,7 @@ final class RacePacer {
     private var drops = 0, dropAt = -1e9
 
     init(dist: Double, goal: Double, eff: Double, cp: Double, tau: Double = 60, hrMax: Double = 0, steady: Bool = false, way: String? = nil) {
-        sh = Self.shapeOf(way); goAll = way == "go"
+        sh = Self.shapeOf(way); over = way != "go" || dist > 25000 ? 0 : dist <= 12000 ? 0.045 : 0.025      // WAYS.go.over
         self.dist = dist; self.goal = goal; eff0 = eff; self.cp = cp; self.tau = tau; self.hrMax = hrMax; self.steady = steady
         open = dist <= 12000 ? 0.6 : dist <= 25000 ? 0.7 : 0.8
         w = tau * cp
@@ -126,7 +129,7 @@ final class RacePacer {
         let plan = planW(x), clock = goal - t
         let need = clock > 1 ? (left / clock / eff) * Self.shapeAt(x, sh) * Self.restNorm(x, sh) : Double.infinity
         let can = hold(left / (eff * cpHeld))
-        let top = drops > 0 ? can : goAll ? max(can * 1.025, min(plan, can * 1.045)) : x < 0.4 ? can * 1.025 : can
+        let top = drops > 0 ? can : over > 0 ? max(can * 1.025, min(plan, can * (1 + over))) : x < 0.4 ? can * 1.025 : can
         var aim: Double
         let run = mean(120, 0.8 * target, 60), noPower = recent.isEmpty
         if steady { aim = min(plan, top) }

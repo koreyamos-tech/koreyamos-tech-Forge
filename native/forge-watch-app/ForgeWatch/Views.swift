@@ -337,9 +337,10 @@ struct RaceStart: View {
                 Text(race.name).font(.headline)
                 if let way = ["go": "Going for it", "steady": "Steady", "safe": "Safe"][race.way ?? ""] { Text(way).font(.callout.weight(.semibold)).foregroundStyle(ice) }
                 Text("Goal \(fmtTime(race.goal)) · \(fmtPace(race.dist / race.goal)) /mi · about \(watts) W").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                if race.old { Text("More than a week old. Open Forge on your iPhone first, so it knows how fit you are now.").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.orange) }
                 StrydRow().padding(.vertical, 2)
                 Button { wm.startRun(nil, outdoor: true, race: race) } label: { Label("Race", systemImage: "flag.checkered") }.buttonStyle(IceButton())
-                Text("Practice 2 miles at race pace").font(.caption2).foregroundStyle(.secondary)
+                Text(race.today == nil ? "Practice 2 miles at race pace" : "Practice 2 miles at today’s race pace").font(.caption2).foregroundStyle(.secondary)
                 HStack {
                     Button { wm.startRun(nil, outdoor: false, race: practice) } label: { Image(systemName: "figure.run.treadmill") }.accessibilityLabel("Practice on the treadmill")
                     Button { wm.startRun(nil, outdoor: true, race: practice) } label: { Image(systemName: "figure.run") }.accessibilityLabel("Practice outside")
@@ -352,7 +353,7 @@ struct RaceStart: View {
     }
     var practice: RacePlan {
         let d = 2 * 1609.344
-        return RacePlan(name: "\(race.name) pace practice", dist: d, goal: race.goal * d / race.dist, eff: race.eff, cp: race.cp, tau: race.tau, hrMax: race.hrMax, date: nil, unit: 1609.344, rehearsal: true)
+        return RacePlan(name: "\(race.name) pace practice", dist: d, goal: (race.today ?? race.goal) * d / race.dist, eff: race.eff, cp: race.cp, tau: race.tau, hrMax: race.hrMax, date: nil, unit: 1609.344, rehearsal: true)
     }
 }
 

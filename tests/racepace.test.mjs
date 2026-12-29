@@ -12,7 +12,7 @@ const K = 10000, CP = 212, EFF = 0.01167;   // Korey's Dec 2026 numbers: 209 W a
 function race({ dist = 10000, goal, cp = CP, tau = 60, eff = EFF, tcp = cp, teff = eff, hill = 0, long = 0, marks = 0, fast = 0, gap = 0, hr = null, hrMax = 0, slow = null, steady = false, nopod = false, own = null, way = null }) {
   const K = dist, P = new RacePacer({ dist: K, goal, eff, cp, tau, hrMax, steady, way }), full = tau * tcp, held = tcp * fractionFor(bestTime(K, { cp: tcp, tau, eff: teff }));
   let w = full, empty = false, d = 0, raw = 0, t = 0, o = { target: P.target }, pw = o.target, mk = 1, lo = 1e9, hi = 0, jump = 0, blown = 0, was = null, out = false; const states = {}, projs = [];
-  while (d < K && t < 3 * 3600) {
+  while (d < K && t < (dist > 25000 ? 9 : 3) * 3600) {
     t++; let aim = o.target; if (d / K < fast) aim *= 1.07; pw += (aim - pw) / 8;
     let p = pw * (1 + 0.03 * gauss());
     if (own) p = own; if (slow && t > slow[0] && t <= slow[0] + slow[1]) { p = slow[2]; pw = Math.max(p, 60); }      // a walk, a descent, a stop
@@ -78,7 +78,7 @@ ok(!bad, `120 random race days: always within 3.5% of the goal or of what was po
 // ---------------------------------------------------------------- going for it, steady, safe
 {
   const s = { dist: K, cp: CP, tau: 60, eff: EFF }, now = waysFor(s), then = waysFor(s, 0.03), best = bestTime(K, s);
-  ok(now.go < now.steady && now.steady < now.safe && Math.abs(now.steady / best - 1.005) < 0.004 && now.go > best * 0.97, `three finish times from what he can hold: ${f(now.go)}, ${f(now.steady)}, ${f(now.safe)}`);
+  ok(now.go < now.steady && now.steady < now.safe && Math.abs(now.steady / best - 1) < 0.004 && now.go > best * 0.97, `three finish times from what he can hold: ${f(now.go)}, ${f(now.steady)}, ${f(now.safe)}`);
   ok(Object.keys(now).every((k) => then[k] < now[k] * 0.98), 'stronger by race day: all three are quicker');
   for (const [k, goal] of Object.entries(now)) {
     const p = planOf({ ...s, goal, way: k }), sum = p.splits.reduce((t, x) => t + x.lap, 0), time = p.segs.reduce((t, x) => t + (x.to - x.from) / x.v, 0);
@@ -94,6 +94,8 @@ ok(!bad, `120 random race days: always within 3.5% of the goal or of what was po
   // Going for it on a day he can (2.5% more than Forge thinks): he gets it. On an ordinary day: it costs little against steady. On a bad one it lets go of the goal.
   const good = race({ goal: now.go, way: 'go', tcp: CP * 1.03 }), usual = race({ goal: now.go, way: 'go' }), st = race({ goal: now.steady, way: 'steady' }), poor = race({ goal: now.go, way: 'go', tcp: CP * 0.95 }), poorS = race({ goal: now.steady, way: 'steady', tcp: CP * 0.95 });
   ok(good.t <= now.go * 1.006, `going for it on a good day: ${f(good.t)} for ${f(now.go)}`); ok(usual.t < st.t * 1.015, `on an ordinary day ${f(usual.t)}, steady gives ${f(st.t)}`); ok(poor.t < poorS.t * 1.03, `on a bad day ${f(poor.t)}, steady gives ${f(poorS.t)}`);
+  // The longer the race, the smaller the gamble: a runner who empties the tank and fades loses little against steady.
+  for (const [n, dist, lim] of [['5K', 5000, 1.03], ['half', 21097.5, 1.03], ['marathon', 42195, 1.03]]) { const w2 = waysFor({ dist, cp: CP, tau: 60, eff: EFF }), g = race({ dist, goal: w2.go, way: 'go' }), t2 = race({ dist, goal: w2.steady, way: 'steady' }), h = race({ dist, goal: w2.go, way: 'go', teff: EFF * 0.97 }), h2 = race({ dist, goal: w2.steady, way: 'steady', teff: EFF * 0.97 }); ok(g.t < t2.t * lim && h.t < h2.t * lim, `${n}: going for it ${f(g.t)}, steady ${f(t2.t)}; on a slow course ${f(h.t)} and ${f(h2.t)}`); }
   const same = [new RacePacer({ ...s, goal: 4140 }), new RacePacer({ ...s, goal: 4140, way: 'steady' }), new RacePacer({ ...s, goal: 4140, way: 'nonsense' })]; let eq = true; for (let t = 1; t < 3000; t++) { const o = same.map((P) => P.tick({ t, raw: t * 2.4, p: 205 }).target); if (new Set(o).size > 1) eq = false; } ok(eq, 'steady is the pacing there was; without a way, the same');
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
