@@ -8,10 +8,12 @@
 
 import { resolveRun } from './runs.js';
 import { LIFT } from './runpush.js';
-import { FEEL_SCORE, voteOf } from './howwent.js';
+import { FEEL_SCORE, voteOf, numbersOf } from './howwent.js';
 
 const DAY = 864e5, MIN = 60;
 export const RACE = { swim: 1900, bike: 90000, run: 21097 };
+// Whole days from today to a date (0 = today): the plan's phase changes at midnight, not at noon.
+export const daysTo = (iso, now = Date.now()) => { const n = new Date(now); return Math.round((Date.parse(iso + 'T12:00:00') - new Date(n.getFullYear(), n.getMonth(), n.getDate(), 12).getTime()) / DAY); };
 export const WINDOW_DAYS = 42;      // frequency and volume
 export const LONG_DAYS = 56;        // longest session
 export const BRICK_GAP_MIN = 60;    // a run that starts within an hour of the ride ending counts (time to change and set up the treadmill)
@@ -158,7 +160,7 @@ export function analyze(acts, { ftp = 200, cp = 250, raceDate = null, raceName =
   const recent = acts.filter((a) => a.startedAt >= since && a.startedAt <= now);
   const longWin = acts.filter((a) => a.startedAt >= longSince && a.startedAt <= now);
   // A race more than a day past counts as no race date (base), not as race week for ever.
-  const wk0 = raceDate ? (Date.parse(raceDate + 'T12:00:00') - now) / (7 * DAY) : null, weeksToGo = F ? toGo : wk0 != null && wk0 < -1 / 7 ? null : wk0;   // no race: weeks left in the 12-week block
+  const wk0 = raceDate ? daysTo(raceDate, now) / 7 : null, weeksToGo = F ? toGo : wk0 != null && wk0 < 0 ? null : wk0;   // no race: weeks left in the 12-week block
   const phase = phaseFor(weeksToGo == null ? null : weeksToGo, raceType);
   const T = targetsFor(raceType, phase), ramp = rampOf(weeksToGo, raceType);
 
@@ -448,6 +450,9 @@ export function resolve(id, opts = {}) {
   // ':base' = a day after the race (plan.js): base training, whatever today's phase is.
   if (fl.includes('base')) opts = { ...opts, ramp: rampOf(null, opts.raceType), next: ['taper', 'race'].includes(opts.ramp?.phase) ? {} : opts.next };
   const rpf = fl.find((f) => /^rp\d+$/.test(f));
+  // He couldn't finish the last one of this kind: a notch down, no steps on top and no extra rep on a green day.
+  const back = { 'run-int': opts.back?.int, 'run-race': opts.back?.race }[String(id).split(':')[1]] || 0;
+  if (back) { opts = { ...opts, runStep: 0, bias: { ...opts.bias, run: Math.min(0, opts.bias?.run || 0) }, down: back }; fl.splice(0, fl.length, ...fl.filter((f) => f !== 'up')); }
   if (fl.includes('up') || rpf) opts = { ...opts, up: fl.includes('up'), plus: rpf ? Math.min(30, +rpf.slice(2)) : 0 };
   const w = resolveRaw(id, opts);
   const kind = String(id).split(':')[1], fit = !!opts.raceType && raceOf(opts.raceType).fit;
@@ -532,7 +537,7 @@ function resolveRaw(id, opts = {}) {
     // power in the race-specific phase. Earlier the reps are shorter (×0.75 in base) and fewer, and a little under race power.
     const len0 = rP >= 1.02 ? 4 : rP >= 0.95 ? 6 : 10, gap = 2, maxN = rP >= 1.02 ? 6 : rP >= 0.95 ? 5 : 4;
     // Steps earned by the last quality runs (opts.runStep, js/runpush.js): +1% power each, with feedback at most +4%.
-    const pw = +(rPx + Math.min(0.04, 0.02 * (opts.bias?.run || 0) + LIFT * (opts.runStep || 0))).toFixed(3);
+    const pw = +(ph === 'race' ? rP : rPx + Math.min(0.04, 0.02 * (opts.bias?.run || 0) + LIFT * (opts.runStep || 0)) - 0.02 * (opts.down || 0)).toFixed(3);   // race week: race power, nothing on top
     if (ph === 'race') {
       const len = rP >= 1.02 ? 2 : 3, m = Math.max(25, min || 30), wu = Math.max(8, m - 5 - (len + gap) * 3);
       return { ...base, sport: 'run', cat: 'Tempo', name: `${nm} race-week opener 3×${len}`,
@@ -567,8 +572,11 @@ function resolveRaw(id, opts = {}) {
       : ph === 'specific' ? [fast ? 'vo2' : 'threshold', 2] : [fast ? 'vo2' : 'threshold', 0];
     // ':ease' = one variant below what feedback picks (the bias notch only moves at ±0.75, so bias − 1 alone often
     // changed nothing).
-    v = Math.max(0, Math.min(2, v + biasNotch((opts.bias?.run || 0) + (opts.ease ? 1 : 0), opts.notchUp)) - (opts.ease ? 1 : 0));
-    const w = resolveRun(`rx:${type}:${v}:${m}`, { lift: LIFT * (opts.runStep || 0), more: morePush(opts, ph) ? 1 : 0 });
+    v = Math.min(2, v + biasNotch((opts.bias?.run || 0) + (opts.ease ? 1 : 0), opts.notchUp)) - (opts.ease ? 1 : 0) - (opts.down || 0);
+    // Already the shortest version: less power instead (VO2 takes half the lift, so twice of it).
+    const less = opts.down ? Math.min(opts.down, Math.max(0, -v)) * (type === 'vo2' ? 0.04 : 0.02) : 0;
+    v = Math.max(0, v);
+    const w = resolveRun(`rx:${type}:${v}:${m}`, { lift: LIFT * (opts.runStep || 0) - less, more: morePush(opts, ph) ? 1 : 0 });
     if (!w) return null;
     const { variant, why, ...rest } = w;
     return { ...rest, ...base, sport: 'run', desc: `${w.desc}${note}`,
@@ -609,6 +617,20 @@ export function tally(list) {
   return { up, down, net, bias: Math.max(-1, Math.min(1, b)) || 0, n: l.length };
 }
 const recentFb = (fb, now) => fb.filter((f) => f && now - f.at < 21 * DAY && FEEL_SCORE[f.feel] != null).sort((a, b) => a.at - b.at);
+// Which quality run an answer was about: the race-power / tempo run, or the intervals (null = neither).
+export const runKind = (f) => (f?.sport !== 'run' || f.test ? null : /run power \d|^Tempo run \d/i.test(f.name || '') ? 'race' : f.int === 'hard' && !/long run|brick|strides|opener|test\b/i.test(f.name || '') ? 'int' : null);
+// Notches off the next one of each kind (0–2): one for every one of that kind he couldn't finish or fell well short of, one
+// back for every one that went right. Its own count: easy runs that felt easy say nothing about intervals he can't finish
+// (they used to outvote them, and the same workout came back week after week). since: a new CP starts it again.
+export function backOff(fb = [], { now = Date.now(), since = 0 } = {}) {
+  const out = { int: 0, race: 0 };
+  for (const f of [...fb].filter((x) => x && x.at > since && x.at <= now && now - x.at < 28 * DAY && x.feel && x.feel !== 'skip').sort((a, b) => a.at - b.at)) {
+    const k = runKind(f); if (!k) continue;
+    const short = f.feel === 'fail' || numbersOf({ ...f, room: null, reVs: null, drift: null }).how === 'struggle';
+    out[k] = Math.max(0, Math.min(2, out[k] + (short ? 1 : -1)));
+  }
+  return out;
+}
 export function feedbackBias(fb = [], now = Date.now()) {
   const recent = recentFb(fb, now);
   const score = (list) => tally(list).bias;

@@ -29,7 +29,12 @@ assert.ok(tf.blocks.length >= 1 && Math.abs(tf.blocks[0].v - 3) < 0.01, 'speed f
   const runs = [run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)];
   const res = R.estimateCp(runs, { cp: 230 }, { now: NOW });
   assert.equal(res.method, 'test');
-  assert.ok(Math.abs(res.cp - CP) <= 4, `hard efforts → ~${CP}: ${res.cp}`);
+  assert.ok(Math.abs(res.goal - CP) <= 4 && res.cp === Math.round(230 * 1.05), `hard efforts → ~${CP}, 5% of it now: ${res.goal} ${res.cp}`);
+  // The rest follows after two weeks from the same efforts, no new test needed; Undo takes both back.
+  const a1 = R.acceptEstimate({}, res, 230, NOW), soon = R.estimateCp(runs, { cp: res.cp, ...a1 }, { now: NOW + 5 * DAY }), later = R.estimateCp(runs, { cp: res.cp, ...a1 }, { now: NOW + 15 * DAY });
+  assert.ok(!soon.ready && soon.waitUntil === NOW + 14 * DAY && later.ready && later.cp > res.cp && Math.abs(later.cp - CP) <= 4, `then the rest: ${soon.ready} ${later.cp}`);
+  const un = R.undoChange(a1, a1.log[0].at, res.cp, NOW + 60e3); assert.ok(un.cp === 230 && !un.state.capAt && !un.state.since);
+  assert.ok(!R.estimateCp(runs, { cp: 254 }, { now: NOW }).ready || R.estimateCp(runs, { cp: 254 }, { now: NOW }).change > 0);
   assert.ok(res.ready && res.change > 0);
   assert.ok(Math.abs(res.tau - TAU) <= 10, 'W′ in seconds of CP: ' + res.tau);
 }
@@ -106,9 +111,9 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   const lowCp = 215;
   const rh = R.estimateCp([run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)], { cp: lowCp }, { now: NOW });
   const ah = R.acceptEstimate({}, rh, lowCp, NOW);
-  assert.equal(ah.anchor.cp, rh.cp); assert.equal(rh.cp, Math.round(lowCp * 1.15));
+  assert.equal(ah.anchor.cp, rh.cp); assert.equal(rh.cp, Math.round(lowCp * 1.05));
   const again = R.estimateCp([run(3, { hard: 180 }), run(10, { hard: 540 }), run(14), run(20)], { cp: rh.cp, ...ah }, { now: NOW + 7 * DAY });
-  assert.ok(again.method !== 'test' && !(again.ready && again.change < 0), 'old efforts not reused: ' + again.method + ' ' + again.cp);
+  assert.ok(!again.ready, 'not again within two weeks: ' + again.method + ' ' + again.cp);
   // A floor accepted doesn't flip-flop with the heart-rate path.
   const fr = [run(3, { mins: 50, steady: 255 }), base(5), base(9), base(13)];
   const f1 = R.estimateCp(fr, { cp: 230 }, { now: NOW });
@@ -168,11 +173,17 @@ const fitter = (d, steady = 200) => run(d, { steady, hrAt: (p) => 100 + (p - 15)
   const t = run(30, { name: 'CP test 3/9', hard: 180 }); t.mmp = { ...run(30, { hard: 540 }).mmp, 180: t.mmp[180] };
   const post = [2, 5, 8, 11, 14].map((d) => fitter(d));
   const runs = [...pre, t, ...post];
-  const res = R.estimateCp(runs, { cp: 235 }, { now: NOW - 26 * DAY });
+  const res = R.estimateCp(runs, { cp: 241 }, { now: NOW - 26 * DAY });
   assert.equal(res.method, 'test');
-  const a = R.acceptEstimate({}, res, 235, NOW - 26 * DAY);
+  const a = R.acceptEstimate({}, res, 241, NOW - 26 * DAY);
   assert.equal(a.anchor.prefAt, t.at, 'anchor measured at the test');
   const later = R.estimateCp(runs, { cp: res.cp, ...a }, { now: NOW });
   assert.equal(later.method, 'hr'); assert.ok(!later.ready && later.trend.real && later.trend.pct > 0, 'gain since the test noticed: ' + later.basis);
+}
+// A test 2% under the setting says it's right; one 5% under lowers it.
+{
+  const mk = (c) => ({ id: 't', at: NOW - DAY, name: 'CP test 3/9', secs: 3000, stryd: true, mmp: { 180: Math.round(c * (1 + 60 / 180)), 540: Math.round(c * (1 + 60 / 540)) }, blocks: [], reps: [] });
+  const a = R.estimateCp([mk(212)], { cp: 216 }, { now: NOW }), b = R.estimateCp([mk(204)], { cp: 216 }, { now: NOW }), c = R.estimateCp([mk(236)], { cp: 216 }, { now: NOW });
+  assert.ok(!a.ready && a.method === 'test' && a.near >= 211 && a.near <= 213, 'a hair under: right ' + a.near); assert.ok(b.ready && b.cp <= 206, 'well under: lowered ' + b.cp); assert.ok(c.ready && c.cp === 227 && Math.abs(c.goal - 236) <= 1, `9% over: 5% now ${c.cp}, the rest later ${c.goal}`);
 }
 console.log('runcp tests passed');

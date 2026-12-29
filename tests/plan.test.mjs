@@ -710,4 +710,8 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   ok(!twice && !off && !legs && !loops, `24 random months: one strength a day (${twice}), none on days off (${off}), no legs after legs (${legs}), settles (${loops})`);
   ok(short.length === 0, `no week ends short with its Sunday still free (${short.length} of ${weeks}) ${short.slice(0, 5).join(' / ')}`);
 }
+// Race week after a hitch: strength four times, none on race day, no legs in the two days before.
+{ for (const [race, hitches] of [['2027-03-21', [{ id: 'h', start: '2027-02-24', end: '2027-03-16', shift: 'nights' }]], ['2027-03-21', []], ['2027-03-20', []]]) { const pl = P.normalize({ ...P.defaultPlan(), since: '2027-01-04', legsFrom: '2027-01-04', raceType: '10k', race: { date: race, type: '10k' }, hitches }), mon = P.mondayOf(race);
+  const wk = Array.from({ length: 7 }, (_, i) => P.itemsOn(pl, P.addDays(mon, i), 'home').filter((y) => y.kind === 'gym' || y.kind === 'tonal')), at = P.dayNum(race) - P.dayNum(mon); ok(wk.flat().length === 4 && !wk[at].length && ![at - 1, at - 2].some((k) => wk[k].some((y) => P.legsItem(y))) && wk.every((d) => d.length < 2), `race week ${race}: ${wk.map((d) => d.map((y) => y.focus).join('+') || '–').join(' ')}`); } }
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');

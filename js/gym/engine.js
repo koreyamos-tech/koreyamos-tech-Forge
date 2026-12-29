@@ -484,7 +484,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   // is kept, never dropped (Rønnestad 2010: one heavy session a week keeps the gains).
   const raceT = raceDate ? Date.parse(raceDate + 'T23:59:59') : NaN;
   const isDeload = raceT - now >= 0 && raceT - now <= 7 * DAY;
-  if (isDeload) budget *= 0.75;   // race week: less total work, not just fewer sets per lift
+  if (isDeload) budget *= Math.max(0.75, Math.min(1, 30 / minutes));   // race week: less total work, not just fewer sets per lift — but never under 30 min (Korey)
   const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(prefs.exclude || []).includes(ex.id)
     && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
     && (ex.pattern !== 'power' || periodized) && ex.pattern !== 'hyrox');   // no HIIT / Hyrox stations offshore (Korey: no space)
@@ -601,9 +601,9 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   for (const i of items) { delete i.at; delete i.must; }
   const blocks = items.map((it) => ({ kind: 'single', items: [it], rest: it.rest }));
 
-  // Time left over: another set on the main lifts first (up to 4), then on the rest (up to 3). Never on easy days or race week.
+  // Time left over: another set on the main lifts first (up to 4), then on the rest (up to 3). Never on easy days; in race week only up to 30 min.
   const fill = (stretch = 1) => {
-    if (easy || isDeload) return;
+    if (easy || (isDeload && minutes > 40)) return;   // (a race-week session planned short is filled to its 30 min)
     const inPlan = blocks.map((b) => b.items[0]), order = [...inPlan.filter((i) => i.anchor), ...inPlan.filter((i) => !i.anchor && byId[i.ex].pattern !== 'power')], roof = minutes >= 75 ? 1.5 : 1;
     for (let more = true; more;) {
       more = false;

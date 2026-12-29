@@ -173,7 +173,7 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
       if (!s || !l) continue;
       const cp = (l.w * l.d - s.w * s.d) / (l.d - s.d), tau = (s.w - cp) * s.d / cp;
       if (!(tau >= 30 && tau <= 150 && s.w >= 1.1 * l.w && s.w >= 1.08 * cp0 && l.w >= 0.95 * cp0)) continue;
-      if (!hard || cp > hard.cp) hard = { cp, wp: tau * cp, at: Math.max(s.at, l.at), basis: `your hardest efforts since CP last changed (${sd / 60} min at ${Math.round(s.w)} W, ${ld / 60} min at ${Math.round(l.w)} W)` };
+      if (!hard || cp > hard.cp) hard = { cp, wp: tau * cp, at: Math.max(s.at, l.at), from: Math.min(s.at, l.at), basis: `your hardest efforts since CP last changed (${sd / 60} min at ${Math.round(s.w)} W, ${ld / 60} min at ${Math.round(l.w)} W)` };
     }
     if (hard && hard.cp <= cp0) hard = null;
   }
@@ -244,18 +244,21 @@ export function estimateCp(allRuns, state, { now = Date.now(), kg = 80 } = {}) {
 
   const lastRun = runs.length ? runs[runs.length - 1].at : null;
   const out = { from: cp0, cp: cp0, change: 0, ready: false, method, basis, confidence, anchor: newAnchor, rec: rec && Math.round(rec), re, tau: Math.round(tau),
-    refHr: ref && Math.round(ref.refHr), evidenceAt, trend,
+    refHr: ref && Math.round(ref.refHr), evidenceAt, evidenceFrom: hard?.from || evidenceAt, trend,
     // for a new anchor (you accept, or set CP yourself): a fresh heart-rate reference and the power at that reference
     // around the evidence (a test's own days) and now
     fresh: fresh && { ...fresh, rec: freshRec, atEvidence: evidenceAt ? win(freshRuns, evidenceAt)?.m ?? freshRec : freshRec },
     runs: runs.length, withPower: runs.filter((r) => r.mmp && Object.keys(r.mmp).length).length, lastRun,
     stale: !lastRun || now - lastRun > 21 * DAY, curve: DURS.map((d) => best(d)).filter(Boolean).map((b) => ({ d: b.d, w: Math.round(b.w), at: b.at })) };
   if (est == null) { out.need = runs.length ? 'A few more runs with your Stryd and a heart-rate strap or watch (3 in the last 3 weeks), or a CP test.' : 'Runs with your Stryd on Strava (power + heart rate).'; return out; }
-  // Tests, all-out efforts and floors move it all the way (within 15%).
-  const cap = 0.15;
-  const next = Math.round(clamp(est, cp0 * (1 - cap), cp0 * (1 + cap)));
+  // A test a hair under says CP is right (one test is good to 2–3%); a lower one counts from 3% under. Up it goes 5% at a time:
+  // the rest of what the test showed follows two weeks later, without another test, while it is still fresh (6 weeks).
+  const goal = Math.round(est); if (method === 'test' && est < cp0 && est >= 0.97 * cp0) { est = cp0; out.near = goal; }
+  const next = Math.round(clamp(est, cp0 * 0.85, cp0 * 1.05));
+  if (goal > next && est > cp0) out.goal = goal;
   out.cp = next; out.change = next - cp0;
   out.ready = Math.abs(out.change) >= Math.max(2, cp0 * 0.01);
+  if (out.ready && out.change > 0 && state.capAt && now - state.capAt < 14 * DAY) { out.ready = false; out.waitUntil = state.capAt + 14 * DAY; }
   return out;
 }
 
@@ -274,10 +277,12 @@ export function acceptEstimate(state, res, cp, now = Date.now()) {
   if (!res?.ready || res.from !== cp) return null;
   const s = { ...state, log: [...(state.log || [])] };
   if (res.anchor) s.anchor = res.anchor;
-  const prev = { anchor: s.anchor || null, since: state.since || null };
+  const prev = { anchor: s.anchor || null, since: state.since || null, capAt: state.capAt || null };
   s.log.unshift({ at: now, from: cp, to: res.cp, method: res.method, basis: res.basis, prev });
   s.log = s.log.slice(0, 30);
-  s.since = now;
+  // Only part of what a test showed (5% at a time): it still counts for the next step.
+  s.since = res.goal && res.evidenceAt ? Math.min(now, (res.evidenceFrom || res.evidenceAt) - 1) : now;
+  if (res.goal && res.evidenceAt) s.capAt = now; else delete s.capAt;
   if (res.method !== 'hr') {
     s.anchor = res.fresh ? { cp: res.cp, at: now, prefAt: res.evidenceAt ?? now, pref: res.fresh.atEvidence ?? null, refHr: res.fresh.refHr, slope: res.fresh.slope, why: res.method }
       : { cp: res.cp, at: now, prefAt: now, pref: null, why: res.method };
@@ -293,7 +298,7 @@ export function undoChange(state, at, cp, now = Date.now()) {
   const l = state.log?.[i];
   if (!l || l.undone || l.method === 'you' || cp !== l.to) return null;
   const s = { ...state, log: state.log.map((x, k) => (k === i ? { ...x, undone: now } : x)) };
-  if (l.prev) { s.anchor = l.prev.anchor || undefined; s.since = l.prev.since || undefined; if (!s.anchor) delete s.anchor; if (!s.since) delete s.since; }
+  if (l.prev) { s.anchor = l.prev.anchor || undefined; s.since = l.prev.since || undefined; s.capAt = l.prev.capAt || undefined; for (const k of ['anchor', 'since', 'capAt']) if (!s[k]) delete s[k]; }
   s.dismiss = { cp: l.to, at: now };
   return { state: s, cp: l.from };
 }
@@ -302,6 +307,7 @@ export function undoChange(state, at, cp, now = Date.now()) {
 export function setByYou(state, from, to, res, now = Date.now()) {
   const s = { ...state, log: [{ at: now, from, to, method: 'you' }, ...(state.log || [])].slice(0, 30), since: now };
   const f = res?.fresh;
+  delete s.capAt;
   s.anchor = f ? { cp: to, at: now, prefAt: now, pref: f.rec ?? null, refHr: f.refHr, slope: f.slope, why: 'you' } : { cp: to, at: now, prefAt: now, pref: null, why: 'you' };
   delete s.dismiss;
   return s;

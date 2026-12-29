@@ -48,10 +48,16 @@ export function ownUsual(runs, { before = Infinity, cp, last = 6, days = 90 } = 
 // proven: when CP was last proven (a test, whatever it said): the runs before it are settled. raised: when runs alone last raised it.
 // → { dir: 'up' | 'down' | 'test' | 'tired' | null, pct, n, need, hr, effort, rpe, miss, list, wait?, why }
 export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastUp = 0, raised = 0, summed = 0, trend = null, hold = false, now = Date.now(), R = RULE } = {}) {
-  const from = Math.max(since, proven, now - R.days * DAY), usual = ownUsual(runs, { before: from, cp }), list = [];
+  const from = Math.max(since, proven, now - R.days * DAY), usual = ownUsual(runs, { before: from, cp }), list = [], gaveUp = [];
+  // One number for nearly every run, hard or easy, says nothing about this one.
+  const marks = [...fb].filter((e) => e.sport === 'run' && valid(e.rpe) && e.at <= now).sort((a, b) => b.at - a.at).slice(0, 10), kinds = new Set(marks.map((e) => e.int || ''));
+  const flat = marks.length >= 6 && kinds.size > 1 && marks.some((e) => marks.filter((x) => +x.rpe === +e.rpe).length >= 0.8 * marks.length);
   for (const e of [...fb].sort((a, b) => a.at - b.at)) {
     if (e.sport !== 'run' || !(e.at > from) || e.at > now || e.test || e.race || !e.feel || e.feel === 'skip') continue;
-    const miss = e.feel === 'fail' || e.how === 'struggle';
+    const short = e.feel === 'fail' || e.how === 'struggle', near = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map((x) => (x.reps || []).filter((y) => y.secs >= 285 && y.p >= 0.85 * cp)).sort((a, b) => b.length - a.length)[0] || [];
+    // Held at first and gone at the end, and it felt like it: the last reps 2% or more under the first, at a 9 or 10.
+    const faded = near.length >= 3 && +e.rpe >= 9 && (near[near.length - 1].p + near[near.length - 2].p) / 2 <= 0.98 * near[0].p, miss = short || faded;
+    if (short && now - e.at < 14 * DAY && e.int === 'hard') gaveUp.push(e);
     // Only its work near CP: a brisk warm-up isn't part of the judgement.
     const r = runs.filter((x) => Math.abs(x.at - e.at) < 30 * 60e3).map((x) => settled(x, cp) || (miss && settled(x))).filter(Boolean).sort((a, b) => (b.hr ? 1 : 0) - (a.hr ? 1 : 0))[0];
     const pct = r ? r.p / cp : null;
@@ -65,17 +71,19 @@ export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastU
   }
   const good = list.filter((x) => !x.miss), beats = good.filter((x) => x.d != null && !x.off).map((x) => x.d), bad = list.filter((x) => x.miss && now - x.at < 14 * DAY);
   const n = good.length, need = R.need, told = good.filter((x) => x.said), rpe = told.length ? Math.round(mean(told.map((x) => x.rpe)) * 10) / 10 : null, effort = mean(good.map((x) => x.eff)), hr = beats.length >= 2 ? mean(beats) : null, last = good[n - 1];
-  const out = { dir: null, pct: 0, n, need, hr: hr == null ? null : Math.round(hr * 10) / 10, effort: effort == null ? null : Math.round(effort * 10) / 10, rpe, miss: list.length - n, usual: !!usual, list, why: '' };
+  const out = { dir: null, pct: 0, n, need, hr: hr == null ? null : Math.round(hr * 10) / 10, effort: effort == null ? null : Math.round(effort * 10) / 10, rpe, miss: list.length - n, usual: !!usual, flat, list, why: '' };
   const say = (dir, why, pct = 0) => ({ ...out, dir, why, pct });
   const days = `your last ${n} hard runs`;
   if (hold) return out;
   if (bad.length >= 2 && bad.every((x) => x.fail || x.eff >= 1)) return say('down', `two hard runs in 14 days fell short${bad.every((x) => x.said) ? ` and felt like ${bad.map((x) => x.rpe).join(' and ')} of 10` : ''}`, -R.up);
+  // Failing without the heart rate of a tired day: the number may be too high. Only a test can say.
+  if (gaveUp.length >= 2 && !(hr != null && hr <= -3)) return say('test', `You couldn’t finish ${gaveUp.length} hard runs in two weeks. Either you’re worn out or your CP is set too high. Take a couple of easy days, then a test settles it.`);
   if (n >= 2 && hr != null && hr <= -3 && effort >= 1) return say('tired', `Heart rate is ${Math.round(-hr)} beats under your usual, but the runs feel harder than they should. That’s tiredness, not fitness, so your CP stays.`);
   if (bad.length || !n) return out;
   if (n < need) return out;
   const fell = trend?.real && trend.pct < 0, light = effort <= R.effort && last.eff <= 0.5;
   // Heart rate is there and isn't above his usual, and the easy runs don't say the opposite.
-  if (light && told.length >= 2 && hr != null && hr <= R.hr && !fell) {
+  if (light && !flat && told.length >= 2 && hr != null && hr <= R.hr && !fell) {
     const why = `on ${days} you held ${Math.round(mean(good.map((x) => x.pct)) * 100)}% of CP, it felt like ${rpe} of 10, and your heart rate was ${hr <= -1 ? `${Math.round(-hr)} beat${Math.round(-hr) === 1 ? '' : 's'} under` : 'at'} your usual`;
     // Twice in a row on runs alone: proof first.
     if (raised && now - raised >= R.gap * DAY && now - raised < R.proof * DAY) return say('test', `Your runs raised CP ${Math.round((now - raised) / DAY / 7)} weeks ago and say it’s higher again: ${why}. Time to prove it.`);
@@ -83,8 +91,9 @@ export function runSignal({ runs = [], fb = [], cp, since = 0, proven = 0, lastU
     if (lastUp && now - lastUp < R.gap * DAY) return { ...out, wait: lastUp + R.gap * DAY, why };
     return say('up', why, R.up);
   }
-  // A big gap over four runs or more, felt no harder than usual: too much for a wandering heart rate, no proof either.
-  if (beats.length >= 4 && hr <= R.alarm && effort < 0.5) return say('test', `On ${days} your heart rate sat ${Math.round(-hr)} beats under your usual for those watts. Either you’re fitter or the watch reads low. A test settles it.`);
+  // A big gap over five runs and two weeks or more, felt no harder than usual: too much for a wandering heart rate, no proof either.
+  const span = good.length ? last.at - good[0].at : 0;
+  if (beats.length >= 5 && span >= 14 * DAY && hr <= R.alarm && effort < 0.5) return say('test', `On ${days} your heart rate sat ${Math.round(-hr)} beats under your usual for those watts. Either you’re fitter or the watch reads low. A test settles it.`);
   return out;
 }
 
@@ -111,4 +120,5 @@ export function changesOf(log, cp) {
 // The steps already earned (runpush.js) carry over a raise that came from those same runs: the watts he's on don't drop
 // back, and the next hard run is 1 to 2% more than the last.
 // (From step 2 a run has one more rep: that stays too.)
-export const carryStep = (v, pct, mode) => clamp(Math.max((v || 0) >= 2 ? 2 : 0, (v || 0) - pct * 100 + 1), 0, MAX_STEP[mode] ?? 2);
+// more: 1 = a raise from the runs themselves; 0 = from a test, which already says what he can hold.
+export const carryStep = (v, pct, mode, more = 1) => clamp(Math.max((v || 0) >= 2 ? 2 : 0, (v || 0) - pct * 100 + more), 0, MAX_STEP[mode] ?? 2);

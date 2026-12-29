@@ -1016,8 +1016,8 @@ async function keepRide(ride) {
   sync.pushRide(settings, ride);
   history = [{ id: ride.id, name: ride.name, sport: ride.sport, startedAt: ride.startedAt, ref: ride.ref, workoutId: ride.workoutId || null, wk: ride.wk || null, summary: { ...summary, intervals: undefined } },
     ...history.filter((h) => h.id !== ride.id)];
-  store.saveHistory(history);
-  renderHistory();
+  store.saveHistory(history); triCache.at = 0;
+  renderHistory(); renderToday(); renderRateCard();   // done on Today at once
   showSummary(ride);
   if (ui.stravaConnected && settings.stravaAuto !== false) uploadToStrava(ride, true);
 }
@@ -1541,7 +1541,7 @@ function readySay(r) {
   if (r.ill) return 'Possible illness, go easy';
   if (r.none) return 'No data yet';
   if (r.status === 'building') return 'Learning your normal';
-  return r.status === 'green' ? 'Go hard today' : r.status === 'amber' ? 'Full targets today' : rundown(r) ? 'Easy day' : 'Still train, low end of the range';
+  return r.status === 'green' ? 'Go hard today' : r.status === 'amber' ? 'Normal day, train as planned' : rundown(r) ? 'Easy day' : 'Still train, low end of the range';
 }
 $('#ready-card').addEventListener('click', () => openTab('health'));
 $('#ready-card').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTab('health'); } });
@@ -2694,7 +2694,8 @@ function acceptRunCp() {
   if (!next) return;
   const step = runStepNow();
   // Raised by the runs themselves: the steps they had earned carry on from the new number.
-  noteCp(settings.cp, res.cp, res.method, res.method === 'runs' && res.change > 0 ? { carry: CPS.carryStep(step.v, res.change / settings.cp, pushSetting()) } : {});
+  // (After a test or an all-out effort too: without them a higher CP gave a shorter run at fewer watts than the last one.)
+  noteCp(settings.cp, res.cp, res.method, res.change > 0 ? { carry: CPS.carryStep(step.v, res.change / settings.cp, pushSetting(), res.method === 'runs' ? 1 : 0) } : {});
   const before = { ftp: settings.ftp, cp: settings.cp };
   setRunCp({ ...next, cpSeen: res.cp }); settings.cp = res.cp;
   noteFitness(before); triCache.at = 0; saveCyc(); fillSettings();
@@ -2760,6 +2761,8 @@ function runCpCard() {
     : ui.stravaConnected === undefined && !have ? (ui.stravaStatusFailed ? 'Couldn’t reach Strava just now — Forge checks your runs again next time.' : 'Checking your runs…') 
     : ui.stravaConnected && !ui.stravaStreams && !have ? 'Your relay needs its update (Cloudflare → forge-relay, version app-8) before Forge can read your runs’ power.'
     : !res ? 'Checking your runs…'
+    : res.waitUntil && res.goal ? `Your test showed about ${res.goal} W. CP goes up 5% at a time; the next step comes on ${dt(res.waitUntil)}.`
+    : res.near ? `Your CP looks right: your test showed ${res.near} W, and one test is only good to 2 or 3%.`
     : res.need ? res.need
     : res.ready && st.dismiss ? `You turned down ${st.dismiss.cp} W on ${dt(st.dismiss.at)} — Forge asks again if the estimate moves or after 2 weeks.`
     : res.method === 'hr' && res.trend?.real ? (res.trend.pct > 0 ? `Your easy runs make ${Math.round(res.trend.pct * 100)}% more power at the same heart rate than when this CP was set. Heart rate alone doesn’t move it: your hard runs have to agree, or a test.` : `Your easy runs make ${Math.round(-res.trend.pct * 100)}% less power at the same heart rate than when this CP was set. Heat, tiredness or time off do that too, so your CP stays unless your hard runs fall short.`)
@@ -2771,7 +2774,7 @@ function runCpCard() {
   const preds = re ? RCP.RACES.map(([k, n, m]) => { const p = RCP.predict(m, { cp, tau: st.tau || 60, re, kg }); return p ? `<div><b style="display:block;font-size:20px">${fmtRace(p.secs)}</b><span class="fine">${n} · ${p.watts} W</span></div>` : ''; }).join('') : '';
   return `<div class="card" id="run-cp" style="text-align:left"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:18px">Run CP · ${cp} W</b>${last ? `<button class="chip" id="cp-undo" data-at="${last.at}">Undo change</button>` : ''}</div>
     ${sugg ? `<div class="callout ftp-ai" style="margin-top:8px"><div class="ftp-ai-h">${up ? '▲' : '▼'} Forge thinks your CP is now <b>${res.cp} W</b> <span class="mute">(${up ? '+' : ''}${res.change} from ${cp})</span></div>
-      <div class="sub">Why: ${esc(res.basis)}. ${up ? 'Run targets will rise to match.' : 'Run targets will ease to match.'}</div>
+      <div class="sub">Why: ${esc(res.basis)}. ${res.goal ? `That shows about ${res.goal} W; it goes up 5% at a time, the rest in two weeks. ` : ''}${up ? 'Run targets will rise to match.' : 'Run targets will ease to match.'}</div>
       <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="cp-ok">Use ${res.cp} W</button><button class="btn ghost" id="cp-no">Not now</button></div></div>` : ''}
     ${due ? `<div class="callout ftp-ai" id="cp-due" style="margin-top:8px"><div class="ftp-ai-h">${due.strong ? 'Your runs may be too easy — test your CP' : 'Time for a CP test'}</div>
       <div class="sub">${esc(due.why)} Do it in place of your next intervals or race-pace run, on a day your legs are fresh (about 50 min). Skip it if anything hurts or you’re ill.</div>
@@ -3196,7 +3199,7 @@ function triOpts() {
   if (triCache.opts && triCache.key === key && Date.now() - triCache.at < 60e3) return triCache.opts;
   triCache = { at: Date.now(), key, opts: { swimLevel: swimState().level, raceType: raceType() } };   // guards against re-entry while analysing
   const tr = triAnalysis().r;
-  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), next: tr.next, ramp: tr.ramp, notchUp: pushSetting() === 'aggressive' ? 0.5 : 0.75, runStep: runStepNow().step };
+  triCache.opts = { swimLevel: swimState().level, raceType: raceType(), bias: T.feedbackBias(fb), back: T.backOff(fb, { since: cpChanges().since }), next: tr.next, ramp: tr.ramp, notchUp: pushSetting() === 'aggressive' ? 0.5 : 0.75, runStep: runStepNow().step };
   return triCache.opts;
 }
 // Swims recorded with Forge on the watch (or logged by hand) count like any other workout.
@@ -3323,7 +3326,7 @@ function bindFeel(root, after) {
 // "Effort 7: hard", with Undo: ten small numbers and a sweaty thumb.
 function sayAnswer(key, undo) {
   const f = fbState().find((x) => x.key === key); if (!f) return;
-  toast(`${EF.valid(f.rpe) ? `Effort ${f.rpe}: ${EF.WORD[f.rpe].toLowerCase()}` : 'Noted: you couldn’t finish it'}${ui.swimMsg ? `. ${ui.swimMsg}` : ''}`, { label: 'Undo', fn: undo }, true); ui.swimMsg = '';
+  toast(`${EF.valid(f.rpe) ? `Effort ${f.rpe}: ${EF.WORD[f.rpe][0].toLowerCase()}${EF.WORD[f.rpe].slice(1)}` : 'Noted: you couldn’t finish it'}${ui.swimMsg ? `. ${ui.swimMsg}` : ''}`, { label: 'Undo', fn: undo }, true); ui.swimMsg = '';
 }
 // Everything an answer changes (the answers, the swim level, the cycling levels, the ride's own rating), as it was.
 // Only this answer's own changes: one given after it stays.
@@ -3662,7 +3665,7 @@ function dayExtras(dayIso = P.iso()) {
 // ---------------------------------------------------------------- runs: readiness and feedback
 // The race-pace run's power as it really is today (race power, eased early in the plan, nudged by feedback).
 function runQPct(item) {
-  const w = workoutById(item.ref), ps = (w?.steps || []).filter((s) => /power/i.test(s.label || '')).map((s) => s.p);
+  const w = workoutById(item.ref), ps = (w?.steps || []).filter((s) => !s.p2 && !/warm|cool|easy/i.test(s.label || '')).map((s) => s.p);   // "Race power", or "Tempo" with no race
   return ps.length ? +(Math.max(...ps) * 100).toFixed(1) : 85;
 }
 // What easing a run changed: "83% CP instead of 85%", or the new workout's name.
@@ -3710,7 +3713,7 @@ function runFor(item, rd, g = null) {
     const id = `${r.id}:ease`, e = workoutById(id);
     const same = !e || JSON.stringify(e.steps) === JSON.stringify(w.steps);
     if (same) return { ...r, reason: `${r.reason} Already the shortest version, so it stays as planned: ${gd.why}` };
-    return { id, eased: 'notch', reason: `${r.reason} Eased a notch (${easeTxt(w, e)}): ${gd.why}` };
+    return { id, eased: 'notch', reason: `${r.reason.replace(/ Step \d of \d:[^.]*\./, '')} Eased a notch (${easeTxt(w, e)}): ${gd.why}` };
   }
   // Runs get a push on a green day too, as rides always have: one more rep (Aggressive, not in the taper).
   if (gd.act === 'ok' && g.push === 'aggressive' && rd?.status === 'green') {
@@ -3720,9 +3723,12 @@ function runFor(item, rd, g = null) {
   return gd.why ? { ...r, reason: `${r.reason} ${gd.why}` } : r;
 }
 // "Step 2 of 4": what his last quality runs have earned, for Today's reason.
-function runStepTxt(power) {
-  const s = triOpts().runStep || 0, m = RP.MAX_STEP[pushSetting()];
-  return s ? ` Step ${s} of ${m}: ${power(s)}${s >= 2 ? ' and one more rep' : ''}, because you’ve handled your last quality runs.` : '';
+const RUN_KIND = { runQ: 'race', runI: 'int' };
+function runStepTxt(power, role) {
+  const o = triOpts(), s = o.runStep || 0, m = RP.MAX_STEP[pushSetting()], ph = raceCtx().phase, back = o.back?.[RUN_KIND[role]] || 0;
+  if (back) return ` ${back === 1 ? 'A notch' : 'Two notches'} down: you couldn’t hold the last ${back === 1 ? 'one' : 'ones'}. It climbs back as soon as one goes right.`;
+  if (ph === 'race') return '';   // race week has its own power, nothing earned goes on top
+  return s ? ` Step ${s} of ${m}: ${power(s)}${s >= 2 && ph !== 'taper' ? ' and one more rep' : ''}, because you’ve handled your last quality runs.` : '';
 }
 function runForPlan(item, rd) {
   if (!item.tri) return { id: item.ref, reason: 'From your calendar.' };
@@ -3731,15 +3737,16 @@ function runForPlan(item, rd) {
   const fbTxt = (up, down) => (b > 0 ? up : b < 0 ? down : '');
   const rr = item.rest && raceRest(item.date);
   if (rr) return { id: item.ref, reason: `Day ${rr.k} after your ${rr.name}: easy on purpose. The race was the hard session, and the fitness from it comes while you recover. Normal training is back ${rr.back}.` };
-  const F = fitMode();
+  const F = fitMode() || (cyc().plan.event && cyc().plan.event < P.iso());   // no race, or it has been run: nothing left to count toward
   const why = F ? {
-    runQ: `Tempo blocks at ${runQPct(item)}% CP${fbTxt(' (nudged up, runs have kept feeling easy)', ' (eased a little, runs have kept feeling hard)')}: they lift your CP for little fatigue.${runStepTxt((n) => `+${n}% power`)}`,
-    runI: `Intervals: they raise your ceiling, so everything below it gets easier.${runStepTxt(() => 'a little more power')}`,
+    runQ: `Tempo blocks at ${runQPct(item)}% CP${fbTxt(' (nudged up, runs have kept feeling easy)', ' (eased a little, runs have kept feeling hard)')}: they lift your CP for little fatigue.${runStepTxt((n) => `+${n}% power`, 'runQ')}`,
+    runI: `Intervals: they raise your ceiling, so everything below it gets easier.${runStepTxt(() => 'a little more power', 'runI')}`,
     runL: `Long run: 10 min past your longest recent run${fbTxt(`, plus ${Math.round(10 * b)} because runs have kept feeling easy`, `, minus ${Math.round(-10 * b)} because runs have kept feeling hard`)}, up to the block’s target.`,
     runE: P.weekKind(gym.planState()) === 'fittri' && P.locationOn(gym.planState(), item.date || P.iso(), settings.location) === 'hitch' ? 'Easy run: time on your feet without stress (no pool offshore, so a short run takes the swim’s place).' : 'Easy run, under 80% CP: time on your feet without stress. It keeps the hard days hard.',
-  }[item.role] || 'From your fitness week.' : {
-    runQ: `Race-power blocks at ${runQPct(item)}% CP${['base', 'build'].includes(triOpts().ramp?.phase) ? ' — a little under race power this early; it climbs to race power as the race gets closer' : ''}${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.${runStepTxt((n) => `+${n}% power`)}`,
-    runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.${runStepTxt(() => 'a little more power')}`,
+    brickR: 'Brick part 2: after the ride, change and get on the treadmill — a separate workout, start it when you’re set up.',
+  }[item.role] || (fitMode() ? 'From your fitness week.' : 'From your week.') : {
+    runQ: `Race-power blocks at ${runQPct(item)}% CP${['base', 'build'].includes(triOpts().ramp?.phase) ? ' — a little under race power this early; it climbs to race power as the race gets closer' : ''}${fbTxt(' (nudged up — runs have kept feeling easy)', ' (eased a little — runs have kept feeling hard)')}: makes ${T.raceOf(raceType()).short} run pace feel normal.${runStepTxt((n) => `+${n}% power`, 'runQ')}`,
+    runI: `Intervals above race pace: they raise the ceiling so ${T.raceOf(raceType()).short} pace feels easier.${runStepTxt(() => 'a little more power', 'runI')}`,
     runL: `Long run: 10 min past your longest recent run${fbTxt(`, plus ${Math.round(10 * b)} because runs have kept feeling easy`, `, minus ${Math.round(-10 * b)} because runs have kept feeling hard`)}, capped at the phase target.`,
     runE: P.weekKind(gym.planState()) === 'tri' && P.locationOn(gym.planState(), item.date || P.iso(), settings.location) === 'hitch'
       ? 'Easy run: time on your feet without stress (no pool offshore, so a short run takes the swim’s place).'
@@ -3846,9 +3853,9 @@ function strengthMins(base, item, rc = gym.planState().tri !== false ? raceCtx()
 function raceCtx() {
   const p = cyc().plan, type = raceType();
   if (T.isFit(type)) { const b = blockNow(); return { type, R: T.raceOf(type), phase: T.phaseFor(b.toGo, type), weeksToGo: null, block: b }; }
-  const wk = p.event ? (Date.parse(p.event + 'T12:00:00') - Date.now()) / (7 * 864e5) : null;
+  const wk = p.event ? T.daysTo(p.event) / 7 : null;   // whole days: the phase turns at midnight, not at noon
   // A race that's over: back to base (it stayed "race week" for good, with strength cut to 30 min), as in tri.analyze.
-  return { type, R: T.raceOf(type), phase: T.phaseFor(wk != null && wk < -1 / 7 ? null : wk, type), weeksToGo: wk };
+  return { type, R: T.raceOf(type), phase: T.phaseFor(wk != null && wk < 0 ? null : wk, type), weeksToGo: wk };
 }
 // Ride phase on a date. With the race week on, it follows the race type's phases (same as the Race tab) and has no
 // scheduled recovery weeks (Korey: no deloads except the week before the race; readiness pushes, it doesn't coddle).

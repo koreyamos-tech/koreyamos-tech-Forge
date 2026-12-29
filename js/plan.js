@@ -175,7 +175,27 @@ export function autoItems(plan, date, fallback) {
   let c = weekCache.get(sig);
   if (!c) { if (weekCache.size > 6) weekCache.delete(weekCache.keys().next().value); weekCache.set(sig, (c = {})); }
   const mon = mondayOf(date);
-  return ((c[mon] ||= weekAuto(plan, mon, fallback))[date] || []).map((it) => ({ ...it }));
+  return ((c[mon] ||= nearRaceWeek(plan, weekAuto(plan, mon, fallback), fallback))[date] || []).map((it) => ({ ...it }));
+}
+// The race's own week, once it's laid out: race day has no strength (its session goes to an earlier free day, 3 days or
+// more before, or is dropped) and the two days before it no legs (the half of the upper body the days around don't have).
+// A hitch ending that week used to put legs on race day, and then call them missed.
+function nearRaceWeek(plan, out, fallback) {
+  const race = plan.race?.date, days = Object.keys(out).sort();
+  if (!race || plan.tri === false || !days.includes(race)) return out;
+  const own = (y) => y.auto && !plan.edits?.[y.id]?.lived, on = (d) => (out[d] || []).filter(isStr);
+  for (const y of out[race].filter((z) => isStr(z) && own(z))) {
+    out[race] = out[race].filter((z) => z !== y);
+    const x = days.filter((d) => dayNum(race) - dayNum(d) >= 3 && !isNoGo(plan, d, fallback) && !on(d).length && !(isLegs(y) && [-1, 1].some((k) => on(addDays(d, k)).some(isLegs)))).pop();
+    const f = x && fitTo({ ...y, date: x, autoDate: x }, plan, x, fallback); if (f) out[x] = [...out[x], { ...f, keyDay: out[x].some(isKey) }];
+  }
+  for (const k of [2, 1]) { const d = addDays(race, -k); if (!out[d]) continue;
+    out[d] = out[d].map((y) => {
+      if (!isStr(y) || !isLegs(y) || !own(y)) return y;
+      const by = [-1, 1].flatMap((n) => on(addDays(d, n))).map((z) => String(z.focus).toLowerCase()), half = by.includes('push') ? 'upper' : 'upper2';
+      return { ...y, focus: TRI_FOCUS[half][y.kind === 'gym' ? 0 : 1] };
+    }); }
+  return out;
 }
 function weekAuto(plan, mon, fallback, depth = 3) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i));

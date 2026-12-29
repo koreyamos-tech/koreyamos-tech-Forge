@@ -277,5 +277,13 @@ ok(g.ready.swim === 100 && g.ready.overall > r.ready.overall, 'ready rises with 
 }
 { let bad = []; for (let l = 1; l <= 10; l++) for (const k of ['swim-long', 'swim-css']) { const w = T.resolve(`tri:${k}:auto`, { raceType: 'fittri', swimLevel: l }); if (/70\.3|[Rr]ace|end your day/.test(w.name + w.desc + w.why)) bad.push(l + k); } ok(!bad.length, 'no race: swims don’t talk about one either ' + bad); }
 
+// Intervals he can't finish: the next ones of that kind step down, whatever the easy runs say, and climb back when one goes right.
+{ const D = 864e5, nw = Date.parse('2027-02-20T12:00:00Z'), f = (d, name, feel, int = 'hard') => ({ sport: 'run', at: nw - d * D, name, int, feel, comp: feel === 'fail' ? 55 : 95, under: feel === 'fail' ? 43 : 2, over: 2 }), easy = [1, 3, 5, 8].map((d) => ({ ...f(d, 'Easy run 40 min', 'easy', 'easy') }));
+  const b = (l) => T.backOff([...l, ...easy], { now: nw }), o = (back, more = {}) => ({ raceType: '10k', ramp: T.rampOf(5, '10k'), runStep: 3, back, ...more }), nm = (id, x) => T.resolve(id, x), top = (w) => Math.max(...w.steps.filter((s) => !s.p2).map((s) => s.p));
+  ok(b([f(4, 'VO2 5×4', 'fail')]).int === 1 && b([f(11, 'VO2 5×4', 'fail'), f(4, 'VO2 7×3', 'fail')]).int === 2 && b([f(11, 'VO2 5×4', 'fail'), f(4, 'VO2 7×3', 'good')]).int === 0 && b([f(4, '10K run power 5×6', 'fail')]).race === 1 && b([f(4, '10K run power 5×6', 'fail')]).int === 0, 'counted per kind of run');
+  const i0 = nm('tri:run-int:50', o({ int: 0, race: 0 })), i1 = nm('tri:run-int:50', o({ int: 1, race: 0 })), i2 = nm('tri:run-int:50', o({ int: 2, race: 0 })), q0 = nm('tri:run-race:60', o({ int: 0, race: 0 })), q1 = nm('tri:run-race:60', o({ int: 0, race: 1 })), up = nm('tri:run-int:50:up', o({ int: 1, race: 0 }));
+  ok(top(i1) < top(i0) && top(i2) < top(i1) && top(q1) < top(q0) - 0.03 && JSON.stringify(up.steps) === JSON.stringify(i1.steps), `a notch down each time, no green-day rep: ${i0.name} → ${i1.name} → ${i2.name}, ${q0.name} at ${top(q0)} → ${top(q1)}`);
+  ok(T.daysTo('2027-03-21', new Date(2027, 2, 14, 0, 5).getTime()) === 7 && T.daysTo('2027-03-21', new Date(2027, 2, 14, 23, 50).getTime()) === 7 && T.daysTo('2027-03-21', new Date(2027, 2, 21, 20).getTime()) === 0, 'days to the race turn at midnight, across the clock change too'); }
+
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);
