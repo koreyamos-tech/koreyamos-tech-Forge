@@ -1,0 +1,15 @@
+# A second, separate copy of the relay for someone else in the house (js/mix.js): its own address, key and storage, so neither can
+# see or change the other's data. Korey's own server (wrangler.toml) knows nothing of it. In Cloudflare it's a Worker of its own
+# (name below, root directory `relay`) with the deploy command `npx wrangler deploy -c wrangler.second.toml`. Secrets only there.
+name = "forge-relay-2"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+keep_vars = true
+
+[[kv_namespaces]]
+binding = "HEALTH"
+id = "NOT-MADE-YET"
+
+[secrets]
+required = ["APP_KEY", "TONAL_EMAIL", "TONAL_PASSWORD", "STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET"]

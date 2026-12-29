@@ -68,6 +68,8 @@ export const RACES = {
   fittri:   { label: 'Swimming, riding and running', short: 'Fitness', fit: true, sports: ['swim', 'bike', 'run'], dist: {}, week: 'fittri',
     spec: tg([2, 1500], [3, 120], [3, 75], 0, 7.5), weeks: [0, 4, 8], bike: [0.84, 0.88], run: [0.88, 0.92] },
 };
+// Someone's own mix (mix.js): the week comes from their answers, the rest is a fitness block like the others.
+RACES.own = { label: 'My own mix', short: 'Fitness', fit: true, own: true, sports: ['bike', 'run'], dist: {}, week: 'own', spec: tg([0, 0], [1, 45], [2, 60], 0, 3), weeks: [0, 4, 8], bike: [0.84, 0.88], run: [0.88, 0.92] };
 export const raceOf = (k) => RACES[k] || RACES[703];
 export const isFit = (k) => !!RACES[k]?.fit;
 // The 12-week block a date is in, counted from the Monday he started (YYYY-MM-DD): 4 weeks base, 4 build, 4 peak, then
@@ -637,7 +639,7 @@ export function feedbackBias(fb = [], now = Date.now()) {
   const score = (list) => tally(list).bias;
   return {
     all: score(recent), swim: score(recent.filter((f) => f.sport === 'swim')), bike: score(recent.filter((f) => f.sport === 'bike')),
-    run: score(recent.filter((f) => f.sport === 'run')), strength: score(recent.filter((f) => f.sport === 'strength')), n: recent.length,
+    run: score(recent.filter((f) => f.sport === 'run')), row: score(recent.filter((f) => f.sport === 'row')), strength: score(recent.filter((f) => f.sport === 'strength')), n: recent.length,
   };
 }
 // One sport's tally (what "How it went" says Forge does with an answer).

@@ -1095,3 +1095,16 @@ a.btn { color: inherit; text-decoration: none; }
 .cp-sig dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 12px; margin: 6px 0; }
 .cp-sig dl > div { border-top: 3px solid var(--line2); padding-top: 8px; } .cp-sig dl > div.on { border-top-color: var(--ember); }
 .cp-sig dt { color: var(--soft); font-size: 13px; } .cp-sig dd { margin: 0; font-weight: 600; font-size: 17px; line-height: 1.25; } .cp-sig dd.fine { font-weight: 400; font-size: 13px; text-align: left; }
+
+/* Someone's own week (js/mix-ui.js) */
+.own #settings label:has([name=ftp]), .own #settings label:has([name=cp]), .own .home-more [data-go=run], .own .home-more [data-open-lib=bike] { display: none; }
+.mx-week { margin: 6px 0 4px; }
+.mx-d { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.mx-d b { flex: 0 0 44px; font-weight: 600; }
+.mx-d.off span { color: var(--mute); }
+.mx-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.mx-two .field { min-width: 0; }
+.eff-line { margin: 10px 0 0; font-size: 17px; line-height: 1.4; }
+.eff-class { display: block; text-decoration: none; color: inherit; }
+.cl-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.cl-row .meta { display: block; }

@@ -41,7 +41,7 @@ export function renderCalendar(root, ctx) {
   root.innerHTML = `
     <div class="cal-top">
       <div><b>${loc === 'hitch' ? 'Offshore' : 'Home'}</b> today, strength: ${opts.length ? opts.map((k) => P.KIND_LABEL[k]).join(' + ') : 'off'}
-        <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
+        <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : C.cardio?.() ? `Cardio: ${C.cardio().map((k) => P.KIND_LABEL[k].toLowerCase()).join(', ')}` : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
       <button class="linkbtn" data-c="setup">Offshore dates and equipment</button>
     </div>
     ${compCard(plan, today)}
@@ -104,6 +104,7 @@ const shiftName = (s) => (s === 'nights' ? 'nights' : 'days');
 // Why a no-go day has nothing on it.
 export function noGoWhy(plan, date, fallback = C?.fallback?.()) {
   if (P.skipped(plan, date)) return 'Skipped';
+  if (P.isRestDay(plan, date)) return 'Your day off';
   const h = P.hitchOn(plan, date);
   if (!h && P.locationOn(plan, date, fallback) === 'hitch') return 'Offshore rest day';   // no hitch dates: the Offshore switch
   if (!h) return P.hitchOn(plan, P.addDays(date, 1)) ? 'Travel to work' : 'Travel home';
@@ -200,13 +201,13 @@ function itemSheet(item) {
 
 function addSheet(date) {
   const loc = P.locationOn(C.plan(), date, C.fallback());
-  const kinds = [...P.strengthOptions(C.plan(), loc), 'bike', 'run', ...(loc === 'home' ? ['swim'] : [])];
+  const kinds = [...P.strengthOptions(C.plan(), loc), ...(C.cardio?.() || ['bike', 'run', ...(loc === 'home' ? ['swim'] : [])])];
   const nogo = P.isNoGo(C.plan(), date, C.fallback());
   const off = P.skipped(C.plan(), date), sug = nogo && !off ? C.noGoSuggest(date) : [];
   const render = (kind) => {
     const opts = C.options(kind, loc, date);
     return `<h2>Add on ${fmtDay(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
-      ${off ? '<div class="desc">You skipped this day. What you add here is on top: the rest of the plan stays as it is.</div>' : nogo ? `<div class="desc">${esc(noGoWhy(C.plan(), date))} — a no-go day, so nothing is planned. If you have time, these fit best:</div>
+      ${off ? '<div class="desc">You skipped this day. What you add here is on top: the rest of the plan stays as it is.</div>' : nogo && !sug.length ? `<div class="desc">${esc(noGoWhy(C.plan(), date))}, so nothing is planned. What you add here is on top.</div>` : nogo ? `<div class="desc">${esc(noGoWhy(C.plan(), date))} — a no-go day, so nothing is planned. If you have time, these fit best:</div>
       <div class="list cal-opts">${sug.map((o, i) => `<button class="card wcard sug" data-sug="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div><div class="gym-l">Or pick anything</div>` : ''}
       <div class="seg small" id="cal-kind">${kinds.map((k) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${P.KIND_LABEL[k]}</button>`).join('')}</div>
       ${P.strengthOptions(C.plan(), loc).length ? '' : `<div class="desc">Strength is switched off ${loc === 'hitch' ? 'offshore' : 'at home'} — turn it on under Offshore dates &amp; equipment.</div>`}

@@ -300,6 +300,13 @@ export function goalOnce(goal, flag) {
   state.prefs.goal = goal; state.prefs[flag] = true; state.prefsAt = Date.now(); save(); return true;
 }
 
+// Someone's own setup (mix-ui.js): what the lifting is for, and how heavy the very first weights are (Forge only knows body weight then).
+export const START_K = { new: 0.55, some: 0.75, lots: 1 };
+export function setLift(goal, lift) {
+  if (G.GOALS[goal]) { state.prefs.goal = goal; state.prefs.triGoalSet = true; }
+  if (START_K[lift]) state.profiles = state.profiles.map((p) => ({ ...p, startK: START_K[lift] }));
+  state.prefsAt = Date.now(); save();
+}
 // Training calendar state lives with the gym data so it syncs through the same relay route.
 export function planState() {
   if (!state.plan) { state.plan = P.defaultPlan(); safe(() => localStorage.setItem(KEY, JSON.stringify(state))); }

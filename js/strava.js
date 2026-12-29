@@ -19,11 +19,16 @@ async function call(s, path, body) {
 // (device "Peloton …", a peloton external id, or a "Peloton" title) is dropped before it's stored, so it never
 // reaches history, the 70.3 analysis, load, fatigue, feedback or duplicate checks.
 export const isPeloton = (a) => /peloton/i.test(`${a?.summary?.device || ''} ${a?.external || ''} ${a?.name || ''}`);
-const noPeloton = (c) => (c && Array.isArray(c.activities) ? { ...c, activities: c.activities.filter((a) => !isPeloton(a)) } : c);
+// Someone else's week can have them (js/mix.js): Peloton classes and rows then come in like any other workout.
+let allow = { peloton: false, row: false };
+export function setAllow(a) { const same = a.peloton === allow.peloton && a.row === allow.row; allow = a; if (!same) cachedNow = null; return !same; }
+const wanted = (a) => (allow.peloton || !isPeloton(a)) && (allow.row || a.sport !== 'row');
+const noPeloton = (c) => (c && Array.isArray(c.activities) ? { ...c, activities: c.activities.filter(wanted) } : c);
 // Read for every activity on every screen: parsed once per stored version (150 upload ids and two months of activities
 // parsed over and over blocked the phone for seconds).
 const parsed = (key, make) => { let raw, val; return () => { const now = safe(() => localStorage.getItem(key), null); if (now !== raw || val === undefined) { raw = now; val = make(safe(() => JSON.parse(now), null)); } return val; }; };
-export const cached = parsed(CACHE, noPeloton);
+let cachedNow = null;
+export const cached = () => (cachedNow ||= parsed(CACHE, noPeloton))();
 
 export async function status(s) { if (!ok(s)) return { connected: false }; return call(s, '/strava/status'); }
 
@@ -40,7 +45,7 @@ export async function refresh(s, { force = false } = {}) {
   const c = cached();
   if (!force && c && Date.now() - c.at < 10 * 60e3) return c;
   const j = await call(s, '/strava/activities?days=63');
-  const out = { at: Date.now(), athlete: j.athlete, activities: (j.activities || []).filter((a) => !isPeloton(a)) };
+  const out = { at: Date.now(), athlete: j.athlete, activities: (j.activities || []).filter(wanted) };
   safe(() => localStorage.setItem(CACHE, JSON.stringify(out)));
   return out;
 }

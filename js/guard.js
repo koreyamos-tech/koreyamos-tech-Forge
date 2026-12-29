@@ -49,7 +49,7 @@ const RUN_HARD = { '5k': 0.88, '10k': 0.88, half: 0.88, marathon: 0.86, fit: 0.8
 // → { int, vol, legs, sport, what } — int = hard intensity, vol = hard volume (long), legs = heavy lower-body strength.
 export function classify(a, ref = {}) {
   const s = a.summary || {};
-  const sport = a.source === 'gym' || a.source === 'tonal' || a.sport === 'strength' ? 'strength' : a.sport === 'run' ? 'run' : a.sport === 'swim' ? 'swim' : 'bike';
+  const sport = a.source === 'gym' || a.source === 'tonal' || a.sport === 'strength' ? 'strength' : a.sport === 'run' ? 'run' : a.sport === 'swim' ? 'swim' : a.sport === 'row' ? 'row' : 'bike';
   const out = { int: false, vol: false, legs: false, sport, what: '' };
   if (sport === 'strength') {
     if (a.source === 'tonal') out.legs = /leg|lower/i.test(`${a.targetArea || ''} ${a.name || ''}`);
@@ -62,6 +62,7 @@ export function classify(a, ref = {}) {
     return out;
   }
   if (sport === 'swim') { out.what = 'a swim'; return out; }
+  if (sport === 'row') { out.what = 'a row'; const hr = s.avgHr && ref.max ? s.avgHr / ref.max : 0; out.int = /^eff:row:hard/.test(a.ref || '') || hr >= 0.85; return out; }
   const mins = (s.secs || 0) / 60;
   // The run off the bike in a brick (30 min or less) is part of the brick, never a hard session of its own.
   if (sport === 'run' && mins <= 30 && (a.brick === true || a.w?.brick === 'run' || a.wk?.brick === 'run' || /brick/i.test(`${a.name || ''} ${a.w?.name || ''}`))) return out;

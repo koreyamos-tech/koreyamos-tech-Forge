@@ -283,13 +283,13 @@ export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = fals
     // Just right: 5 s longer each time; at the top, a loaded hold gets heavier and a bodyweight one keeps growing (to +20 s).
     if (last && ex.load !== 'bw' && last.reps + dS >= hi && bump(ex, last.w, profile, 1) > last.w) return { w: bump(ex, last.w, profile, isXeasy(last) ? 2 : 1), reps: Math.round((lo + hi) / 2), why: 'up' };
     const secs = last ? Math.min(hi + 20, last.reps + (dS || 5)) : Math.round((lo + hi) / 2);
-    const w = ex.load === 'bw' ? 0 : last ? last.w : roundW(ex, (ex.start || 0.2) * bodyLb, profile, -1);
+    const w = ex.load === 'bw' ? 0 : last ? last.w : roundW(ex, (ex.start || 0.2) * bodyLb * (profile?.startK || 1), profile, -1);
     return { w, reps: Math.max(10, secs), fresh: !s };
   }
   const mid = Math.round((lo + hi) / 2);
   if (!s?.est) {
     if (ex.load === 'bw' || ex.load === 'bwplus') return { w: 0, reps: mid, fresh: true };
-    return { w: roundW(ex, (ex.start || 0.2) * bodyLb * 0.9, profile, -1), reps: mid, fresh: true };
+    return { w: roundW(ex, (ex.start || 0.2) * bodyLb * 0.9 * (profile?.startK || 1), profile, -1), reps: mid, fresh: true };
   }
   // Double progression from last time: same weight with one more rep until the top of the range, then more weight.
   const all = s.lastSets?.filter((x) => x.reps > 0) || [];

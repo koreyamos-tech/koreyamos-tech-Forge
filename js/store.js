@@ -12,6 +12,8 @@ export const DEFAULTS = {
 
 const safe = (fn, fallback) => { try { return fn(); } catch (e) { return fallback; } };
 
+// Nothing saved on this device yet, when the app started.
+export const isNew = safe(() => !localStorage.getItem(KEY), false);
 export function loadSettings() {
   return { ...DEFAULTS, ...safe(() => JSON.parse(localStorage.getItem(KEY)) || {}, {}) };
 }
