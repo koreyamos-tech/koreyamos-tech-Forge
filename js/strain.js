@@ -145,7 +145,7 @@ export function liftRate(list) {
 // A day's record { s, lo, hi, rest }: strain, the target it had, and whether it was a day to rest (nothing planned, or run down). Resting on a rest day
 // is on target; a training day is from the bottom of the target up to 2 over the top. Well past it is not: more isn't better.
 export function dayState(r) {
-  if (!r || r.s == null || r.hi == null) return null;
+  if (!r || r.race || r.s == null || r.hi == null) return null;      // (a race has no target)
   if (r.rest) return r.s <= r.hi + 0.05 ? 'hit' : 'over';
   return r.s < r.lo - 0.05 ? 'under' : r.s <= r.hi + 2 ? 'hit' : 'over';
 }

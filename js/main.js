@@ -3595,17 +3595,26 @@ function strainByDay(from, only = null) {
   }
   return out;
 }
+// A strength session still to do, as load: his own sessions there say how much a minute brings (the middle of the last 8 in four weeks; before there are
+// three, a guess). The target and what's still to come use the same number, or the plan could never reach its own target.
+function liftLoad(item, r = {}) {
+  const today = P.iso(), key = `${today}|${allActivities().length}|${(tonal.cached()?.workouts || []).length}|${fbState().length}`;
+  if (ui.liftKey !== key) {
+    ui.liftKey = key; const b = hrBounds(), l = Object.entries(strainByDay(Date.now() - 28 * 864e5)).filter(([d]) => d < today).sort().flatMap(([, w]) => w).filter((w) => w.sport === 'strength').map((w) => ({ tonal: String(w.key || '').startsWith('t'), secs: w.secs, load: SX.workoutLoad(w, b).load }));
+    ui.liftRates = { tonal: SX.liftRate(l.filter((w) => w.tonal)), gym: SX.liftRate(l.filter((w) => !w.tonal)) };
+  }
+  return ((item.kind === 'gym' || r.mine ? r.minutes : r.pick?.min) || item.minutes || (item.kind === 'gym' ? 45 : 40)) * (ui.liftRates[item.kind] || (item.kind === 'gym' ? 1.15 : 1.2));
+}
 // What today's calendar asks for, as load (done items included — the target is for the whole day).
 function plannedStrainLoad(planned) {
   let L = 0;
   for (const { item } of planned || []) {
     if (item.fill) continue;      // added to reach the target: it must not move the target
-    const r = { ...ui.todayRes?.[item.id] }; if (r.swapped && settings.todaySwap?.fill?.[item.kind]) r.ref = r.planRef;
+    const r = { ...ui.todayRes?.[item.id] }; if (r.swapped && settings.todaySwap?.fill?.[item.kind]) r.ref = settings.todaySwap.fill[item.kind];      // … nor may one made longer: the one it was
     if (MX.isEff(r.ref || item.ref)) L += MX.loadOf(workoutById(r.ref || item.ref));
     else if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) L += plannedLoad(w, refFor(w.sport)).TSS; }
     else if (item.kind === 'swim') L += (workoutById(item.ref)?.minutes || 30) * 0.9;
-    else if (item.kind === 'gym') L += (r.minutes || 45) * 1.15;
-    else if (item.kind === 'tonal') L += ((r.mine ? r.minutes : r.pick?.min) || 40) * 1.2;
+    else if (item.kind === 'gym' || item.kind === 'tonal') L += liftLoad(item, r);
   }
   return Math.round(L);
 }
@@ -3635,9 +3644,9 @@ function renderStrain() {
   // Korey, Dec 30 2026: "some kind of way that emphasizes hitting strain target. Think of your way to do it". The day is a climb up the basalt to
   // where the wolf waits: ice = done, lighter stone = what today's workouts still bring, dark = the gap. On target he howls, once a day with a flash.
   const ends = ui.strainEnd ?? day.strain, week = Array.from({ length: 7 }, (_, k) => P.addDays(P.mondayOf(today), k)), n = SX.tally(rec, week, today);
-  const now = hit && me.seen !== today ? ' now' : '', say = me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
+  const now = hit && me.seen !== today && ui.climbSeen !== today ? ' now' : '', say = me.race ? 'Race day' : me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
   el.className = `climb${hit ? ' hit' : ''}${now}`;
-  el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${say}</span><span>${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
+  el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${say}</span><span>${me.race ? 'No target today' : `${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today`}${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
     <div class="cl-g" aria-hidden="true"><img class="cl-w" src="img/${hit ? 'howl' : 'wait'}.webp" alt=""><div class="cl-c">${SX.climb(day.strain, ends, t.lo).map((c, k) => stone(5 + 34 * c.at ** 1.25, c.lit).replace('style="', `style="--k:${k};`)).join('')}</div></div>
     ${n.of ? `<div class="cl-d"><span>On target ${n.hit} of ${n.of} ${n.of === 1 ? 'day' : 'days'} this week</span><span class="cl-7" aria-hidden="true">${week.map((d) => { const k = d === today && !hit ? null : SX.dayState(rec[d]); return `<i class="${d > today || !k ? 'to' : k}"></i>`; }).join('')}</span></div>` : ''}`;
   if (now) climbSeen(el);
@@ -3653,10 +3662,10 @@ function strainOn(d, x, list) {
 }
 function noteStrain(day) {
   const rec = strainDays(), was = JSON.stringify(rec), today = P.iso(), t = day.target, rd = tonal.cachedReadiness()?.readiness || null, me = rec[today] || {}, x = !!ui.strainX;
-  const rest = !(ui.strainPlanned > 0) || rundown(rd);
+  const race = cyc().plan.event === today, rest = !race && (!(ui.strainPlanned > 0) || rundown(rd));
   // Before Today has worked out its plan the target isn't today's yet: nothing is written down.
-  if (ui.todayCtx?.today !== today) { rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest }; return rec; }
-  rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest, ...(x ? { x: 1 } : {}) };
+  if (ui.todayCtx?.today !== today) { rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest, race }; return rec; }
+  rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest, race, ...(x ? { x: 1 } : {}) };
   const key = `${today}|${allActivities().length}|${(tonal.cached()?.workouts || []).length}|${dayH?.fullAt || 0}|${fbState().length}`;
   if (ui.strainKey !== key) {
     ui.strainKey = key; const by = strainByDay(Date.parse(P.addDays(today, -7) + 'T00:00:00'));
@@ -3664,13 +3673,13 @@ function noteStrain(day) {
   }
   for (const d of Object.keys(rec)) if (d < P.addDays(today, -120)) delete rec[d];
   // Told once, wherever he is in the app: usually on a workout's summary.
-  if (!rest && SX.dayState(rec[today]) === 'hit' && !me.told) { rec[today].told = Date.now(); toast(`Target hit: strain ${day.strain.toFixed(1)}`); }
+  if (!rest && SX.dayState(rec[today]) === 'hit' && !me.told && ui.strainTold !== today) { ui.strainTold = today; rec[today].told = Date.now(); setTimeout(() => toast(`Target hit: strain ${day.strain.toFixed(1)}`), 400); }      // (after a message with Undo that comes with it)
   if (JSON.stringify(rec) !== was) try { localStorage.setItem(STRAIN_DAYS, JSON.stringify(rec)); } catch (e) {}
   return rec;
 }
 // The flash plays when he actually sees it.
 function climbSeen(el) {
-  const go = () => { el.classList.add('play'); const rec = strainDays(), d = P.iso(); if (rec[d]) { rec[d].seen = d; try { localStorage.setItem(STRAIN_DAYS, JSON.stringify(rec)); } catch (e) {} } };
+  const go = () => { el.classList.add('play'); ui.climbSeen = P.iso(); const rec = strainDays(), d = P.iso(); if (rec[d]) { rec[d].seen = d; try { localStorage.setItem(STRAIN_DAYS, JSON.stringify(rec)); } catch (e) {} } };
   if (typeof IntersectionObserver === 'undefined') { go(); return; }
   ui.climbIo?.disconnect(); ui.climbIo = new IntersectionObserver((l) => { if (l.some((x) => x.isIntersecting)) { ui.climbIo.disconnect(); go(); } }, { threshold: 0.6 }); ui.climbIo.observe(el);
 }
@@ -3678,7 +3687,7 @@ function climbSeen(el) {
 function strainTrend(days) {
   const rec = strainDays(), today = P.iso(), from = P.addDays(today, -days + 1), keep = settings.pgKeep?.loads || {}, by = strainByDay(Date.parse(from + 'T00:00:00')), out = {};
   for (let d = from; d <= today; d = P.addDays(d, 1)) {
-    const r = rec[d]; if (r) { out[d] = { s: r.s, lo: r.lo, hi: r.hi, rest: !!r.rest, state: d === today && SX.dayState(r) === 'under' ? null : SX.dayState(r) }; continue; }
+    const r = rec[d]; if (r?.race) { out[d] = { s: r.s, race: true }; continue; } if (r) { out[d] = { s: r.s, lo: r.lo, hi: r.hi, rest: !!r.rest, state: d === today && SX.dayState(r) === 'under' ? null : SX.dayState(r) }; continue; }
     const x = dayExtras(d); out[d] = { s: by[d] || x ? strainOn(d, x, by[d]) : keep[d] ? SX.strainOf(keep[d]) : 0 };
   }
   return out;
@@ -3693,25 +3702,26 @@ const EASY_CATS = ['Endurance', 'Recovery'];
 function strainFill() {
   ui.strainEnd = null; const c = ui.todayCtx, day = ui.strainDay; if (!c || !day || day.standing.state !== 'under') return null;
   const { planned, rd, pl, loc } = c, today = P.iso(), x = ui.strainX, now = new Date(), hr = now.getHours() + now.getMinutes() / 60, nights = loc === 'hitch' && P.shiftOn(pl, today) === 'nights';
-  if (c.today !== today || P.skipped(pl, today)) return null;
-  const b = hrBounds(), lifts = Object.entries(strainByDay(Date.now() - 28 * 864e5)).filter(([d]) => d < today).sort().flatMap(([, l]) => l).filter((w) => w.sport === 'strength').map((w) => ({ secs: w.secs, load: SX.workoutLoad(w, b).load }));
-  const rate = SX.liftRate(lifts), loadW = (w) => (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS), res = (item) => ui.todayRes?.[item.id] || {}, wOf = (item) => workoutById(res(item).ref || item.ref);
-  const left = planned.filter(({ act }) => !act).reduce((t, { item }) => t + (item.kind === 'gym' || item.kind === 'tonal' ? (res(item).minutes || res(item).pick?.min || 40) * (rate || 1.15) : item.kind === 'swim' ? (wOf(item)?.minutes || 30) * 0.9 : wOf(item) ? loadW(wOf(item)) : 0), 0);
+  // Only when there are workouts that could fall short: not on a day off, a skipped or an empty day, or race day.
+  if (c.today !== today || cyc().plan.event === today || P.skipped(pl, today) || P.isNoGo(pl, today, settings.location) || !planned.some(({ item }) => !item.fill)) return null;
+  const loadW = (w) => (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS), res = (item) => ui.todayRes?.[item.id] || {}, wOf = (item) => workoutById(res(item).ref || item.ref);
+  const left = planned.filter(({ act }) => !act).reduce((t, { item }) => t + (item.kind === 'gym' || item.kind === 'tonal' ? liftLoad(item, res(item)) : item.kind === 'swim' ? (wOf(item)?.minutes || 30) * 0.9 : wOf(item) ? loadW(wOf(item)) : 0), 0);
   // The rest of a usual day's moving about, where Apple Health counts it.
   const move = x ? (x.usual || 0) * Math.max(0, Math.min(1, nights ? (24 - hr) / 24 : (22 - hr) / 15)) : 0;
   const r = SX.reach({ load: day.load, left, move, target: day.target }); ui.strainEnd = r.strain; if (!r.short) return null;
   const undone = planned.some(({ act }) => !act), ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, rest = raceRest(today);
   const out = { r, undone, opts: [], why: '' }, stop = (why) => ({ ...out, why });
   if (rundown(rd)) return stop('Your body is run down today. Coming in under the target is the right call.');
-  if (toRace != null && toRace >= 0 && toRace <= 3) return stop(toRace ? `${toRace === 1 ? 'The race is tomorrow' : `${toRace} days to the race`}. Fresh legs are worth more than the target.` : 'Race day. The race is all there is.');
+  if (toRace > 0 && toRace <= 3) return stop(`${toRace === 1 ? 'The race is tomorrow' : `${toRace} days to the race`}. Fresh legs are worth more than the target.`);
   if (rest) return stop(`Still recovering from the ${rest.name}. Leave it short.`);
   if (!nights && hr >= 21) return stop('It’s late. Sleep does more for you now than the rest of the target.');
   // One extra workout a day is enough: with one on the list (or done) only a walk is left to say.
   const had = planned.find(({ item }) => item.fill), swapped = ['bike', 'run'].find((k) => settings.todaySwap?.date === today && settings.todaySwap.fill?.[k]), once = !!had || !!swapped;
-  const own = MX.mixNow(), off = once || P.isNoGo(pl, today, settings.location), t2 = P.itemsOn(pl, P.addDays(today, 1), settings.location), big = t2.find((i) => P.KEY_ROLES.includes(i.role) || i.quality || HARD_RUN(i)), min = (w) => Math.round(compile(w, 1).total / 60);
+  const own = MX.mixNow(), off = once, t2 = P.itemsOn(pl, P.addDays(today, 1), settings.location), big = t2.find((i) => P.KEY_ROLES.includes(i.role) || i.quality || HARD_RUN(i)), min = (w) => Math.round(compile(w, 1).total / 60);
   const add = (name, load, how, apply) => { const f = SX.withFill(r, load); if (f.adds >= 0.3) out.opts.push({ name, how, ...f, apply }); };
-  const addItem = (item) => () => { const p = P.addItem(gym.planState(), { date: today, fill: true, ...item }), id = p.added[p.added.length - 1].id; gym.setPlan(p); return () => gym.setPlan({ ...gym.planState(), added: gym.planState().added.filter((a) => a.id !== id) }); };
-  const swapTo = (kind, id) => () => { const before = structuredClone(settings.todaySwap || null), sw = before?.date === today ? structuredClone(before) : { date: today }; Object.assign(sw, { [kind]: id, at: Date.now(), fill: { ...(sw.fill || {}), [kind]: true } }); settings.todaySwap = sw; saveCyc(); return () => { settings.todaySwap = before?.date === today ? { ...before, at: Date.now() } : { date: today, at: Date.now() }; saveCyc(); }; };
+  const addItem = (item) => () => { const p = P.addItem(gym.planState(), { date: today, fill: true, at: Date.now(), ...item }), id = p.added[p.added.length - 1].id; gym.setPlan(p); return () => gym.setPlan({ ...gym.planState(), added: gym.planState().added.filter((a) => a.id !== id) }); };
+  const swapTo = (kind, id) => () => { const sw = settings.todaySwap?.date === today ? structuredClone(settings.todaySwap) : { date: today }; const it = planned.find(({ item, act }) => !act && item.kind === kind && ui.todaySlot?.[kind]?.itemId === item.id)?.item, was = sw[kind]; Object.assign(sw, { [kind]: id, at: Date.now(), fill: { ...(sw.fill || {}), [kind]: res(it).ref || it.ref } }); settings.todaySwap = sw; saveCyc();
+    return () => { const now = { ...(settings.todaySwap?.date === today ? settings.todaySwap : { date: today }), at: Date.now() }; if (was) now[kind] = was; else delete now[kind]; now.fill = { ...(now.fill || {}), [kind]: false }; settings.todaySwap = now; saveCyc(); }; };
   const best = (l) => SX.pickFill(l, r), more = 'Easy minutes cost you the least tomorrow.';
   if (!off && !own) {
     const easyRides = LIBRARY.filter((w) => w.sport === 'bike' && EASY_CATS.includes(w.cat) && !/sprint|kick/i.test(w.name + w.id)).map((w) => ({ w, m: min(w), load: loadW(w) }));
@@ -3732,11 +3742,11 @@ function strainFill() {
   } else if (!off && own) {
     for (const k of own.cardio.filter((q) => q !== 'swim' || loc === 'home')) { const l = [20, 30, 40, 45, 60].map((m) => ({ m, w: workoutById(`eff:${k}:easy:${m}`) })).filter((y) => y.w).map((y) => ({ ...y, load: loadW(y.w) })), o = best(l); if (o && out.opts.length < 2) add(`${o.w.name}, ${o.m} min`, o.load, 'Easy enough to talk the whole way', addItem({ kind: k, role: { run: 'runE', bike: 'E', row: 'rowE', swim: 'swim' }[k], ref: `eff:${k}:easy:${o.m}` })); }
   }
-  if (!off && loc === 'home' && P.strengthOptions(pl, loc).includes('tonal') && !planned.some(({ item }) => item.focus === 'Core') && rate) add('Core on the Tonal, 30 min', 30 * rate * 0.8, 'Leaves your legs alone', addItem({ kind: 'tonal', focus: 'Core', minutes: 30 }));
+  // (Every strength session has core in it now: only on a day without one.)
+  if (!off && loc === 'home' && P.strengthOptions(pl, loc).includes('tonal') && !planned.some(({ item }) => item.kind === 'gym' || item.kind === 'tonal') && !(c.extra || []).some((a) => a.kind === 'gym' || a.kind === 'tonal')) add('Core on the Tonal, 30 min', liftLoad({ kind: 'tonal', minutes: 30 }) * 0.8, 'Leaves your legs alone', addItem({ kind: 'tonal', focus: 'Core', minutes: 30 }));
   if (x && !nights) { const kpm = 3.3 * 3.5 * (settings.weight || 80) / 200, per = kpm * ST.kcalLoadPer(kpm), m = 5 * Math.ceil(Math.min(60, Math.max(15, r.need / per)) / 5); add(`Walk for ${m} minutes`, m * per, 'Brisk. Counts by itself from Apple Health, nothing to add', null); }
   out.opts = out.opts.sort((a, z) => z.there - a.there).slice(0, 4);
   if (once) { out.why = `${(had && !had.act) || (swapped && undone) ? 'With what you added' : 'With the extra you did'} that’s enough training for one day. A little under costs you nothing.`; return out; }
-  if (!out.opts.length && !planned.length) return null;      // (a day off has no workouts that could fall short)
   out.why = !out.opts.length ? 'Nothing sensible fills it today. One day under the target costs you nothing.' : out.opts.some((o) => o.there) ? more : 'None of these gets all the way, and that’s fine. One day under the target costs you nothing.';
   return out;
 }
@@ -5123,7 +5133,7 @@ function lastTrained(today) {
 }
 function actsByDate(from, to) {
   const out = {};
-  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push(a); };
+  const add = (t, a) => { if (!t) return; const d = P.iso(new Date(t)); if (d < from || d > to) return; (out[d] ||= []).push({ ...a, at: t }); };
   for (const h of allActivities()) {
     const kind = h.source === 'gym' ? 'gym' : h.sport === 'run' ? 'run' : h.sport === 'swim' ? 'swim' : h.sport === 'row' ? 'row' : 'bike';
     const meta = h.source === 'gym' ? `${h.summary.sets} sets · ${fmtDur(h.summary.secs)}` : kind === 'swim' ? `${fmtDur(h.summary.secs)}${h.summary.distance ? ` · ${h.summary.distance.toLocaleString()} m` : ''}` : `${fmtDur(h.summary.secs)}${MX.mixNow() ? (h.summary.avgHr ? ` · ${h.summary.avgHr} bpm` : '') : h.summary.tss ? ` · ${h.summary.tss} ${kind === 'run' ? 'RSS' : 'TSS'}` : ''}`;

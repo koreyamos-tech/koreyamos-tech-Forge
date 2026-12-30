@@ -142,7 +142,7 @@ function dayHTML(date, today, byDate, acts, plan, ghosts, bar) {
   const extra = m.extra;
   const rows = planned.map(({ item, act }) => {
     const d = C.describe(item);
-    const state = act ? 'done' : past ? 'missed' : '';
+    const state = act ? 'done' : past && !item.fill ? 'missed' : '';
     return `<button class="cal-it k-${item.kind} ${state}" data-c="item" data-id="${esc(item.id)}">
       <span class="ci-n">${esc(d.name)}</span><span class="ci-k">${plain(d.kind)}</span><span class="ci-m">${act ? (act.kind !== item.kind && (act.kind === 'bike' || act.kind === 'run') ? `did a ${act.kind === 'bike' ? 'ride' : 'run'} instead: ${actName(act)}` : `✓ ${actName(act)}`) : past ? 'missed' : plain(d.meta)}${item.rest && !past && !act ? (item.kind === 'gym' || item.kind === 'tonal' ? ', legs rest after the race' : ', easy after the race') : ''}${item.madeUp && item.madeUp !== item.date ? `, ${item.madeUp < today ? 'made up' : 'moved'} from ${wd(item.madeUp)}` : P.dealtFor(plan, item) ? ', changed: freshest first' : item.added ? ', added' : item.moved ? ', moved' : item.noGoFrom ? `, moved off ${wd(item.noGoFrom)}` : item.noGoSwap ? ', run first' : item.noGoSpace ? ', moved for spacing' : ''}</span></button>`;
   });

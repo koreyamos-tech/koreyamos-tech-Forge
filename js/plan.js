@@ -597,7 +597,7 @@ function fitTo(it, plan, date, fallback) {
       const focus = pair ? pair[kind === 'gym' ? 0 : 1] : i >= 0 ? (kind === 'gym' ? GYM_ROT : TONAL_ROT)[i] : it.focus;
       it = { ...it, kind, focus };
     }
-    if (it.kind === 'gym') it = { ...it, profile: shiftOn(plan, date) === 'nights' ? 'nights' : 'days' };
+    if (it.kind === 'gym') it = { ...it, profile: isMix(plan) ? 'own' : shiftOn(plan, date) === 'nights' ? 'nights' : 'days' };
     else { const { profile, ...rest } = it; it = rest; }
   } else if (it.kind === 'bike' && !it.tri && RIDES[loc]?.[it.role] && !RIDES[loc][it.role].includes(it.ref)) {
     const list = RIDES[loc][it.role]; it = { ...it, ref: list[weekNo(date) % list.length] };
@@ -911,8 +911,10 @@ export function matchDay(items, acts) {
   // Same kind first for every item, then stand-ins (Tonal for gym, a ride for a run): on a long-ride + brick-run day
   // where only the run was done, the run claims the run, and the ride shows as missed.
   // (The day's own session before one that's already a make-up from another day.)
-  const turn = [...res.filter((r) => !r.item.madeUp), ...res.filter((r) => r.item.madeUp)];
-  const take = (ok) => { for (const r of turn) { if (r.act) continue; const i = left.findIndex((a) => ok(r.item, a)); if (i >= 0) r.act = left.splice(i, 1)[0]; } };
+  // (An extra to fill the strain target comes last, and only a workout of its own kind started after he added it does it.)
+  const own = res.filter((r) => !r.item.fill), turn = [...own.filter((r) => !r.item.madeUp), ...own.filter((r) => r.item.madeUp), ...res.filter((r) => r.item.fill)];
+  const fits = (it, a) => !it.fill || (a.kind === it.kind && !(a.at < it.at));
+  const take = (ok) => { for (const r of turn) { if (r.act) continue; const i = left.findIndex((a) => fits(r.item, a) && ok(r.item, a)); if (i >= 0) r.act = left.splice(i, 1)[0]; } };
   // Two of a kind on one day: the hard one done is the hard one planned, an easy one the easy one (a.int, from the guard's
   // classify — a race-pace run used to tick off the day's easy run, and the race-pace run then counted as missed).
   take((it, a) => a.kind === it.kind && a.int === true && HARD_INT(it));

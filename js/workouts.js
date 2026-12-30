@@ -193,7 +193,14 @@ export function targetAt(compiled, t) {
 }
 
 // Planned stress score and intensity factor (from the plan, not the ride).
+// (Kept per workout and threshold: the strain suggestions look through every ride.)
+const LOADS = new WeakMap();
 export function plannedLoad(workout, ref = 250) {
+  let m = LOADS.get(workout.steps); if (!m) LOADS.set(workout.steps, m = new Map());
+  const k = `${ref}|${workout.test || ''}`; if (!m.has(k)) m.set(k, loadOf(workout, ref));
+  return { ...m.get(k) };
+}
+function loadOf(workout, ref) {
   let sum4 = 0, secs = 0;
   // Ramp tests: assume you fail around 133% of FTP (the 1-minute step that sets 75% = FTP).
   const steps = workout.test === 'ramp'

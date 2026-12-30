@@ -38,7 +38,7 @@ export function zoneState(power, target, tol = IN_ZONE_W) {
 }
 
 // Short efforts (60 s and under) get a few seconds to reach the watts before they are judged: a quarter of the step, at most 5 s;
-// 15 s and under is too short for a 3-second average and isn't judged at all. And a sprint
+// 15 s and under is judged as a whole: 80% of the watts on average is a sprint done (legs need half of it to get there). And a sprint
 // (30 s and under, well over FTP) can't be too hard: over its target counts as in. Without this a well-ridden 30/15 or sprint ride read as
 // "not completed" and took his level down. st = the compiled step, into = seconds since it started.
 export const settling = (st, into) => !!st && (st.d <= 15 || (st.d <= 60 && into < Math.min(5, st.d / 4)));
@@ -56,6 +56,12 @@ export function summarize(samples, ref, steps, tol) {
   const cads = samples.map((s) => s.cadence).filter((c) => c > 0);
   let inBand = 0, work = 0, under = 0, over = 0, at = 0;
   const stepOf = tol ? new Map((steps || []).map((x) => [x.i, x])) : new Map();
+  // The very short ones, each as a whole.
+  if (stepOf.size) for (let i = 0, j; i < samples.length; i = j) {
+    for (j = i + 1; j < samples.length && samples[j].step === samples[i].step; j++);
+    const st = stepOf.get(samples[i].step), t = samples[i].target; if (!st || st.d > 15 || !(t >= ref * 0.75)) continue;
+    work += j - i; if (avg(samples.slice(i, j).map((x) => x.power || 0)) >= t * 0.8) inBand += j - i; else under += j - i;
+  }
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i], st = stepOf.get(s.step);
     if (!i || samples[i - 1].step !== s.step) at = i;
