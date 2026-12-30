@@ -732,4 +732,10 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
 { for (const [race, hitches] of [['2027-03-21', [{ id: 'h', start: '2027-02-24', end: '2027-03-16', shift: 'nights' }]], ['2027-03-21', []], ['2027-03-20', []]]) { const pl = P.normalize({ ...P.defaultPlan(), since: '2027-01-04', legsFrom: '2027-01-04', raceType: '10k', race: { date: race, type: '10k' }, hitches }), mon = P.mondayOf(race);
   const wk = Array.from({ length: 7 }, (_, i) => P.itemsOn(pl, P.addDays(mon, i), 'home').filter((y) => y.kind === 'gym' || y.kind === 'tonal')), at = P.dayNum(race) - P.dayNum(mon); ok(wk.flat().length === 4 && !wk[at].length && ![at - 1, at - 2].some((k) => wk[k].some((y) => P.legsItem(y))) && wk.every((d) => d.length < 2), `race week ${race}: ${wk.map((d) => d.map((y) => y.focus).join('+') || '–').join(' ')}`); } }
 
+// An extra to fill the strain target (Dec 30 2026): never made up, done only by its own kind started after it, and it leaves the day's own sessions alone.
+{
+  const it = { id: 'a1', date: '2027-01-06', kind: 'bike', ref: 'b-end-45', fill: true, at: 1000, added: true }, own = { id: '2027-01-06:E', date: '2027-01-06', kind: 'bike', role: 'E' }, m = (items, acts) => P.matchDay(items, acts).planned.map((x) => !!x.act).join();
+  ok(m([it], [{ kind: 'bike', at: 500 }]) === 'false' && m([it], [{ kind: 'bike', at: 2000 }]) === 'true', 'an extra is done by a ride started after it was added, not by the morning’s'); ok(m([it], [{ kind: 'run', at: 2000 }]) === 'false', 'and not by a run'); ok(m([it, own], [{ kind: 'bike', at: 2000 }]) === 'false,true', 'the plan’s own ride comes first');
+  const pl = P.normalize({ ...P.defaultPlan(), since: '2027-01-01', added: [{ ...it }, { id: 'a2', date: '2027-01-09', kind: 'tonal', focus: 'Core', fill: true, madeUp: '2027-01-06' }, { id: 'a3', date: '2027-01-09', kind: 'bike', ref: 'b-end-60', madeUp: '2027-01-05' }] }); ok(pl.added.map((a) => a.id).join() === 'a1,a3', 'one an older app made up goes; his own make-ups stay');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');

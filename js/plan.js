@@ -36,7 +36,8 @@ export const normalize = (p) => {
   const d = defaultPlan();
   if (!p || typeof p !== 'object') return d;
   return { ...d, ...p, modes: { home: { ...d.modes.home, ...p.modes?.home }, hitch: { ...d.modes.hitch, ...p.modes?.hitch } },
-    hitches: Array.isArray(p.hitches) ? p.hitches : [], edits: p.edits || {}, added: Array.isArray(p.added) ? p.added : [], tri: p.tri !== false,
+    hitches: Array.isArray(p.hitches) ? p.hitches : [], edits: p.edits || {}, added: Array.isArray(p.added) ? p.added.filter((a) => !(a.fill && a.madeUp)) : [],      // (an app from before Dec 30 2026 makes up an undone extra: it isn't owed)
+    tri: p.tri !== false,
     noGo: { hitch: Array.isArray(p.noGo?.hitch) ? p.noGo.hitch : d.noGo.hitch }, ...(p.skip && typeof p.skip === 'object' && !Array.isArray(p.skip) ? { skip: p.skip } : { skip: undefined }) };
 };
 
