@@ -37,6 +37,12 @@ export function zoneState(power, target, tol = IN_ZONE_W) {
   return d > tol ? 'over' : d < -tol ? 'under' : 'in';
 }
 
+// Short efforts (60 s and under) get a few seconds to reach the watts before they are judged: a quarter of the step, at most 5 s;
+// 15 s and under is too short for a 3-second average and isn't judged at all. And a sprint
+// (30 s and under, well over FTP) can't be too hard: over its target counts as in. Without this a well-ridden 30/15 or sprint ride read as
+// "not completed" and took his level down. st = the compiled step, into = seconds since it started.
+export const settling = (st, into) => !!st && (st.d <= 15 || (st.d <= 60 && into < Math.min(5, st.d / 4)));
+export const isSprint = (st) => !!st && st.d <= 30 && st.pct >= 1.3;
 // tol (watts): compliance = share of work seconds whose 3 s power is within ±tol of target. Without it (runs):
 // within ±RUN_BAND of target. Also: share of work seconds under / over the band, and heart-rate drift
 // (aerobic decoupling: power per heartbeat in the first vs second half; > 5% = the effort cost more as it went on).
@@ -48,14 +54,16 @@ export function summarize(samples, ref, steps, tol) {
   const tss = ref ? (secs * np * IF) / (ref * 3600) * 100 : 0;
   const hrs = samples.map((s) => s.hr).filter(Boolean);
   const cads = samples.map((s) => s.cadence).filter((c) => c > 0);
-  let inBand = 0, work = 0, under = 0, over = 0;
+  let inBand = 0, work = 0, under = 0, over = 0, at = 0;
+  const stepOf = tol ? new Map((steps || []).map((x) => [x.i, x])) : new Map();
   for (let i = 0; i < samples.length; i++) {
-    const s = samples[i];
-    if (!s.target || s.target < ref * 0.75) continue;
+    const s = samples[i], st = stepOf.get(s.step);
+    if (!i || samples[i - 1].step !== s.step) at = i;
+    if (!s.target || s.target < ref * 0.75 || settling(st, i - at)) continue;
     work++;
     const p3 = avg(samples.slice(Math.max(0, i - 2), i + 1).map((x) => x.power || 0));
     const band = tol || s.target * RUN_BAND;
-    if (Math.abs(p3 - s.target) <= band) inBand += 1; else if (p3 < s.target) under += 1; else over += 1;
+    if (Math.abs(p3 - s.target) <= band || (p3 > s.target && isSprint(st))) inBand += 1; else if (p3 < s.target) under += 1; else over += 1;
   }
   const drift = hrDrift(samples);
   const intervals = (steps || []).map((st) => {
@@ -76,6 +84,18 @@ export function summarize(samples, ref, steps, tol) {
     distance: samples.length ? Math.round(samples[samples.length - 1].dist || 0) : 0,
     intervals,
   };
+}
+
+// The table of a ride with many short intervals: the same one over and over in a row is one line ("13 × On").
+export function groupIntervals(list, max = 14) {
+  if (list.length <= max) return list;
+  const out = [];
+  for (const x of list) {
+    const g = out[out.length - 1];
+    if (g && g.label === x.label && Math.abs(g.target - x.target) <= 2 && Math.abs(g.secs - x.secs) <= 2) { g.all.push(x); continue; }
+    out.push({ ...x, all: [x] });
+  }
+  return out.map(({ all, ...g }) => (all.length === 1 ? g : { ...g, n: all.length, avg: Math.round(avg(all.map((x) => x.avg))), hr: Math.round(avg(all.map((x) => x.hr).filter(Boolean))) || null }));
 }
 
 // Virtual road speed from power (m/s), like Zwift. Solves P = (Crr + grade)*m*g*v + 0.5*rho*CdA*v^3 (grade in %).

@@ -121,3 +121,22 @@ export function day({ workouts = [], planned = 0, readiness = null, rest = 55, m
   const t = target({ planned, readiness, base });
   return { strain, load: Math.round(run), target: t, standing: standing(strain, t), rows };
 }
+
+// Where today ends if what's left is done (Korey: "how to fill up my strain target if today's workouts don't get me there"): load so far,
+// left = the workouts still to do, move = the everyday movement still to come. need / want / room = load to the bottom, middle and top of the target.
+export function reach({ load = 0, left = 0, move = 0, target: t }) {
+  const end = load + left + move, strain = strainOf(end), to = (v) => Math.max(0, loadOf(v) - end);
+  return { end, strain, short: strain < t.lo - 0.25, gap: Math.max(0, Math.round((t.lo - strain) * 10) / 10), need: to(t.lo), want: to(t.mid), room: to(t.hi) };
+}
+// Of a list of { load }: the smallest that gets into the target without going over the top, else the one that comes closest from below.
+export function pickFill(list, r) {
+  const l = [...list].sort((a, b) => a.load - b.load), hit = l.find((x) => x.load >= r.need && x.load <= Math.max(r.room, r.need * 1.15));
+  return hit || l.filter((x) => x.load <= r.room).pop() || null;
+}
+// What it adds, and where the day ends with it.
+export const withFill = (r, load) => { const to = strainOf(r.end + load); return { adds: Math.round((to - r.strain) * 10) / 10, to, there: r.end + load >= r.need + r.end - 0.5 }; };
+// His own strength sessions as load a minute (the plan's guess is high for short ones): the middle of the last 8, three at least.
+export function liftRate(list) {
+  const v = list.filter((x) => x.secs >= 900 && x.load > 0).slice(-8).map((x) => x.load / (x.secs / 60)).sort((a, b) => a - b);
+  return v.length < 3 ? null : Math.max(0.4, Math.min(1.6, v[Math.floor(v.length / 2)]));
+}

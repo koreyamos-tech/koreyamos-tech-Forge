@@ -172,6 +172,12 @@ function dayChoices(fromDate) {
   return out.join('');
 }
 
+// Options in a sheet; with `group` on them (76 rides) the groups are chips on top and one group shows at a time. data-opt stays the place in the whole list.
+const groupsOf = (opts) => [...new Set(opts.map((o) => o.group).filter(Boolean))];
+const optsHtml = (opts, g = null) => { const gs = groupsOf(opts), on = gs.includes(g) ? g : gs[0];
+  return `<div data-opts>${gs.length > 1 ? `<div class="chips">${gs.map((x) => `<button class="chip ${x === on ? 'on' : ''}" data-og="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}<div class="list cal-opts">${opts.map((o, i) => (gs.length > 1 && o.group !== on ? '' : `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`)).join('')}</div></div>`; };
+const pickGroup = (e, opts) => { const b = e.target.closest('[data-og]'); if (!b) return false; b.closest('[data-opts]').outerHTML = optsHtml(opts, b.dataset.og); return true; };
+
 function itemSheet(item) {
   if (!item) return;
   const d = C.describe(item);
@@ -183,10 +189,11 @@ function itemSheet(item) {
     <h2>${esc(d.name)}</h2><div class="desc">${esc(d.meta)}${d.why ? `<br>${esc(d.why)}` : ''}${item.madeUp && item.madeUp !== item.date ? `<br>Made up for the session you missed on ${fmtDay(item.madeUp, { weekday: 'long' })}.` : item.noGoFrom && !item.moved && P.isNoGo(C.plan(), item.noGoFrom, C.fallback()) ? `<br>Moved off ${fmtDay(item.noGoFrom, { weekday: 'long' })} (${esc(noGoWhy(C.plan(), item.noGoFrom).toLowerCase())}).` : item.noGoSwap && !item.moved && P.isNoGo(C.plan(), item.noGoSwap, C.fallback()) ? `<br>Moved a day earlier: with ${fmtDay(item.noGoSwap, { weekday: 'long' })} off, the run goes first on fresh legs and the quality ride the day after.` : item.noGoSpace && !item.moved && P.isNoGo(C.plan(), item.noGoSpace, C.fallback()) ? `<br>Moved later in the week: with ${fmtDay(item.noGoSpace, { weekday: 'long' })} off, the run intervals moved up a day, so this run moves too — two hard runs back to back would cost both.` : ''}</div>
     ${item.date >= today ? `<div class="btnrow">${canStart || item.date === today ? `<button class="btn primary" data-s="start">${item.kind === 'tonal' ? 'Show on Today' : 'Start'}</button>` : ''}<button class="btn" data-s="today" ${item.date === today ? 'hidden' : ''}>Do it today</button></div>
     <div class="gym-l">Move to</div><div class="chips wrap cal-days">${dayChoices(item.date)}</div>
-    ${opts.length ? `<div class="gym-l">Change to</div><div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>` : ''}
+    ${opts.length ? `<div class="gym-l">Change to</div>${optsHtml(opts, opts.find((o) => o.patch?.ref === item.ref)?.group)}` : ''}
     <div class="btnrow" style="margin-top:14px"><button class="btn ghost" data-s="remove" style="color:var(--bad)">Remove from plan</button><button class="btn" data-close>Close</button></div>`
     : `<div class="btnrow"><button class="btn" data-close>Close</button></div>`}`, (root) => {
     root.onclick = (e) => {
+      if (pickGroup(e, opts)) return;
       const mv = e.target.closest('[data-move]');
       if (mv) { save(P.moveItem(C.plan(), item, mv.dataset.move)); C.closeSheet(); C.toast(`Moved to ${fmtDay(mv.dataset.move, { weekday: 'long' })}`); return; }
       const op = e.target.closest('[data-opt]');
@@ -211,12 +218,13 @@ function addSheet(date) {
       <div class="list cal-opts">${sug.map((o, i) => `<button class="card wcard sug" data-sug="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div><div class="gym-l">Or pick anything</div>` : ''}
       <div class="seg small" id="cal-kind">${kinds.map((k) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${P.KIND_LABEL[k]}</button>`).join('')}</div>
       ${P.strengthOptions(C.plan(), loc).length ? '' : `<div class="desc">Strength is switched off ${loc === 'hitch' ? 'offshore' : 'at home'} — turn it on under Offshore dates &amp; equipment.</div>`}
-      <div class="list cal-opts">${opts.map((o, i) => `<button class="card wcard" data-opt="${i}"><div class="name">${esc(o.name)}</div><div class="meta">${esc(o.meta || '')}</div></button>`).join('')}</div>
+      ${optsHtml(opts)}
       <div class="btnrow" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`;
   };
   let kind = kinds[0];
   C.sheet(render(kind), (root) => {
     root.onclick = (e) => {
+      if (pickGroup(e, C.options(kind, loc, date))) return;
       const k = e.target.closest('[data-k]');
       if (k) { kind = k.dataset.k; root.innerHTML = render(kind); return; }
       const sg = e.target.closest('[data-sug]');

@@ -8,7 +8,7 @@ import { LIBRARY, CATEGORIES, compile, plannedLoad, zoneColor, fmtDur } from './
 import { stone, workoutStones, drawColumns } from './stones.js';
 import { Session } from './engine.js';
 import { strengthFIT } from './strengthfit.js';
-import { summarize, toTCX, trackTCX, trackFIT, toBase64, zoneState, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
+import { summarize, toTCX, trackTCX, trackFIT, toBase64, zoneState, settling, isSprint, groupIntervals, IN_ZONE_W, RUN_BAND, RUN_PCT, bandW, finishProgress } from './metrics.js';
 import * as C from './cycling.js';
 import * as store from './store.js';
 import * as tonal from './tonal.js';
@@ -600,24 +600,26 @@ function refFor(sport) { return sport === 'run' ? settings.cp : settings.ftp; }
 const profileHtml = (w, h = 44) => workoutStones(compile(w, refFor(w.sport)), w.sport, { h, label: `${w.name} as columns, higher is harder` });
 const CHEV = '<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg>';
 
+const LENGTHS = [[0, 999, 'Any length'], [0, 30, 'Up to 30 min'], [30, 45, '31 to 45'], [45, 60, '46 to 60'], [60, 999, 'Over an hour']];
 function renderList() {
   const strength = ui.sport === 'strength';
   $('#gym-panel').hidden = !strength; $('#lib-ride').hidden = strength;
   if (strength) { renderCycCard(); gym.setRaceDate(cyc().plan.event); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
-  const items = LIBRARY.filter((w) => w.sport === ui.sport)
-    .filter((w) => ui.cat === 'All' || (ui.cat === '≤45 min' ? compile(w, 1).total <= 45 * 60 : w.cat === ui.cat));
-  const cats = ['All', ...CATEGORIES.filter((c) => LIBRARY.some((w) => w.sport === ui.sport && w.cat === c)), '≤45 min'];
-  if (!cats.includes(ui.cat)) ui.cat = 'All';
-  $('#chips').innerHTML = cats.map((c) => `<button class="chip ${c === ui.cat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('');
-  $('#list').innerHTML = items.length ? items.map((w) => {
-    const ref = refFor(w.sport);
-    const { total } = compile(w, ref);
-    const L = plannedLoad(w, ref);
-    const short = total <= 45 * 60 && w.sport === 'bike' && !w.test;
-    return `<button class="card wcard" data-id="${w.id}">
-      <div class="row1"><span class="tag">${w.cat}${short ? ' · fits a hitch day' : ''}</span><span class="meta">${fmtDur(total)} · ${L.TSS} TSS</span></div>
-      <div class="name">${w.name} ${levelBadge(w)}</div>${profileHtml(w)}</button>`;
-  }).join('') : '<div class="empty">No workouts in this filter yet.</div>';
+  // 76 rides (Dec 30 2026): by type and by length, easiest first. Everything at once is one folded line per type.
+  const all = LIBRARY.filter((w) => w.sport === ui.sport), secs = new Map(all.map((w) => [w, compile(w, 1).total])), lv = new Map(all.map((w) => [w, w.test ? 99 : C.levelOf(w) || 0]));
+  const fits = (w) => { const m = secs.get(w) / 60, [a, b] = LENGTHS.find((x) => x[2] === ui.len) || LENGTHS[0]; return m > a && m <= b; };
+  const kinds = [['All', () => true], ...(all.some((w) => w.proof) ? [['Tested in trials', (w) => !!w.proof]] : []), ...CATEGORIES.filter((c) => all.some((w) => w.cat === c)).map((c) => [c, (w) => w.cat === c])];
+  if (!kinds.some(([c]) => c === ui.cat)) ui.cat = 'All';
+  const is = kinds.find(([c]) => c === ui.cat)[1], items = all.filter((w) => is(w) && fits(w)).sort((a, b) => CATEGORIES.indexOf(a.cat) - CATEGORIES.indexOf(b.cat) || lv.get(a) - lv.get(b) || secs.get(a) - secs.get(b));
+  $('#chips').innerHTML = kinds.map(([c]) => `<button class="chip ${c === ui.cat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('');
+  $('#lens').innerHTML = LENGTHS.map(([,, l]) => `<button class="chip ${l === (ui.len || LENGTHS[0][2]) ? 'on' : ''}" data-len="${l}">${l}</button>`).join('');
+  const flat = ui.cat !== 'All' || items.length <= 12;
+  const card = (w) => `<button class="card wcard" data-id="${w.id}">
+      <div class="row1"><span class="name">${w.name}</span><span class="meta">${Math.round(secs.get(w) / 60)} min</span></div>
+      <div class="tag">${[ui.cat !== w.cat && flat ? w.cat : '', levelBadge(w), w.proof && ui.cat !== 'Tested in trials' ? 'Tested in trials' : ''].filter(Boolean).join(' &nbsp; ')}</div>${profileHtml(w)}</button>`;
+  $('#list').innerHTML = !items.length ? '<div class="empty">No ride like that. Try another length.</div>' : flat ? items.map(card).join('')
+    : CATEGORIES.map((c) => [c, items.filter((w) => w.cat === c)]).filter(([, l]) => l.length).map(([c, l]) => { const m = l.map((w) => Math.round(secs.get(w) / 60)), open = ui.kindOpen?.has(c);
+      return `<details class="card rkind" data-kind="${c}" ${open ? 'open' : ''}><summary><b>${c}</b><span>${l.length} ${l.length === 1 ? 'ride' : 'rides'}, ${m.length > 1 ? `${Math.min(...m)} to ${Math.max(...m)}` : m[0]} min</span>${CHEV}</summary><div class="list">${open ? l.map(card).join('') : ''}</div></details>`; }).join('');
   renderCycCard();
   renderPills();
 }
@@ -853,7 +855,8 @@ function renderRide() {
   // (< 60% FTP/CP) and free runs aren't judged.
   const tol = bandW(s.sport, watts);
   const judged = s.state === 'running' && !s.workout.free && !s.workout.test && watts >= s.ref * 0.6;
-  const z = judged ? zoneState(p, watts, tol) : 'free';
+  let z = judged ? zoneState(p, watts, tol) : 'free';
+  if (z === 'over' && s.sport === 'bike' && isSprint(step)) z = 'in';   // a sprint can't be too hard
   $('#hero').dataset.z = z;
   const diff = p - watts;
   $('#g-status').textContent = z === 'in' ? 'In the zone' : z === 'under' ? `Push +${-diff} W` : z === 'over' ? `Ease off ${diff} W`
@@ -876,11 +879,13 @@ function renderRide() {
   // Live "in zone" share of work seconds (3 s power; bike within ±15 W, run within ±8% of target).
   for (; ui.comp.seen < s.samples.length; ui.comp.seen++) {
     const i = ui.comp.seen, x = s.samples[i];
-    if (x.target < s.ref * 0.75) continue;
+    if (!i || s.samples[i - 1].step !== x.step) ui.comp.at = i;
+    const xs = s.sport === 'bike' ? s.compiled.steps[x.step] : null;
+    if (x.target < s.ref * 0.75 || settling(xs, i - ui.comp.at)) continue;      // (as metrics.summarize)
     ui.comp.n++;
     if (s.sport === 'bike') {
-      const w3 = s.samples.slice(Math.max(0, i - 2), i + 1);
-      ui.comp.ok += zoneState(w3.reduce((a, y) => a + y.power, 0) / w3.length, x.target) === 'in' ? 1 : 0;
+      const w3 = s.samples.slice(Math.max(0, i - 2), i + 1), z3 = zoneState(w3.reduce((a, y) => a + y.power, 0) / w3.length, x.target);
+      ui.comp.ok += z3 === 'in' || (z3 === 'over' && isSprint(xs)) ? 1 : 0;
     } else {
       const w3 = s.samples.slice(Math.max(0, i - 2), i + 1);
       ui.comp.ok += Math.abs(w3.reduce((a, y) => a + y.power, 0) / w3.length - x.target) <= x.target * RUN_BAND ? 1 : 0;
@@ -1138,7 +1143,7 @@ function showSummary(ride) {
     ramp = `<div class="callout">Best 1-minute power: <b>${s.best1} W</b><br>New FTP estimate: <b>${nf} W</b> <span style="color:var(--mute)">(was ${ride.ref})</span>
       <div class="btnrow" style="margin-top:10px"><button class="btn primary" id="set-ftp">Set FTP to ${nf} W</button></div></div>`;
   }
-  const work = (s.intervals || []).filter((i) => i.secs >= 20);
+  const work = groupIntervals((s.intervals || []).filter((i) => i.secs >= 20));
   const fc = ride.sport === 'bike' && !ride.test && s.cyc?.rating ? ftpCheck() : null;
   $('#sum-body').innerHTML = `
     ${ramp}
@@ -1151,7 +1156,7 @@ function showSummary(ride) {
     </div>
     <div class="graph card"><canvas id="sum-graph"></canvas></div>
     ${work.length ? `<table class="tbl"><thead><tr><th>Interval</th><th>Time</th><th>Target</th><th>Avg</th><th>HR</th></tr></thead><tbody>
-      ${work.map((i) => `<tr><td>${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${isRun ? (Math.abs(i.avg - i.target) / i.target <= RUN_BAND ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.25 ? 'var(--warn)' : 'var(--bad)') : (Math.abs(i.avg - i.target) <= IN_ZONE_W ? 'var(--good)' : Math.abs(i.avg - i.target) <= 2 * IN_ZONE_W ? 'var(--warn)' : 'var(--bad)')}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
+      ${work.map((i) => `<tr><td>${i.n ? `${i.n} × ` : ''}${i.label || '–'}</td><td>${fmtDur(i.secs)}</td><td>${i.target}</td><td style="color:${isRun ? (Math.abs(i.avg - i.target) / i.target <= RUN_BAND ? 'var(--good)' : Math.abs(i.avg - i.target) / i.target <= 0.25 ? 'var(--warn)' : 'var(--bad)') : (Math.abs(i.avg - i.target) <= IN_ZONE_W ? 'var(--good)' : Math.abs(i.avg - i.target) <= 2 * IN_ZONE_W ? 'var(--warn)' : 'var(--bad)')}">${i.avg}</td><td>${i.hr ?? '–'}</td></tr>`).join('')}
     </tbody></table>` : ''}
     <div class="card" style="margin-top:14px">
       <h3>Strava</h3>
@@ -2913,6 +2918,7 @@ function setSwap(sport, id) {
   const today = P.iso();
   const sw = settings.todaySwap?.date === today ? { ...settings.todaySwap } : { date: today };
   if (id) sw[sport] = id; else delete sw[sport];
+  if (sw.fill?.[sport]) sw.fill = { ...sw.fill, [sport]: false };
   sw.at = Date.now();   // newest change wins when another device's swap is synced in (sync.mergeShared)
   settings.todaySwap = sw; saveCyc();
   renderToday(); renderCycCard(); renderRunTab();
@@ -3593,7 +3599,8 @@ function strainByDay(from, only = null) {
 function plannedStrainLoad(planned) {
   let L = 0;
   for (const { item } of planned || []) {
-    const r = ui.todayRes?.[item.id] || {};
+    if (item.fill) continue;      // added to reach the target: it must not move the target
+    const r = { ...ui.todayRes?.[item.id] }; if (r.swapped && settings.todaySwap?.fill?.[item.kind]) r.ref = r.planRef;
     if (MX.isEff(r.ref || item.ref)) L += MX.loadOf(workoutById(r.ref || item.ref));
     else if (item.kind === 'bike' || item.kind === 'run') { const w = workoutById(r.ref || item.ref); if (w) L += plannedLoad(w, refFor(w.sport)).TSS; }
     else if (item.kind === 'swim') L += (workoutById(item.ref)?.minutes || 30) * 0.9;
@@ -3626,8 +3633,80 @@ function renderStrain() {
   const t = day.target, at = (v) => Math.max(0, Math.min(100, (v / SX.MAX) * 100));
   el.innerHTML = `<div><b>Strain</b><span>${day.standing.state === 'under' ? `${(t.lo - day.strain).toFixed(1)} to target` : day.standing.state === 'in' ? 'In your target' : 'Past target'}, ${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
     <div class="ln-n">${day.strain.toFixed(1)}</div><div class="ln-bar"><i class="band" style="left:${at(t.lo)}%;width:${at(t.hi) - at(t.lo)}%"></i><i class="fill" style="width:${at(day.strain)}%"></i></div>`;
+  try { renderFill(); } catch (e) { console.warn(e); }
   if (!$('#sheet').hidden && $('#sheet-body .strain-detail')) strainSheet();   // keep an open detail sheet live
 }
+
+// ---------------------------------------------------------------- what would fill the strain target
+// Korey, Dec 30 2026: "Also a suggestion tab under strain on how to fill up my strain target if today's workouts don't get me there". Under the
+// strain line on Today (and in its sheet), only when today, with everything still planned done, ends below the target. Mostly easy minutes: a
+// longer easy ride or run, a second easy ride, core, a walk (only where Apple Health counts it), one harder and shorter ride when the hard-session
+// rules allow it. What he adds is `fill`: it counts toward the strain, never into the target, and is never "missed".
+const EASY_CATS = ['Endurance', 'Recovery'];
+function strainFill() {
+  const c = ui.todayCtx, day = ui.strainDay; if (!c || !day || day.standing.state !== 'under') return null;
+  const { planned, rd, pl, loc } = c, today = P.iso(), x = ui.strainX, now = new Date(), hr = now.getHours() + now.getMinutes() / 60, nights = loc === 'hitch' && P.shiftOn(pl, today) === 'nights';
+  if (c.today !== today || P.skipped(pl, today)) return null;
+  const b = hrBounds(), lifts = Object.entries(strainByDay(Date.now() - 28 * 864e5)).filter(([d]) => d < today).sort().flatMap(([, l]) => l).filter((w) => w.sport === 'strength').map((w) => ({ secs: w.secs, load: SX.workoutLoad(w, b).load }));
+  const rate = SX.liftRate(lifts), loadW = (w) => (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS), res = (item) => ui.todayRes?.[item.id] || {}, wOf = (item) => workoutById(res(item).ref || item.ref);
+  const left = planned.filter(({ act }) => !act).reduce((t, { item }) => t + (item.kind === 'gym' || item.kind === 'tonal' ? (res(item).minutes || res(item).pick?.min || 40) * (rate || 1.15) : item.kind === 'swim' ? (wOf(item)?.minutes || 30) * 0.9 : wOf(item) ? loadW(wOf(item)) : 0), 0);
+  // The rest of a usual day's moving about, where Apple Health counts it.
+  const move = x ? (x.usual || 0) * Math.max(0, Math.min(1, nights ? (24 - hr) / 24 : (22 - hr) / 15)) : 0;
+  const r = SX.reach({ load: day.load, left, move, target: day.target }); if (!r.short) return null;
+  const undone = planned.some(({ act }) => !act), ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, rest = raceRest(today);
+  const out = { r, undone, opts: [], why: '' }, stop = (why) => ({ ...out, why });
+  if (rundown(rd)) return stop('Your body is run down today. Coming in under the target is the right call.');
+  if (toRace != null && toRace >= 0 && toRace <= 3) return stop(toRace ? `${toRace === 1 ? 'The race is tomorrow' : `${toRace} days to the race`}. Fresh legs are worth more than the target.` : 'Race day. The race is all there is.');
+  if (rest) return stop(`Still recovering from the ${rest.name}. Leave it short.`);
+  if (!nights && hr >= 21) return stop('It’s late. Sleep does more for you now than the rest of the target.');
+  // One extra workout a day is enough: with one on the list (or done) only a walk is left to say.
+  const had = planned.find(({ item }) => item.fill), swapped = ['bike', 'run'].find((k) => settings.todaySwap?.date === today && settings.todaySwap.fill?.[k]), once = !!had || !!swapped;
+  const own = MX.mixNow(), off = once || P.isNoGo(pl, today, settings.location), t2 = P.itemsOn(pl, P.addDays(today, 1), settings.location), big = t2.find((i) => P.KEY_ROLES.includes(i.role) || i.quality || HARD_RUN(i)), min = (w) => Math.round(compile(w, 1).total / 60);
+  const add = (name, load, how, apply) => { const f = SX.withFill(r, load); if (f.adds >= 0.3) out.opts.push({ name, how, ...f, apply }); };
+  const addItem = (item) => () => { const p = P.addItem(gym.planState(), { date: today, fill: true, ...item }), id = p.added[p.added.length - 1].id; gym.setPlan(p); return () => gym.setPlan({ ...gym.planState(), added: gym.planState().added.filter((a) => a.id !== id) }); };
+  const swapTo = (kind, id) => () => { const before = structuredClone(settings.todaySwap || null), sw = before?.date === today ? structuredClone(before) : { date: today }; Object.assign(sw, { [kind]: id, at: Date.now(), fill: { ...(sw.fill || {}), [kind]: true } }); settings.todaySwap = sw; saveCyc(); return () => { settings.todaySwap = before?.date === today ? { ...before, at: Date.now() } : { date: today, at: Date.now() }; saveCyc(); }; };
+  const best = (l) => SX.pickFill(l, r), more = 'Easy minutes cost you the least tomorrow.';
+  if (!off && !own) {
+    const easyRides = LIBRARY.filter((w) => w.sport === 'bike' && EASY_CATS.includes(w.cat) && !/sprint|kick/i.test(w.name + w.id)).map((w) => ({ w, m: min(w), load: loadW(w) }));
+    // An easy ride or run still to do: longer, before anything is added on top.
+    const slotOf = (kind) => { const it = planned.find(({ item, act }) => !act && item.kind === kind && !item.fill && ui.todaySlot?.[kind]?.itemId === item.id)?.item, w = it && wOf(it); return w && EASY_CATS.includes(w.cat) && !['L', 'runL', 'brickB', 'brickR'].includes(it.role) ? { w, m: min(w), load: loadW(w) } : null; };
+    const br = slotOf('bike'), rn = slotOf('run'), top = big ? 60 : 90;
+    if (br) { const o = best(easyRides.filter((y) => y.m >= br.m + 10 && y.m <= Math.min(br.m + 45, Math.max(top, br.m + 15)) && y.w.cat === 'Endurance').map((y) => ({ ...y, load: y.load - br.load }))); if (o) add(`Ride ${o.m} minutes instead of ${br.m}`, o.load, `${o.w.name}, in place of today’s easy ride`, swapTo('bike', o.w.id)); }
+    if (rn) { const cap = GD.longRunCap(guardActs(Date.now()), Date.now(), { push: 'conservative' })?.min || rn.m + 10; const l = (big ? [5, 10] : [5, 10, 15]).map((k) => 5 * Math.round((rn.m + k) / 5)).filter((m) => m > rn.m && m <= cap).map((m) => ({ m, w: workoutById(`tri:run-easy:${m}`) })).filter((y) => y.w).map((y) => ({ ...y, load: loadW(y.w) - rn.load })), o = best(l); if (o) add(`Run ${o.m} minutes instead of ${rn.m}`, o.load, 'The same easy run, a little longer', swapTo('run', `tri:run-easy:${o.m}`)); }
+    const cardioIn = planned.some(({ item }) => ['bike', 'run', 'swim'].includes(item.kind)) || (c.extra || []).some((a) => ['bike', 'run', 'swim'].includes(a.kind));
+    const longest = big ? 45 : cardioIn ? 60 : 90, on = loc === 'hitch' ? 'BikeErg' : 'KICKR';
+    if (!br) { const o = best(easyRides.filter((y) => y.m <= longest)); if (o) add(`${o.w.name}, ${o.m} min`, o.load, `Easy, on the ${on}${undone && planned.some(({ item, act }) => !act && HARD_RUN(item)) ? ', after the hard run' : ''}${big ? `. Kept easy for tomorrow’s ${P.sessionName(big)}` : ''}`, addItem({ kind: 'bike', role: 'E', ref: o.w.id })); }
+    // Less time, harder: only where a hard ride would be fine anyway.
+    if (rd?.status === 'green' && !big && r.need >= 25 && hr < 20 && pushSetting() !== 'conservative' && !planned.some(({ item, act }) => !act && (P.KEY_ROLES.includes(item.role) || item.quality)) && (toRace == null || toRace > 10)) {
+      const g = guardCtx(rd), ok = !['taper', 'race'].includes(raceCtx().phase) && GD.check({ ...g, kind: 'int', sport: 'bike' }).act === 'ok';
+      const l = ok ? LIBRARY.filter((w) => w.sport === 'bike' && ['Tempo', 'Sweet Spot', 'Threshold'].includes(w.cat) && min(w) <= 60 && ['Achievable', 'Productive'].includes(C.difficultyFor(cyc().levels, w)?.label)).map((w) => ({ w, m: min(w), load: loadW(w) })).filter((y) => y.load >= r.need).sort((a, z) => a.m - z.m || a.load - z.load)[0] : null;
+      if (l) add(`${l.w.name}, ${l.m} min`, l.load, `Harder but shorter, on the ${on}. You’re fresh enough for it`, addItem({ kind: 'bike', role: 'E', ref: l.w.id }));
+    }
+  } else if (!off && own) {
+    for (const k of own.cardio.filter((q) => q !== 'swim' || loc === 'home')) { const l = [20, 30, 40, 45, 60].map((m) => ({ m, w: workoutById(`eff:${k}:easy:${m}`) })).filter((y) => y.w).map((y) => ({ ...y, load: loadW(y.w) })), o = best(l); if (o && out.opts.length < 2) add(`${o.w.name}, ${o.m} min`, o.load, 'Easy enough to talk the whole way', addItem({ kind: k, role: { run: 'runE', bike: 'E', row: 'rowE', swim: 'swim' }[k], ref: `eff:${k}:easy:${o.m}` })); }
+  }
+  if (!off && loc === 'home' && P.strengthOptions(pl, loc).includes('tonal') && !planned.some(({ item }) => item.focus === 'Core') && rate) add('Core on the Tonal, 30 min', 30 * rate * 0.8, 'Leaves your legs alone', addItem({ kind: 'tonal', focus: 'Core', minutes: 30 }));
+  if (x && !nights) { const kpm = 3.3 * 3.5 * (settings.weight || 80) / 200, per = kpm * ST.kcalLoadPer(kpm), m = 5 * Math.ceil(Math.min(60, Math.max(15, r.need / per)) / 5); add(`Walk for ${m} minutes`, m * per, 'Brisk. Counts by itself from Apple Health, nothing to add', null); }
+  out.opts = out.opts.sort((a, z) => z.there - a.there).slice(0, 4);
+  if (once) { out.why = `${(had && !had.act) || (swapped && undone) ? 'With what you added' : 'With the extra you did'} that’s enough training for one day. A little under costs you nothing.`; return out; }
+  if (!out.opts.length && !planned.length) return null;      // (a day off has no workouts that could fall short)
+  out.why = !out.opts.length ? 'Nothing sensible fills it today. One day under the target costs you nothing.' : out.opts.some((o) => o.there) ? more : 'None of these gets all the way, and that’s fine. One day under the target costs you nothing.';
+  return out;
+}
+const fillBody = (f) => `<p class="fine">${esc(f.why)}</p>${f.opts.map((o, i) => { const t = `<span class="name">${esc(o.name)}</span><span class="kind">${esc(o.how)}.</span><span class="kind">About ${o.adds.toFixed(1)} more, ${o.there ? `which gets you to ${o.to.toFixed(1)}` : `still ${Math.max(0.1, ui.strainDay.target.lo - o.to).toFixed(1)} short`}</span>`; return o.apply ? `<button class="sug" data-fill="${i}">${t}</button>` : `<div class="sug plain">${t}</div>`; }).join('')}`;
+const fillLine = (f) => `${f.undone ? 'Today’s workouts get you to about' : 'You’re heading for about'} ${f.r.strain.toFixed(1)}. Your target starts at ${ui.strainDay.target.lo.toFixed(1)}.`;
+function renderFill() {
+  const el = $('#strain-fill'); if (!el) return;
+  const f = ui.fill = strainFill(); el.hidden = !f; if (!f) { el.innerHTML = ''; return; }
+  el.innerHTML = `<details ${ui.fillOpen ? 'open' : ''}><summary><div><b>${f.opts.length ? 'Fill the rest of your target' : 'Under target today'}</b><span>${fillLine(f)}</span></div>${CHEV}</summary><div class="fill-b">${fillBody(f)}</div></details>`;
+  el.firstElementChild.addEventListener('toggle', (e) => { ui.fillOpen = e.target.open; });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fill]'), o = b && ui.fill?.opts[+b.dataset.fill]; if (!o?.apply) return;
+  const undo = o.apply(); if (!$('#sheet').hidden) closeSheet();
+  const again = () => { renderToday(); renderStrain(); renderCalendarTab(); };
+  again(); toast(`On today’s list: ${o.name}`, { label: 'Undo', fn: () => { undo(); again(); } });
+});
 // The full strain picture (was the big Train-tab card): gauge, target and why, every workout's share, feel buttons.
 function strainSheet() {
   const day = ui.strainDay, x = ui.strainX; if (!day) return;
@@ -3637,6 +3716,7 @@ function strainSheet() {
     <div class="sx-top">${strainGauge(day)}
       <div class="sx-side"><div class="sx-state s-${day.standing.state}">${day.standing.text}</div>
         <div class="fine">${esc(day.target.why)}${ui.strainPlanned ? '' : ' Nothing on the calendar today.'}${x?.usual ? ' The target includes a usual day’s moving about.' : ''}</div>${stressLine}</div></div>
+    ${(() => { const f = ui.fill = strainFill(); return f ? `<div class="today sx-fill"><h3>${f.opts.length ? 'Fill the rest of your target' : 'Under target today'}</h3><p class="fine">${fillLine(f)}</p>${fillBody(f)}</div>` : ''; })()}
     ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row${r.extra ? ' sx-extra' : ''}"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${r.extra ? '' : `${fmtDur(r.secs || 0)} · `}${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
       ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How hard was it? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
       : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}
@@ -4709,6 +4789,8 @@ function renderToday() {
   try { syncWatch(planned); } catch (e) { console.warn(e); }
   try { renderPicker('bike', $('#bike-pick')); } catch (e) { console.warn(e); }
   const pLoad = plannedStrainLoad(planned);
+  ui.todayCtx = { today: P.iso(), rd, loc, planned, extra, pl };
+  if (pLoad === ui.strainPlanned) { try { renderFill(); } catch (e) { console.warn(e); } }
   if (pLoad !== ui.strainPlanned) { ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); } }
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   // Each session is one line (minutes, name, what it is) that opens for why, the graph and the buttons.
@@ -5056,9 +5138,9 @@ function planOptions(kind, loc, date, item = null) {
   if (kind === 'swim') return T.SWIM_IDS.map((id) => { const w = T.resolve(id); return { name: w.name, meta: `${w.meters.toLocaleString()} m · about ${w.minutes} min`, patch: { kind: 'swim', ref: id } }; });
   if (kind === 'bike' || kind === 'run') {
     let list = LIBRARY.filter((w) => w.sport === kind);
-    if (kind === 'bike' && loc === 'hitch') list = list.slice().sort((a, b) => compile(a, 1).total - compile(b, 1).total);
     const mins = kind === 'bike' && loc === 'hitch' ? 30 : C.VOLUME_MIN[cyc().plan.volume || 'mid'].Q;
     const made = kind !== 'bike' ? [] : C.ZONES.map((z) => ({ name: `${z} · made for you`, meta: `${mins} min · at your level on the day`, patch: { kind, ref: `gen:${z}:auto:${mins}` } }));
+    if (kind === 'bike') { const m = new Map(list.map((w) => [w, compile(w, 1).total])); return [...made.map((o) => ({ ...o, group: 'At your level' })), ...list.sort((a, b) => CATEGORIES.indexOf(a.cat) - CATEGORIES.indexOf(b.cat) || m.get(a) - m.get(b)).map((w) => ({ name: w.name, meta: `${Math.round(m.get(w) / 60)} min${w.proof ? ', tested in trials' : ''}`, group: w.cat, patch: { kind, ref: w.id } }))]; }
     return [...made, ...list.map((w) => ({ name: w.name, meta: `${w.cat} · ${fmtDur(compile(w, 1).total)}`, patch: { kind, ref: w.id } }))];
   }
   if (kind === 'gym') {
@@ -5467,7 +5549,10 @@ document.addEventListener('click', (e) => { const b = e.target.closest('[data-go
 $('#where-b').addEventListener('click', () => openWhere($('#where-seg').hidden));
 $('#where-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { openWhere(false); setWhere(b.dataset.v); } });
 $('#gear').addEventListener('click', () => openTab('settings'));
-$('#chips').addEventListener('click', (e) => { const c = e.target.closest('[data-cat]'); if (c) { ui.cat = c.dataset.cat; renderList(); } });
+$('#chips').addEventListener('click', (e) => { const c = e.target.closest('[data-cat]'); if (c) { const x = $('#chips').scrollLeft; ui.cat = c.dataset.cat; renderList(); $('#chips').scrollLeft = x; } });
+$('#lens').addEventListener('click', (e) => { const c = e.target.closest('[data-len]'); if (c) { const x = $('#lens').scrollLeft; ui.len = c.dataset.len; renderList(); $('#lens').scrollLeft = x; } });
+// A type opened or closed: its rides are drawn only when it is open.
+$('#list').addEventListener('toggle', (e) => { const k = e.target.dataset?.kind; if (!k) return; ui.kindOpen ||= new Set(); if (e.target.open === ui.kindOpen.has(k)) return; if (e.target.open) ui.kindOpen.add(k); else ui.kindOpen.delete(k); renderList(); }, true);
 $('#list').addEventListener('click', (e) => { const c = e.target.closest('[data-id]'); if (c) openWorkout(workoutById(c.dataset.id)); });
 
 function renderBanner() {

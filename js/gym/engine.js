@@ -528,12 +528,16 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     : split === 'full' ? [lastArm('triceps') < lastArm('biceps') ? 'triceps' : 'biceps'] : [];
   if (split === 'full' && minutes <= 40) slots = slots.filter((x) => x !== 'power');   // short whole-body day: a row or pulldown beats jumps
   let queue = slots.map((slot, at) => ({ slot, at }));
-  const early = arms.map((a) => ({ ...queue.find((q) => q.slot === a), must: true })).filter((q) => q.slot);
+  // A little core in every session (Korey, Dec 30 2026: "Need to make sure core is worked a little bit in the workouts too"; it was in 1 to 8 of 24
+  // half-hour ones): two sets, placed like the arms so the clock can't squeeze them out, done where its slot is, near the end.
+  const trunk = slots.find((x) => x.split('|').includes('core'));
+  const early = [...arms, ...(trunk ? [trunk] : [])].map((a) => ({ ...queue.find((q) => q.slot === a), must: true })).filter((q) => q.slot);
   if (early.length) {
     queue = queue.filter((q) => !early.some((e) => e.at === q.at));
-    queue.splice((slots[0] === 'power' ? 1 : 0) + (split === 'full' ? 3 : 2), 0, ...early);
+    queue.splice(slots.findIndex((x) => x !== 'power') + (split === 'full' ? 3 : 2), 0, ...early);
   }
   let liftSlot = 0;
+  const lately = new Set([...sessions].sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 3).flatMap((x) => (x.blocks || []).flatMap((b) => (b.items || []).map((i) => i.ex))));
   // Few lifts, more sets of each (Korey: "don't have space to be bouncing around offshore"): 5 in half an hour, 6 in 45 min.
   const maxLifts = minutes <= 35 ? 5 : minutes <= 50 ? 6 : minutes <= 60 ? 7 : 99;
 
@@ -543,7 +547,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     // The GHD earns a place next to the hip and hamstring work, not only as a main lift.
     const ghd = pats.includes('hips') ? fits(['hinge']).filter((e) => e.equip.includes('ghd')) : [];
     const cands = [...fits(pats), ...ghd].filter((ex) => !used.has(ex.id) && !ex.travel && !(slot === 'core|carry' && ex.pattern === 'carry' && ex.kind === 'iso')   // no wrist curls or shrugs in the trunk slot
-      && !(must && slot === 'biceps' && (ex.muscles.Biceps || 0) < 0.7));   // a guaranteed curl is a real curl, not a forearm lift
+      && !(must && slot === 'biceps' && (ex.muscles.Biceps || 0) < 0.7)   // a guaranteed curl is a real curl, not a forearm lift
+      && !(must && slot === trunk && ex.pattern !== 'core'));
     const bigs = items.filter((i) => !i.must).length;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
     const ai = slot === 'power' || must ? -1 : liftSlot++;
@@ -563,6 +568,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (inLast(ex.id, 2)) s -= 3; else if (inLast(ex.id, 4)) s -= 1;
       if (!usedSince(ex.id, 42)) s += 0.3;
       if (avoid.has(ex.id)) s -= 4;
+      // Core comes every day, so it turns over from day to day: not one of the last three, abs and obliques in turn, on the floor in a crowded gym.
+      if (must && slot === trunk) { if (lately.has(ex.id)) s -= 3; for (const m of prim(ex)) s -= 0.12 * (wk[m] || 0); if (dbf) s += !ex.equip.length || isDb(ex) ? 0.8 : ex.equip.includes('barbell') ? -1.5 : 0; }
       // Never the same lift on both leg days (a small calf lift may come back in a dumbbell gym, before a barbell does).
       if (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id)) s -= dbf && ex.kind === 'iso' && ex.pattern === 'calf' ? 1 : 5;
       if ((prefs.favorite || []).includes(ex.id)) s += 1;

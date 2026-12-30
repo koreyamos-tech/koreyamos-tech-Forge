@@ -55,4 +55,15 @@ ok(S.standing(5, { lo: 12, hi: 14 }).need > 0 && S.standing(13, { lo: 12, hi: 14
   ok(first.k === 'new' && first.vs == null, 'no baseline yet → score shown, not judged (no vs, so no nudge)');
   ok(Math.abs(first.intensity - Math.sqrt(0.55)) < 0.01, `intensity from TSS per hour (${first.intensity})`);
 }
+// What fills the rest of the target.
+{
+  const t = S.target({ planned: 80, readiness: { status: 'green', score: 80 } }), r = S.reach({ load: 45, target: t }), done = S.reach({ load: 45, left: 40, target: t });
+  ok(r.short && !done.short && r.gap > 0, `45 of a planned 80 done and nothing left: ${r.gap} short; with 40 still to do it gets there`);
+  ok(Math.abs(S.strainOf(r.end + r.need) - t.lo) < 0.11 && Math.abs(S.strainOf(r.end + r.room) - t.hi) < 0.11, 'need and room are the bottom and the top of the target');
+  const L = [10, 17, 21, 32, 45, 60, 90].map((load) => ({ load })), p = S.pickFill(L, r); ok(p.load >= r.need && p.load <= r.room && !L.some((x) => x.load >= r.need && x.load < p.load), `the smallest that gets there (${p.load} for ${Math.round(r.need)})`);
+  ok(S.pickFill([{ load: 5 }, { load: 9 }], r).load === 9, 'none gets there: the one that comes closest'); ok(S.pickFill([{ load: 400 }], r) === null, 'never one that goes far over the top'); ok(S.pickFill([], r) === null, 'nothing to pick from: nothing');
+  const f = S.withFill(r, p.load); ok(f.there && f.to >= t.lo - 0.11 && f.adds > 0, `it says where the day ends (${f.to})`); ok(!S.withFill(r, r.need / 2).there, 'and says so when that isn’t enough');
+  for (let load = 0; load <= 200; load += 5) for (const planned of [0, 40, 80, 140]) for (const status of ['green', 'amber', 'red']) { const tt = S.target({ planned, readiness: { status, score: 60 }, base: 15 }), q = S.reach({ load, target: tt }), z = S.pickFill(L, q); if (q.short && z && S.strainOf(q.end + z.load) > tt.hi + 0.6) ok(false, `over the top: ${load} ${planned} ${status} ${z.load}`); }
+  ok(S.liftRate([{ secs: 1800, load: 27 }, { secs: 1800, load: 30 }]) === null && S.liftRate([27, 30, 33].map((load) => ({ secs: 1800, load }))) === 1, 'his own strength load a minute, from three sessions up'); ok(S.liftRate([1, 1, 1].map(() => ({ secs: 300, load: 9 }))) === null, 'five-minute sessions don’t count');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');

@@ -1357,7 +1357,7 @@ export function compensate(plan, { today = iso(), fallback, acts = {}, raceDate 
     const { planned } = matchDay(itemsOn(p, d, fallback).filter((y) => !loose.has(y.id)), acts[d] || []);
     for (const { item, act } of planned) {
       const key = `${item.id}@${d}`;
-      if (act || p.comp.done[key]) continue;
+      if (act || item.fill || p.comp.done[key]) continue;      // (an extra to fill the strain target is never owed)
       p.comp.done[key] = today;
       missed.push({ item, d });
     }
