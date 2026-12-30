@@ -1591,7 +1591,7 @@ function renderHealthTab(err) {
   renderHealth(root, {
     data: tonal.cachedReadiness(), activities: allActivities(), range: ui.healthRange, error: ui.healthErr,
     relay: !!(settings.relayUrl && settings.relayKey), native: nativeHealth(),
-    stress: { x: dayExtras(), native: nativeHealth(), connected: !!lastHealthSync(), at: dayH?.at || null, err: ui.dayHErr || null },
+    stress: { x: dayExtras(), native: nativeHealth(), connected: !!lastHealthSync(), at: dayH?.at || null, err: ui.dayHErr || null }, strain: strainTrend(120),
     onSync: () => syncHealth(),
     onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
     onSetup: () => { openTab('settings'); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
@@ -3630,11 +3630,58 @@ function renderStrain() {
   const unrated = day.rows.filter((r) => !r.feel && (r.secs || 0) >= 300);
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
   ui.strainX = x;
-  const t = day.target, at = (v) => Math.max(0, Math.min(100, (v / SX.MAX) * 100));
-  el.innerHTML = `<div><b>Strain</b><span>${day.standing.state === 'under' ? `${(t.lo - day.strain).toFixed(1)} to target` : day.standing.state === 'in' ? 'In your target' : 'Past target'}, ${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
-    <div class="ln-n">${day.strain.toFixed(1)}</div><div class="ln-bar"><i class="band" style="left:${at(t.lo)}%;width:${at(t.hi) - at(t.lo)}%"></i><i class="fill" style="width:${at(day.strain)}%"></i></div>`;
+  const t = day.target, rec = noteStrain(day), today = P.iso(), me = rec[today], state = SX.dayState(me), hit = state === 'hit' && !me.rest;
   try { renderFill(); } catch (e) { console.warn(e); }
+  // Korey, Dec 30 2026: "some kind of way that emphasizes hitting strain target. Think of your way to do it". The day is a climb up the basalt to
+  // where the wolf waits: ice = done, lighter stone = what today's workouts still bring, dark = the gap. On target he howls, once a day with a flash.
+  const ends = ui.strainEnd ?? day.strain, week = Array.from({ length: 7 }, (_, k) => P.addDays(P.mondayOf(today), k)), n = SX.tally(rec, week, today);
+  const now = hit && me.seen !== today ? ' now' : '', say = me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
+  el.className = `climb${hit ? ' hit' : ''}${now}`;
+  el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${say}</span><span>${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
+    <div class="cl-g" aria-hidden="true"><img class="cl-w" src="img/${hit ? 'howl' : 'wait'}.webp" alt=""><div class="cl-c">${SX.climb(day.strain, ends, t.lo).map((c, k) => stone(5 + 34 * c.at ** 1.25, c.lit).replace('style="', `style="--k:${k};`)).join('')}</div></div>
+    ${n.of ? `<div class="cl-d"><span>On target ${n.hit} of ${n.of} ${n.of === 1 ? 'day' : 'days'} this week</span><span class="cl-7" aria-hidden="true">${week.map((d) => { const k = d === today && !hit ? null : SX.dayState(rec[d]); return `<i class="${d > today || !k ? 'to' : k}"></i>`; }).join('')}</span></div>` : ''}`;
+  if (now) climbSeen(el);
   if (!$('#sheet').hidden && $('#sheet-body .strain-detail')) strainSheet();   // keep an open detail sheet live
+}
+
+// Every day's strain with the target it had (this device, 120 days): today as it stands, the last week again, since a workout can arrive late.
+const STRAIN_DAYS = 'forge.strainDays.v1';
+const strainDays = () => { try { return JSON.parse(localStorage.getItem(STRAIN_DAYS) || '{}') || {}; } catch (e) { return {}; } };
+function strainOn(d, x, list) {
+  const extra = x ? [{ key: 'move', at: 0, load: x.move.load }, { key: 'stress', at: 1, load: x.stress.load }] : [];
+  return SX.day({ workouts: list || [], ...hrBounds(), extra }).strain;
+}
+function noteStrain(day) {
+  const rec = strainDays(), was = JSON.stringify(rec), today = P.iso(), t = day.target, rd = tonal.cachedReadiness()?.readiness || null, me = rec[today] || {}, x = !!ui.strainX;
+  const rest = !(ui.strainPlanned > 0) || rundown(rd);
+  // Before Today has worked out its plan the target isn't today's yet: nothing is written down.
+  if (ui.todayCtx?.today !== today) { rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest }; return rec; }
+  rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest, ...(x ? { x: 1 } : {}) };
+  const key = `${today}|${allActivities().length}|${(tonal.cached()?.workouts || []).length}|${dayH?.fullAt || 0}|${fbState().length}`;
+  if (ui.strainKey !== key) {
+    ui.strainKey = key; const by = strainByDay(Date.parse(P.addDays(today, -7) + 'T00:00:00'));
+    for (let k = 1; k <= 7; k++) { const d = P.addDays(today, -k), r = rec[d]; if (!r) continue; const dx = dayExtras(d), s = strainOn(d, dx, by[d]); r.s = dx || !r.x ? s : Math.max(r.s, s); }      // (its movement can't be read now: never less than it was)
+  }
+  for (const d of Object.keys(rec)) if (d < P.addDays(today, -120)) delete rec[d];
+  // Told once, wherever he is in the app: usually on a workout's summary.
+  if (!rest && SX.dayState(rec[today]) === 'hit' && !me.told) { rec[today].told = Date.now(); toast(`Target hit: strain ${day.strain.toFixed(1)}`); }
+  if (JSON.stringify(rec) !== was) try { localStorage.setItem(STRAIN_DAYS, JSON.stringify(rec)); } catch (e) {}
+  return rec;
+}
+// The flash plays when he actually sees it.
+function climbSeen(el) {
+  const go = () => { el.classList.add('play'); const rec = strainDays(), d = P.iso(); if (rec[d]) { rec[d].seen = d; try { localStorage.setItem(STRAIN_DAYS, JSON.stringify(rec)); } catch (e) {} } };
+  if (typeof IntersectionObserver === 'undefined') { go(); return; }
+  ui.climbIo?.disconnect(); ui.climbIo = new IntersectionObserver((l) => { if (l.some((x) => x.isIntersecting)) { ui.climbIo.disconnect(); go(); } }, { threshold: 0.6 }); ui.climbIo.observe(el);
+}
+// For Health: every day's strain (what a day with no record had is its workouts, and its movement where it's known).
+function strainTrend(days) {
+  const rec = strainDays(), today = P.iso(), from = P.addDays(today, -days + 1), keep = settings.pgKeep?.loads || {}, by = strainByDay(Date.parse(from + 'T00:00:00')), out = {};
+  for (let d = from; d <= today; d = P.addDays(d, 1)) {
+    const r = rec[d]; if (r) { out[d] = { s: r.s, lo: r.lo, hi: r.hi, rest: !!r.rest, state: d === today && SX.dayState(r) === 'under' ? null : SX.dayState(r) }; continue; }
+    const x = dayExtras(d); out[d] = { s: by[d] || x ? strainOn(d, x, by[d]) : keep[d] ? SX.strainOf(keep[d]) : 0 };
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- what would fill the strain target
@@ -3644,7 +3691,7 @@ function renderStrain() {
 // rules allow it. What he adds is `fill`: it counts toward the strain, never into the target, and is never "missed".
 const EASY_CATS = ['Endurance', 'Recovery'];
 function strainFill() {
-  const c = ui.todayCtx, day = ui.strainDay; if (!c || !day || day.standing.state !== 'under') return null;
+  ui.strainEnd = null; const c = ui.todayCtx, day = ui.strainDay; if (!c || !day || day.standing.state !== 'under') return null;
   const { planned, rd, pl, loc } = c, today = P.iso(), x = ui.strainX, now = new Date(), hr = now.getHours() + now.getMinutes() / 60, nights = loc === 'hitch' && P.shiftOn(pl, today) === 'nights';
   if (c.today !== today || P.skipped(pl, today)) return null;
   const b = hrBounds(), lifts = Object.entries(strainByDay(Date.now() - 28 * 864e5)).filter(([d]) => d < today).sort().flatMap(([, l]) => l).filter((w) => w.sport === 'strength').map((w) => ({ secs: w.secs, load: SX.workoutLoad(w, b).load }));
@@ -3652,7 +3699,7 @@ function strainFill() {
   const left = planned.filter(({ act }) => !act).reduce((t, { item }) => t + (item.kind === 'gym' || item.kind === 'tonal' ? (res(item).minutes || res(item).pick?.min || 40) * (rate || 1.15) : item.kind === 'swim' ? (wOf(item)?.minutes || 30) * 0.9 : wOf(item) ? loadW(wOf(item)) : 0), 0);
   // The rest of a usual day's moving about, where Apple Health counts it.
   const move = x ? (x.usual || 0) * Math.max(0, Math.min(1, nights ? (24 - hr) / 24 : (22 - hr) / 15)) : 0;
-  const r = SX.reach({ load: day.load, left, move, target: day.target }); if (!r.short) return null;
+  const r = SX.reach({ load: day.load, left, move, target: day.target }); ui.strainEnd = r.strain; if (!r.short) return null;
   const undone = planned.some(({ act }) => !act), ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, rest = raceRest(today);
   const out = { r, undone, opts: [], why: '' }, stop = (why) => ({ ...out, why });
   if (rundown(rd)) return stop('Your body is run down today. Coming in under the target is the right call.');
@@ -4790,8 +4837,7 @@ function renderToday() {
   try { renderPicker('bike', $('#bike-pick')); } catch (e) { console.warn(e); }
   const pLoad = plannedStrainLoad(planned);
   ui.todayCtx = { today: P.iso(), rd, loc, planned, extra, pl };
-  if (pLoad === ui.strainPlanned) { try { renderFill(); } catch (e) { console.warn(e); } }
-  if (pLoad !== ui.strainPlanned) { ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); } }
+  ui.strainPlanned = pLoad; try { renderStrain(); } catch (e) { console.warn(e); }
   const trainer = loc === 'hitch' ? 'BikeErg' : 'KICKR';
   // Each session is one line (minutes, name, what it is) that opens for why, the graph and the buttons.
   const CAL = '<button class="linkbtn" data-today-cal>Move or change</button>', more = (id) => `<button class="linkbtn" data-open="${id}">Details</button>`;

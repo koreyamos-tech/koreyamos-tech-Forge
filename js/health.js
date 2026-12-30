@@ -41,6 +41,8 @@ function el(tag, attrs = {}, kids = []) {
 const PANELS = [
   { id: 'score', title: 'Readiness', kind: 'status', get: (d) => d.score, unit: '', dec: 0, domain: [0, 100],
     about: 'Your daily score: HRV 45%, resting heart rate 30% (both against your own last 30 days) and sleep 25% (last night two thirds, your 7-day average one third, against 7.5 h; naps count). A short night limits the score however good your HRV is: under 4 h scores red, under 5.5 h (last night or on average) can’t score green, and the limit is gone by 7 h. Breathing rate and wrist temperature can pull it down.' },
+  { id: 'strain', title: 'Strain', kind: 'strain', get: (d) => (d.strain?.s > 0 ? d.strain.s : null), unit: '', dec: 1, domain: [0, 21],
+    about: 'How much each day took out of you, 0 to 21: workouts, moving about and stress. The lighter block behind a day is the target it had, set by the plan and that morning’s readiness. A rest day is on target when you rest. Days from before Forge kept targets have none.' },
   { id: 'hrv', title: 'Heart rate variability', short: 'HRV', kind: 'trend', get: (d) => d.hrv, unit: 'ms', dec: 0, better: 1,
     about: 'Overnight average (Apple’s SDNN). Above your normal range means recovered; several days below it means fatigue or stress is building.' },
   { id: 'rhr', title: 'Resting heart rate', short: 'Resting HR', kind: 'trend', get: (d) => d.rhr, unit: 'bpm', dec: 0, better: -1,
@@ -62,7 +64,7 @@ const PANELS = [
 ];
 
 // ---- data shaping ----
-function buildDays(data, activities, n) {
+function buildDays(data, activities, n, strain = {}) {
   const byDate = Object.fromEntries((data?.days || []).map((d) => [d.date, d]));
   const load = {};
   for (const a of activities || []) {
@@ -73,7 +75,7 @@ function buildDays(data, activities, n) {
   const out = [];
   for (let i = n - 1; i >= 0; i--) {
     const k = localKey(new Date(end - i * DAY));
-    out.push({ ...(byDate[k] || {}), date: k, load: load[k] ? Math.round(load[k]) : null });
+    out.push({ ...(byDate[k] || {}), date: k, load: load[k] ? Math.round(load[k]) : null, strain: strain[k] || null });
   }
   return out;
 }
@@ -152,7 +154,17 @@ function drawPanel(p, days, all, w) {
   const present = vals.filter((v) => v != null);
   const info = { f, rows: [] };
 
-  if (p.kind === 'status' || p.kind === 'load') {
+  if (p.kind === 'strain') {
+    const y = (v) => PAD.t + H_PLOT * (1 - v / 21), g = el('g');
+    axes(svg, f, [0, 7, 14, 21], y, (t) => String(t), days);
+    days.forEach((d, i) => {
+      const r = d.strain; if (!r) return;
+      if (r.lo != null) { const wide = Math.min(f.slot - 1, f.bw + 4); g.append(el('rect', { x: f.x(i) - wide / 2, y: y(r.hi), width: wide, height: Math.max(2, y(r.rest ? 0 : r.lo) - y(r.hi)), fill: 'rgba(255,255,255,.13)' })); info.targets = true; }
+      if (r.s > 0) g.append(el('path', { d: colPath(f.x(i), f.bw, y(0), y(r.s)), fill: r.state === 'hit' ? C.load : r.state === 'over' ? STATUS.amber[0] : C.mute, 'data-i': i, class: 'mark', ...(r.state ? {} : { opacity: 0.55 }) }));
+      if (r.state === 'over') info.over = true;
+    });
+    svg.append(g);
+  } else if (p.kind === 'status' || p.kind === 'load') {
     const max = p.domain ? p.domain[1] : Math.max(50, ...present) * 1.08;
     const ticks = p.domain ? [0, 50, 100] : niceTicks(0, max, 3);
     const top = ticks[ticks.length - 1];
@@ -266,6 +278,7 @@ function tipRows(p, d, i, info) {
   }
   if (p.kind === 'timing') return d.bed == null ? [] : [[clockOf(d.bed), 'Fell asleep', C.line], [clockOf(d.wake), 'Woke up', C.line]];
   if (p.kind === 'diverge') return v == null ? [] : [[`${v > 0 ? '+' : ''}${v.toFixed(1)} °F`, 'vs your normal', v >= 0 ? C.red : C.blue]];
+  if (p.kind === 'strain') { const r = d.strain || {}; return [[fix(r.s || 0, 1), r.state === 'hit' ? 'On target' : r.state === 'over' ? 'Well past target' : r.state === 'under' ? 'Under target' : 'Strain', r.state === 'hit' ? C.load : r.state === 'over' ? STATUS.amber[0] : C.mute], ...(r.lo != null ? [[r.rest ? `up to ${fix(r.hi, 1)}` : `${fix(r.lo, 1)} to ${fix(r.hi, 1)}`, r.rest ? 'Rest day' : 'Target', null]] : [])]; }
   if (p.kind === 'load') return v == null ? [[`0 TSS`, 'Rest day', null]] : [[`${v} TSS`, 'Training load', C.load]];
   return [];
 }
@@ -277,6 +290,10 @@ function headline(p, days, all) {
     const prev = days.slice(-35, -7);
     const avgWk = prev.length >= 14 ? (prev.reduce((a, d) => a + (d.load || 0), 0) / prev.length) * 7 : null;
     return { value: String(wk), unit: `${document.body.classList.contains('own') ? 'load' : 'TSS'} · last 7 days`, sub: avgWk != null ? `Your 4-week weekly average is ${Math.round(avgWk)}` : '' };
+  }
+  if (p.kind === 'strain') {
+    const avg = (l) => (l.length ? l.reduce((a, d) => a + (d.strain?.s || 0), 0) / l.length : 0), done = all.slice(0, -1), wk = avg(done.slice(-7)), before = done.slice(-35, -7), was = avg(before), k = days.map((d) => d.strain?.state).filter(Boolean), hit = k.filter((x) => x === 'hit').length;
+    return { value: fix(wk, 1), unit: 'a day, last 7 days', sub: [k.length ? `On target ${hit} of ${k.length} ${k.length === 1 ? 'day' : 'days'}` : '', was > 0 ? `The four weeks before: ${fix(was, 1)} a day` : ''].filter(Boolean).join('. ') };
   }
   if (!last) return { value: '–', unit: '', sub: '' };
   const daytime = p.id === 'rhr' || p.id === 'vo2';
@@ -312,12 +329,13 @@ function legendFor(p, info) {
   if (p.kind === 'trend' && !p.sparse) return [item(sw(C.line, 'line faint'), 'Daily'), item(sw(C.line, 'line'), '7-day average'), info.band ? item(sw('rgba(255,255,255,.18)', 'box'), 'Your normal range') : null];
   if (p.kind === 'sleep' && info.staged) return STAGES.map(([, lab, col]) => item(sw(col, 'box'), lab));
   if (p.kind === 'status') return Object.values(STATUS).map(([col, lab]) => item(sw(col, 'box'), lab));
+  if (p.kind === 'strain') return info.targets ? [item(sw(C.load, 'box'), 'On target'), item(sw(C.mute, 'box'), 'Under, or no target kept'), info.over ? item(sw(STATUS.amber[0], 'box'), 'Well past') : null, item(sw('rgba(255,255,255,.18)', 'box'), 'Target')] : [];
   if (p.kind === 'diverge') return [item(sw(C.red, 'box'), 'Warmer'), item(sw(C.blue, 'box'), 'Cooler')];
   return [];
 }
 
 // ---- public: render the whole tab ----
-export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable, stress }) {
+export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable, stress, strain }) {
   root.textContent = '';
   const top = el('div', { class: 'hh-top' }, [
     el('div', { class: 'seg small hh-range' }, [14, 30, 90].map((n) => el('button', { 'data-d': n, class: n === range ? 'on' : null, text: n === 14 ? '2 weeks' : n === 30 ? '30 days' : '90 days' }))),
@@ -330,7 +348,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     root.querySelector('[data-act=setup]').onclick = onSetup;
     return;
   }
-  const all = buildDays(data, activities, 120);
+  const all = buildDays(data, activities, 120, strain);
   const days = all.slice(-range);
   const hasHealth = (data?.days || []).length > 0;
 
@@ -358,7 +376,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'sync') onSync(); else if (a === 'setup') onSetup(); else if (a === 'table') showTableToggle();
   };
-  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable, stress }); }
+  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable, stress, strain }); }
 
   if (r?.ill) root.append(el('div', { class: 'banner warn', text: 'Several warning signs at once (see above). Treat today as a rest day and check again tomorrow.' }));
   if (stress) root.append(stressCard(stress, showTable));
@@ -448,7 +466,7 @@ function table(days) {
     ['Sleep', (d) => hm(d.sleep)], ['Deep', (d) => hm(d.deep)], ['REM', (d) => hm(d.rem)], ['Awake', (d) => hm(d.awake)],
     ['Asleep', (d) => (d.bed != null ? clockOf(d.bed) : '–')], ['Woke', (d) => (d.wake != null ? clockOf(d.wake) : '–')],
     ['Breath', (d) => fix(d.resp, 1)], ['SpO₂', (d) => fix(d.spo2, 1)], ['Temp °F', (d) => (d.tempDev != null ? `${d.tempDev > 0 ? '+' : ''}${(d.tempDev * 1.8).toFixed(1)}` : '–')],
-    ['VO₂', (d) => fix(d.vo2, 1)], ['Load', (d) => d.load ?? '–'],
+    ['VO₂', (d) => fix(d.vo2, 1)], ['Load', (d) => d.load ?? '–'], ['Strain', (d) => (d.strain?.s ? fix(d.strain.s, 1) : '–')], ['Target', (d) => (d.strain?.lo != null ? `${fix(d.strain.rest ? 0 : d.strain.lo, 0)}–${fix(d.strain.hi, 0)}` : '–')],
   ];
   const t = el('table', { class: 'hh-table' }, [
     el('thead', {}, [el('tr', {}, cols.map(([h]) => el('th', { text: h })))]),

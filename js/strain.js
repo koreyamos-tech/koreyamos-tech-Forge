@@ -140,3 +140,20 @@ export function liftRate(list) {
   const v = list.filter((x) => x.secs >= 900 && x.load > 0).slice(-8).map((x) => x.load / (x.secs / 60)).sort((a, b) => a - b);
   return v.length < 3 ? null : Math.max(0.4, Math.min(1.6, v[Math.floor(v.length / 2)]));
 }
+
+// ---------------------------------------------------------------- days on target
+// A day's record { s, lo, hi, rest }: strain, the target it had, and whether it was a day to rest (nothing planned, or run down). Resting on a rest day
+// is on target; a training day is from the bottom of the target up to 2 over the top. Well past it is not: more isn't better.
+export function dayState(r) {
+  if (!r || r.s == null || r.hi == null) return null;
+  if (r.rest) return r.s <= r.hi + 0.05 ? 'hit' : 'over';
+  return r.s < r.lo - 0.05 ? 'under' : r.s <= r.hi + 2 ? 'hit' : 'over';
+}
+// Over a list of dates: { hit, of } of the days with a record. Today counts once it is on target, not while it is still being trained.
+export function tally(rec, dates, today) {
+  let hit = 0, of = 0;
+  for (const d of dates) { const k = dayState(rec[d]); if (!k || d > today || (d === today && (k !== 'hit' || rec[d].rest))) continue; of++; if (k === 'hit') hit++; }
+  return { hit, of };
+}
+// The climb: n columns up to where the target starts. Each is 'ice' (done), 'mid' (what today's workouts still bring) or '' (the gap).
+export const climb = (s, to, lo, n = 16) => Array.from({ length: n }, (_, i) => { const v = lo * (i + 1) / n - 0.05; return { at: i / (n - 1), lit: s >= v ? 'ice' : to >= v ? 'mid' : '' }; });

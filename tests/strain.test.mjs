@@ -66,4 +66,12 @@ ok(S.standing(5, { lo: 12, hi: 14 }).need > 0 && S.standing(13, { lo: 12, hi: 14
   for (let load = 0; load <= 200; load += 5) for (const planned of [0, 40, 80, 140]) for (const status of ['green', 'amber', 'red']) { const tt = S.target({ planned, readiness: { status, score: 60 }, base: 15 }), q = S.reach({ load, target: tt }), z = S.pickFill(L, q); if (q.short && z && S.strainOf(q.end + z.load) > tt.hi + 0.6) ok(false, `over the top: ${load} ${planned} ${status} ${z.load}`); }
   ok(S.liftRate([{ secs: 1800, load: 27 }, { secs: 1800, load: 30 }]) === null && S.liftRate([27, 30, 33].map((load) => ({ secs: 1800, load }))) === 1, 'his own strength load a minute, from three sessions up'); ok(S.liftRate([1, 1, 1].map(() => ({ secs: 300, load: 9 }))) === null, 'five-minute sessions don’t count');
 }
+// Days on target, and the climb.
+{
+  const D = (s, rest = false) => ({ s, lo: 10, hi: 12, rest });
+  ok(S.dayState(D(9.9)) === 'under' && S.dayState(D(10)) === 'hit' && S.dayState(D(13.9)) === 'hit' && S.dayState(D(14.5)) === 'over', 'under, on target, a little over is fine, well past isn’t');
+  ok(S.dayState({ s: 0, lo: 5, hi: 7, rest: true }) === 'hit' && S.dayState({ s: 11, lo: 5, hi: 7, rest: true }) === 'over', 'a rest day is on target when he rests, not when he trains hard'); ok(S.dayState(null) === null && S.dayState({ s: 4 }) === null, 'no record, no verdict');
+  const rec = { a1: D(11), a2: D(5), a3: D(3, true), a4: D(4) }; ok(JSON.stringify(S.tally(rec, ['a1', 'a2', 'a3', 'a4', 'a5'], 'a4')) === '{"hit":2,"of":3}', 'today isn’t counted while it’s still under'); rec.a4 = D(10.5); ok(JSON.stringify(S.tally(rec, ['a1', 'a2', 'a3', 'a4'], 'a4')) === '{"hit":3,"of":4}', 'and is once he’s there'); rec.a4 = D(2, true); ok(S.tally(rec, ['a4'], 'a4').of === 0, 'a rest day counts when it’s over');
+  const c = S.climb(5, 8, 10, 10), lit = c.map((x) => x.lit[0] || '.').join(''); ok(lit === 'iiiiimmm..', `half way with more to come: ${lit}`); ok(S.climb(10, 10, 10).every((x) => x.lit === 'ice') && S.climb(0, 0, 10).every((x) => !x.lit), 'all ice on target, all stone at zero');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
