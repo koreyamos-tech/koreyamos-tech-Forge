@@ -622,7 +622,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
         const ex = byId[it.ex], mus = Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
         if (it.sets >= (it.anchor ? (minutes <= 35 && stretch === 1 ? 3 : 4) : stretch > 1.2 ? 4 : 3) || mus.some((m) => (perSession[m] || 0) + 1 > cfg.perSession * Math.max(roof, stretch))) continue;
         it.sets++; it.plan.push({ ...it.plan[0] });
-        if (est() > aim * 60 + (stretch > 1 ? (minutes <= 30 ? 150 : 90) : 45)) { it.sets--; it.plan.pop(); continue; }
+        if (est() > aim * 60 + (stretch > 1 ? (minutes <= 30 ? 145 : 90) : 45)) { it.sets--; it.plan.pop(); continue; }
         for (const m of mus) perSession[m] = (perSession[m] || 0) + 1;
         more = true; break;
       }
@@ -657,7 +657,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       const tier = ex.kind === 'compound' ? tiers.compound : tiers.iso, [lo, hi] = ex.rep && (ex.kind === 'iso' || ex.load === 'bw' || ex.timed) ? ex.rep : tier.rep;
       const rir = Math.min(3, tier.rir + (easy ? 1 : 0)), sug = suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush: easy });
       blocks.push({ kind: 'single', rest: tier.rest, items: [{ ex: ex.id, sets: 2, lo, hi, rir, rest: tier.rest, warmup: false, fresh: !!sug.fresh, ...(sug.why === 'push' ? { push: sug.note } : {}), anchor: false, plan: [0, 1].map(() => ({ w: sug.w, reps: sug.reps })), done: [] }] });
-      if (est() > minutes * 60 + (minutes <= 30 ? 150 : 90)) { blocks.pop(); continue; }
+      if (est() > minutes * 60 + (minutes <= 30 ? 145 : 90)) { blocks.pop(); continue; }
       used.add(ex.id); for (const [m, v] of Object.entries(ex.muscles)) if (v >= 0.9) perSession[m] = (perSession[m] || 0) + 2;
       put = true; break;
     }

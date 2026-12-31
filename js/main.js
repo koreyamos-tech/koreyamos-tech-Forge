@@ -532,7 +532,7 @@ function adaptiveRide(item, status, rd, g = null) {
     if (w0 && GD.classify(plannedShape(w0), g.ref).int) gd = GD.check({ ...g, kind: 'int', sport: 'bike' });
     if (gd?.act === 'easy') {
       const el = C.recommendLevel(cyc().levels, 'Endurance', 'achievable');
-      return { id: `gen:Endurance:${el}:${mins}`, reason: `Easy endurance ride today instead of ${zone.toLowerCase()} — ${gd.why} The ${zone.toLowerCase()} work comes back once you’ve had an easy day.` };
+      return { id: `gen:Endurance:${el}:${mins}`, reason: `Easy endurance ride today instead of ${lowKind(zone)} — ${gd.why} The ${lowKind(zone)} work comes back once you’ve had an easy day.` };
     }
     if (gd?.act === 'ease') t = Math.max(0, t - 1);
     else if (gd?.act === 'cap') t = Math.min(t, 1);
@@ -2475,7 +2475,7 @@ function todayContext() {
       const slot = !act && !ui.todaySlot[item.kind];
       if (slot) ui.todaySlot[item.kind] = { itemId: item.id, planRef };
       const sw = slot && swap[item.kind] && workoutById(swap[item.kind]);
-      ui.todayRes[item.id] = sw ? { ref: sw.id, swapped: true, planRef, why: `You changed today’s ${item.kind === 'bike' ? 'ride' : 'run'} to a ${sw.cat.toLowerCase()} workout. The plan had “${workoutById(planRef)?.name || 'another workout'}”.${gi ? guardNote(sw, gi) : ''}` }
+      ui.todayRes[item.id] = sw ? { ref: sw.id, swapped: true, planRef, why: `You changed today’s ${item.kind === 'bike' ? 'ride' : 'run'} to ${/^[aeiou]/i.test(sw.cat) ? 'an' : 'a'} ${lowKind(sw.cat)} workout. The plan had “${workoutById(planRef)?.name || 'another workout'}”.${gi ? guardNote(sw, gi) : ''}` }
         : { ref: planRef, why: r.reason, eased: act ? null : r.eased || null };
     } else if (item.kind === 'gym') {
       const sg = gym.suggestion(item.profile);
@@ -4843,6 +4843,8 @@ function openGym() {
 function showLift() { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') { openGym(); gym.renderBuilder($('#gym-panel')); } }
 // Tonal's classes for a muscle group, without those that need something he doesn't have for it (Lift, Home, "For your Tonal you have").
 const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => ![w.accessories || []].flat().flatMap((x) => (typeof x === 'string' ? [x] : [x?.name, x?.type, x?.accessory])).some((x) => typeof x === 'string' && no.includes(TB_gear(x)))); };
+// A kind of workout inside a sentence: "threshold", but "VO2" keeps its capitals.
+const lowKind = (s) => String(s || '').toLowerCase().replace(/\bvo2\b/g, 'VO2');
 const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');
 // The Tonal as a place on the Lift screen: classes for a focus and length, the plan's own for today first.
 function tonalClasses(focus, minutes, picked) {
