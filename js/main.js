@@ -5617,6 +5617,7 @@ function openTab(v, part) {
 // What's missing from the watch and what to do about it; null when nothing is.
 function lateNight() {
   const d = tonal.cachedReadiness(), r = d?.readiness, l = EZ.lastNight(d?.days); if (!l || l >= P.iso() || !(r?.none || r?.manual || r?.pending)) return null;      // (his own Easy / Normal / Hard pick doesn't bring the night in)
+  if (r.pending && new Date().getHours() < 4) return null;      // (after midnight: she hasn't slept yet)
   const n = P.dayNum(P.iso()) - P.dayNum(l), day = n > 6 ? P.parse(l).toLocaleDateString([], { month: 'short', day: 'numeric' }) : P.parse(l).toLocaleDateString([], { weekday: 'long' });
   return { what: n === 1 ? 'Last night isn’t in yet' : `Nothing from your watch since ${day}`, how: 'Open your watch’s app (Garmin Connect, for example), let it finish syncing, then tap Sync here' };
 }

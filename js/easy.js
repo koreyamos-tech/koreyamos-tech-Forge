@@ -69,21 +69,23 @@ export function rows(s) {
       { k: 'apple', t: 'Apple Health', s: c.apple.say, ok: c.apple.ok, w: 'connect disconnect garmin sleep heart sync readiness watch permission no missing score' },
     ]],
     ['Settings and help', [
-      { k: 'words', t: 'What the words mean', s: 'Readiness, strain, effort and more', w: `help explain glossary what is ${WORDS.map(([a]) => a).join(' ')}` },
+      { k: 'words', t: 'What the words mean', s: 'Readiness, strain, effort and more', w: `help explain glossary what is meaning ${WORDS.map(([a]) => a).join(' ')}` },
       { k: 'me', t: 'Weight and sounds', s: 'Beeps and spoken cues', w: 'settings volume voice mute quiet loud pounds body weight' },
       { k: 'data', t: 'Backup', s: 'Save or bring back your data', w: 'export import restore new phone delete' },
     ]],
   ].map(([g, l]) => [g, l.filter(Boolean)]);
 }
 const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// runs, races, skipping, skipped → run, race, skip
+const stems = (w) => { const m = /^(.{3,}?)(s|es|ed|ing)$/.exec(w); if (!m) return []; const b = w.replace(/(ing|ed)$/, '').replace(/s$/, ''), e = w.replace(/es$/, ''); return [...new Set([b, e, `${b}e`, b.replace(/(.)\1$/, '$1')])].filter((x) => x.length > 2 && x !== w); };
 // Every word typed starts some word of the row; titles first.
 export function find(s, q) {
   const ws = norm(q).split(' ').filter((x) => x && !FILLER.has(x)); if (!ws.length) return null;
-  const has = (t, w) => norm(t).split(' ').some((x) => x.startsWith(w) || (x.length > 4 && w.length > x.length && w.startsWith(x))), all = rows(s).flatMap(([, l]) => l);
+  const has = (t, w) => norm(t).split(' ').some((x) => x.startsWith(w) || (x.length > 4 && w.startsWith(x)) || stems(w).includes(x)), all = rows(s).flatMap(([, l]) => l);
   const hit = all.map((r) => ({ r, n: ws.every((w) => has(r.t, w)) ? 3 : ws.every((w) => has(`${r.t} ${r.s}`, w)) ? 2 : ws.every((w) => has(`${r.t} ${r.s} ${r.w}`, w)) ? 1 : 0 })).filter((x) => x.n);
   return hit.sort((a, b) => b.n - a.n).map((x) => x.r);
 }
-const FILLER = new Set('a an the my i to of in on for and or is it do how where can what see show find go get me does mean am are with from at be'.split(' '));
+const FILLER = new Set('a an the my i to of in on for and or is it do how where can what see show find go get me does mean am are with from at be not isnt doesnt wont has have'.split(' '));
 const CHEV = '<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg>';
 const row = (r) => `<button class="lrow" data-ez="${r.k}"><div><b>${esc(r.t)}</b><span${r.ok === false ? ' class="ez-no"' : ''}>${esc(r.s)}</span></div>${CHEV}</button>`;
 let state = null, open = null;
