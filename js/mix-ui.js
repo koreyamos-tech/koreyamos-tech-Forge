@@ -20,17 +20,19 @@ export const loadOf = (w) => Math.round(w.steps.reduce((t, s) => { const p = s.p
 const outside = (w, m) => w.sport === 'run' && (!m?.peloton || (w.eff.level === 'long' && m.out !== false));
 const MACHINE = { run: 'Tread', bike: 'Bike', row: 'Row' };
 const placeOf = (w, m) => (outside(w, m) ? 'Outside' : m?.peloton && MACHINE[w.sport] ? `Peloton ${MACHINE[w.sport]}` : { run: 'Run', bike: 'Bike', row: 'Rower', swim: 'Pool' }[w.sport]);
-const effortTxt = (w) => `effort ${M.EFFORT[w.eff.level].rpe.join(' to ')} of 10`;
-export const infoOf = (w) => { const m = mixNow(); return { kind: placeOf(w, m), name: w.name, meta: `${w.minutes} min, ${effortTxt(w)}`, why: w.why }; };
+const effortTxt = (w) => `effort ${w.eff.rpe.join(' to ')} of 10`, hardTxt = (w) => (w.eff.level === 'hard' ? 'hard' : 'easy');
+// A workout's name inside a sentence ("HIIT row" keeps its capitals).
+const inText = (n) => (/^[A-Z]{2}/.test(n) ? n : n.toLowerCase());
+export const infoOf = (w) => { const m = mixNow(); return { kind: `${placeOf(w, m)}, ${hardTxt(w)}`, name: w.name, meta: `${w.minutes} min, ${effortTxt(w)}`, why: w.why }; };
 // One of Today's lines.
 export function slotOf(item, r) {
   const w = H.workout(r.ref || item.ref); if (!w) return null; const m = mixNow();
-  return { legs: false, min: w.minutes, name: w.name, kind: placeOf(w, m), meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
+  return { legs: false, min: w.minutes, name: w.name, kind: `${placeOf(w, m)}, ${hardTxt(w)}`, meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
 }
 // Tired today: a hard one becomes an easy one, the same length.
 export function todayRef(item, tired) {
   const w = H.workout(item.ref); if (!w) return { ref: item.ref, why: '' };
-  if (tired && w.eff.level === 'hard') return { ref: `eff:${w.sport}:easy:${w.minutes}`, why: 'You’re not recovered today, so this one is easy. The hard one will be there next time.', eased: true };
+  if (tired && w.eff.level === 'hard') return { ref: `eff:${w.sport}:easy:${w.minutes}:recovery`, why: 'You’re not recovered today, so this one is easy. The hard one will be there next time.', eased: true };
   return { ref: item.ref, why: w.why };
 }
 
@@ -59,7 +61,7 @@ function gapSaid(p, x) {
   return `${n ? `Strength on ${n} ${n === 1 ? 'day' : 'days'}` : 'No strength'} in the last 4 weeks. ${x.race ? `${times(p.want).replace(/^./, (c) => c.toUpperCase())} a week makes running easier.` : `${who} ${p.want} a week.`}`;
 }
 const dayTxt = (d) => (d === P.iso() ? 'today' : d === P.addDays(P.iso(), 1) ? 'tomorrow' : P.parse(d).toLocaleDateString([], P.dayNum(d) - P.dayNum(P.iso()) > 6 ? { weekday: 'long', month: 'long', day: 'numeric' } : { weekday: 'long' }));
-const whatOf = (y) => { const str = y.kind === 'gym' || y.kind === 'tonal', w = str ? null : H.workout(y.ref); return str ? { name: `${P.sessionName(y)} workout`, sport: 'strength', min: 40 } : w ? { name: `${w.minutes} min ${w.name.toLowerCase()}`, sport: w.sport, min: w.minutes } : null; };
+const whatOf = (y) => { const str = y.kind === 'gym' || y.kind === 'tonal', w = str ? null : H.workout(y.ref); return str ? { name: `${P.sessionName(y)} workout`, sport: 'strength', min: 40 } : w ? { name: `${w.minutes} min ${inText(w.name)}`, sport: w.sport, min: w.minutes } : null; };
 // The one thing to do about it: the next workout in the plan that works on the gap, and what doing it is worth.
 function gapDo(p, x) {
   const today = P.iso(), d = x.race ? M.toRace(mixNow(), today) : null, l = H.coming(), y = l.find((z) => G.helpsWith(z, p.k)), w = y && whatOf(y), next = l[0], nw = next && whatOf(next);
@@ -128,20 +130,23 @@ const classes = () => (H.cyc().classes ||= []);
 const near = (x) => M.CLASS_MIN.reduce((k, c) => (Math.abs(c - x) < Math.abs(k - x) ? c : k));      // (a class length)
 const lastTxt = (c) => (c.last ? `last picked ${P.parse(P.iso(new Date(c.last))).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : 'not picked yet');
 export function effSheet(item, why = '') {
-  const w = H.workout(item.useRef || item.ref); if (!w) return;
+  let w = H.workout(item.useRef || item.ref); if (!w) return;
   const m = mixNow(), pel = !!m?.peloton && !!MACHINE[w.sport]; let out = outside(w, m);
-  const key = 'd' + Date.now(), hb = H.hr(), L = M.LOOK[w.sport]?.[w.eff.level] || [];
+  const key = 'd' + Date.now(), hb = H.hr(), T = M.TYPES[w.sport] || {}, kinds = w.eff.level === 'long' ? [] : Object.entries(T).filter(([, x]) => x.lv === w.eff.level && w.minutes <= (x.max || 999));
+  const pick = () => M.classFor(classes(), { sport: w.sport, level: w.eff.level, min: w.minutes, type: w.eff.type });
   const draw = (root) => {
-    const c = pel && !out ? M.classFor(classes(), { sport: w.sport, level: w.eff.level, min: w.minutes }) : null, t = w.sport === 'run' && out ? M.runTargets(w.eff.level, { hrMax: hb.max, about: hb.about, pace: M.easyPace(H.acts(), { hrMax: hb.max }) }) : [];
+    const k = T[w.eff.type], L = k ? k.n : '', c = pel && !out ? pick() : null, ck = c && M.typeIn(w.sport, `${c.title || ''} ${c.url || ''}`), other = ck && w.eff.type && ck !== w.eff.type, t = w.sport === 'run' && out ? M.runTargets(w.eff.level, { type: w.eff.type, hrMax: hb.max, about: hb.about, pace: M.easyPace(H.acts(), { hrMax: hb.max }) }) : [];
     const [wu] = w.steps, cd = w.steps.at(-1), mins = (d) => { const x = Math.round(d / 30) / 2; return `${x} min`; };
     root.innerHTML = `<h2>${H.esc(w.name)}</h2><div class="desc">${H.esc(w.desc)}</div>
       ${pel && w.sport === 'run' ? `<div class="seg small" id="eff-where" role="group" aria-label="Where"><button data-out="0" class="${out ? '' : 'on'}" aria-pressed="${!out}">Tread class</button><button data-out="1" class="${out ? 'on' : ''}" aria-pressed="${out}">Outside</button></div>` : ''}
+      ${kinds.length > 1 ? `<div class="chips wrap eff-kinds" role="group" aria-label="Kind of class">${kinds.map(([id, x]) => `<button class="chip ${id === w.eff.type ? 'on' : ''}" data-kindof="${id}" aria-pressed="${id === w.eff.type}">${H.esc(x.n)}</button>`).join('')}</div>` : ''}
       ${H.graph(w, 110)}
-      <p class="eff-line"><b>Effort ${M.EFFORT[w.eff.level].rpe.join(' to ')}</b> of 10</p>
+      <p class="eff-line"><b>Effort ${w.eff.rpe.join(' to ')}</b> of 10</p>
       ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}
       ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy</p>` : ''}
-      ${pel && !out ? `${c ? `<div class="gym-l">One you saved</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
-        <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, ${L.map((x) => `<b>${H.esc(x)}</b>`).join(' or ')}${w.eff.level === 'long' && w.minutes - near(w.minutes) >= 5 ? `. Then ${w.minutes - near(w.minutes)} more minutes on your own, just as easy` : ''}</p>
+      ${pel && !out ? `${c ? `<div class="gym-l">${other ? 'One you saved, another kind' : 'One you saved'}</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
+        <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, <b>${H.esc(L)}</b>${w.eff.level === 'long' && w.minutes - near(w.minutes) >= 5 ? `. Then ${w.minutes - near(w.minutes)} more minutes on your own, just as easy` : ''}</p>
+        ${k?.also?.length ? `<p class="fine">Nothing you like? ${k.also.map(H.esc).join(' or ')} does the same job. If you can’t find it in the filters, type it in the search.</p>` : ''}
         <button class="linkbtn" id="eff-save">Save a class you like</button>` : ''}
       ${H.why(why, w.why)}
       <div class="fc-title" style="margin-top:14px">Done? How hard was it?</div><p class="fine">It comes in from Strava by itself. Tap a number here if it didn’t.</p>${H.feelButtons(key, true)}
@@ -151,8 +156,9 @@ export function effSheet(item, why = '') {
     draw(root);
     root.onclick = (e) => {
       const o = e.target.closest('[data-out]'); if (o) { out = o.dataset.out === '1'; draw(root); return; }
+      const kd = e.target.closest('[data-kindof]')?.dataset.kindof; if (kd) { const nw = H.workout(`eff:${w.sport}:${w.eff.level}:${w.minutes}:${kd}`); if (nw) { w = nw; draw(root); } return; }
       if (e.target.closest('#eff-save')) { saveClassSheet({ sport: w.sport, level: w.eff.level === 'long' ? 'easy' : w.eff.level, min: w.minutes }, () => effSheet(item, why)); return; }
-      if (e.target.closest('#eff-open')) { const c = M.classFor(classes(), { sport: w.sport, level: w.eff.level, min: w.minutes }); if (c) { c.last = Date.now(); H.save(); } return; }
+      if (e.target.closest('#eff-open')) { const c = pick(); if (c) { c.last = Date.now(); H.save(); } return; }
       const f = e.target.closest('[data-rpe]'); if (f) { H.closeSheet(); logDone(w, +f.dataset.rpe); }
     };
   });
@@ -201,6 +207,7 @@ function whyWeek(m, w) {
   const l = w.flat(), has = (re) => l.some((s) => re.test(s)), run = has(/^run/), other = has(/^(Q|E|L|row|swim)/), out = [];
   if (run && other) out.push('Runs stay runs. A ride or a row builds the same engine without the pounding, but only running gets your legs ready for running, so they never take the place of the long run or the quick one.');
   if (l.filter((s) => /^(runI|Q|rowQ|swimQ)$/.test(s)).length) out.push(`${l.filter((s) => /^(runI|Q|rowQ|swimQ)$/.test(s)).length === 2 ? 'Two hard cardio days, apart from each other' : 'One hard cardio day'}. The rest is easy on purpose: that is what lets the hard ones work.`);
+  if (has(/^(runI|Q|rowQ)$/)) out.push(`The hard ones take turns: ${run ? 'intervals, hills and tempo' : 'intervals and climbs'}${run && has(/^Q$/) ? ' on the run, climbs and intervals on the bike' : ''}. Close to a race they get more like the race.`);
   if (w.some((d) => d.some((s) => /^row/.test(s)) && d.includes('S:upper2'))) out.push('Rowing goes with push day, because a row already works your back and legs.');
   if (has(/^S:lower/)) out.push('Legs never come the day before a hard or a long one. Tired legs run slower for a day or two.');
   if (run && has(/^runL/)) out.push('The long run grows a little at a time, never more than 10% or 5 minutes past your longest of the last month. Bigger jumps are where injuries come from.');
@@ -250,6 +257,7 @@ export function setupSheet({ first = false } = {}) {
 // Her cardio in the "Add" and "Change to" lists: every kind she does, easy, hard or long.
 export function optionsFor(kind, all = false) {
   const m = mixNow(); if (!m) return null; const kinds = all ? [kind, ...m.cardio.filter((k) => k !== kind)] : [kind];
-  return kinds.filter((k) => M.CARDIO[k]).flatMap((k) => ['easy', 'hard', 'long'].map((lv) => { const ref = `eff:${k}:${lv}:auto`, w = effWorkout(ref); return { name: w.name, meta: `${w.minutes} min, ${placeOf(w, m)}`, patch: { kind: k, ref, role: M.CARDIO[k][lv], quality: lv === 'hard' } }; }));
+  const refs = (k) => (M.TYPES[k] ? [...Object.entries(M.TYPES[k]).map(([id, x]) => [x.lv, id]), ['long', '']] : [['easy', ''], ['hard', ''], ['long', '']]);
+  return kinds.filter((k) => M.CARDIO[k]).flatMap((k) => refs(k).map(([lv, id]) => { const max = M.TYPES[k]?.[id]?.max, w0 = effWorkout(`eff:${k}:${lv}:auto`), ref = `eff:${k}:${lv}:${max && w0.minutes > max ? max : 'auto'}${id ? `:${id}` : ''}`, w = effWorkout(ref); return { name: w.name, meta: `${w.minutes} min, ${placeOf(w, m)}, ${hardTxt(w)}`, patch: { kind: k, ref, role: M.CARDIO[k][lv], quality: lv === 'hard' } }; }));
 }
 export const cardioKinds = () => mixNow()?.cardio || null;

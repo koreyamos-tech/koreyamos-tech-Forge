@@ -178,26 +178,62 @@ export function minutesFor(sport, level, o = {}) {
 // Never much longer than the longest run of the last 30 days: 10%, or 5 minutes (5,200 runners, 588,000 runs: beyond 10% the risk of an injury went up by half
 // and more, Frandsen 2025). longest: minutes; 0 = other training but no runs, so back to 30; null = nothing known yet, their own answer counts.
 export const capped = (min, longest) => (longest == null ? min : Math.min(min, longest < 25 ? 30 : Math.max(5 * Math.floor((longest * 1.1) / 5), 5 * Math.floor(longest / 5) + 5)));
+// ---- which kind of class (Dec 30 2026: "tomorrow just says hard. Can you specify like intervals, hills, endurance")
+// The names are the ones Peloton gives its classes (its site, Dec 2026: running has Intervals, Hills, Tempo, Speed, Progression, Endurance, Recovery, HIIT and
+// Walk + Run; cycling Intervals, Climb, Low Impact, Power Zone; rowing Intervals, HIIT, Tabata, Endurance, Form & Drills. No Low Impact on the rower).
+// also = what does the same job when there's none to like; max = Peloton has them only short.
+export const TYPES = {
+  run: { intervals: { lv: 'hard', n: 'Intervals', also: ['HIIT', 'Speed'] }, hills: { lv: 'hard', n: 'Hills', also: ['HIIT & Hills'] }, tempo: { lv: 'hard', n: 'Tempo', also: ['Progression', 'Speed'] }, endurance: { lv: 'easy', n: 'Endurance', also: ['Recovery'] }, recovery: { lv: 'easy', n: 'Recovery', also: ['Walk + Run'], max: 30 } },
+  bike: { intervals: { lv: 'hard', n: 'Intervals', also: ['HIIT & Hills'] }, climb: { lv: 'hard', n: 'Climb', also: ['HIIT & Hills'] }, lowimpact: { lv: 'easy', n: 'Low Impact', also: ['Power Zone Endurance'] }, recovery: { lv: 'easy', n: 'Recovery', also: ['Low Impact'], max: 30 } },
+  row: { intervals: { lv: 'hard', n: 'Intervals', also: ['HIIT'] }, hiit: { lv: 'hard', n: 'HIIT', also: ['Tabata'], max: 30 }, endurance: { lv: 'easy', n: 'Endurance', also: ['Scenic'] }, form: { lv: 'easy', n: 'Form & Drills', also: ['Beginner'], max: 30 } },
+};
+const TYPE0 = { run: { hard: 'intervals', easy: 'endurance' }, bike: { hard: 'intervals', easy: 'lowimpact' }, row: { hard: 'intervals', easy: 'endurance' } };
+const SAY = {
+  intervals: { say: 'Hard bursts with easy breaks. A few words at a time in the bursts, really easy in between.', why: 'Intervals raise your top end, so every slower pace gets easier.' },
+  hills: { say: 'Climbs with easy breaks. Short steps, push through your legs, and let the pace drop.', why: 'Hills make your legs strong for running and get your heart going without having to run fast.' },
+  climb: { say: 'Heavy resistance with easy breaks. Slower legs, steady push.', why: 'Climbs build strong legs and a big engine without the pounding of running.' },
+  tempo: { rpe: [6, 7], say: 'One steady, hard pace you could hold for about an hour. Not a sprint.', why: 'Tempo teaches you to hold a hard pace. It is the closest thing to racing.' },
+  hiit: { rpe: [8, 9], say: 'Short bursts as hard as you can, then a real break.', why: 'Short and very hard: a lot of work for your heart in little time.' },
+  endurance: { why: 'Easy and even builds the engine everything else runs on, without costing the lifting or the hard days.' },
+  lowimpact: { say: 'Smooth and easy, mostly in the saddle. You can talk in full sentences.', why: 'Easy cardio adds fitness without costing the lifting or the hard days.' },
+  recovery: { rpe: [2, 3], say: 'Very easy, just to loosen up. If it feels too slow, it is right.', why: 'It gets the blood moving so you’re fresh for the next hard one.' },
+  form: { say: 'Easy, with drills for your stroke.', why: 'A better stroke makes every other row count more, and it is easier on your back.' },
+};
+// The kind for a day, so the hard ones take turns: far from a race hills and intervals, the last six weeks tempo and intervals, its own week intervals; without
+// a race all three. The bike does what the run doesn't that week. No hills or climbs the day after legs. (Which kind is best isn't settled: race pace and faster
+// intervals gave the same 10K, Muñoz 2015; flat intervals a little more than uphill ones, Ferley 2013. So: some of each, the closest to racing last.)
+export function typeOn(mix, date, sport, level, easier = false) {
+  if (!TYPES[sport]) return ''; const n = dn(date), wk = Math.floor((n - wdOf(n) + 3) / 7), d = toRace(mix, date), w = d > 0 ? Math.ceil(d / 7) : 0, sore = (weekFor(mix, iso(n - 1))[wdOf(n - 1)] || []).some((s) => s.startsWith('S:lower'));
+  if (level === 'long') return sport === 'bike' ? 'lowimpact' : 'endurance';
+  if (level === 'easy') return sport === 'row' ? (wk % 4 === 0 ? 'form' : 'endurance') : easier && d <= 2 ? 'recovery' : TYPE0[sport].easy;
+  const run = w === 1 ? 'intervals' : w ? (w % 2 ? 'intervals' : w <= 6 ? 'tempo' : 'hills') : ['intervals', 'hills', 'tempo'][wk % 3];
+  if (sport === 'run') return run === 'hills' && sore ? 'intervals' : run;
+  if (sport === 'bike') return sore ? 'intervals' : run === 'hills' ? 'intervals' : run === 'tempo' ? 'climb' : wk % 2 ? 'climb' : 'intervals';
+  return wk % 2 ? 'hiit' : 'intervals';
+}
+// id: eff:<sport>:<level>:<minutes or auto>:<kind of class>; without the last one (older) the usual one of its level.
 export function resolve(id, o = {}) {
-  const [, sport, level, arg] = String(id).split(':'); if (!CARDIO[sport] || !EFFORT[level]) return null;
+  const [, sport, level, arg, kind] = String(id).split(':'); if (!CARDIO[sport] || !EFFORT[level]) return null;
   const min = +arg > 0 ? (level === 'long' && sport === 'run' ? capped(Math.min(180, +arg), o.longest) : Math.min(180, +arg)) : minutesFor(sport, level, o), e = EASY_P[sport], steps = [];
+  const T = TYPES[sport], lv = level === 'long' ? 'easy' : level, type = !T ? '' : T[kind]?.lv === lv && min <= (T[kind].max || 999) ? kind : TYPE0[sport][lv], S = SAY[type] || {}, E = EFFORT[level];
   if (level === 'hard') {
-    const wu = Math.max(5, Math.round(min * 0.22)), cd = Math.max(3, Math.round(min * 0.12)), body = min - wu - cd, on = body >= 24 ? 3 : 2, n = Math.max(3, Math.round(body / (on + 2)));
-    steps.push({ d: m(wu), p: e - 0.12, p2: e, label: 'Warm up' }); for (let i = 0; i < n; i++) steps.push({ d: Math.round((m(body) / n) * (on / (on + 2))), p: 1.03, label: 'Hard' }, { d: Math.round((m(body) / n) * (2 / (on + 2))), p: e - 0.12, label: 'Easy' }); steps.push({ d: m(cd), p: e - 0.12, label: 'Cool down' });
-    return pack({ reps: n, on: Math.round(((m(body) / n) * (on / (on + 2))) / 15) * 15 });
+    // Work and rest in minutes, and how hard: hills and climbs longer, tempo in a few long blocks, HIIT short.
+    const wu = Math.max(5, Math.round(min * 0.22)), cd = Math.max(3, Math.round(min * 0.12)), body = min - wu - cd, [on, off, p, what] = type === 'tempo' ? [body >= 20 ? 9 : Math.max(5, body - 2), 2, 0.93, 'Steady hard'] : type === 'hills' || type === 'climb' ? [body >= 24 ? 4 : 3, 2, 0.99, 'Climb'] : type === 'hiit' ? [1, 1, 1.12, 'All out'] : [body >= 24 ? 3 : 2, 2, 1.03, 'Hard'], n = Math.max(type === 'tempo' ? 1 : 3, Math.round(body / (on + off)));
+    steps.push({ d: m(wu), p: e - 0.12, p2: e, label: 'Warm up' }); for (let i = 0; i < n; i++) steps.push({ d: Math.round((m(body) / n) * (on / (on + off))), p, label: what }, { d: Math.round((m(body) / n) * (off / (on + off))), p: e - 0.12, label: 'Easy' }); steps.push({ d: m(cd), p: e - 0.12, label: 'Cool down' });
+    return pack({ reps: n, on: Math.round(((m(body) / n) * (on / (on + off))) / 15) * 15 });
   }
-  steps.push({ d: m(3), p: e - 0.12, p2: e, label: 'Ease in' }, { d: m(min - 5), p: e, label: LEVEL_NAME[level] }, { d: m(2), p: e - 0.1, label: 'Ease off' });
+  const p = type === 'recovery' ? e - 0.12 : e; steps.push({ d: m(3), p: p - 0.12, p2: p, label: 'Ease in' }, { d: m(min - 5), p, label: level === 'long' ? 'Long' : T?.[type]?.n || 'Easy' }, { d: m(2), p: p - 0.1, label: 'Ease off' });
   return pack({});
   function pack(x) {
-    const what = SPORT_NAME[sport].toLowerCase();
-    return { id: String(id), generated: true, eff: { level, min, ...x }, sport, cat: LEVEL_NAME[level], name: `${LEVEL_NAME[level]} ${what}`, minutes: min, steps, desc: `${min} minutes. ${EFFORT[level].say}`,
-      why: level === 'hard' ? 'A hard one. Hard sessions lift your fitness the most, so the days around them stay easy.' : level === 'long' ? 'The longest one of the week, slow. It builds the engine everything else runs on.' : 'Easy cardio adds fitness without costing the lifting or the hard days.' };
+    const what = SPORT_NAME[sport].toLowerCase(), n = T?.[type]?.n, name = !n ? `${LEVEL_NAME[level]} ${what}` : level === 'long' ? `Long ${type === 'endurance' ? 'endurance ' : ''}${what}` : `${n.replace(/ [A-Z][a-z]+/g, (w) => w.toLowerCase())} ${what}`;
+    return { id: String(id), generated: true, eff: { level, min, type, rpe: (level !== 'long' && S.rpe) || E.rpe, ...x }, sport, cat: LEVEL_NAME[level], name, minutes: min, steps, desc: `${min} minutes. ${(level !== 'long' && S.say) || E.say}`,
+      why: level === 'long' ? 'The longest one of the week, slow. It builds the engine everything else runs on.' : S.why || (level === 'hard' ? 'A hard one. Hard sessions lift your fitness the most, so the days around them stay easy.' : 'Easy cardio adds fitness without costing the lifting or the hard days.') };
   }
 }
 // Heart rate and pace for a run with a watch. max = highest heart rate (known, or 208 − 0.7 × age, Tanaka 2001; `about` then).
-export function runTargets(level, { hrMax = 0, about = false, pace = null } = {}) {
+export function runTargets(level, { hrMax = 0, about = false, pace = null, type = '' } = {}) {
   const at = (x) => Math.round(hrMax * x), l = [];
-  if (hrMax > 0) l.push(level === 'hard' ? `Heart rate ${about ? 'about ' : ''}${at(0.85)} to ${at(0.92)} by the end of the hard parts` : `Heart rate under ${about ? 'about ' : ''}${at(level === 'long' ? 0.77 : 0.75)}`);
+  if (hrMax > 0) l.push(type === 'tempo' ? `Heart rate ${about ? 'about ' : ''}${at(0.8)} to ${at(0.88)} in the hard part` : level === 'hard' ? `Heart rate ${about ? 'about ' : ''}${at(0.85)} to ${at(0.92)} by the end of the hard parts` : `Heart rate under ${about ? 'about ' : ''}${at(type === 'recovery' ? 0.7 : level === 'long' ? 0.77 : 0.75)}`);
   if (pace && level !== 'hard') l.push(`About ${clock(pace * 0.98)} to ${clock(pace * 1.05)} a mile, whatever keeps it easy`);
   return l;
 }
@@ -211,8 +247,10 @@ export function easyPace(acts, { hrMax = 0, now = Date.now() } = {}) {
 
 // ---------------------------------------------------------------- Peloton: what to look for, and the classes she saved
 // No sign-in with Peloton: its terms don't allow giving the password to other apps. She pastes a class's link once.
-export const LOOK = { run: { easy: ['Endurance', 'Recovery', 'Walk + Run'], hard: ['Intervals', 'Hills', 'Tempo'], long: ['Endurance'] }, bike: { easy: ['Low Impact', 'Recovery', 'Endurance'], hard: ['Intervals', 'HIIT & Hills', 'Climb'], long: ['Endurance', 'Low Impact'] }, row: { easy: ['Endurance', 'Form', 'Low Impact'], hard: ['Intervals', 'HIIT'], long: ['Endurance'] } };
 const WORDS = [['row', /\brow(ing)?\b/i], ['run', /\b(run(ning)?|tread|walk)\b/i], ['bike', /\b(rid(e|ing)|bike|cycling|spin)\b/i]];
+// The kind of class from its name.
+const KINDW = { run: [['hills', /hill|incline/i], ['tempo', /tempo|progression|race pace/i], ['intervals', /interval|hiit|speed|tabata/i], ['recovery', /recovery|walk/i], ['endurance', /endurance|easy|zone 2/i]], bike: [['climb', /climb|hill/i], ['intervals', /interval|hiit|tabata|sweat/i], ['recovery', /recovery/i], ['lowimpact', /low impact|endurance|zone 2/i]], row: [['hiit', /hiit|tabata/i], ['intervals', /interval/i], ['form', /form|drill/i], ['endurance', /endurance|recovery|low impact|scenic/i]] };
+export const typeIn = (sport, words) => (KINDW[sport] || []).find(([, re]) => re.test(words || ''))?.[0] || null;
 const HARDW = /interval|hiit|climb|hill|tempo|tabata|speed|power zone max|\bpz ?max\b|sweat/i, EASYW = /low impact|recovery|cool ?down|warm ?up|form\b|beginner|endurance|walk|scenic/i;
 export function parseClass(text) {
   const t = String(text || '').trim(), raw = t.match(/https?:\/\/[^\s"'<>]+/i)?.[0]; let url = null;
@@ -224,9 +262,11 @@ export function parseClass(text) {
   if (!title || /^https?:|^(on|with|at) peloton\b/i.test(title)) return { url, title: `${min0 ? `${min0} min ` : ''}${kind0 ? SPORT_NAME[kind0].toLowerCase() : 'class'}`.replace(/^./, (c) => c.toUpperCase()), min: min0 || null, sport: kind0 || null, level: HARDW.test(words) ? 'hard' : EASYW.test(words) ? 'easy' : null };
   return { url, title, min: +(words.match(/\b(\d{1,2}) ?min/i)?.[1] || 0) || null, sport: WORDS.find(([, re]) => re.test(words))?.[0] || null, level: HARDW.test(words) ? 'hard' : EASYW.test(words) ? 'easy' : null };
 }
-// The one to suggest: right kind and effort, length within ten minutes, and the one she hasn't had for longest.
-export function classFor(classes, { sport, level, min }) {
+// The one to suggest: right machine and effort, length within ten minutes, the same kind of class first (then one whose name says nothing), and the one not picked
+// for longest.
+export function classFor(classes, { sport, level, min, type = '' }) {
+  const far = (c) => { const k = typeIn(sport, `${c.title || ''} ${c.url || ''}`); return !type || k === type ? 0 : k ? 2 : 1; };
   const lv = level === 'long' ? 'easy' : level;
   return (classes || []).filter((c) => !c.gone && c.sport === sport && c.level === lv && Math.abs((c.min || min) - min) <= 10)
-    .sort((a, b) => (a.last || 0) - (b.last || 0) || Math.abs((a.min || min) - min) - Math.abs((b.min || min) - min) || (a.at || 0) - (b.at || 0))[0] || null;
+    .sort((a, b) => far(a) - far(b) || (a.last || 0) - (b.last || 0) || Math.abs((a.min || min) - min) - Math.abs((b.min || min) - min) || (a.at || 0) - (b.at || 0))[0] || null;
 }

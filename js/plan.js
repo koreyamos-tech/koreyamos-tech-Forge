@@ -3,7 +3,7 @@
 // Pure functions — no page code — so the same rules run in the app and in tests.
 
 export const DAY = 864e5;
-import { isMix, kindOf, levelOf, strengthDays, slotsOn, raceOf, toRace, RUN_RACES } from './mix.js';
+import { isMix, kindOf, levelOf, strengthDays, slotsOn, typeOn, raceOf, toRace, RUN_RACES, TYPES } from './mix.js';
 const pad = (n) => String(n).padStart(2, '0');
 export const iso = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -631,7 +631,7 @@ function rawItems(plan, date, fallback) {
       } else if (own) {
         // Done away from Forge (a class, a run with another watch): mix.js says what to look for.
         const as = w.as || slot, kind = kindOf(as), lv = levelOf(as); if (kind === 'swim' && loc === 'hitch') continue;
-        out.push({ id, date, kind, ref: `eff:${kind}:${lv}:${w.min || 'auto'}`, role: as, quality: lv === 'hard', auto: true, ...(w.race ? { taper: true } : {}) });
+        out.push({ id, date, kind, ref: `eff:${kind}:${lv}:${w.min || 'auto'}${TYPES[kind] ? `:${typeOn(plan.mix, date, kind, lv, !!w.race)}` : ''}`, role: as, quality: lv === 'hard', auto: true, ...(w.race ? { taper: true } : {}) });
       } else if (slot === 'Q' || slot === 'E') {
         const list = RIDES[loc][slot];
         out.push({ id, date, kind: 'bike', ref: slot === 'Q' ? list[wk % list.length] : list[0], quality: slot === 'Q', role: slot, auto: true });
