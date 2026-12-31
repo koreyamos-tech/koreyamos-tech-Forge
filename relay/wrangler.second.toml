@@ -9,7 +9,8 @@ keep_vars = true
 
 [[kv_namespaces]]
 binding = "HEALTH"
-id = "NOT-MADE-YET"
+id = "d55384bf6348425baf72a55b781aa7a7"
 
 [secrets]
-required = ["APP_KEY", "TONAL_EMAIL", "TONAL_PASSWORD", "STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET"]
+# STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET come later: it runs without them.
+required = ["APP_KEY", "TONAL_EMAIL", "TONAL_PASSWORD"]
