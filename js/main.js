@@ -1,6 +1,8 @@
 import { BleDevice, hasBluetooth } from './ble.js';
 import { installNativeBluetooth } from './native-ble.js';
 const NATIVE = installNativeBluetooth();
+// The app can't be pinched back out, so a tapped text box may never zoom it in (it did on the setup page: age and weight).
+if (NATIVE) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
 import { DirconDevice, nativeWifi } from './dircon.js';
 const WIFI = NATIVE ? nativeWifi() : null;   // KICKR over WiFi (Wahoo Direct Connect) — native iPhone app only
 import { SimDevice } from './sim.js';

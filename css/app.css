@@ -37,7 +37,7 @@
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font: 16px/1.4 "Sofia Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; cursor: pointer; }
-input, select { border-radius: 0; }
+input, select, textarea { border-radius: 0; font-size: 16px; }      /* under 16 px an iPhone zooms the page in when the box is tapped, and in the app it stays that way */
 summary { list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
 :focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
@@ -466,7 +466,7 @@ label.row.inline input { width: 20px; height: 20px; accent-color: var(--ember); 
 @media (max-width: 420px) { .cyc-rate { grid-template-columns: repeat(3, 1fr); } }
 .lvl-move { font-size: 18px; } .lvl-move b.up { color: var(--good); } .lvl-move b.down { color: var(--warn); }
 .field { display: grid; gap: 4px; margin: 10px 0; font-size: 14px; color: var(--mute); }
-.field input, .field select { background: var(--bg2); border: 1px solid var(--line); color: var(--text); padding: 10px; font: inherit; font-size: 15px; color-scheme: dark; }
+.field input, .field select { background: var(--bg2); border: 1px solid var(--line); color: var(--text); padding: 10px; font: inherit; font-size: 16px; color-scheme: dark; }
 
 /* ---- Run tab ---- */
 .run-modes { display: grid; }
