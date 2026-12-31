@@ -512,7 +512,8 @@ const tonalTitle = (split) => `Forge ${splitLabel(split).split(',')[0]}, ${new D
 function renderTonalMine(el) {
   const pf = tonalPrefs(), b = tonalPlan(), ls = TB.lines(b.plan, b.map), day0 = new Date().setHours(0, 0, 0, 0), n = splitLabel(b.split);
   // One he sent for a day he then skipped or missed is still on his Tonal: sending today's puts it in that one's place, not next to it.
-  const last = [...pf.built].reverse(), sent = last.find((x) => x.at >= day0 && x.split === b.split && x.id), left = !sent && last.find((x) => x.id && x.at < day0 && x.at >= day0 - 6 * 864e5 && x.split === b.split && !H.tonal.done(x)), lost = TB.lacking(H.tonal.moves(), pf.no, sent || left), same = sent && sent.sig === TB.sig(ls) && !lost.length, ready = !!H.tonal.moves(), S = ui.tsend || {};
+  const last = [...pf.built].reverse(), sent = last.find((x) => x.at >= day0 && x.split === b.split && x.id), left = !sent && last.find((x) => x.id && x.at < day0 && x.at >= day0 - 6 * 864e5 && x.split === b.split && !H.tonal.done(x)), over = sent && H.tonal.done(sent), lost = TB.lacking(H.tonal.moves(), pf.no, over ? null : sent || left),      // (over: he did it anyway)
+     same = sent && sent.sig === TB.sig(ls) && !lost.length, ready = !!H.tonal.moves(), S = ui.tsend || {};
   const total = Math.round(TB.secsOf(ls) / 60), reps = (l) => (l.secs ? `${l.secs} s` : `${l.reps}${l.uni ? ' a side' : ''}`);
   el.innerHTML = `
     <div class="lb-top"><h1 class="${n.length > 7 ? 'long' : ''}">${esc(n)}</h1><div>Built for your Tonal, about ${total} min with the rests</div></div>
