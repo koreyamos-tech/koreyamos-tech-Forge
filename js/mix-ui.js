@@ -143,7 +143,7 @@ export function effSheet(item, why = '') {
       ${H.graph(w, 110)}
       <p class="eff-line"><b>Effort ${w.eff.rpe.join(' to ')}</b> of 10</p>
       ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}
-      ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy</p>` : ''}
+      ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${w.eff.reps === 1 ? `${mins(wu.d)} easy, then ${mins(w.eff.on)} steady and hard, then ${mins(w.steps[2].d + cd.d)} easy` : `${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy`}</p>` : ''}
       ${pel && !out ? `${c ? `<div class="gym-l">${other ? 'One you saved, another kind' : 'One you saved'}</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
         <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, <b>${H.esc(L)}</b>${w.eff.level === 'long' && w.minutes - near(w.minutes) >= 5 ? `. Then ${w.minutes - near(w.minutes)} more minutes on your own, just as easy` : ''}</p>
         ${k?.also?.length ? `<p class="fine">Nothing you like? ${k.also.map(H.esc).join(' or ')} does the same job. If you can’t find it in the filters, type it in the search.</p>` : ''}
@@ -207,7 +207,8 @@ function whyWeek(m, w) {
   const l = w.flat(), has = (re) => l.some((s) => re.test(s)), run = has(/^run/), other = has(/^(Q|E|L|row|swim)/), out = [];
   if (run && other) out.push('Runs stay runs. A ride or a row builds the same engine without the pounding, but only running gets your legs ready for running, so they never take the place of the long run or the quick one.');
   if (l.filter((s) => /^(runI|Q|rowQ|swimQ)$/.test(s)).length) out.push(`${l.filter((s) => /^(runI|Q|rowQ|swimQ)$/.test(s)).length === 2 ? 'Two hard cardio days, apart from each other' : 'One hard cardio day'}. The rest is easy on purpose: that is what lets the hard ones work.`);
-  if (has(/^(runI|Q|rowQ)$/)) out.push(`The hard ones take turns: ${run ? 'intervals, hills and tempo' : 'intervals and climbs'}${run && has(/^Q$/) ? ' on the run, climbs and intervals on the bike' : ''}. Close to a race they get more like the race.`);
+  const turns = [has(/^runI$/) && 'intervals, hills and tempo on the run', has(/^Q$/) && 'intervals and climbs on the bike', has(/^rowQ$/) && m.min <= 30 && 'intervals and HIIT on the rower'].filter(Boolean);
+  if (turns.length) out.push(`The hard ones take turns: ${turns.join(', ')}.${has(/^runI$/) ? ' Close to a race the runs get more like the race.' : ''}`);
   if (w.some((d) => d.some((s) => /^row/.test(s)) && d.includes('S:upper2'))) out.push('Rowing goes with push day, because a row already works your back and legs.');
   if (has(/^S:lower/)) out.push('Legs never come the day before a hard or a long one. Tired legs run slower for a day or two.');
   if (run && has(/^runL/)) out.push('The long run grows a little at a time, never more than 10% or 5 minutes past your longest of the last month. Bigger jumps are where injuries come from.');

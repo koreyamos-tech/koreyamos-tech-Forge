@@ -206,10 +206,13 @@ export function typeOn(mix, date, sport, level, easier = false) {
   if (!TYPES[sport]) return ''; const n = dn(date), wk = Math.floor((n - wdOf(n) + 3) / 7), d = toRace(mix, date), w = d > 0 ? Math.ceil(d / 7) : 0, sore = (weekFor(mix, iso(n - 1))[wdOf(n - 1)] || []).some((s) => s.startsWith('S:lower'));
   if (level === 'long') return sport === 'bike' ? 'lowimpact' : 'endurance';
   if (level === 'easy') return sport === 'row' ? (wk % 4 === 0 ? 'form' : 'endurance') : easier && d <= 2 ? 'recovery' : TYPE0[sport].easy;
-  const run = w === 1 ? 'intervals' : w ? (w % 2 ? 'intervals' : w <= 6 ? 'tempo' : 'hills') : ['intervals', 'hills', 'tempo'][wk % 3];
+  // A second hard one of the same sport that week takes the other kind; p goes on in weeks that come every other week too (machines taking turns).
+  const wd = wdOf(n), idx = weekFor(mix, date).slice(0, wd).flat().filter((s) => !s.startsWith('S:') && levelOf(s) === 'hard' && kindOf(s) === sport).length, p = (wk + (wk >> 1)) % 2;
+  const run = w === 1 ? 'intervals' : w ? ((w + idx) % 2 ? 'intervals' : w <= 6 ? 'tempo' : 'hills') : ['intervals', 'hills', 'tempo'][(wk + idx) % 3];
   if (sport === 'run') return run === 'hills' && sore ? 'intervals' : run;
-  if (sport === 'bike') return sore ? 'intervals' : run === 'hills' ? 'intervals' : run === 'tempo' ? 'climb' : wk % 2 ? 'climb' : 'intervals';
-  return wk % 2 ? 'hiit' : 'intervals';
+  if (sport === 'row') return (p + idx) % 2 ? 'hiit' : 'intervals';
+  const alongside = mix.cardio?.includes('run') ? (w === 1 ? 'intervals' : w ? (w % 2 ? 'intervals' : w <= 6 ? 'tempo' : 'hills') : ['intervals', 'hills', 'tempo'][wk % 3]) : '';
+  return !sore && ((alongside === 'hills' ? 0 : alongside === 'tempo' ? 1 : p) + idx) % 2 ? 'climb' : 'intervals';
 }
 // id: eff:<sport>:<level>:<minutes or auto>:<kind of class>; without the last one (older) the usual one of its level.
 export function resolve(id, o = {}) {
