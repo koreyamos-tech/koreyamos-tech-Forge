@@ -56,13 +56,14 @@ function gapSaid(p, x) {
   if (p.k === 'long') return p.have ? `Your longest ${K} in 4 weeks was ${p.unit === 'm' ? `${mi(p.have)} miles` : `${Math.round(p.have)} minutes`}. ${who} about ${p.unit === 'm' ? mi(p.want) : p.want}.` : `No ${K} in the last 4 weeks. ${who} one of about ${p.unit === 'm' ? `${mi(p.want)} miles` : `${p.want} minutes`}.`;
   if (p.k === 'often') return n ? `You ran ${times(n)} in the last 4 weeks. ${who} ${p.want} a week.` : `You haven’t run in 4 weeks. ${who} ${p.want} a week.`;
   if (p.k === 'engine') return `You do about ${Math.round(p.have)} minutes of cardio a week, everything together. ${who} ${p.want}.`;
-  return `You lifted ${n ? times(n) : 'zero times'} in the last 4 weeks. ${x.race ? `${times(p.want).replace(/^./, (c) => c.toUpperCase())} a week makes running easier.` : `${who} ${p.want} a week.`}`;
+  return `${n ? `Strength on ${n} ${n === 1 ? 'day' : 'days'}` : 'No strength'} in the last 4 weeks. ${x.race ? `${times(p.want).replace(/^./, (c) => c.toUpperCase())} a week makes running easier.` : `${who} ${p.want} a week.`}`;
 }
-const dayTxt = (d) => (d === P.iso() ? 'today' : d === P.addDays(P.iso(), 1) ? 'tomorrow' : P.parse(d).toLocaleDateString([], { weekday: 'long' }));
+const dayTxt = (d) => (d === P.iso() ? 'today' : d === P.addDays(P.iso(), 1) ? 'tomorrow' : P.parse(d).toLocaleDateString([], P.dayNum(d) - P.dayNum(P.iso()) > 6 ? { weekday: 'long', month: 'long', day: 'numeric' } : { weekday: 'long' }));
 const whatOf = (y) => { const str = y.kind === 'gym' || y.kind === 'tonal', w = str ? null : H.workout(y.ref); return str ? { name: `${P.sessionName(y)} workout`, sport: 'strength', min: 40 } : w ? { name: `${w.minutes} min ${w.name.toLowerCase()}`, sport: w.sport, min: w.minutes } : null; };
 // The one thing to do about it: the next workout in the plan that works on the gap, and what doing it is worth.
 function gapDo(p, x) {
   const today = P.iso(), d = x.race ? M.toRace(mixNow(), today) : null, l = H.coming(), y = l.find((z) => G.helpsWith(z, p.k)), w = y && whatOf(y), next = l[0], nw = next && whatOf(next);
+  if (d === 1) return 'The race is tomorrow. Nothing more to do today: eat, drink, sleep.';
   if (d != null && d <= 7) return `Race week. Rest does more than training now, so don’t cram.${nw ? (next.date === today ? ` Just do today’s ${H.esc(nw.name)}.` : ` Next is ${dayTxt(next.date)}: ${H.esc(nw.name)}.`) : ''}`;
   if (H.didToday().some((z) => G.helpsWith(z, p.k))) return `You worked on it today. ${w ? `Next one: ${dayTxt(y.date)}, ${H.esc(w.name)}.` : 'Good.'}`;
   if (!w) return 'Add one: tap Do something else further down.';
@@ -78,7 +79,7 @@ const bar = (p) => `<i><u style="width:${Math.round(p.f * 100)}%"></u></i>`;
 const gapRows = (l) => `<div class="gp n${l.length}">${l.map((p) => `<div class="gp-l"><span>${nameOf(p)}</span><b>${haveOf(p)}</b>${bar(p)}</div>`).join('')}</div>`;
 // The biggest one with its number, what to do about it, and the others small under it. In race week it's too late to work on them: all four small.
 function gapPart(x, d) {
-  const p = x.gap, late = d != null && d <= 7, slow = x.idle >= 3 && !late ? `<div class="gp-idle">${x.idle} days since your last workout.</div>` : '';
+  const p = x.gap, late = d != null && d >= 0 && d <= 7, slow = x.idle >= 3 && !late ? `<div class="gp-idle">${x.idle} days since your last workout.</div>` : '';
   if (!p) return `<div class="gp-h"><b>No gaps right now</b></div>${slow}<p class="gp-s">${x.race ? 'You’ve done what it asks for. Keep going, and don’t add more.' : 'You’re doing the plan. Keep it up.'}</p>${gapRows(x.parts)}`;
   if (late) return `<p class="gp-do">${gapDo(p, x)}</p>${gapRows(x.parts)}`;
   return `<div class="gp-h"><span>Your biggest gap, last 4 weeks</span><div><b>${nameOf(p)}</b><b>${haveOf(p)}</b></div>${bar(p)}</div>${slow}${p.k === 'strong' && partSaid(x.str) ? `<p class="gp-s">${partSaid(x.str)}</p>` : ''}<p class="gp-do">${gapDo(p, x)}</p>${gapRows(x.parts.filter((y) => y !== p))}`;
@@ -98,10 +99,10 @@ export function raceDay() {
 }
 // On the plan page: strength taken apart, and without a race the four gaps too (with one they're on the race's card).
 function standCard(on) {
-  const m = mixNow(), x = fours(), s = x.str, l = H.scores(), first = l[0], up = first && s.overall ? s.overall - first.overall : 0, row = (a, b) => `<div class="rd-l"><span>${a}</span><b>${b}</b></div>`; if (!x.any || (on && !s.since.length)) return '';
+  const m = mixNow(), x = fours(), s = x.str, l = H.scores(), first = l[0], up = first && s.overall ? s.overall - first.overall : 0, row = (a, b) => `<div class="rd-l"><span>${a}</span><b>${b}</b></div>`; if (!x.any || (on && !s.since.length && !s.overall)) return '';
   const day = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
   return `<div class="card" id="own-stand">${on ? '' : `<div class="rd-t"><b>Where you stand</b></div>${x.gap ? `<p class="gp-s">${gapSaid(x.gap, x)}</p>` : ''}${gapPart(x, null)}`}
-    ${s.since.length ? `<div class="gp-h2">Strength, part by part</div>${partSaid(s) && x.gap?.k !== 'strong' ? `<p class="gp-s">${partSaid(s)}</p>` : ''}${s.since.map((y) => row(PARTS[y.g], agoTxt(y.days).replace(/^./, (c) => c.toUpperCase()))).join('')}${s.overall ? row('Tonal strength score', `${s.overall}${up ? `, ${up > 0 ? 'up' : 'down'} ${Math.abs(up)} since ${day(first.at)}` : ''}`) : ''}${s.reg.length ? row('Upper, lower, core', ['upper', 'lower', 'core'].map((k) => s.reg.find((r) => r.k === k)?.v ?? '–').join(', ')) : ''}` : ''}</div>`;
+    ${s.since.length || s.overall ? `<div class="gp-h2">Strength, part by part</div>${partSaid(s) && x.gap?.k !== 'strong' ? `<p class="gp-s">${partSaid(s)}</p>` : ''}${s.since.map((y) => row(PARTS[y.g], agoTxt(y.days).replace(/^./, (c) => c.toUpperCase()))).join('')}${s.overall ? row('Tonal strength score', `${s.overall}${up ? `, ${up > 0 ? 'up' : 'down'} ${Math.abs(up)} since ${day(first.at)}` : ''}`) : ''}${s.reg.length ? row('Upper, lower, core', ['upper', 'lower', 'core'].map((k) => s.reg.find((r) => r.k === k)?.v ?? '–').join(', ')) : ''}` : ''}</div>`;
 }
 // On the plan page: the same with the numbers behind it, and the form to set, change or remove it.
 export function raceCards() {
@@ -207,7 +208,7 @@ function whyWeek(m, w) {
 }
 export function weekCard() {
   const m = mixNow(); if (!m) return ''; const t = P.iso(), was = m.was && t <= m.was.to, to = was ? P.addDays(m.was.to, 1) : t, w = M.weekFor(m, to), race = raceNow()?.week === w;
-  return `<div class="card" id="mix-card"><div class="fc-title">${was ? 'Your week from Monday' : race ? `Your week until the ${H.esc(raceTitle(raceNow()))}` : 'Your week'}</div><p class="fc-para">${{ both: 'Strength and cardio', strength: 'Strength first', cardio: 'Cardio first' }[m.focus]}, ${m.days} days a week, ${m.cardio.map((k) => CARDIO_NAME[k].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}.</p>${weekHtml({ ...m, week: w })}${whyWeek(m, w)}
+  return `<div class="card" id="mix-card"><div class="fc-title">${was ? 'Your week from Monday' : race ? `Your week until the ${H.esc(raceTitle(raceNow()))}` : 'Your week'}</div><p class="fc-para">${{ both: 'Strength and cardio', strength: 'Strength first', cardio: 'Cardio first' }[m.focus]}, ${m.days} days a week, ${m.cardio.map((k) => CARDIO_NAME[k].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}.</p>${was ? '<p class="fine">This week stays as it is.</p>' : ''}${weekHtml({ ...m, week: w })}${whyWeek(m, w)}
     <p class="fine">A day you miss or skip goes to the free one. Every fourth week the long one is shorter.</p><div class="btnrow"><button class="btn" data-mix="setup">Change</button>${m.peloton ? '<button class="btn ghost" data-mix="classes">Your Peloton classes</button>' : ''}</div></div>`;
 }
 export function setupSheet({ first = false } = {}) {

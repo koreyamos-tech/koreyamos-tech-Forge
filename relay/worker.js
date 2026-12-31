@@ -880,7 +880,7 @@ async function stravaToken(env) {
 }
 
 const SPORT = { Ride: 'bike', VirtualRide: 'bike', EBikeRide: null, GravelRide: 'bike', MountainBikeRide: 'bike', Run: 'run', VirtualRun: 'run', TrailRun: 'run', Swim: 'swim', Rowing: 'row', VirtualRow: 'row' };
-const OTHER = { Walk: 'walk', Hike: 'walk', Snowshoe: 'walk', Golf: 'walk', WeightTraining: 'strength', Crossfit: 'strength', Pilates: 'strength', Yoga: 'strength', RockClimbing: 'strength', PhysicalTherapy: 'strength' };
+const OTHER = { Walk: 'walk', Hike: 'walk', Snowshoe: 'walk', WeightTraining: 'strength', Crossfit: 'strength', Pilates: 'strength', Yoga: 'strength', RockClimbing: 'strength', ...Object.fromEntries(['Elliptical', 'StairStepper', 'HighIntensityIntervalTraining', 'Rowing', 'VirtualRow', 'NordicSki', 'RollerSki', 'Soccer', 'Tennis', 'Pickleball', 'Racquetball', 'Squash', 'Badminton', 'Basketball', 'InlineSkate', 'IceSkate', 'Kayaking', 'Canoeing', 'Handcycle', 'Wheelchair'].map((k) => [k, 'cardio'])) };
 
 async function stravaStreams(env, id) {
   const tk = await stravaToken(env);
@@ -904,8 +904,9 @@ async function stravaActivities(env, days, rows = false, more = false) {
     const list = await r.json();
     for (const a of list) {
       const sport = SPORT[a.sport_type || a.type];
+      // ('light': an e-bike, golf, a plain "Workout": cardio only when the heart rate says so.)
       // app-17: everything else (a walk, a strength class, yoga) in a list of its own, only when asked for, so nothing else can take it for a ride.
-      if ((!sport || (sport === 'row' && !rows)) && more) { const type = a.sport_type || a.type; other.push({ id: `s${a.id}`, name: a.name, sport: OTHER[type] || 'cardio', type, startedAt: Date.parse(a.start_date), summary: { secs: a.moving_time || a.elapsed_time || 0, distance: Math.round(a.distance || 0), avgHr: a.average_heartrate ? Math.round(a.average_heartrate) : null } }); }
+      if ((!sport || (sport === 'row' && !rows)) && more) { const type = a.sport_type || a.type; other.push({ id: `s${a.id}`, name: a.name, sport: OTHER[type] || 'light', type, startedAt: Date.parse(a.start_date), summary: { secs: a.moving_time || a.elapsed_time || 0, distance: Math.round(a.distance || 0), avgHr: a.average_heartrate ? Math.round(a.average_heartrate) : null } }); }
       if (!sport || (sport === 'row' && !rows)) continue;
       const secs = a.moving_time || 0;
       const watts = a.weighted_average_watts || a.average_watts || null;

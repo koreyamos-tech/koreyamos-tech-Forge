@@ -36,7 +36,7 @@ import * as AH from './ahead.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy, undoSkip, skipDay, openAdd } from './calendar.js';
 import * as EZ from './easy.js';
-import { makeMix, RUN_RACES, raceOf as M_raceOf, toRace, withRace, betterWeek } from './mix.js';
+import { makeMix, RUN_RACES, raceOf as M_raceOf, toRace, weekFor, withRace, betterWeek } from './mix.js';
 import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
@@ -4507,7 +4507,7 @@ function applyMix(mix, a) {
   const before = raceType() === 'own' ? null : { cyc: structuredClone(cyc().plan), plan: gym.planState(), goal: gym.goalNow(), weight: settings.weight, maxHr: settings.maxHr ?? null, had: !!(cyc().plan.event || gym.planState().hitches?.length || allActivities().length) };
   if (before) settings.beforeMix = { goal: before.goal, maxHr: before.maxHr };
   const pl = gym.planState(), was = raceType(), since = pl.mix?.since || P.mondayOf(P.iso());
-  gym.setPlan({ ...pl, mix: { ...mix, since, ...(M_raceOf(pl.mix) ? { race: withRace({ ...mix, since }, pl.mix.race, P.iso()).race } : {}) }, modes: { ...pl.modes, home: { ...pl.modes?.home, tonal: a.tonal, gym: a.gym } }, comp: { ...(pl.comp || {}), log: [] } });
+  gym.setPlan({ ...pl, mix: { ...mix, since, ...(M_raceOf(pl.mix) && mix.cardio.includes('run') ? { race: withRace({ ...mix, since }, pl.mix.race, P.iso()).race } : {}) }, modes: { ...pl.modes, home: { ...pl.modes?.home, tonal: a.tonal, gym: a.gym } }, comp: { ...(pl.comp || {}), log: [] } });
   if (a.lbEdited && +a.lb >= 80 && +a.lb <= 400) settings.weight = Math.round((+a.lb / 2.20462) * 10) / 10;
   if (mix.age && !(settings.maxHr > 0 && !settings.maxHrAbout)) { settings.maxHr = Math.round(208 - 0.7 * mix.age); settings.maxHrAbout = true; }
   gym.setLift({ strength: 'strength', cardio: 'endurance' }[mix.focus] || 'muscle', a.gym ? mix.lift : null);
@@ -4520,7 +4520,7 @@ function applyMix(mix, a) {
 // A race in someone's own week, or none.
 function setOwnRace(race) {
   const pl = gym.planState(), was = pl.mix; let mix = was;
-  if (race && !mix.cardio.includes('run')) mix = { ...mix, ...makeMix({ ...mix, cardio: ['run', ...mix.cardio] }) };      // (a running race without running in the week: it goes in)
+  if (race && !mix.cardio.includes('run')) { const now = weekFor(mix, P.iso()); mix = { ...mix, ...makeMix({ ...mix, cardio: ['run', ...mix.cardio] }), was: { week: now, to: P.addDays(P.mondayOf(P.iso()), 6) } }; }      // (a running race without running in the week: it goes in)
   mix = withRace(mix, race, P.iso());
   const show = () => { checkPlan(); renderRaceTab(); renderToday(); renderFocus(); renderCalendarTab(); }; gym.setPlan({ ...pl, mix }); cyc().plan.kept = null; saveCyc(); show(); window.scrollTo(0, 0);
   toast(race ? `${MX.raceTitle(race)} is in your plan` : 'Race removed', { label: 'Undo', fn: () => { gym.setPlan({ ...gym.planState(), mix: was }); show(); } }, true);
@@ -4943,7 +4943,7 @@ function renderToday() {
   const skip = nogo && P.skipped(pl, P.iso());
   const sug = skip ? [] : nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
   if (!nogo && !raceDay && !slots.length && !sug.length) note = EZ.on() && MX.raceSoon() ? `Rest on purpose, so your legs are fresh for the ${esc(MX.raceTitle(MX.raceNow()))}. Adding something now only costs you.` : 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under ' + (EZ.on() ? 'Do something else.' : 'Plan.');
-  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = first1 ? 'Lift first today. Strength is your weak spot, and doing it first is how it gets done.' : triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = EZ.on() && slots.some((x) => x.done && !x.extra) ? '' : first1 ? 'Lift first today. Strength is your weak spot, and doing it first is how it gets done.' : triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
   if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon && !raceRest(P.iso())?.legs) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today under Plan.`;

@@ -11,17 +11,19 @@ export const WEIGHT = { long: 0.35, engine: 0.3, often: 0.2, strong: 0.15 };
 const S = (a) => a.summary || {}, day = (t) => { const d = new Date(t), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 // Called a run but walked (by its name, or slower than 11 minutes a km).
 const walked = (a) => WALK.test(a.name || '') || (S(a).distance > 0 && S(a).secs > 0 && S(a).distance / S(a).secs < 1.5);
-export const metres = (a) => S(a).distance || (S(a).secs || 0) * 2.1;
+// (No distance, or one nobody runs, under 2:50 a km: a GPS slip. Then from the time.)
+export const metres = (a) => (S(a).distance > 0 && !(S(a).secs / S(a).distance < 0.17) ? S(a).distance : (S(a).secs || 0) * 2.1);
 // A walk counts as cardio when it's brisk: 60% of the highest heart rate, or 3 miles an hour when no heart rate came with it.
 const brisk = (a, max) => (S(a).avgHr && max ? S(a).avgHr >= 0.6 * max : (S(a).distance || 0) / (S(a).secs || 1) >= 1.34);
-// d = { mix, acts, lifts: [{ at, secs, groups: ['legs' | 'push' | 'pull'] }], score: Tonal's { overall, upper, lower, core }, other: [{ sport: 'walk' | 'strength' | 'cardio', startedAt, summary }], max }
+// d = { mix, acts, lifts: [{ at, secs, groups: ['legs' | 'push' | 'pull'] }], score: Tonal's { overall, upper, lower, core }, other: [{ sport: 'walk' | 'strength' | 'cardio' | 'light', startedAt, summary }], max }
 export function lately(d, now = Date.now()) {
   const on = (t) => t <= now && now - t < 7 * WEEKS * D, acts = (d.acts || []).filter((a) => on(a.startedAt)), other = (d.other || []).filter((a) => on(a.startedAt));
-  const runs = acts.filter((a) => a.sport === 'run' && !walked(a) && (S(a).secs || 0) >= 600), far = runs.reduce((b, a) => (!b || metres(a) > metres(b) ? a : b), null);
-  const cardio = [...acts.filter((a) => ['run', 'bike', 'row', 'swim'].includes(a.sport) && (a.sport !== 'run' || !walked(a) || brisk(a, d.max))), ...other.filter((a) => a.sport === 'cardio' || (a.sport === 'walk' && brisk(a, d.max)))]
+  const lifting = (a) => (d.lifts || []).some((x) => Math.min(x.at + (x.secs || 0) * 1000, a.startedAt + S(a).secs * 1000) - Math.max(x.at, a.startedAt) >= 0.6 * Math.min(x.secs || 0, S(a).secs || 0) * 1000 && x.secs > 0),
+    runs = acts.filter((a) => a.sport === 'run' && !walked(a) && (S(a).secs || 0) >= 600), far = runs.reduce((b, a) => (!b || metres(a) > metres(b) ? a : b), null);
+  const cardio = [...acts.filter((a) => ['run', 'bike', 'row', 'swim'].includes(a.sport) && (a.sport !== 'run' || !walked(a) || brisk(a, d.max))), ...other.filter((a) => (a.sport === 'cardio' || (a.sport === 'walk' && brisk(a, d.max)) || (a.sport === 'light' && d.max && S(a).avgHr >= 0.6 * d.max)) && !lifting(a))]
     .filter((a) => (S(a).secs || 0) >= 600).sort((a, b) => a.startedAt - b.startedAt);
   // The same hour from two apps counts once.
-  let secs = 0, end = 0; for (const a of cardio) { const s = a.startedAt, e = s + S(a).secs * 1000; if (Math.min(e, end) - s >= 0.6 * Math.min(e - s, 1e12) && end > s) { end = Math.max(end, e); continue; } secs += S(a).secs; end = Math.max(end, e); }
+  let secs = 0, end = 0; for (const a of cardio) { const s = Math.max(a.startedAt, end), e = a.startedAt + S(a).secs * 1000; if (e > s) { secs += (e - s) / 1000; end = e; } }
   const lift = new Set([...(d.lifts || []).filter((x) => on(x.at) && (x.secs || 0) >= 600).map((x) => day(x.at)), ...other.filter((a) => a.sport === 'strength' && (S(a).secs || 0) >= 900).map((a) => day(a.startedAt))]);
   const kinds = {}; for (const a of cardio) if (['run', 'bike', 'row', 'swim'].includes(a.sport)) (kinds[a.sport] ||= { n: 0, min: 0 }).n++, (kinds[a.sport].min += Math.round(S(a).secs / 60));
   const lasts = [...(d.acts || []).map((a) => a.startedAt), ...(d.lifts || []).map((x) => x.at), ...(d.other || []).map((a) => a.startedAt)].filter((t) => t <= now);
@@ -44,7 +46,8 @@ export function four(d, today, now = Date.now()) {
 const PART = { 'S:lower': 'legs', 'S:lower2': 'legs', 'S:upper': 'pull', 'S:upper2': 'push' };
 function strength(d, week, x, now) {
   const has = [...new Set(week.map((s) => PART[s]).filter(Boolean))], ago = (g) => { const t = Math.max(0, ...(d.lifts || []).filter((l) => l.at <= now && (l.groups || []).includes(g)).map((l) => l.at)); return t && now - t < 7 * WEEKS * D ? Math.round((Date.parse(day(now)) - Date.parse(day(t))) / D) : null; };
-  const since = has.map((g) => ({ g, days: ago(g) })).sort((a, b) => (b.days ?? 99) - (a.days ?? 99)), sc = d.score || {}, reg = ['upper', 'lower', 'core'].filter((k) => sc[k] > 0).map((k) => ({ k, v: Math.round(sc[k]) })).sort((a, b) => a.v - b.v);
+  // (Classes and workouts that don't say which muscles: then nobody knows what's behind.)
+  const told = !x.lift || (d.lifts || []).some((l) => l.at <= now && now - l.at < 7 * WEEKS * D && l.groups?.length), since = (told ? has : []).map((g) => ({ g, days: ago(g) })).sort((a, b) => (b.days ?? 99) - (a.days ?? 99)), sc = d.score || {}, reg = ['upper', 'lower', 'core'].filter((k) => sc[k] > 0).map((k) => ({ k, v: Math.round(sc[k]) })).sort((a, b) => a.v - b.v);
   return { days: x.lift, since, behind: x.lift && since[0] && (since[0].days ?? 99) >= 8 ? since[0] : null, reg, low: reg.length === 3 && reg[0].v < 0.9 * ((reg[1].v + reg[2].v) / 2) ? reg[0] : null, overall: sc.overall > 0 ? Math.round(sc.overall) : null };
 }
 // The time their own runs point to (Riegel 1981: time grows with distance to the power 1.06; good up to a half marathon, Vickers 2016). Training runs aren't

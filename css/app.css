@@ -1204,3 +1204,4 @@ a.btn { color: inherit; text-decoration: none; }
 .gp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; margin-top: 14px; } .gp.n4, .gp.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gp-l span { display: block; font-size: 14px; color: var(--mute); } .gp-l b { display: block; font-size: 16px; font-weight: 600; }
 .gp-h2 { margin: 18px 0 8px; font-size: 18px; font-weight: 600; } #own-stand .rd-t + .gp-s { margin-top: 8px; }
 .mx-why { margin: 12px 0; } .mx-why summary { font-size: 16px; font-weight: 600; } .mx-why p { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: var(--mute); }
+#own-race .field { min-width: 0; } #own-race input { min-width: 0; max-width: 100%; }

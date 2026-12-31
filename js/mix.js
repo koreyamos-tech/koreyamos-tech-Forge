@@ -55,7 +55,7 @@ const PICKED = { 'both/bike,row,run/5/0': [[], ['runI'], ['S:lower'], ['rowE', '
 export function buildWeek(mix) {
   const known = PICKED[[mix.focus, [...(mix.cardio || [])].sort().join(), mix.days, (mix.off || []).join()].join('/')]; if (known && mix.out !== false && !mix.race) return known.map((d) => [...d]);
   const off = mix.off || [], free = [0, 1, 2, 3, 4, 5, 6].filter((d) => !off.includes(d)), days = Math.min(mix.days || 5, free.length), { s, c } = countsFor({ ...mix, days }), str = STR[Math.min(s, days, 5)], car = cardioFor(mix, Math.min(c, days)), turns = othersOf(mix, car).includes('row') ? (car.length === 1 ? 0 : car.findLastIndex((x) => kindOf(x) !== 'run')) : -1, rowing = (i) => i >= 0 && (kindOf(car[i]) === 'row' || i === turns);
-  let best = null;
+  let best = null; const cds = [];
   const near = (a, b) => { const d = Math.abs(a - b); return d === 1 || d === 6; }, before = (a, b) => (b - a + 7) % 7 === 1;
   for (const on of choose(free, days)) for (const cd of perms(on, car.length)) {
     const at = {}; car.forEach((x, i) => (at[cd[i]] = x));
@@ -69,8 +69,14 @@ export function buildWeek(mix) {
     for (const d of free) if (!on.includes(d)) t += (d >= 5 ? 6 : 0) + (off.some((o) => near(o, d)) ? 2 : 0) + Math.abs(d - 4) * 0.4;
     // Never three days in a row off when it can be helped.
     let run = 0, most = 0; for (let k = 0; k < 14; k++) { run = on.includes(k % 7) ? 0 : run + 1; most = Math.max(most, Math.min(run, 7)); } t += Math.max(0, most - 1) * 4;
-    if (best && t - 3 >= best.t) continue;
-    for (const sd of perms(on, str.length)) {
+    cds.push({ on, cd, at, hard, long, runs, t });
+  }
+  // The best cardio layouts first: once the rest can't win any more, done (seven days took most of a second, on a phone a few).
+  const ways = new Map(), sds = (on) => { const k = on.join(); if (!ways.has(k)) ways.set(k, perms(on, str.length)); return ways.get(k); };
+  cds.sort((a, b) => a.t - b.t);
+  for (const { on, cd, at, hard, long, runs, t } of cds) {
+    if (best && t - 3 >= best.t) break;
+    for (const sd of sds(on)) {
       let u = t; const legs = sd.filter((_, i) => str[i].startsWith('lower'));
       if (on.some((d) => !at[d] && !sd.includes(d))) u += 25;                                    // a training day with nothing on it
       for (const l of legs) { for (const h of hard) if (before(l, h)) u += 30; if (long != null && before(l, long)) u += 20; if (at[l] === undefined) u -= 1; else if (levelOf(at[l]) !== 'hard') u += 1; else u += 0.5; }
