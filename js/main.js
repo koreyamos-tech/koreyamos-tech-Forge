@@ -4842,7 +4842,7 @@ function openGym() {
 // The place was switched in the header while Lift is open: that place's workout.
 function showLift() { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') { openGym(); gym.renderBuilder($('#gym-panel')); } }
 // Tonal's classes for a muscle group, without those that need something he doesn't have for it (Lift, Home, "For your Tonal you have").
-const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => { const a = TB_gear(JSON.stringify(w.accessories || [])); return !no.some((k) => a.includes(k)); }); };
+const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => ![w.accessories || []].flat().flatMap((x) => (typeof x === 'string' ? [x] : [x?.name, x?.type, x?.accessory])).some((x) => typeof x === 'string' && no.includes(TB_gear(x)))); };
 const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');
 // The Tonal as a place on the Lift screen: classes for a focus and length, the plan's own for today first.
 function tonalClasses(focus, minutes, picked) {
