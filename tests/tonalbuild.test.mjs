@@ -25,10 +25,10 @@ ok(Object.values(TB.matchMoves(null)).every((m) => m.id === null && m.name) && T
 // Days, lengths, a month of home weeks.
 let over = [], none = [], few = [], legs = [], dup = [], seen = new Map(), heavy = [], built = [], rests = [], n = 0, big = [];
 const t0 = Date.parse('2027-01-04T10:00:00');
-for (const minutes of [30, 45, 60]) { built = []; for (let d = 0; d < 26; d++) {
+for (const minutes of [20, 30, 45, 60, 75]) { built = []; for (let d = 0; d < 26; d++) {
   const split = ['pull', 'lowerA', null, 'lowerB', 'push', null, null][d % 7]; if (!split) continue; const now = t0 + d * 864e5; n++;
   const plan = G.buildWorkout({ profile: TB.place(minutes), goal: 'tri', split, minutes, sessions: TB.asSessions(built), prefs: { exclude: TB.without(map, split) }, bodyLb: 185, seed: 'd' + d, now }), ls = TB.lines(TB.fill(plan, minutes, map), map), min = TB.secsOf(ls) / 60;
-  if (min < minutes * 0.88 || min > minutes * 1.12) over.push(`${split} ${minutes}: ${min.toFixed(0)}`);
+  if (Math.abs(min - minutes) > Math.max(3.4, minutes * 0.12)) over.push(`${split} ${minutes}: ${min.toFixed(0)}`);
   if (ls.some((l) => !l.id || !l.rest || !(l.reps || l.secs))) none.push(ls.map((l) => l.name).join()); if (ls.length < 3) few.push(split);
   if (/^lower/.test(split) && !(ls.some((l) => /Squat|Lunge/.test(l.name)) && ls.some((l) => /RDL|Deadlift|Bridge|Thrust/.test(l.name)))) legs.push(ls.map((l) => l.name).join());
   if (new Set(ls.map((l) => l.id)).size < ls.length) dup.push(split); const main = ls.filter((l) => l.anchor); rests.push(...main.map((l) => l.rest)); if (split === 'lowerA') { big.push(main[0]?.reps); if (/Goblet/.test(main[0]?.name)) legs.push('goblet first'); }
@@ -37,6 +37,11 @@ for (const minutes of [30, 45, 60]) { built = []; for (let d = 0; d < 26; d++) {
 ok(!over.length, `${n} workouts last what they say, rests included ${over.slice(0, 6).join(' · ')}`);
 ok(!none.length && !few.length, 'every lift has a Tonal move, reps or seconds, and a rest'); ok(!legs.length, `leg days have a squat or lunge and a hip hinge ${legs[0] || ''}`);
 ok(!dup.length, `nothing twice in a workout, no workout twice in two weeks ${dup.slice(0, 3)}`); ok(Math.min(...rests) >= 90 && Math.min(...heavy) >= 120 && big.every((r) => r >= 4 && r <= 6), `main lifts rest ${Math.min(...rests)}–${Math.max(...rests)} s (leg days ${Math.min(...heavy)} or more), heavy legs in ${[...new Set(big)].sort()} reps`);
+{ // 20 minutes because he asked: 20 on an easy day and in race week too (the plan's own never go under 30). And longer is more work, never less.
+  const made = (minutes, split, x = {}) => TB.lines(TB.fill(G.buildWorkout({ profile: TB.place(minutes), goal: 'tri', split, minutes, sessions: [], prefs: { exclude: TB.without(map, split) }, bodyLb: 185, seed: 'q', now: t0, ...x }), minutes, map), map), t = (l) => TB.secsOf(l) / 60, sets = (l) => l.reduce((a, b) => a + b.sets, 0), wrong = [];
+  for (const split of ['lowerA', 'lowerB', 'push', 'pull']) { for (const x of [{}, { easy: true }, { raceDate: '2027-01-08' }]) { const l = made(20, split, x); if (t(l) > 24 || t(l) < 13 || l.length < 2 || !l[0].anchor) wrong.push(`${split} ${JSON.stringify(x)} ${t(l).toFixed(0)}`); }
+    const n = [20, 30, 45, 60, 75].map((m) => sets(made(m, split))); if (n.some((v, i) => i && v <= n[i - 1])) wrong.push(`${split} sets ${n}`); if (made(20, split)[0].ex !== made(60, split)[0].ex) wrong.push(split + ' another main lift'); if (t(made(30, split, { easy: true })) < 26) wrong.push(split + ' easy 30'); }
+  ok(!wrong.length, `20 is 20 on any day, longer is more sets, the main lift stays ${wrong.slice(0, 4).join(' | ')}`); }
 { const plan = G.buildWorkout({ profile: TB.place(45), goal: 'tri', split: 'lowerA', minutes: 45, sessions: [], prefs: { exclude: TB.without(map, 'lowerA') }, bodyLb: 185, seed: 'x', now: t0 }), ls = TB.lines(plan, map), b = TB.blocks(ls);
   console.log(ls.map((l) => `  ${l.name}: ${l.sets} × ${l.reps || l.secs + ' s'}${l.uni ? ' a side' : ''}, rest ${TB.clock(l.rest)}${l.warm ? ', warm-up first' : ''}`).join('\n'));
   ok(b.every((x, i) => x.id === ls[i].id && x.rest === ls[i].rest && (x.secs || x.reps === ls[i].reps * (ls[i].alt ? 2 : 1))) && b[0].warm?.reps, 'what is sent is what is shown; both sides counted on alternating moves; a warm-up on the first lift'); }

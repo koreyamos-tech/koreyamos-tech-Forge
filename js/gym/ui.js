@@ -470,6 +470,10 @@ const liveBanner = () => `<div class="banner warn"><b>Workout in progress:</b> $
 // type: 'mine' = built by Forge with the rests in it (Korey, Dec 29 2026), 'class' = a coach's class.
 export const tonalPrefs = () => ({ minutes: 45, focus: 'auto', type: 'mine', built: [], ...(state.prefs.tonal || {}) });
 // (The ones done before today: one only sent isn't last time's workout.)
+// How long today (Korey, Dec 30 2026: "one day if I feel good I could request 60 min. If I'm tired 20 min"): his pick for one day, kept with the other Tonal
+// settings so his phone and the website agree. The plan itself never goes under 30, and tomorrow it's the plan's length again. null = the plan's.
+const LENS = [20, 30, 45, 60, 75];
+export const tonalLen = () => { const t = tonalPrefs().today; return t && t.on === P.iso() && t.min > 0 ? t.min : null; };
 const doneBuilt = (day0 = new Date().setHours(0, 0, 0, 0)) => tonalPrefs().built.filter((b) => b.at < day0 && (!H?.tonal || H.tonal.done(b)));
 export const tonalSplit = (focus, item) => TB.splitFor(focus, item, doneBuilt());
 export const useTonalMine = () => saveTonal({ type: 'mine' });
@@ -479,15 +483,23 @@ function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPre
 let tb = null;      // { key, plan, split, map, note }
 function tonalPlan() {
   const pf = tonalPrefs(), t = H.tonal.today(), auto = pf.focus === 'auto' || !!ui.tday, focus = auto ? t.focus : pf.focus, item = auto ? t.item : null;
-  const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus, item, doneBuilt(day0)), minutes = Math.max(30, (auto && t.minutes) || pf.minutes);
+  const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus, item, doneBuilt(day0)), planned = Math.max(30, (auto && t.minutes) || pf.minutes), want = tonalLen(), minutes = want || planned, more = want > planned;
   const never = [...new Set([...(state.prefs.exclude || []), ...(pf.never || [])])], goal = goalOf(profile());
-  const key = [split, minutes, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, ui.raceDate, goal].join('|');
+  const key = [split, minutes, more, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, ui.raceDate, goal].join('|');
   if (tb?.key === key) return tb;
   const map = TB.matchMoves(list), place = TB.place(minutes);
   const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(doneBuilt(day0), day0), prefs: { exclude: [...never, ...TB.without(map, split)] }, bodyLb: bodyLb(),
-    easy: auto && !!t.light, seed: `${today}tonal${ui.tseed || 0}`, raceDate: ui.raceDate });
+    // Longer than the plan's: he feels good, so what he asked for, not the easy day's or race week's cut of it (lenBar says so).
+    easy: auto && !!t.light && !more, seed: `${today}tonal${ui.tseed || 0}`, raceDate: more ? null : ui.raceDate });
   TB.fill(plan, minutes, map);
-  return (tb = { key, plan, split, map, focus, minutes, why: auto ? t.why : '' });
+  return (tb = { key, plan, split, map, focus, minutes, planned, why: auto ? t.why : '' });
+}
+// Right under the headline: the lengths, the plan's one among them, and one line on what fits today.
+function lenBar(planned, cls = false) {
+  const now = tonalLen() || planned, f = H.tonal.feel?.() || {}, n = ui.raceDate ? P.dayNum(ui.raceDate) - P.dayNum(P.iso()) : -1;
+  const say = now !== planned ? `Only for today. Your plan has ${planned}.${now > planned && n >= 0 && n <= 7 ? ` Your race is ${n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`}, so the plan keeps lifting short on purpose.` : cls ? '' : now < 30 ? ' The main lifts with fewer sets. It still counts as a strength day.' : now > planned ? ' The same main lifts, with more work around them.' : ''}`
+    : f.low ? `Readiness ${f.score}. A short one is plenty today.` : f.high && !(n >= 0 && n <= 7) ? `Readiness ${f.score}. A good day for a longer one.` : `Your plan has ${planned} today.`;
+  return `<div class="tn-len"><div class="gym-l">Minutes today</div><div class="chips" role="group" aria-label="Minutes today">${[...new Set([...LENS, planned])].sort((a, b) => a - b).map((d) => `<button class="chip ${d === now ? 'on' : ''}" data-len="${d}" aria-pressed="${d === now}" aria-label="${d} minutes">${d}</button>`).join('')}</div><div class="gym-why" aria-live="polite">${say}</div></div>`;
 }
 const tonalTitle = (split) => `Forge ${splitLabel(split).split(',')[0]}, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 function renderTonalMine(el) {
@@ -498,6 +510,7 @@ function renderTonalMine(el) {
   el.innerHTML = `
     <div class="lb-top"><h1 class="${n.length > 7 ? 'long' : ''}">${esc(n)}</h1><div>Built for your Tonal, about ${total} min with the rests</div></div>
     ${live ? liveBanner() : ''}
+    ${lenBar(b.planned)}
     ${tonalFold(pf, b.focus, b.minutes)}
     ${b.why ? `<p class="fine">${esc(b.why)}</p>` : ''}
     ${ls.map((l, i) => `<details class="gp-item" ${fold('tn:' + l.ex)}><summary><b>${l.anchor ? '★ ' : ''}${esc(l.name)}</b><span>${l.sets} × ${reps(l)}</span><i class="w">rest ${TB.clock(l.rest)}</i>${CHEV}</summary><div class="gp-b">
@@ -552,6 +565,11 @@ function tonalFold(pf, focus, min = pf.minutes) {
     </div></details>`;
 }
 function tonalClick(t, el) {
+  if (t.dataset.len) {
+    if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return true; }
+    const planned = Math.max(30, ((tonalPrefs().focus === 'auto' || ui.tday) && H.tonal.today().minutes) || tonalPrefs().minutes), min = +t.dataset.len; ui.tsend = null;
+    saveTonal({ today: min === planned ? null : { on: P.iso(), min } }); renderBuilder(el); el.querySelector(`[data-len="${min}"]`)?.focus?.({ preventScroll: true }); H.onPlace?.(); return true;
+  }
   const p = t.dataset.min ? { minutes: +t.dataset.min } : t.dataset.split ? { focus: t.dataset.split } : t.dataset.ttype ? { type: t.dataset.ttype } : null;
   if (!p) return false;
   if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return true; }
@@ -561,13 +579,15 @@ function tonalClick(t, el) {
 }
 function renderTonalPlace(el) {
   const pf0 = tonalPrefs(); if (tonalMine(pf0.focus === 'auto' || ui.tday ? H.tonal.today().focus : pf0.focus)) { renderTonalMine(el); return; }
-  const pf = tonalPrefs(), T = H.tonal.classes(pf.focus, pf.minutes, !!state.prefs.tonal?.minutes), first = T.list[0];
+  const pf = tonalPrefs(), len = tonalLen(), planned = Math.max(30, ((pf.focus === 'auto' || ui.tday) && H.tonal.today().minutes) || pf.minutes), T = H.tonal.classes(pf.focus, len || pf.minutes, !!len || !!state.prefs.tonal?.minutes), first = T.list[0];
   el.innerHTML = `
     <div class="lb-top"><h1 class="${T.focus.length > 7 ? 'long' : ''}">${esc(T.focus)}</h1><div>On your Tonal, ${first?.min || pf.minutes} min</div></div>
     ${live ? liveBanner() : ''}
+    ${lenBar(planned, true)}
+    ${len && first && Math.abs(first.min - len) > 8 ? `<p class="fine">No ${esc(T.focus.toLowerCase())} class near ${len} min right now. The closest is ${first.min} min.${TB.SPLITS[T.focus] ? ` Forge can build you one of ${len} instead.` : ''}</p>` : ''}
     ${tonalFold(pf, T.focus)}
     ${T.why ? `<p class="fine">${esc(T.why)}</p>` : ''}
-    ${T.list.map((w, i) => `<button class="gp-item pl-class" data-class="${esc(w.id)}"><b>${esc(w.title)}</b><span>${w.min} min, ${esc(String(w.level || '').toLowerCase() || 'any level')}${w.regions?.length ? `: ${esc(w.regions.slice(0, 3).join(', '))}` : ''}</span></button>`).join('') || `<p class="fine">${T.loading ? 'Finding Tonal classes…' : `No class to show. Pick any ${esc(T.focus.toLowerCase())} class on Tonal.`}</p>`}
+    ${T.list.map((w, i) => `<button class="gp-item pl-class" data-class="${esc(w.id)}"><b>${esc(w.title)}</b><span>${w.min} min, ${esc(String(w.level || '').toLowerCase() || 'any level')}${w.regions?.length ? `: ${esc(w.regions.slice(0, 3).join(', '))}` : ''}</span></button>`).join('') || `<p class="fine">${T.loading ? 'Finding Tonal classes…' : len ? `No ${esc(T.focus.toLowerCase())} class near ${len} min. Try another length, or let Forge build one.` : `No class to show. Pick any ${esc(T.focus.toLowerCase())} class on Tonal.`}</p>`}
     ${first ? '<button class="go" data-class="' + esc(first.id) + '">Open the class</button>' : ''}
     ${TB.SPLITS[T.focus] ? '<div class="btnrow tn-more"><button class="linkbtn" data-ttype="mine">Build one with rests instead</button></div>' : ''}`;
   keepFolds(el);

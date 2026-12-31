@@ -2486,16 +2486,17 @@ function todayContext() {
       const auto = item.auto && !item.fixedFocus;
       const group = auto ? plan.strength.group : item.focus;
       const offered = Object.values(ui.todayRes).map((x) => x.pick?.id).filter(Boolean);
-      const tMax = item.minutes ? Math.max(30, item.minutes) : rc ? sMin(45, item) : null;
+      const want = act ? null : gym.tonalLen(), tMax = want || (item.minutes ? Math.max(30, item.minutes) : rc ? sMin(45, item) : null);      // (want: how long he picked for today, on the workout)
       const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light,
         { heavy: !!item.fixedFocus && group === 'Legs', skip: offered, seen: settings.tonalSeen || {}, day: today,
-          ...(item.minutes ? { minMin: Math.max(28, tMax - 12), maxMin: tMax + 5 } : rc ? { minMin: 28, maxMin: tMax < 45 ? tMax + 5 : 45 } : {}) });
+          ...(want ? { minMin: Math.max(12, tMax - 8), maxMin: tMax + 8 } : item.minutes ? { minMin: Math.max(28, tMax - 12), maxMin: tMax + 5 } : rc ? { minMin: 28, maxMin: tMax < 45 ? tMax + 5 : 45 } : {}) });
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
       const pick = chosen || alts[0] || null;
       // Built by Forge with the rests in it (Korey, Dec 29 2026), or a coach's class: his choice under Lift, Home.
       const mine = gym.tonalMine(group), mins = item.minutes ? Math.max(30, item.minutes) : rc ? sMin(gym.tonalPrefs().minutes, item) : Math.max(30, gym.tonalPrefs().minutes);
       if (pick && !mine) noteTonalSeen(pick.id, today);
-      ui.todayRes[item.id] = { focus: group, pick, alts, mine, minutes: mine && auto && plan.strength.light ? Math.max(30, 5 * Math.round(mins * 0.7 / 5)) : mins, split: mine ? gym.tonalSplit(group, item) : null, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(mine && group === 'Legs' ? `tn-${gym.tonalSplit(group, item)}` : group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${tMax}-min ${mine ? 'session' : 'class'}.` : 'You picked this focus in the calendar.')) + (rc && tMax < 45 && !item.minutes ? ` A shorter ${mine ? 'session' : 'class'} (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
+      const planMin = mine && auto && plan.strength.light ? Math.max(30, 5 * Math.round(mins * 0.7 / 5)) : mins;
+      ui.todayRes[item.id] = { focus: group, pick, alts, mine, minutes: want || planMin, planMin, split: mine ? gym.tonalSplit(group, item) : null, light: auto && plan.strength.light, why: didLegsTxt(item) + (auto ? plan.strength.reason : item.fixedFocus ? strengthWhy(mine && group === 'Legs' ? `tn-${gym.tonalSplit(group, item)}` : group, item.date) || 'Race week: strength 4× a week.' : (item.minutes ? `You added this ${want ? item.minutes : tMax}-min ${mine ? 'session' : 'class'}.` : 'You picked this focus in the calendar.')) + (rc && !want && tMax < 45 && !item.minutes ? ` A shorter ${mine ? 'session' : 'class'} (about ${tMax} min) while the ${rc.R.short} build is in its ${T.PHASE_LABEL[rc.phase].toLowerCase()} phase — never under 30.` : '') };
       if (!act && !(auto && plan.strength.light)) ui.todayRes[item.id].why = liftFirstNote(ui.todayRes[item.id].why, group, keyToday);
     }
   }
@@ -4845,7 +4846,7 @@ function tonalClasses(focus, minutes, picked) {
   const { plan, planned } = todayContext(), it = planned.find(({ item, act }) => item.kind === 'tonal' && !act)?.item, res = it && ui.todayRes[it.id];
   const auto = focus === 'auto', group = auto ? res?.focus || plan.strength.group : focus;
   const done = [...(tonal.cached()?.workouts || []), ...gym.asTonalLike()];
-  const list = pickTonalList(ui.lib?.[group], done, auto && plan.strength.light, { seen: settings.tonalSeen || {}, day: P.iso(), minMin: Math.max(20, minutes - 12), maxMin: minutes + 5 });
+  const list = pickTonalList(ui.lib?.[group], done, auto && plan.strength.light, { seen: settings.tonalSeen || {}, day: P.iso(), minMin: picked && gym.tonalLen() ? Math.max(12, minutes - 8) : Math.max(20, minutes - 12), maxMin: minutes + (picked && gym.tonalLen() ? 8 : 5) });
   // The plan's own class goes first, unless he set a time here that it doesn't come near.
   const first = auto && res?.pick && (!picked || Math.abs(res.pick.min - minutes) <= 12 || !list.length) ? res.pick : null;
   return { focus: group, why: String((auto && (res?.why || plan.strength.reason)) || '').replace(/<[^>]+>/g, ''), list: [...(first ? [first] : []), ...list.filter((w) => w.id !== first?.id)].slice(0, 6), loading: !!ui.libLoading };
@@ -4853,7 +4854,7 @@ function tonalClasses(focus, minutes, picked) {
 // Today's Tonal session for the workouts Forge builds: { focus, item, minutes, light, why }.
 function tonalToday() {
   const { plan, planned } = todayContext(), it = planned.find(({ item, act }) => item.kind === 'tonal' && !act)?.item || null, res = it && ui.todayRes[it.id];
-  return { focus: res?.focus || plan.strength.group, item: it, minutes: res?.minutes || null, light: res ? !!res.light : !!plan.strength.light, why: String(res?.why || plan.strength.reason || '').replace(/<[^>]+>/g, '') };
+  return { focus: res?.focus || plan.strength.group, item: it, minutes: res?.planMin || null, light: res ? !!res.light : !!plan.strength.light, why: String(res?.why || plan.strength.reason || '').replace(/<[^>]+>/g, '') };
 }
 // Tonal's own list of moves: what there is now; asked for once when it's missing or a week old.
 function tonalMoves() {
@@ -4910,7 +4911,7 @@ function renderToday() {
       return { legs: /^lower/.test(r.focus || ''), min: r.minutes, name: gym.splitLabel(r.focus), kind: `Gym, ${esc(gym.placeName(r.profileName))}`, meta: `${r.minutes} min, built from your equipment and last weights`, why: r.why, go: `Build ${gym.splitLabel(r.focus)}`, btn: `data-today-gym="${item.id}"` };
     }
     if (item.kind === 'tonal') {
-      if (r.mine) return { legs: r.focus === 'Legs', min: r.minutes, name: gym.splitLabel(r.split), kind: `Tonal, ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}, rests built in`, meta: `${r.minutes} min, built by Forge with a rest after every set`, why: r.why, go: 'Open the workout', btn: `data-today-tonal="${item.id}"` };
+      if (r.mine) return { legs: r.focus === 'Legs', min: r.minutes, name: gym.splitLabel(r.split), kind: `Tonal, ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}, rests built in`, meta: `${r.minutes} min${r.minutes !== r.planMin ? ', your pick for today' : ''}, built by Forge with a rest after every set`, why: r.why, go: 'Open the workout', btn: `data-today-tonal="${item.id}"`, alt: `<button class="linkbtn" data-today-tonal="${item.id}">Shorter or longer</button>` };
       const pk = r.pick;
       return { legs: r.focus === 'Legs', min: pk?.min || item.minutes || 40, name: pk ? esc(pk.title) : `${r.focus} session`, kind: `Tonal, ${r.light ? 'light ' : ''}${r.focus.toLowerCase()}`,
         meta: pk ? `${pk.min} min${pk.level ? `, ${pk.level.toLowerCase()}` : ''}: ${pk.regions.slice(0, 4).join(', ')}` : ui.libLoading ? 'Finding a Tonal workout…' : `Pick any ${r.focus.toLowerCase()} workout on Tonal`, why: r.why,
@@ -5780,7 +5781,7 @@ gym.init({
   // A place's settings changed on the Lift screen: today's card and the plan's minutes follow.
   // His own change on Lift isn't a new situation: the focus he picked for today stays with it.
   onPlace: () => { try { renderToday(); renderCalendarTab(); if (ui.gymFor) ui.gymFor = gymKey(); } catch (e) { console.warn(e); } },
-  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, movesErr: () => ui.movesErr || '', // (One Forge built and he did: under its name, or anything done on the Tonal that day.)
+  get tonal() { return homeTonal() ? { focuses: ['Push', 'Pull', 'Legs', 'Core'], classes: tonalClasses, open: classSheet, today: tonalToday, moves: tonalMoves, feel: () => { const rd = tonal.cachedReadiness()?.readiness; return !rd || rd.none || rd.manual || rd.score == null ? {} : { score: Math.round(rd.score), low: rundown(rd) || rd.score < 50, high: rd.status === 'green' }; }, movesErr: () => ui.movesErr || '', // (One Forge built and he did: under its name, or anything done on the Tonal that day.)
     done: (b) => { const l = tonal.cached()?.workouts; return !l || l.some((w) => +new Date(w.start) >= b.at - 36e5 && (w.name === b.title || P.iso(new Date(w.start)) === P.iso(new Date(b.at)))); }, refresh: () => { ui.movesFresh = true; ui.movesAsked = false; tonalMoves(); }, send: (w) => tonal.sendWorkout(settings, w) } : null; },
   // A session started on the phone opens on the watch too and stays in step with it (native app only).
   mirrorLift: watchLink() ? { start: (state) => startWatchLift(state), sync: (state) => syncWatchLift(state) } : null,

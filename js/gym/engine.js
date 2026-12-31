@@ -487,7 +487,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const raceT = raceDate ? Date.parse(raceDate + 'T23:59:59') : NaN;
   const isDeload = raceT - now >= 0 && raceT - now <= 7 * DAY;
   // Race week: less total work, not just fewer sets per lift — but never under 30 min (Korey). aim = the minutes to fill.
-  const aim = isDeload ? Math.max(30, 0.75 * minutes) : minutes;
+  const aim = isDeload ? Math.max(Math.min(30, minutes), 0.75 * minutes) : minutes;      // (20 only when he asks for 20 himself, on the Tonal)
   if (isDeload) budget *= Math.min(1, aim / minutes);
   const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(prefs.exclude || []).includes(ex.id)
     && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
@@ -646,7 +646,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   if (est() < aim * floor && blocks.length >= maxLifts) fill(1.4);   // … a fourth set of the others before yet another lift
   // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
   // An easy day is lighter, so shorter than the card — but never under half an hour (Korey: "no shorter"). Race week stays short.
-  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? 30 : minutes) * (blocks.length > maxLifts && !easy ? 54 : easy ? 57 : floor); k++) {
+  for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? Math.min(30, minutes) : minutes) * (blocks.length > maxLifts && !easy ? 54 : easy ? 57 : floor); k++) {
     const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
     const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
