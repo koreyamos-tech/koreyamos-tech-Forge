@@ -295,8 +295,8 @@ function headline(p, days, all) {
     return { value: String(wk), unit: `${document.body.classList.contains('own') ? 'load' : 'TSS'} · last 7 days`, sub: avgWk != null ? `Your 4-week weekly average is ${Math.round(avgWk)}` : '' };
   }
   if (p.kind === 'strain') {
-    const avg = (l) => (l.length ? l.reduce((a, d) => a + (d.strain?.s || 0), 0) / l.length : 0), done = all.slice(0, -1), wk = avg(done.slice(-7)), before = done.slice(-35, -7), was = avg(before), k = days.map((d) => d.strain?.state).filter(Boolean), hit = k.filter((x) => x === 'hit').length;
-    return { value: fix(wk, 1), unit: 'a day, last 7 days', sub: [k.length ? `On target ${hit} of ${k.length} ${k.length === 1 ? 'day' : 'days'}` : '', was > 0 ? `The four weeks before: ${fix(was, 1)} a day` : ''].filter(Boolean).join('. ') };
+    const avg = (l) => (l.length ? l.reduce((a, d) => a + (d.strain?.s || 0), 0) / l.length : 0), done = all.slice(0, -1), wk = avg(done.slice(-7)), before = done.slice(-35, -7), was = avg(before), k = days.map((d) => d.strain?.state).filter(Boolean), hit = k.filter((x) => x !== 'under').length;
+    return { value: fix(wk, 1), unit: 'a day, last 7 days', sub: [k.length ? `Target reached ${hit} of ${k.length} ${k.length === 1 ? 'day' : 'days'}` : '', was > 0 ? `The four weeks before: ${fix(was, 1)} a day` : ''].filter(Boolean).join('. ') };
   }
   if (!last) return { value: '–', unit: '', sub: '' };
   const daytime = p.id === 'rhr' || p.id === 'vo2';

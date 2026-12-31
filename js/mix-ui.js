@@ -2,6 +2,7 @@
 // classes, and the week on the plan page. Everything about Korey's own plan stays where it was.
 import * as M from './mix.js';
 import * as P from './plan.js';
+import * as G from './gaps.js';
 
 let H;                       // helpers from main.js
 export function init(h) { H = h; }
@@ -10,8 +11,10 @@ const FOCUS = { strength: 'Strength', cardio: 'Cardio', both: 'Both' };
 export const mixNow = () => { const p = H.plan(); return M.isMix(p) ? p.mix : null; };
 export const isEff = M.isEff;
 
+// Longest run of the last 30 days, minutes: 0 = trained, but no run; null = nothing to go by.
+function longestRun() { const D = 864e5, now = Date.now(), l = H.acts().filter((a) => a.startedAt <= now && now - a.startedAt < 30 * D), runs = l.filter((a) => a.sport === 'run' && (a.summary?.secs || 0) >= 600); return runs.length ? Math.round(Math.max(...runs.map((a) => a.summary.secs)) / 60) : l.length >= 3 ? 0 : null; }
 // What the sessions are built from today: how long she has been at it, and how each kind has felt.
-const optsNow = () => { const m = mixNow() || H.plan().mix || {}, mon = P.mondayOf(P.iso()), week = m.since ? Math.max(0, Math.round((P.dayNum(mon) - P.dayNum(m.since)) / 7)) : 0; return { min: m.min, long: m.long, week, bias: H.bias(), indoor: !!m.peloton && (m.out === false || !m.cardio?.includes('run')) }; };
+const optsNow = () => { const m = mixNow() || H.plan().mix || {}, mon = P.mondayOf(P.iso()), week = m.since ? Math.max(0, Math.round((P.dayNum(mon) - P.dayNum(m.since)) / 7)) : 0; return { min: m.min, long: m.long, week, bias: H.bias(), longest: longestRun(), ...(M.toRace(m, P.iso()) > 0 ? { cap: M.RUN_RACES[m.race.type].cap } : {}), indoor: !!m.peloton && (m.out === false || !m.cardio?.includes('run')) }; };
 export const effWorkout = (id) => M.resolve(id, optsNow());
 export const loadOf = (w) => Math.round(w.steps.reduce((t, s) => { const p = s.p2 ? (s.p + s.p2) / 2 : s.p; return t + s.d * p * p; }, 0) / 36);
 const outside = (w, m) => w.sport === 'run' && (!m?.peloton || (w.eff.level === 'long' && m.out !== false));
@@ -22,13 +25,101 @@ export const infoOf = (w) => { const m = mixNow(); return { kind: placeOf(w, m),
 // One of Today's lines.
 export function slotOf(item, r) {
   const w = H.workout(r.ref || item.ref); if (!w) return null; const m = mixNow();
-  return { legs: false, min: w.minutes, name: w.name, kind: placeOf(w, m), meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.`, why: r.why || w.why, pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
+  return { legs: false, min: w.minutes, name: w.name, kind: placeOf(w, m), meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
 }
 // Tired today: a hard one becomes an easy one, the same length.
 export function todayRef(item, tired) {
   const w = H.workout(item.ref); if (!w) return { ref: item.ref, why: '' };
   if (tired && w.eff.level === 'hard') return { ref: `eff:${w.sport}:easy:${w.minutes}`, why: 'You’re not recovered today, so this one is easy. The hard one will be there next time.', eased: true };
   return { ref: item.ref, why: w.why };
+}
+
+// ---------------------------------------------------------------- a race in the week
+export const raceNow = () => M.raceOf(mixNow());
+export const raceSoon = () => { const d = raceNow() && M.toRace(mixNow(), P.iso()); return d > 0 && d <= 7; };
+export const raceTitle = (r) => r.name || M.RUN_RACES[r.type].label;
+const taperWhy = (item) => { const d = M.toRace(mixNow(), item.date), n = raceTitle(raceNow()); return d < 0 ? `Easy after your ${H.esc(n)}. Your legs are still paying it back.` : item.quality ? `Short and quick, so your legs are awake for the ${H.esc(n)} without getting tired.` : `Shorter on purpose: fresh legs for the ${H.esc(n)}.`; };
+const mi = (x) => (x / 1609.344).toFixed(1).replace(/\.0$/, ''), hm = (s) => { const x = Math.round(s / 60); return x >= 60 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${x} min`; };
+const inDays = (d) => (d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d < 0 ? `${-d} ${d === -1 ? 'day' : 'days'} ago` : `In ${d} days`);
+const readySaid = (p) => (p >= 85 ? 'You’re ready' : p >= 65 ? 'Nearly there' : p >= 40 ? 'You’ll get round it. Start slower than feels right' : 'Not much running yet. Plan on running and walking');
+// ---------------------------------------------------------------- the gaps (js/gaps.js)
+const counted = () => ({ mix: mixNow(), acts: H.acts(), lifts: H.lifts(), other: H.other(), max: H.hr().max, score: H.score() });
+const fours = () => G.four(counted(), P.iso());
+// Counted over four weeks: whole runs and days, not 0.8 a week.
+const GAP = { long: 'Longest run', often: 'Runs', engine: 'Cardio', strong: 'Strength days' };
+const one = (x) => (Math.round(x * 10) / 10).toString(), nameOf = (p) => (p.k === 'long' && p.kind && p.kind !== 'run' ? `Longest ${M.SPORT_NAME[p.kind].toLowerCase()}` : GAP[p.k]);
+const haveOf = (p) => (p.unit === 'm' ? `${mi(p.have)} of ${mi(p.want)} mi` : p.unit === 'min' ? `${Math.round(p.have)} of ${p.want} min` : p.k === 'engine' ? `${one(p.have / 15)} of ${one(p.want / 15)} hours` : `${Math.round(p.have * 4)} of ${p.want * 4}`);
+const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`), ASKS = { '5k': 'A 5K', '10k': 'A 10K', half: 'A half marathon', marathon: 'A marathon' };
+// The gap in a plain sentence: what the last four weeks were, what it takes.
+function gapSaid(p, x) {
+  const who = x.race ? `${ASKS[x.race.type]} asks for` : 'Your plan has', n = Math.round(p.have * 4), kind = p.kind || 'run', K = M.SPORT_NAME[kind].toLowerCase();
+  if (p.k === 'long') return p.have ? `Your longest ${K} in 4 weeks was ${p.unit === 'm' ? `${mi(p.have)} miles` : `${Math.round(p.have)} minutes`}. ${who} about ${p.unit === 'm' ? mi(p.want) : p.want}.` : `No ${K} in the last 4 weeks. ${who} one of about ${p.unit === 'm' ? `${mi(p.want)} miles` : `${p.want} minutes`}.`;
+  if (p.k === 'often') return n ? `You ran ${times(n)} in the last 4 weeks. ${who} ${p.want} a week.` : `You haven’t run in 4 weeks. ${who} ${p.want} a week.`;
+  if (p.k === 'engine') return `You do about ${Math.round(p.have)} minutes of cardio a week, everything together. ${who} ${p.want}.`;
+  return `You lifted ${n ? times(n) : 'zero times'} in the last 4 weeks. ${x.race ? `${times(p.want).replace(/^./, (c) => c.toUpperCase())} a week makes running easier.` : `${who} ${p.want} a week.`}`;
+}
+const dayTxt = (d) => (d === P.iso() ? 'today' : d === P.addDays(P.iso(), 1) ? 'tomorrow' : P.parse(d).toLocaleDateString([], { weekday: 'long' }));
+const whatOf = (y) => { const str = y.kind === 'gym' || y.kind === 'tonal', w = str ? null : H.workout(y.ref); return str ? { name: `${P.sessionName(y)} workout`, sport: 'strength', min: 40 } : w ? { name: `${w.minutes} min ${w.name.toLowerCase()}`, sport: w.sport, min: w.minutes } : null; };
+// The one thing to do about it: the next workout in the plan that works on the gap, and what doing it is worth.
+function gapDo(p, x) {
+  const today = P.iso(), d = x.race ? M.toRace(mixNow(), today) : null, l = H.coming(), y = l.find((z) => G.helpsWith(z, p.k)), w = y && whatOf(y), next = l[0], nw = next && whatOf(next);
+  if (d != null && d <= 7) return `Race week. Rest does more than training now, so don’t cram.${nw ? (next.date === today ? ` Just do today’s ${H.esc(nw.name)}.` : ` Next is ${dayTxt(next.date)}: ${H.esc(nw.name)}.`) : ''}`;
+  if (H.didToday().some((z) => G.helpsWith(z, p.k))) return `You worked on it today. ${w ? `Next one: ${dayTxt(y.date)}, ${H.esc(w.name)}.` : 'Good.'}`;
+  if (!w) return 'Add one: tap Do something else further down.';
+  const to = G.withOne(counted(), today, w), up = p.k === 'often' || p.k === 'strong' ? ` That makes ${Math.round(p.have * 4) + 1} of ${p.want * 4}.` : to > x.pct ? ` It takes you from ${x.pct}% to ${to}%.` : '';
+  return y.date === today ? `Do today’s ${H.esc(w.name)}.${up}` : `Your next chance is ${dayTxt(y.date)}: ${H.esc(w.name)}. Don’t skip it.`;
+}
+// Which part of strength is behind, in a sentence ('' when none is).
+const PARTS = { legs: 'Legs', push: 'Push', pull: 'Pull' }, agoTxt = (d) => (d == null ? 'not in 4 weeks' : d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`);
+const partSaid = (s) => (!s.days ? 'Not one strength workout in 4 weeks.' : s.behind ? `${PARTS[s.behind.g]} ${s.behind.g === 'legs' ? 'are' : 'is'} furthest behind: ${s.behind.days == null ? 'not once in 4 weeks' : `last trained ${s.behind.days} days ago`}.` : s.low ? `Tonal scores your ${s.low.k === 'core' ? 'core' : `${s.low.k} body`} lowest: ${s.low.v}.` : '');
+// Strength is the weakest of the four: on a day with a run or a ride too it goes first (upper body only, not in race week).
+export const liftFirst = () => { if (!mixNow() || raceSoon()) return false; const x = fours(); return x.gap?.k === 'strong'; };
+const bar = (p) => `<i><u style="width:${Math.round(p.f * 100)}%"></u></i>`;
+const gapRows = (l) => `<div class="gp n${l.length}">${l.map((p) => `<div class="gp-l"><span>${nameOf(p)}</span><b>${haveOf(p)}</b>${bar(p)}</div>`).join('')}</div>`;
+// The biggest one with its number, what to do about it, and the others small under it. In race week it's too late to work on them: all four small.
+function gapPart(x, d) {
+  const p = x.gap, late = d != null && d <= 7, slow = x.idle >= 3 && !late ? `<div class="gp-idle">${x.idle} days since your last workout.</div>` : '';
+  if (!p) return `<div class="gp-h"><b>No gaps right now</b></div>${slow}<p class="gp-s">${x.race ? 'You’ve done what it asks for. Keep going, and don’t add more.' : 'You’re doing the plan. Keep it up.'}</p>${gapRows(x.parts)}`;
+  if (late) return `<p class="gp-do">${gapDo(p, x)}</p>${gapRows(x.parts)}`;
+  return `<div class="gp-h"><span>Your biggest gap, last 4 weeks</span><div><b>${nameOf(p)}</b><b>${haveOf(p)}</b></div>${bar(p)}</div>${slow}${p.k === 'strong' && partSaid(x.str) ? `<p class="gp-s">${partSaid(x.str)}</p>` : ''}<p class="gp-do">${gapDo(p, x)}</p>${gapRows(x.parts.filter((y) => y !== p))}`;
+}
+// On Today, above the workout: the race and how ready, or how much of the plan gets done; then the biggest gap, and what to do about it.
+export function homeTop() {
+  const m = mixNow(); if (!m) return ''; const r = raceNow(), d = r ? M.toRace(m, P.iso()) : null; if (d === 0) return '';      // (race day: the workout's place says it all)
+  if (r && d < 0 && -d <= M.RUN_RACES[r.type].easy) return `<div class="rd-t"><b>${H.esc(raceTitle(r))}</b><span>Done</span></div><div class="rd-s">Easy days until ${dayTxt(P.addDays(r.date, M.RUN_RACES[r.type].easy + 1))}. Your legs need them.</div>`;
+  const x = fours(); if (!x.any && !x.race) return '';
+  return `${x.race ? `<div class="rd-t"><b>${H.esc(raceTitle(r))}</b><span>${inDays(d)}</span></div>` : ''}<div class="rd-r"><b>${x.pct}%</b><div><span>${x.race ? `ready. ${readySaid(x.pct)}` : 'of your plan done in the last 4 weeks'}</span><div class="rd-bar"><i style="width:${Math.max(3, x.pct)}%"></i></div></div></div>
+    ${gapPart(x, d)}`;
+}
+export function raceDay() {
+  const r = raceNow(), x = fours(), R = M.RUN_RACES[r.type], pace = x.time ? M.clock(x.time[1] / (R.m / 1609.344)) : '';
+  return `<div class="slot plain"><span class="sl-n">★</span><span><span class="name">${H.esc(raceTitle(r))}</span><span class="kind">Race day. Nothing else is planned.</span></span></div>
+    <div class="note">Walk and jog for 10 minutes first. ${pace ? `Start at about ${pace} a mile, even if it feels too easy.` : 'Start slower than feels right.'} After halfway, speed up if you can. Have fun.</div>`;
+}
+// On the plan page: strength taken apart, and without a race the four gaps too (with one they're on the race's card).
+function standCard(on) {
+  const m = mixNow(), x = fours(), s = x.str, l = H.scores(), first = l[0], up = first && s.overall ? s.overall - first.overall : 0, row = (a, b) => `<div class="rd-l"><span>${a}</span><b>${b}</b></div>`; if (!x.any || (on && !s.since.length)) return '';
+  const day = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `<div class="card" id="own-stand">${on ? '' : `<div class="rd-t"><b>Where you stand</b></div>${x.gap ? `<p class="gp-s">${gapSaid(x.gap, x)}</p>` : ''}${gapPart(x, null)}`}
+    ${s.since.length ? `<div class="gp-h2">Strength, part by part</div>${partSaid(s) && x.gap?.k !== 'strong' ? `<p class="gp-s">${partSaid(s)}</p>` : ''}${s.since.map((y) => row(PARTS[y.g], agoTxt(y.days).replace(/^./, (c) => c.toUpperCase()))).join('')}${s.overall ? row('Tonal strength score', `${s.overall}${up ? `, ${up > 0 ? 'up' : 'down'} ${Math.abs(up)} since ${day(first.at)}` : ''}`) : ''}${s.reg.length ? row('Upper, lower, core', ['upper', 'lower', 'core'].map((k) => s.reg.find((r) => r.k === k)?.v ?? '–').join(', ')) : ''}` : ''}</div>`;
+}
+// On the plan page: the same with the numbers behind it, and the form to set, change or remove it.
+export function raceCards() {
+  const m = mixNow(), r = raceNow(), d = r ? M.toRace(m, P.iso()) : null, on = r && d >= 0, x = on ? fours() : null, R = on ? M.RUN_RACES[r.type] : null, t = P.iso(), row = (a, b) => `<div class="rd-l"><span>${a}</span><b>${b}</b></div>`;
+  return `${on ? `<div class="card" id="own-ready"><div class="rd-t"><b>${H.esc(raceTitle(r))}</b><span>${inDays(d)}</span></div><p class="fine">${R.label === raceTitle(r) ? '' : `${R.label}, `}${P.parse(r.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+      ${d ? `<div class="rd-r"><b>${x.pct}%</b><div><span>ready. ${readySaid(x.pct)}</span><div class="rd-bar"><i style="width:${Math.max(3, x.pct)}%"></i></div></div></div>
+      ${x.gap && d > 7 ? `<p class="gp-s">${gapSaid(x.gap, x)}</p>` : ''}${gapPart(x, d)}` : ''}${x.time ? row('Your runs point to about', `${hm(x.time[0])} to ${hm(x.time[1])}`) + row('Start at about', `${M.clock(x.time[1] / (R.m / 1609.344))} a mile`) : ''}
+      <p class="fine">Everything you do in 4 weeks counts for what it builds. Runs get your legs ready for the distance. Runs, rides, rows, classes and brisk walks all build your engine, minute for minute. Strength makes running easier. The last week gets lighter by itself.</p></div>` : ''}${standCard(on)}
+    <details class="card" id="own-race" ${on ? '' : 'open'}><summary class="fc-title">${on ? 'Change your race' : 'Train for a race'}${H.chev}</summary><p class="fine">Your week stays yours. Forge only changes the days around the race.</p>
+      <div class="chips wrap" id="or-type">${Object.entries(M.RUN_RACES).map(([k, y]) => `<button class="chip ${(on ? r.type : '10k') === k ? 'on' : ''}" data-rt="${k}" aria-pressed="${(on ? r.type : '10k') === k}">${y.label}</button>`).join('')}</div>
+      <label class="field"><span>Date</span><input id="or-date" type="date" min="${t}" value="${on ? r.date : ''}"></label><label class="field"><span>Name, if you like</span><input id="or-name" maxlength="40" value="${on ? H.esc(r.name || '') : ''}" placeholder="New Year 10K"></label>
+      <div class="btnrow"><button class="btn primary" id="or-save">Save</button>${on ? '<button class="btn ghost" id="or-off">Remove</button>' : ''}</div></details>`;
+}
+export function bindRace(root) {
+  const f = root.querySelector('#own-race'); if (!f) return; let type = f.querySelector('.chip.on').dataset.rt;
+  f.querySelector('#or-type').onclick = (e) => { const b = e.target.closest('[data-rt]'); if (!b) return; type = b.dataset.rt; f.querySelectorAll('[data-rt]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); };
+  f.querySelector('#or-save').onclick = () => { const date = f.querySelector('#or-date').value; if (!date || date < P.iso()) { H.toast(date ? 'That day has passed' : 'Pick the date first'); return; } H.setRace({ type, date, name: f.querySelector('#or-name').value.trim() }); };
+  f.querySelector('#or-off')?.addEventListener('click', () => H.setRace(null));
 }
 
 // ---------------------------------------------------------------- the workout
@@ -49,7 +140,7 @@ export function effSheet(item, why = '') {
       ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}
       ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy</p>` : ''}
       ${pel && !out ? `${c ? `<div class="gym-l">One you saved</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
-        <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, ${L.map((x) => `<b>${H.esc(x)}</b>`).join(' or ')}</p>
+        <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, ${L.map((x) => `<b>${H.esc(x)}</b>`).join(' or ')}${w.eff.level === 'long' && w.minutes - near(w.minutes) >= 5 ? `. Then ${w.minutes - near(w.minutes)} more minutes on your own, just as easy` : ''}</p>
         <button class="linkbtn" id="eff-save">Save a class you like</button>` : ''}
       ${H.why(why, w.why)}
       <div class="fc-title" style="margin-top:14px">Done? How hard was it?</div><p class="fine">It comes in from Strava by itself. Tap a number here if it didn’t.</p>${H.feelButtons(key, true)}
@@ -104,9 +195,19 @@ export function saveClassSheet(as = {}, back = null) {
 // ---------------------------------------------------------------- the week, and setting it up
 const slotName = (s) => (s.startsWith('S:') ? { lower: 'Legs', lower2: 'Legs', upper: 'Pull', upper2: 'Push' }[s.slice(2)] : `${{ hard: 'Hard', easy: 'Easy', long: 'Long' }[M.levelOf(s)]} ${M.SPORT_NAME[M.kindOf(s)].toLowerCase()}`);
 export const weekHtml = (mix) => `<div class="mx-week">${mix.week.map((l, d) => `<div class="mx-d${l.length ? '' : ' off'}"><b>${DAYS[d]}</b><span>${l.length ? l.map(slotName).join(', ') : (mix.off || []).includes(d) ? 'Always off' : 'Off, or whatever moved'}</span></div>`).join('')}</div>`;
+// Why the days are where they are, in a line each (from the studies in CLAUDE.md), only what this week really does.
+function whyWeek(m, w) {
+  const l = w.flat(), has = (re) => l.some((s) => re.test(s)), run = has(/^run/), other = has(/^(Q|E|L|row|swim)/), out = [];
+  if (run && other) out.push('Runs stay runs. A ride or a row builds the same engine without the pounding, but only running gets your legs ready for running, so they never take the place of the long run or the quick one.');
+  if (l.filter((s) => /^(runI|Q|rowQ|swimQ)$/.test(s)).length) out.push(`${l.filter((s) => /^(runI|Q|rowQ|swimQ)$/.test(s)).length === 2 ? 'Two hard cardio days, apart from each other' : 'One hard cardio day'}. The rest is easy on purpose: that is what lets the hard ones work.`);
+  if (w.some((d) => d.some((s) => /^row/.test(s)) && d.includes('S:upper2'))) out.push('Rowing goes with push day, because a row already works your back and legs.');
+  if (has(/^S:lower/)) out.push('Legs never come the day before a hard or a long one. Tired legs run slower for a day or two.');
+  if (run && has(/^runL/)) out.push('The long run grows a little at a time, never more than 10% or 5 minutes past your longest of the last month. Bigger jumps are where injuries come from.');
+  return out.length ? `<details class="mx-why"><summary>Why it looks like this${H.chev}</summary>${out.map((x) => `<p>${x}</p>`).join('')}</details>` : '';
+}
 export function weekCard() {
-  const m = mixNow(); if (!m) return '';
-  return `<div class="card" id="mix-card"><div class="fc-title">Your week</div><p class="fc-para">${{ both: 'Strength and cardio', strength: 'Strength first', cardio: 'Cardio first' }[m.focus]}, ${m.days} days a week, ${m.cardio.map((k) => CARDIO_NAME[k].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}.</p>${weekHtml(m)}
+  const m = mixNow(); if (!m) return ''; const t = P.iso(), was = m.was && t <= m.was.to, to = was ? P.addDays(m.was.to, 1) : t, w = M.weekFor(m, to), race = raceNow()?.week === w;
+  return `<div class="card" id="mix-card"><div class="fc-title">${was ? 'Your week from Monday' : race ? `Your week until the ${H.esc(raceTitle(raceNow()))}` : 'Your week'}</div><p class="fc-para">${{ both: 'Strength and cardio', strength: 'Strength first', cardio: 'Cardio first' }[m.focus]}, ${m.days} days a week, ${m.cardio.map((k) => CARDIO_NAME[k].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}.</p>${weekHtml({ ...m, week: w })}${whyWeek(m, w)}
     <p class="fine">A day you miss or skip goes to the free one. Every fourth week the long one is shorter.</p><div class="btnrow"><button class="btn" data-mix="setup">Change</button>${m.peloton ? '<button class="btn ghost" data-mix="classes">Your Peloton classes</button>' : ''}</div></div>`;
 }
 export function setupSheet({ first = false } = {}) {

@@ -54,7 +54,7 @@ export function rows(s) {
     ['Your plan', [
       { k: 'setup', t: 'Change your week', s: 'Days, cardio, focus and how long', w: 'schedule days off rest day edit this next age weight cardio running cycling rowing swimming minutes length strength focus set up setup plan goal' },
       { k: 'week', t: 'Skip or move a workout', s: 'On the Week page', w: 'calendar reschedule miss missed busy sick cancel swap change day today tomorrow cant train travel vacation delete remove edit undo this next last week' },
-      { k: 'race', t: 'Train for a race', s: '5K to marathon, or a triathlon', w: 'event 10k half marathon duathlon goal fitness block' },
+      { k: 'race', t: s.race ? 'Your race' : 'Train for a race', s: s.race || '5K to marathon', w: 'race ready event 10k half marathon duathlon goal fitness block' },
     ]],
     ['How you’re doing', [
       { k: 'health', t: 'Readiness and sleep', s: 'Your score, sleep and heart rate', w: 'recovery hrv resting heart rate score tired stress garmin watch rested no missing why low blank' },

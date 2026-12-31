@@ -1154,7 +1154,7 @@ a.btn { color: inherit; text-decoration: none; }
 /* ---------------------------------------------------------------- someone's own week (js/easy.js): five named tabs, a menu, today first */
 .own-only { display: none; }
 .own .own-only:not([hidden]) { display: grid; } .own #ez-week-box.own-only { display: block; } .own .back.own-only { display: flex; }
-.own .gear, .own #focus, .own .home-more > [data-add-strength], .own #settings label:has([name=simulate]) { display: none; }
+.own .gear, .own #focus:not(.race), .own .home-more > [data-add-strength], .own #settings label:has([name=simulate]) { display: none; }
 .own .tabs { grid-template-columns: repeat(5, 1fr); padding: 0 6px var(--safe-b); }
 .own .tabs button:not(.tab-hidden) { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 62px; font-size: 14px; }
 .own .tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -1190,3 +1190,17 @@ a.btn { color: inherit; text-decoration: none; }
 @media (min-width: 800px) { .own .th { --h: 320px; } .own .th > img { left: 0; width: 68%; object-position: 50% 24%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 76%, transparent); mask-image: linear-gradient(90deg, transparent, #000 16%, #000 76%, transparent); } }
 .own-wait .tabs, .own-wait .gear, .own-wait .where-b, .own-wait #home { visibility: hidden; }      /* (until js/easy.js has put its own tabs on) */
 .own p.own-only { display: block; }
+/* A race in someone's own week: how ready, above today's workout */
+.own #focus.race { order: 1; margin: 0 0 4px; padding: 14px 0; border-top: 1px solid var(--line); }
+.rd-t { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .rd-t b { font-size: 20px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .rd-t span { font-size: 16px; color: var(--ember); white-space: nowrap; }
+.rd-r { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; margin-top: 8px; } .rd-r > b { font: 600 60px/.95 var(--num); } .rd-r span { display: block; font-size: 16px; line-height: 1.3; }
+.rd-bar { height: 6px; margin-top: 8px; background: var(--line); } .rd-bar i { display: block; height: 100%; background: var(--ember); } .rd-s { margin-top: 8px; font-size: 15px; color: var(--mute); }
+.rd-l { display: flex; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 16px; } .rd-l span { color: var(--mute); } #own-ready .rd-s { margin-bottom: 14px; } #own-ready .rd-l b { font-weight: 600; text-align: right; }
+.own #own-ready .rd-t, .own #own-ready .rd-t + .fine { margin-right: 112px; } #own-ready .rd-t + .fine { margin-top: 4px; }
+/* the gaps on Today: the biggest one with its number and what to do about it, the others small under it */
+.gp-h { margin-top: 14px; } .gp-h span { display: block; font-size: 15px; color: var(--mute); } .gp-h div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .gp-h b { font-size: 24px; font-weight: 600; line-height: 1.25; color: var(--ember); } .gp-h b + b { white-space: nowrap; }
+.gp-h i, .gp-l i { display: block; height: 4px; margin-top: 6px; background: var(--line); } .gp-h i { height: 6px; } .gp-h u, .gp-l u { display: block; height: 100%; background: var(--mute); } .gp-h u { background: var(--ember); }
+.gp-idle { margin-top: 8px; font-size: 17px; font-weight: 600; } .gp-s { margin: 6px 0 0; font-size: 16px; line-height: 1.35; color: var(--mute); } .gp-do { text-wrap: pretty; margin: 8px 0 0; font-size: 17px; line-height: 1.35; font-weight: 600; }
+.gp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; margin-top: 14px; } .gp.n4, .gp.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gp-l span { display: block; font-size: 14px; color: var(--mute); } .gp-l b { display: block; font-size: 16px; font-weight: 600; }
+.gp-h2 { margin: 18px 0 8px; font-size: 18px; font-weight: 600; } #own-stand .rd-t + .gp-s { margin-top: 8px; }
+.mx-why { margin: 12px 0; } .mx-why summary { font-size: 16px; font-weight: 600; } .mx-why p { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: var(--mute); }

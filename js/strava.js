@@ -21,7 +21,7 @@ async function call(s, path, body) {
 export const isPeloton = (a) => /peloton/i.test(`${a?.summary?.device || ''} ${a?.external || ''} ${a?.name || ''}`);
 // Someone else's week can have them (js/mix.js): Peloton classes and rows then come in like any other workout.
 let allow = { peloton: false, row: false, max: 0 };
-export function setAllow(a) { const same = a.peloton === allow.peloton && a.row === allow.row && !!a.max === !!allow.max; if (same && a.max !== allow.max) cachedNow = null; allow = a; if (!same) cachedNow = null; return !same; }
+export function setAllow(a) { const same = a.peloton === allow.peloton && a.row === allow.row && !!a.all === !!allow.all && !!a.max === !!allow.max; if (same && a.max !== allow.max) cachedNow = null; allow = a; if (!same) cachedNow = null; return !same; }
 const wanted = (a) => (allow.peloton || !isPeloton(a)) && (allow.row || a.sport !== 'row');
 // `max` (their highest heart rate) is only there for someone without a power meter of their own: a bike's or a watch's watts mean nothing next
 // to a threshold nobody measured. The load is then Strava's relative effort, else heart rate, else time.
@@ -48,8 +48,8 @@ export async function refresh(s, { force = false } = {}) {
   if (!ok(s)) return null;
   const c = cached();
   if (!force && c && Date.now() - c.at < 10 * 60e3) return c;
-  const j = await call(s, `/strava/activities?days=63${allow.row ? '&rows=1' : ''}`);
-  const out = { at: Date.now(), athlete: j.athlete, activities: (j.activities || []).filter(wanted) };
+  const j = await call(s, `/strava/activities?days=63${allow.row ? '&rows=1' : ''}${allow.all ? '&other=1' : ''}`);
+  const out = { at: Date.now(), athlete: j.athlete, activities: (j.activities || []).filter(wanted), ...(allow.all && j.other ? { other: j.other } : {}) };
   safe(() => localStorage.setItem(CACHE, JSON.stringify(out)));
   return out;
 }
@@ -124,6 +124,9 @@ export function extras(history) {
   const fromStrava = c.activities.filter((a) => !(a.external && /^forge-(?!wr)/.test(a.external)) && !(a.stravaId != null && ownIds().has(String(a.stravaId))) && !mine.some((h) => sameWorkout(h, a)));
   return dedupe(fromStrava);
 }
+
+// Walks, strength, yoga and classes that aren't one of the four sports: only for someone's own week, and only to count them (js/gaps.js).
+export const others = () => (allow.all && cached()?.other) || [];
 
 // Is this Forge ride already on Strava (e.g. your watch uploaded it)? Then don't upload a second copy.
 export function alreadyOnStrava(ride) {

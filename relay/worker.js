@@ -28,7 +28,7 @@ export default {
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-16', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
+    if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'forge-relay', version: 'app-17', tonalConfigured: !!(env.TONAL_EMAIL && env.TONAL_PASSWORD), stravaConfigured: !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET), stravaIdLooksRight: /^\d+$/.test(env.STRAVA_CLIENT_ID || '') });
 
     // Strava sends the browser back here after you approve Forge; no relay key on this hop, the one-time state proves it.
     if (url.pathname === '/strava/callback') return stravaCallback(url, env);
@@ -110,7 +110,7 @@ export default {
         }
         if (url.pathname === '/strava/activities') {
           const days = Math.min(120, +url.searchParams.get('days') || 42);
-          return json(await stravaActivities(env, days, url.searchParams.get('rows') === '1'));
+          return json(await stravaActivities(env, days, url.searchParams.get('rows') === '1', url.searchParams.get('other') === '1'));
         }
         // app-8: one run's power, heart rate and speed (for Forge's run-CP estimate; the phone does the maths).
         if (url.pathname === '/strava/streams') {
@@ -880,6 +880,7 @@ async function stravaToken(env) {
 }
 
 const SPORT = { Ride: 'bike', VirtualRide: 'bike', EBikeRide: null, GravelRide: 'bike', MountainBikeRide: 'bike', Run: 'run', VirtualRun: 'run', TrailRun: 'run', Swim: 'swim', Rowing: 'row', VirtualRow: 'row' };
+const OTHER = { Walk: 'walk', Hike: 'walk', Snowshoe: 'walk', Golf: 'walk', WeightTraining: 'strength', Crossfit: 'strength', Pilates: 'strength', Yoga: 'strength', RockClimbing: 'strength', PhysicalTherapy: 'strength' };
 
 async function stravaStreams(env, id) {
   const tk = await stravaToken(env);
@@ -891,18 +892,20 @@ async function stravaStreams(env, id) {
 }
 
 // rows: only for an app that knows them (an older one counted a row as a ride).
-async function stravaActivities(env, days, rows = false) {
+async function stravaActivities(env, days, rows = false, more = false) {
   const tk = await stravaToken(env);
   const after = Math.floor(Date.now() / 1000 - days * 86400);
   const s = JSON.parse((await env.HEALTH.get('forge:settings')) || '{}');
   const ftp = s.ftp || 190, cp = s.cp || 212;
-  const out = [];
+  const out = [], other = [];
   for (let page = 1; page <= 3; page++) {
     const r = await fetch(`${STRAVA_API}/athlete/activities?after=${after}&per_page=100&page=${page}`, { headers: { Authorization: `Bearer ${tk}` } });
     if (!r.ok) throw new Error(`Strava activities failed (${r.status})`);
     const list = await r.json();
     for (const a of list) {
       const sport = SPORT[a.sport_type || a.type];
+      // app-17: everything else (a walk, a strength class, yoga) in a list of its own, only when asked for, so nothing else can take it for a ride.
+      if ((!sport || (sport === 'row' && !rows)) && more) { const type = a.sport_type || a.type; other.push({ id: `s${a.id}`, name: a.name, sport: OTHER[type] || 'cardio', type, startedAt: Date.parse(a.start_date), summary: { secs: a.moving_time || a.elapsed_time || 0, distance: Math.round(a.distance || 0), avgHr: a.average_heartrate ? Math.round(a.average_heartrate) : null } }); }
       if (!sport || (sport === 'row' && !rows)) continue;
       const secs = a.moving_time || 0;
       const watts = a.weighted_average_watts || a.average_watts || null;
@@ -920,7 +923,7 @@ async function stravaActivities(env, days, rows = false) {
     }
     if (list.length < 100) break;
   }
-  return { athlete: (JSON.parse((await env.HEALTH.get('strava:tokens')) || '{}')).athlete || null, activities: out.sort((a, b) => b.startedAt - a.startedAt) };
+  return { athlete: (JSON.parse((await env.HEALTH.get('strava:tokens')) || '{}')).athlete || null, activities: out.sort((a, b) => b.startedAt - a.startedAt), ...(more ? { other } : {}) };
 }
 
 // app-9: `fit` (base64) instead of `tcx` — a watch run as a FIT file, which carries the local time (Strava files a

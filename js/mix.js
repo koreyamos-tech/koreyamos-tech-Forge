@@ -22,14 +22,22 @@ export function countsFor({ focus = 'both', days = 5 }) {
 // The strength days, in the order they matter: legs, pull, push, legs again, …
 const STR = [[], ['lower'], ['lower', 'upper'], ['lower', 'upper', 'upper2'], ['lower', 'upper', 'lower2', 'upper2'], ['lower', 'upper', 'lower2', 'upper2', 'upper']];
 // The cardio sessions: at most two hard ones (one with strength first), one long, the rest easy; every kind chosen gets its turn.
-function cardioFor({ focus, cardio, out }, n) {
+// For a running race: the long run, the quick one and easy runs up to what the distance asks for; the other machines keep at least one day, and the second hard
+// one is theirs (the same work for the heart and lungs without the landing).
+function cardioFor({ focus, cardio, out, race }, n) {
+  const R = RUN_RACES[race?.type], others = (cardio || []).filter((k) => k !== 'run').sort((a, b) => (b === 'bike') - (a === 'bike'));
+  if (R && cardio?.includes('run')) {
+    const runs = others.length ? Math.min(R.wk, n <= 2 ? n : n - 1) : n, l = ['runL', 'runI', ...Array(Math.max(0, runs - 2)).fill('runE')].slice(0, runs);
+    for (let i = 0; l.length < n; i++) l.push(CARDIO[others[i % others.length]][i === 0 && n >= 4 && focus !== 'strength' ? 'hard' : 'easy']); return l;
+  }
   const kinds = cardio?.length ? cardio : ['run'], hard = focus === 'strength' ? (n >= 2 ? 1 : 0) : n >= 4 ? 2 : n >= 2 ? 1 : 0, long = n >= 3 ? 1 : 0, l = [];
   const longKind = kinds.includes('run') && out !== false ? 'run' : kinds[0], k0 = kinds.indexOf(longKind);
+  if (n === 1 && kinds.includes('run')) return ['runE'];
   if (long) l.push(CARDIO[longKind].long);
   const turn = [...kinds.slice(k0 + 1), ...kinds.slice(0, k0 + 1)];
   // Hard: running first when it's there (the most to gain), then what's left; easy: what has no session yet.
   // (As many sessions as kinds: each kind once.)
-  const hardKinds = n <= kinds.length ? turn : [...(kinds.includes('run') ? ['run'] : []), ...(kinds.includes('bike') ? ['bike'] : []), ...turn.filter((k) => k !== 'run' && k !== 'bike')];
+  const hardKinds = n <= kinds.length && long ? turn : [...(kinds.includes('run') ? ['run'] : []), ...(kinds.includes('bike') ? ['bike'] : []), ...turn.filter((k) => k !== 'run' && k !== 'bike')];
   for (let i = 0; i < hard; i++) l.push(CARDIO[hardKinds[i % hardKinds.length]].hard);
   const used = new Set(l.map(kindOf)), rest = [...turn.filter((k) => !used.has(k)), ...turn];
   for (let i = 0; l.length < n; i++) l.push(CARDIO[rest[i % rest.length]].easy);
@@ -39,13 +47,14 @@ export const kindOf = (slot) => (slot.startsWith('row') ? 'row' : slot.startsWit
 
 // Weeks picked by hand for a set of answers. The first is the one Korey saw and said yes to: hard run Tuesday, legs the
 // day after it, the hard ride on Sunday with Monday's rest between the two, Friday spare.
-const PICKED = { 'both/bike,row,run/5/0': [[], ['runI'], ['S:lower'], ['rowE', 'S:upper'], [], ['runL'], ['Q', 'S:upper2']] };
+// (Dec 31 2026: rowing with push instead of pull: a row already works the back.)
+const PICKED = { 'both/bike,row,run/5/0': [[], ['runI'], ['S:lower'], ['rowE', 'S:upper2'], [], ['runL'], ['Q', 'S:upper']] };
 
 // The week: every way of putting the sessions on the days is scored. Never on a day that's always off; the spare days (more free
 // days than training days) stay empty, one in the middle of the week if possible: that's where missed and moved sessions go.
 export function buildWeek(mix) {
-  const known = PICKED[[mix.focus, [...(mix.cardio || [])].sort().join(), mix.days, (mix.off || []).join()].join('/')]; if (known && mix.out !== false) return known.map((d) => [...d]);
-  const off = mix.off || [], free = [0, 1, 2, 3, 4, 5, 6].filter((d) => !off.includes(d)), days = Math.min(mix.days || 5, free.length), { s, c } = countsFor({ ...mix, days }), str = STR[Math.min(s, days, 5)], car = cardioFor(mix, Math.min(c, days));
+  const known = PICKED[[mix.focus, [...(mix.cardio || [])].sort().join(), mix.days, (mix.off || []).join()].join('/')]; if (known && mix.out !== false && !mix.race) return known.map((d) => [...d]);
+  const off = mix.off || [], free = [0, 1, 2, 3, 4, 5, 6].filter((d) => !off.includes(d)), days = Math.min(mix.days || 5, free.length), { s, c } = countsFor({ ...mix, days }), str = STR[Math.min(s, days, 5)], car = cardioFor(mix, Math.min(c, days)), turns = othersOf(mix, car).includes('row') ? (car.length === 1 ? 0 : car.findLastIndex((x) => kindOf(x) !== 'run')) : -1, rowing = (i) => i >= 0 && (kindOf(car[i]) === 'row' || i === turns);
   let best = null;
   const near = (a, b) => { const d = Math.abs(a - b); return d === 1 || d === 6; }, before = (a, b) => (b - a + 7) % 7 === 1;
   for (const on of choose(free, days)) for (const cd of perms(on, car.length)) {
@@ -68,6 +77,8 @@ export function buildWeek(mix) {
       if (legs.length === 2 && near(legs[0], legs[1])) u += 30;
       if (long != null && sd.includes(long)) u += 3;
       for (const h of hard) if (sd.includes(h)) u += 0.6;
+      // A row works the back and the legs: on a push day, not with pull or legs. And no run of any kind right after legs when it can be helped.
+      sd.forEach((d, i) => { if (str[i] !== 'upper2' && rowing(cd.indexOf(d))) u += 6; }); for (const l of legs) for (const r of runs) if (before(l, r)) u += 1.5;
       // Pull and push apart, legs in the first half of the week.
       const pull = sd[str.indexOf('upper')], push = sd[str.indexOf('upper2')]; if (pull != null && push != null) u -= gap(pull, push) * 0.2;
       if (legs.length) u += Math.max(0, legs[0] - 2) * 0.3;
@@ -82,7 +93,60 @@ export function buildWeek(mix) {
 const gap = (a, b) => { const d = Math.abs(a - b); return Math.min(d, 7 - d); };
 function* choose(l, n, i = 0, cur = []) { if (cur.length === n) { yield cur; return; } for (; i < l.length; i++) yield* choose(l, n, i + 1, [...cur, l[i]]); }
 function perms(l, n) { const out = [], go = (cur) => { if (cur.length === n) { out.push(cur); return; } for (const x of l) if (!cur.includes(x)) go([...cur, x]); }; go([]); return out; }
-export const makeMix = (a) => { const m = { focus: a.focus || 'both', cardio: (a.cardio || ['run']).filter((k) => CARDIO[k]), days: Math.max(2, Math.min(7, a.days || 5)), off: [...new Set(a.off || [])].sort(), min: a.min || 30, long: a.long || 40, out: a.out !== false, peloton: !!a.peloton }; return { ...m, week: buildWeek(m) }; };
+// ---------------------------------------------------------------- a race in someone's own week
+// mix.race = { type, date, name }: the week stays theirs (their days, their machines), only the days around the race change. Asked for the
+// first evening a race was set: it had put them on the owner's power plan. m = metres, easy = easy days after it (Daniels: one for every 3 km),
+// legs = no leg day this close to it, long = the longest run worth having behind you, wk = runs a week, engine = minutes of cardio a week, all kinds together (gaps.js; 150 is what the health
+// guidelines ask of everyone, the others are a judgement).
+export const RUN_RACES = { '5k': { label: '5K', m: 5000, easy: 2, legs: 4, long: 5000, wk: 2, engine: 100, cap: 60 }, '10k': { label: '10K', m: 10000, easy: 3, legs: 5, long: 8000, wk: 3, engine: 150, cap: 75 }, half: { label: 'Half marathon', m: 21097, easy: 7, legs: 6, long: 16000, wk: 3, engine: 200, cap: 120 }, marathon: { label: 'Marathon', m: 42195, easy: 14, legs: 8, long: 29000, wk: 4, engine: 270, cap: 170 } };
+const dn = (s) => Math.floor(Date.parse(`${s}T12:00:00Z`) / 864e5);
+export const raceOf = (mix) => (RUN_RACES[mix?.race?.type] && /^\d{4}-\d\d-\d\d$/.test(mix.race.date || '') ? mix.race : null);
+export const toRace = (mix, date) => { const r = raceOf(mix); return r ? dn(r.date) - dn(date) : null; };
+const wdOf = (n) => (((n + 3) % 7) + 7) % 7, iso = (n) => new Date(n * 864e5).toISOString().slice(0, 10);      // (day 0 = a Thursday)
+// The week that counts on a date: `mix.week`; the one before it until `was.to` (a better week starts on a Monday, never in the middle of one); toward a race
+// `race.week` from `race.from` until the race's own week is over.
+export function weekFor(mix, date) {
+  const n = dn(date), mon = n - wdOf(n), r = raceOf(mix); if (mix.was?.week && date <= mix.was.to) return mix.was.week;
+  return r?.week && r.from && mon >= dn(r.from) && mon <= dn(r.date) ? r.week : mix.week || [];
+}
+// A race goes into the week: with ten days or more before it from next Monday, the week itself turns toward running. Changed later: this week stays as it is.
+export function withRace(mix, race, today) {
+  const { race: had, ...m } = mix; if (!race) return had?.week && weekFor(mix, today) === had.week ? { ...m, was: { week: had.week, to: iso(dn(today) - wdOf(dn(today)) + 6) } } : m;
+  const mon = dn(today) - wdOf(dn(today)), { week: _w, from: _f, ...r } = race, week = mix.cardio?.includes('run') && dn(r.date) - mon - 7 >= 10 ? buildWeek({ ...m, race: r }) : null, same = week && had?.week && JSON.stringify(had.week) === JSON.stringify(week);
+  return { ...m, ...(had?.week && !same && weekFor(mix, today) === had.week ? { was: { week: had.week, to: iso(mon + 6) } } : {}), race: week ? { ...r, week, from: same ? had.from : iso(mon + 7) } : r };
+}
+// Weeks from before the rules got better: the new one starts next Monday, with the same answers.
+export function betterWeek(mix, today) {
+  if (!Array.isArray(mix?.week) || mix.v === V) return mix; const n = dn(today), week = buildWeek({ ...mix, race: null }), m = { ...mix, v: V };
+  const out = JSON.stringify(week) === JSON.stringify(mix.week) ? m : { ...m, week, was: { week: mix.week, to: iso(n - wdOf(n) + 6) } }; return raceOf(mix) && toRace(mix, today) > 0 ? withRace(out, mix.race, today) : out;
+}
+const V = 2;
+// Machines they chose that have no day in the week take turns with the one that does, a week each.
+// (One cardio day a week: they all take turns, running too.)
+function othersOf(mix, list) { const has = new Set(list.map(kindOf)); return (mix.cardio || []).filter((k) => (k !== 'run' || (list.length === 1 && !mix.race)) && !has.has(k)); }
+function turned(mix, week, n) {
+  const list = week.flat().filter((s) => !s.startsWith('S:')), miss = othersOf(mix, list), at = list.length === 1 && !mix.race ? 0 : list.findLastIndex((s) => kindOf(s) !== 'run'); if (!miss.length || at < 0) return week;
+  const k = Math.floor((n - wdOf(n) + 3) / 7) % (miss.length + 1); if (!k) return week; let i = -1;
+  return week.map((d) => d.map((s) => (s.startsWith('S:') || ++i !== at ? s : CARDIO[miss[k - 1]][levelOf(s)])));
+}
+// The slots of one day: strings as in mix.week, or { slot, as, min, race } where the race changed it (`as` = the slot it is now).
+export function slotsOn(mix, date) {
+  const n = dn(date), on = (x) => turned(mix, weekFor(mix, iso(x)), x)[wdOf(x)] || [], base = on(n), r = raceOf(mix); if (!r) return base;
+  const R = RUN_RACES[r.type], d = dn(r.date) - n, far = R.m > 15000, m0 = mix.min || 30, r5 = (x) => 5 * Math.round(x / 5), easy = (s, min = 30) => ({ slot: s, as: CARDIO[kindOf(s)].easy, min: Math.min(m0, min), race: 1 });
+  if (d === 0 || d === 1) return [];
+  if (d < 0) { const k = -d; if (k > R.easy) return base; if (k === 1 && R.m > 5000) return [];
+    return base.map((s) => (s.startsWith('S:') ? (k < 2 || (s.startsWith('S:lower') && k <= R.easy) ? null : s) : levelOf(s) === 'easy' ? s : easy(s))).filter(Boolean); }
+  if (d > (far ? 14 : 7)) return base;
+  if (d > 7) return base.filter((s) => !(s.startsWith('S:lower') && d <= R.legs)).map((s) => (!s.startsWith('S:') && levelOf(s) === 'long' ? { slot: s, as: s, min: Math.max(40, r5((mix.long || 60) * (R.m > 30000 ? 0.6 : 0.7))), race: 1 } : s));
+  // Race week. One short hard run three to five days out keeps the legs awake; everything else is easy, and no legs in the gym.
+  // (On a day that has cardio anyway: a race week never gets more training days than a normal one. Always a run: Houmard 1994.)
+  const has = (x) => on(dn(r.date) - x), sharp = [4, 3, 5].find((x) => has(x).includes('runI')) || [4, 3, 5].find((x) => has(x).some((s) => !s.startsWith('S:'))) || [4, 3, 5].find((x) => has(x).length) || [4, 3, 5].find((x) => !(mix.off || []).includes(wdOf(dn(r.date) - x)));
+  const out = base.map((s) => { if (s.startsWith('S:')) return d <= 2 || (s.startsWith('S:lower') && d <= R.legs) ? null : s;
+    if (d === sharp) return null; const lv = levelOf(s); if (d === 2) return easy(s, 20);
+    return lv === 'long' && d === 7 ? { slot: s, as: s, min: Math.max(30, r5((mix.long || 40) * (far ? 0.5 : 0.75))), race: 1 } : lv === 'easy' ? s : easy(s); }).filter(Boolean);
+  return d === sharp ? [{ slot: 'runI', as: 'runI', min: 20, race: 1 }, ...out] : out;
+}
+export const makeMix = (a) => { const m = { focus: a.focus || 'both', cardio: (a.cardio || ['run']).filter((k) => CARDIO[k]), days: Math.max(2, Math.min(7, a.days || 5)), off: [...new Set(a.off || [])].sort(), min: a.min || 30, long: a.long || 40, out: a.out !== false, peloton: !!a.peloton }; return { ...m, v: V, week: buildWeek(m) }; };
 
 // ---------------------------------------------------------------- what one of those sessions is
 // Effort in words first (it works on any machine, with any watch), heart rate and pace when they're known. `steps` only draw the graph
@@ -102,12 +166,15 @@ export function minutesFor(sport, level, o = {}) {
   const b = Math.max(-1, Math.min(1, o.bias?.[sport] || 0)), base = o.min || 30;
   if (level !== 'long') { const i = CLASS_MIN.reduce((k, x, j) => (Math.abs(x - base) < Math.abs(CLASS_MIN[k] - base) ? j : k), 0); return CLASS_MIN[Math.max(1, Math.min(CLASS_MIN.length - 1, i + (b >= 0.75 ? 1 : b <= -0.75 ? -1 : 0)))]; }
   // The long one grows a little every week, with an easier fourth week; slower or quicker by how it has felt.
-  const onClass = (x) => (o.indoor ? CLASS_MIN.reduce((k, c) => (Math.abs(c - x) < Math.abs(k - x) ? c : k)) : x), w = Math.max(0, o.week || 0), up = w - Math.floor((w + 1) / 4), grow = (o.long || 40) * (1 + Math.min(up, 12) * (0.07 + 0.02 * b));
-  return onClass(Math.max(20, Math.min(90, 5 * Math.round((grow * (w % 4 === 3 ? 0.8 : 1)) / 5))));
+  const onClass = (x) => (o.indoor ? CLASS_MIN.reduce((k, c) => (Math.abs(c - x) < Math.abs(k - x) ? c : k)) : x), w = Math.max(0, o.week || 0), up = w - Math.floor((w + 1) / 4), grow = (o.long || 40) * (1 + Math.min(up, 12) * ((o.cap ? 0.09 : 0.07) + 0.02 * b));
+  const plan = onClass(Math.max(20, Math.min(o.cap || 90, 5 * Math.round((grow * (w % 4 === 3 ? 0.8 : 1)) / 5)))); return sport === 'run' ? capped(plan, o.longest) : plan;
 }
+// Never much longer than the longest run of the last 30 days: 10%, or 5 minutes (5,200 runners, 588,000 runs: beyond 10% the risk of an injury went up by half
+// and more, Frandsen 2025). longest: minutes; 0 = other training but no runs, so back to 30; null = nothing known yet, their own answer counts.
+export const capped = (min, longest) => (longest == null ? min : Math.min(min, longest < 25 ? 30 : Math.max(5 * Math.floor((longest * 1.1) / 5), 5 * Math.floor(longest / 5) + 5)));
 export function resolve(id, o = {}) {
   const [, sport, level, arg] = String(id).split(':'); if (!CARDIO[sport] || !EFFORT[level]) return null;
-  const min = +arg > 0 ? Math.min(180, +arg) : minutesFor(sport, level, o), e = EASY_P[sport], steps = [];
+  const min = +arg > 0 ? (level === 'long' && sport === 'run' ? capped(Math.min(180, +arg), o.longest) : Math.min(180, +arg)) : minutesFor(sport, level, o), e = EASY_P[sport], steps = [];
   if (level === 'hard') {
     const wu = Math.max(5, Math.round(min * 0.22)), cd = Math.max(3, Math.round(min * 0.12)), body = min - wu - cd, on = body >= 24 ? 3 : 2, n = Math.max(3, Math.round(body / (on + 2)));
     steps.push({ d: m(wu), p: e - 0.12, p2: e, label: 'Warm up' }); for (let i = 0; i < n; i++) steps.push({ d: Math.round((m(body) / n) * (on / (on + 2))), p: 1.03, label: 'Hard' }, { d: Math.round((m(body) / n) * (2 / (on + 2))), p: e - 0.12, label: 'Easy' }); steps.push({ d: m(cd), p: e - 0.12, label: 'Cool down' });

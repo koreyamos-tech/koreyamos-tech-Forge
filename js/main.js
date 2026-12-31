@@ -36,6 +36,7 @@ import * as AH from './ahead.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy, undoSkip, skipDay, openAdd } from './calendar.js';
 import * as EZ from './easy.js';
+import { makeMix, RUN_RACES, raceOf as M_raceOf, toRace, withRace, betterWeek } from './mix.js';
 import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
@@ -607,7 +608,7 @@ const LENGTHS = [[0, 999, 'Any length'], [0, 30, 'Up to 30 min'], [30, 45, '31 t
 function renderList() {
   const strength = ui.sport === 'strength';
   $('#gym-panel').hidden = !strength; $('#lib-ride').hidden = strength;
-  if (strength) { renderCycCard(); gym.setRaceDate(cyc().plan.event); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
+  if (strength) { renderCycCard(); gym.setRaceDate(evDate()); gym.renderBuilder($('#gym-panel')); renderPills(); return; }
   // 76 rides (Dec 30 2026): by type and by length, easiest first. Everything at once is one folded line per type.
   const all = LIBRARY.filter((w) => w.sport === ui.sport), secs = new Map(all.map((w) => [w, compile(w, 1).total])), lv = new Map(all.map((w) => [w, w.test ? 99 : C.levelOf(w) || 0]));
   const fits = (w) => { const m = secs.get(w) / 60, [a, b] = LENGTHS.find((x) => x[2] === ui.len) || LENGTHS[0]; return m > a && m <= b; };
@@ -1681,7 +1682,7 @@ async function loadTonal(fresh = false) {
   const c = tonal.cached();
   if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); noteLoaded('tonal'); return; }
   renderTonal();
-  try { await tonal.fetchTonal(settings, { fresh }); ui.tonalErr = null; renderTonal(); noteLoaded('tonal', !tonal.cached()?.stale); }
+  try { await tonal.fetchTonal(settings, { fresh }); ui.tonalErr = null; noteScore(); renderTonal(); if (EZ.on()) renderFocus(); noteLoaded('tonal', !tonal.cached()?.stale); }
   catch (e) { ui.tonalErr = e.message; renderTonal(); noteLoaded('tonal', !homeLately()); }
 }
 
@@ -2435,7 +2436,7 @@ function rideFor(item, plan, status, rd, g = null) {
 }
 
 function todayContext() {
-  gym.setRaceDate(cyc().plan.event);   // strength deloads only in the week before the race
+  gym.setRaceDate(evDate());   // strength deloads only in the week before the race
   const tc = tonal.cached();
   const rd = tonal.cachedReadiness()?.readiness || null;
   const today = P.iso();
@@ -2447,7 +2448,7 @@ function todayContext() {
   const plan = buildPlan({ fatigue: f, readiness: rd, tonalWorkouts: strengthDone, history: hist, location: loc, library: ui.lib, musclesOf: fatigueMod.musclesOf });
   // The shift he picked at the top (it follows the hitch by itself once a day) says which gym today's strength is in.
   const here = (it) => (it.kind === 'gym' && !it.added && loc === 'hitch' && ['days', 'nights'].includes(it.profile) && ['days', 'nights'].includes(settings.shift) ? { ...it, profile: settings.shift } : it);
-  const items = cyc().plan.event === today ? [] : P.itemsOn(pl, today, settings.location).map(here);   // race day: the race is all there is
+  const items = evDate() === today ? [] : P.itemsOn(pl, today, settings.location).map(here);   // race day: the race is all there is
   const { planned, extra } = matchDone(items, actsByDate(today, today)[today] || []);
   // What each of today's items resolves to (shared with the calendar).
   ui.todayRes = {};
@@ -2547,7 +2548,7 @@ function syncWatch(planned) {
     const pl = gym.planState();
     for (let i = 1; i < 7; i++) {
       const d = P.addDays(today, i);
-      if (d === cyc().plan.event) continue;      // race day: the race is all there is
+      if (d === evDate()) continue;      // race day: the race is all there is
       for (const item of P.itemsOn(pl, d, settings.location)) {
         if (item.kind === 'run' && !days[d]) {
           const w = workoutById(item.tri ? runFor(item, null).id : item.ref);
@@ -3440,7 +3441,7 @@ function renderRateCard() {
   if (!list.length && !done.length) { el.innerHTML = ''; return; }
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(list.map((x) => [x.key, x])) };
   const when = (t) => { const d = Math.round((P.dayNum(P.iso()) - P.dayNum(P.iso(new Date(t))))); return d === 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString([], { weekday: 'long' }); };
-  const reTxt = (e) => (e ? ` · relative effort ${e.re}${e.k === 'high' ? ' (high for the watts)' : e.k === 'low' ? ' (low for the watts)' : ''}` : '');
+  const reTxt = (e) => (e && !EZ.on() ? ` · relative effort ${e.re}${e.k === 'high' ? ' (high for the watts)' : e.k === 'low' ? ' (low for the watts)' : ''}` : '');
   el.innerHTML = `<div class="fc-head"><span class="fc-title">${list.length ? HOW_HARD : 'How it went'}</span><span class="meta">Forge learns from it</span></div>
     ${done.map((f) => `<div class="rate-it hw-done"><div class="ri-n">${esc(f.name || 'Workout')}<span class="meta"> · ${when(f.at)} · you said ${esc(effortWord(f).toLowerCase())}</span><button class="linkbtn ri-skip" data-hw-close="${esc(f.key)}" aria-label="Close">✕</button></div>${howBody(f.an, f.an)}</div>`).join('')}
     ${list.slice(0, 1).map((x) => { const a = x.how ? howAnalysis(x.how, { eff: effortOf(x.sport, x) }) : null; return `<div class="rate-it"><div class="ri-n">${esc(x.name)}<span class="meta"> · ${when(x.at)}${x.secs ? ` · ${fmtDur(x.secs)}` : ''}${reTxt(effortOf(x.sport, x))}</span><button class="linkbtn ri-skip" data-feel="skip" data-key="${esc(x.key)}" aria-label="Skip">✕</button></div>${a?.text ? `<p class="fine hw-text">${esc(a.text)}</p>` : ''}${feelButtons(x.key, x.how?.cut)}</div>`; }).join('')}${list.length > 1 ? `<p class="fine">Then ${list.slice(1).map((x) => esc(x.name)).join(' and ')}.</p>` : ''}`;
@@ -3647,17 +3648,19 @@ function renderStrain() {
   const unrated = day.rows.filter((r) => !r.feel && (r.secs || 0) >= 300);
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
   ui.strainX = x;
-  const t = day.target, rec = noteStrain(day), today = P.iso(), me = rec[today], state = SX.dayState(me), hit = state === 'hit' && !me.rest;
+  const t = day.target, rec = noteStrain(day), today = P.iso(), me = rec[today], state = SX.dayState(me),
+    // A day off he trained on anyway: reached counts too (not when he should be resting).
+    anyway = me.rest && !me.race && !rundown(rd) && day.strain >= t.lo - 0.05 && day.rows.some((r) => !r.extra && (r.secs || 0) >= 600), hit = anyway || ((state === 'hit' || (state === 'over' && !rundown(rd))) && !me.rest);      // (Dec 30 2026: he had gone quiet again at 2 past the target)
   try { renderFill(); } catch (e) { console.warn(e); }
   // Korey, Dec 30 2026: "some kind of way that emphasizes hitting strain target. Think of your way to do it". The day is a climb up the basalt to
   // where the wolf waits: ice = done, lighter stone = what today's workouts still bring, dark = the gap. On target he howls, once a day with a flash.
   const ends = ui.strainEnd ?? day.strain, week = Array.from({ length: 7 }, (_, k) => P.addDays(P.mondayOf(today), k)), n = SX.tally(rec, week, today);
-  const now = hit && me.seen !== today && ui.climbSeen !== today ? ' now' : '', say = me.race ? 'Race day' : me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
+  const now = hit && me.seen !== today && ui.climbSeen !== today ? ' now' : '', say = me.race ? 'Race day' : anyway ? (state === 'over' ? 'Day off, and well past target. Rest now' : 'Day off, and you hit it anyway') : me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
   el.className = `climb${hit ? ' hit' : ''}${now}`;
-  const plainly = EZ.on() && !me.race ? (me.rest ? say : hit ? (state === 'over' ? 'That’s plenty. Rest now' : 'You reached today’s target') : `Reach ${Math.ceil(t.lo)} and you’ve done enough today`) : '';
+  const plainly = EZ.on() && !me.race ? (me.rest ? say : hit ? (state === 'over' ? 'You reached today’s target, and more. Rest now' : 'You reached today’s target') : `Reach ${Math.ceil(t.lo)} and you’ve done enough today`) : '';
   el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${plainly || say}</span><span>${plainly ? 'What today takes out of you, 0 to 21' : me.race ? 'No target today' : `${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today`}${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
     <div class="cl-g" aria-hidden="true"><img class="cl-w" src="img/${hit ? 'howl' : 'wait'}.webp" alt=""><div class="cl-c">${SX.climb(day.strain, ends, t.lo).map((c, k) => stone(5 + 34 * c.at ** 1.25, c.lit).replace('style="', `style="--k:${k};`)).join('')}</div></div>
-    ${n.of ? `<div class="cl-d"><span>On target ${n.hit} of ${n.of} ${n.of === 1 ? 'day' : 'days'} this week</span><span class="cl-7" aria-hidden="true">${week.map((d) => { const k = d === today && !hit ? null : SX.dayState(rec[d]); return `<i class="${d > today || !k ? 'to' : k}"></i>`; }).join('')}</span></div>` : ''}`;
+    ${n.of ? `<div class="cl-d"><span>Target reached ${n.hit} of ${n.of} ${n.of === 1 ? 'day' : 'days'} this week</span><span class="cl-7" aria-hidden="true">${week.map((d) => { const k = d === today && !hit ? null : SX.dayState(rec[d]); return `<i class="${d > today || !k ? 'to' : k}"></i>`; }).join('')}</span></div>` : ''}`;
   if (now) climbSeen(el);
   if (!$('#sheet').hidden && $('#sheet-body .strain-detail')) strainSheet();   // keep an open detail sheet live
 }
@@ -3671,7 +3674,7 @@ function strainOn(d, x, list) {
 }
 function noteStrain(day) {
   const rec = strainDays(), was = JSON.stringify(rec), today = P.iso(), t = day.target, rd = tonal.cachedReadiness()?.readiness || null, me = rec[today] || {}, x = !!ui.strainX;
-  const race = cyc().plan.event === today, rest = !race && (!(ui.strainPlanned > 0) || rundown(rd));
+  const race = evDate() === today, rest = !race && (!(ui.strainPlanned > 0) || rundown(rd));
   // Before Today has worked out its plan the target isn't today's yet: nothing is written down.
   if (ui.todayCtx?.today !== today) { rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest, race }; return rec; }
   rec[today] = { ...me, s: day.strain, lo: t.lo, hi: t.hi, rest, race, ...(x ? { x: 1 } : {}) };
@@ -3682,7 +3685,7 @@ function noteStrain(day) {
   }
   for (const d of Object.keys(rec)) if (d < P.addDays(today, -120)) delete rec[d];
   // Told once, wherever he is in the app: usually on a workout's summary.
-  if (!rest && SX.dayState(rec[today]) === 'hit' && !me.told && ui.strainTold !== today) { ui.strainTold = today; rec[today].told = Date.now(); setTimeout(() => toast(`Target hit: strain ${day.strain.toFixed(1)}`), 400); }      // (after a message with Undo that comes with it)
+  if (!rest && ['hit', 'over'].includes(SX.dayState(rec[today])) && !me.told && ui.strainTold !== today) { ui.strainTold = today; rec[today].told = Date.now(); setTimeout(() => toast(`Target hit: strain ${day.strain.toFixed(1)}`), 400); }      // (after a message with Undo that comes with it)
   if (JSON.stringify(rec) !== was) try { localStorage.setItem(STRAIN_DAYS, JSON.stringify(rec)); } catch (e) {}
   return rec;
 }
@@ -3712,13 +3715,13 @@ function strainFill() {
   ui.strainEnd = null; const c = ui.todayCtx, day = ui.strainDay; if (!c || !day || day.standing.state !== 'under') return null;
   const { planned, rd, pl, loc } = c, today = P.iso(), x = ui.strainX, now = new Date(), hr = now.getHours() + now.getMinutes() / 60, nights = loc === 'hitch' && P.shiftOn(pl, today) === 'nights';
   // Only when there are workouts that could fall short: not on a day off, a skipped or an empty day, or race day.
-  if (c.today !== today || cyc().plan.event === today || P.skipped(pl, today) || P.isNoGo(pl, today, settings.location) || !planned.some(({ item }) => !item.fill)) return null;
+  if (c.today !== today || evDate() === today || P.skipped(pl, today) || P.isNoGo(pl, today, settings.location) || !planned.some(({ item }) => !item.fill)) return null;
   const loadW = (w) => (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS), res = (item) => ui.todayRes?.[item.id] || {}, wOf = (item) => workoutById(res(item).ref || item.ref);
   const left = planned.filter(({ act }) => !act).reduce((t, { item }) => t + (item.kind === 'gym' || item.kind === 'tonal' ? liftLoad(item, res(item)) : item.kind === 'swim' ? (wOf(item)?.minutes || 30) * 0.9 : wOf(item) ? loadW(wOf(item)) : 0), 0);
   // The rest of a usual day's moving about, where Apple Health counts it.
   const move = x ? (x.usual || 0) * Math.max(0, Math.min(1, nights ? (24 - hr) / 24 : (22 - hr) / 15)) : 0;
   const r = SX.reach({ load: day.load, left, move, target: day.target }); ui.strainEnd = r.strain; if (!r.short) return null;
-  const undone = planned.some(({ act }) => !act), ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, rest = raceRest(today);
+  const undone = planned.some(({ act }) => !act), ev = evDate(), toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, rest = raceRest(today);
   const out = { r, undone, opts: [], why: '' }, stop = (why) => ({ ...out, why });
   if (rundown(rd)) return stop('Your body is run down today. Coming in under the target is the right call.');
   if (toRace > 0 && toRace <= 3) return stop(`${toRace === 1 ? 'The race is tomorrow' : `${toRace} days to the race`}. Fresh legs are worth more than the target.`);
@@ -4081,7 +4084,7 @@ function goalOnce() {
   if (settings.relayUrl && !gym.pullOk()) return;
   if (!store.isNew && !MX.mixNow() && gym.planState().tri !== false && gym.goalOnce('tri', 'triGoalSet')) setTimeout(() => toast(fitMode() ? 'Strength goal set: heavy legs, 4–6 reps' : `Strength goal set for your ${T.raceOf(raceType()).short}: heavy legs, 4–6 reps`), 1500);
 }
-function afterPlanPull() { try { goalOnce(); startLegs(); syncRaceToPlan(); } catch (e) { console.warn(e); } }
+function afterPlanPull() { try { goalOnce(); startLegs(); syncRaceToPlan(); keepOwnWeek(); } catch (e) { console.warn(e); } }
 // The race was saved, changed or cleared here: into the plan — after a plan pull that's on its way (it runs afterPlanPull
 // itself; written now, this older copy would replace the other device's newer one) — and the plan is checked again.
 function raceToPlan() { if (planPull) planPull.finally(checkPlan); else { syncRaceToPlan(); checkPlan(); } }
@@ -4163,7 +4166,7 @@ function checkHTML(c, full) {
 // phases, how ready each leg is and this week's top focus.
 function renderFocus() {
   renderRateCard();
-  $('#focus').innerHTML = goalBar(); $('#focus').hidden = false;
+  const own = EZ.on() ? MX.homeTop() : ''; $('#focus').classList.toggle('race', !!own); $('#focus').innerHTML = own || goalBar(); $('#focus').hidden = false;
   if ($('#view-race').classList.contains('active')) { const h = $('#race .race-hero'); if (h) { h.outerHTML = raceHero(); drawAhead(); } }
 }
 // The bar toward the race, back on Today (Korey, Dec 28 2026: "I miss the progress bar towards race goal"): how far through
@@ -4490,7 +4493,7 @@ function ownLook() {
   const m = MX.mixNow(), on = !!m, two = !on || !!gym.planState().hitches?.length || settings.location === 'hitch';
   P.setOwn(on); document.body.classList.toggle('own', on); document.documentElement.classList.remove('own-wait'); try { if (on) localStorage.setItem('forge.own', '1'); else localStorage.removeItem('forge.own'); } catch (e) {}
   if (EZ.dress(on)) queueMicrotask(() => { if (!on && ui.view === 'menu') openTab('train'); else markTabs(); }); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
-  if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row'), max: on ? settings.maxHr || 180 : 0 }) && settings.relayUrl) loadStrava(true);
+  if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row'), all: on, max: on ? settings.maxHr || 180 : 0 }) && settings.relayUrl) loadStrava(true);
 }
 // Leaving it: what the lifting is for and the highest heart rate go back to what they were.
 function leaveMix() {
@@ -4504,7 +4507,7 @@ function applyMix(mix, a) {
   const before = raceType() === 'own' ? null : { cyc: structuredClone(cyc().plan), plan: gym.planState(), goal: gym.goalNow(), weight: settings.weight, maxHr: settings.maxHr ?? null, had: !!(cyc().plan.event || gym.planState().hitches?.length || allActivities().length) };
   if (before) settings.beforeMix = { goal: before.goal, maxHr: before.maxHr };
   const pl = gym.planState(), was = raceType(), since = pl.mix?.since || P.mondayOf(P.iso());
-  gym.setPlan({ ...pl, mix: { ...mix, since }, modes: { ...pl.modes, home: { ...pl.modes?.home, tonal: a.tonal, gym: a.gym } }, comp: { ...(pl.comp || {}), log: [] } });
+  gym.setPlan({ ...pl, mix: { ...mix, since, ...(M_raceOf(pl.mix) ? { race: withRace({ ...mix, since }, pl.mix.race, P.iso()).race } : {}) }, modes: { ...pl.modes, home: { ...pl.modes?.home, tonal: a.tonal, gym: a.gym } }, comp: { ...(pl.comp || {}), log: [] } });
   if (a.lbEdited && +a.lb >= 80 && +a.lb <= 400) settings.weight = Math.round((+a.lb / 2.20462) * 10) / 10;
   if (mix.age && !(settings.maxHr > 0 && !settings.maxHrAbout)) { settings.maxHr = Math.round(208 - 0.7 * mix.age); settings.maxHrAbout = true; }
   gym.setLift({ strength: 'strength', cardio: 'endurance' }[mix.focus] || 'muscle', a.gym ? mix.lift : null);
@@ -4513,6 +4516,28 @@ function applyMix(mix, a) {
   if (!pl.mix && !allActivities().length) { const { past, comp, ...rest } = gym.planState(); gym.setPlan({ ...rest, since: P.iso() }); }
   toast('Your week is set', before?.had ? { label: 'Undo', fn: () => { cyc().plan = before.cyc; settings.weight = before.weight; leaveMix(); saveCyc(); gym.setPlan(before.plan); triCache.at = 0; raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); renderCalendarTab(); renderPlanSettings(); toast('Back as it was'); } } : undefined);
   ownLook(); renderToday(); renderCalendarTab(); renderRaceTab(); renderFocus(); renderPlanSettings();
+}
+// A race in someone's own week, or none.
+function setOwnRace(race) {
+  const pl = gym.planState(), was = pl.mix; let mix = was;
+  if (race && !mix.cardio.includes('run')) mix = { ...mix, ...makeMix({ ...mix, cardio: ['run', ...mix.cardio] }) };      // (a running race without running in the week: it goes in)
+  mix = withRace(mix, race, P.iso());
+  const show = () => { checkPlan(); renderRaceTab(); renderToday(); renderFocus(); renderCalendarTab(); }; gym.setPlan({ ...pl, mix }); cyc().plan.kept = null; saveCyc(); show(); window.scrollTo(0, 0);
+  toast(race ? `${MX.raceTitle(race)} is in your plan` : 'Race removed', { label: 'Undo', fn: () => { gym.setPlan({ ...gym.planState(), mix: was }); show(); } }, true);
+}
+// Before a race could be part of someone's own week, setting one moved them to the plan built on a trainer and power meters (KICKR rides, no
+// Peloton). Whoever has a week of their own and didn't leave it on purpose gets it back, with the race in it. Someone who never made one: nothing.
+function keepOwnWeek() {
+  if (settings.relayUrl && !gym.pullOk()) return;      // (not before this device has the other one's plan: it would replace a newer one)
+  const pl0 = gym.planState(), m1 = betterWeek(pl0.mix, P.iso()); if (m1 && m1 !== pl0.mix) gym.setPlan({ ...pl0, mix: m1 });      // (a better week, from next Monday)
+  const pl = gym.planState(), m = pl.mix, p = cyc().plan, t = raceType(), today = P.iso(); if (!Array.isArray(m?.week) || m.left || pl.hitches?.length) return;
+  const as = (type, date, name) => (RUN_RACES[type] && date && date >= today ? { type, date, name: name || '' } : null), race = as(t, p.event, p.eventName) || as(p.kept?.raceType, p.kept?.event, p.kept?.eventName);
+  if (t === 'own') { if (!race || m.race) return; gym.setPlan({ ...pl, mix: withRace(m, race, today) }); p.kept = null; saveCyc(); renderToday(); renderFocus(); renderCalendarTab(); return; }
+  if (!T.isFit(t) && !RUN_RACES[t] && p.event && p.event >= today) return;      // (a triathlon with a date: theirs)
+  gym.setPlan({ ...pl, mix: race ? withRace(m, race, today) : m }); settings.beforeMix = { goal: gym.goalNow(), maxHr: settings.maxHrAbout ? null : settings.maxHr ?? null };
+  if (m.age && !(settings.maxHr > 0 && !settings.maxHrAbout)) { settings.maxHr = Math.round(208 - 0.7 * m.age); settings.maxHrAbout = true; }
+  gym.setLift({ strength: 'strength', cardio: 'endurance' }[m.focus] || 'muscle', pl.modes?.home?.gym ? m.lift : null); trainFor('own', true); p.kept = null; saveCyc(); syncRaceToPlan(); raceTabLabel(); renderPlanSettings(); renderToday(); renderFocus(); renderCalendarTab(); renderRaceTab();      // (now, not after the plan pull that may be on its way)
+  toast(race ? `Back on your own week, with your ${race.name || RUN_RACES[race.type].label} in it` : 'Back on your own week');
 }
 // ---------------------------------------------------------------- race pacer (js/racepace.js)
 // Korey: "a race pace live pace controller during the race. Referencing my training. Putting in a goal and figuring out
@@ -4607,9 +4632,10 @@ const FIT_SAY = {
 };
 // Someone's own week (js/mix.js): the block, the week as they set it up, and the way to change it.
 function renderOwn(root) {
-  root.innerHTML = `${raceHero()}${MX.weekCard()}
-    <details class="card" id="fit-form"><summary class="fc-title">Train for a race or another plan${CHEV}</summary><p class="fine">Your week is kept: “My own mix” brings it back.</p><div class="chips wrap"><button class="chip" data-kind="race">A race</button>${Object.entries(T.RACES).filter(([, x]) => x.fit).map(([k, x]) => `<button class="chip ${k === raceType() ? 'on' : ''}" data-kind="${k}" aria-pressed="${k === raceType()}">${esc(x.label)}</button>`).join('')}</div></details>`;
-  root.querySelector('#fit-form').onclick = (e) => { const k = e.target.closest('[data-kind]')?.dataset.kind; if (k && k !== raceType()) trainFor(k); };
+  root.innerHTML = `${MX.raceNow() && toRace(MX.mixNow(), P.iso()) >= 0 ? '' : raceHero()}${MX.raceCards()}${MX.weekCard()}
+    <details class="card" id="fit-form"><summary class="fc-title">Another kind of plan${CHEV}</summary><p class="fine">These have set weekdays and go by power meters on a trainer and in your shoes. Forge changes its layout for them. Your week is kept: “My own mix” brings it back.</p><div class="chips wrap"><button class="chip" data-kind="race">A triathlon or bike race</button>${Object.entries(T.RACES).filter(([, x]) => x.fit).map(([k, x]) => `<button class="chip ${k === raceType() ? 'on' : ''}" data-kind="${k}" aria-pressed="${k === raceType()}">${esc(x.label)}</button>`).join('')}</div></details>`;
+  root.querySelector('#fit-form').onclick = (e) => { const k = e.target.closest('[data-kind]')?.dataset.kind; if (!k || k === raceType()) return; const pl = gym.planState(); gym.setPlan({ ...pl, mix: { ...pl.mix, left: true } }); trainFor(k); };      // (`left`: on purpose, see keepOwnWeek)
+  MX.bindRace(root);
   root.querySelector('#mix-card')?.addEventListener('click', (e) => { const k = e.target.closest('[data-mix]')?.dataset.mix; if (k === 'setup') MX.setupSheet(); else if (k === 'classes') MX.saveClassSheet(); });
 }
 function renderRaceTab() {
@@ -4731,8 +4757,11 @@ function renderRaceTab() {
 // One line under the readiness row: which race and phase today's plan is built for, and what readiness does to it.
 // Korey: "use that data along with recovery but push, not baby" — green stretches, amber is full targets, red still
 // trains (bottom of the ranges); only very low readiness (< 35) or possible illness swaps a session for an easy one.
-const raceName = () => cyc().plan.eventName || T.raceOf(raceType()).label;
+const raceName = () => cyc().plan.eventName || (MX.raceNow() ? MX.raceTitle(MX.raceNow()) : T.raceOf(raceType()).label);
+// The race's day: his (Race tab) or the one in someone's own week (js/mix.js).
+function evDate() { return cyc().plan.event || MX.raceNow()?.date || null; }
 function raceCard() {
+  if (MX.raceNow()) return MX.raceDay();
   const run = runWeek(gym.planState()), r = raceSpec();
   return `<div class="slot plain"><span class="sl-n">★</span><span><span class="name">${esc(raceName())}</span><span class="kind">Race day. Nothing else is planned today.</span></span></div>
     <div class="note">${run ? `Warm up 10–15 min easy with 3 or 4 short pick-ups, ${r?.way === 'go' ? 'go straight onto goal power, not over it' : 'start a touch slower than you want to, then race'}.` : 'A short, easy warm-up, start a touch slower than you want to, then race.'}${r?.goal ? ` Goal <b>${fmtRace(r.goal)}</b>: start Race pacer on your watch.` : ''}</div>`;
@@ -4898,11 +4927,14 @@ function renderToday() {
     name: I.name, kind: `${EXTRA_KIND[a.kind] || 'Workout'} done, extra` }); }
   const triWeek = pl.tri !== false;
   if (!triWeek) slots.sort((a, b) => b.legs - a.legs);
+  // Someone's own week with strength as the weak spot: upper body goes before the cardio. What's first gets done, it's the better order for strength and costs the
+  // heart and lungs nothing (Murlasits 2018, Eddens 2018); legs before a run would cost the run (Doma 2013), so those stay after it.
+  const str1 = (x) => !x.done && !x.legs && ['gym', 'tonal'].includes(x.item.kind), first1 = EZ.on() && slots.some(str1) && slots.some((x) => !x.done && !['gym', 'tonal'].includes(x.item.kind)) && MX.liftFirst(); if (first1) slots.sort((a, b) => str1(b) - str1(a));
   const strengthOn = P.strengthOptions(pl, loc).length > 0;
   const hasStrength = planned.some(({ item }) => item.kind === 'gym' || item.kind === 'tonal');
   const hasRide = planned.some(({ item }) => item.kind === 'bike');
   let note = '';
-  const ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(P.iso()) : null, raceDay = toRace === 0;
+  const ev = evDate(), toRace = ev ? P.dayNum(ev) - P.dayNum(P.iso()) : null, raceDay = toRace === 0;
   // No-go day (travel / shift swap / offshore Tuesday): say why, and offer what fits if there's time.
   const nogo = !raceDay && (!P.isRestDay(pl, P.iso()) || P.skipped(pl, P.iso())) && P.isNoGo(pl, P.iso(), settings.location) && !slots.some((x) => !x.done);
   // No cardio on a run-race day: offer the ride (or missed run) that fits.
@@ -4910,8 +4942,8 @@ function renderToday() {
   const noCardio = !raceDay && !nogo && !P.isNoGo(pl, P.iso(), settings.location) && runWeek(pl) && !planned.some(({ item }) => CARD(item.kind)) && !extra.some((a) => CARD(a.kind));
   const skip = nogo && P.skipped(pl, P.iso());
   const sug = skip ? [] : nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
-  if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under ' + (EZ.on() ? 'Do something else.' : 'Plan.');
-  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  if (!nogo && !raceDay && !slots.length && !sug.length) note = EZ.on() && MX.raceSoon() ? `Rest on purpose, so your legs are fresh for the ${esc(MX.raceTitle(MX.raceNow()))}. Adding something now only costs you.` : 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under ' + (EZ.on() ? 'Do something else.' : 'Plan.');
+  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = first1 ? 'Lift first today. Strength is your weak spot, and doing it first is how it gets done.' : triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
   if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon && !raceRest(P.iso())?.legs) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today under Plan.`;
@@ -5259,7 +5291,7 @@ function cardioSuggest(rd) {
   const hardNext = near.some((i) => i.date > today && HARD_RUN(i)), longNext = near.some((i) => i.date > today && i.role === 'runL');
   const s = supportFor(today, rd, ref), w = workoutById(s.id);
   const ranHard = ref.acts.some((a) => a.sport === 'run' && Date.now() - (a.startedAt + (a.summary?.secs || 0) * 1000) < 40 * 3600e3 && GD.classify(a, ref.ref).int);
-  const ev = cyc().plan.event, toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, late = toRace != null && toRace >= 0 && toRace <= 3;   // as compensate: nothing is made up in the last 3 days
+  const ev = evDate(), toRace = ev ? P.dayNum(ev) - P.dayNum(today) : null, late = toRace != null && toRace >= 0 && toRace <= 3;   // as compensate: nothing is made up in the last 3 days
   if (!rundown(rd) && rd?.status !== 'red' && !hardNext && !ranHard && !late && !raceRest(today)) {
     const order = P.keyOrder(raceType(), raceCtx().phase), miss = [];
     for (let k = 4; k >= 1; k--) {
@@ -5299,7 +5331,7 @@ let compT;
 function runCompensate() {
   const today = P.iso(), pl = gym.planState();
   // Once a day — again when a session it called missed turns up later (watch or Strava late) or the schedule changed.
-  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location, raceDate: cyc().plan.event || null }) && !P.raceWrong(pl, { today, ran: raceRan }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
+  if (pl.comp?.ran === today && !P.placeChanged(pl, { today, fallback: settings.location, raceDate: evDate() }) && !P.raceWrong(pl, { today, ran: raceRan }) && !P.turnedUp(pl, { today, fallback: settings.location, acts: doneByDate(P.addDays(today, -10), today, pl) })) return;
   if (session) { clearTimeout(compT); compT = setTimeout(checkPlan, 10 * 60e3); return; }   // after the workout
   const fb = settings.location;
   const acts = actsByDate(P.addDays(today, -8), today);
@@ -5313,7 +5345,7 @@ function runCompensate() {
       return rpMin(workoutById(`${base}:rp${cur + n}`)) - rpMin(workoutById(cur ? `${base}:rp${cur}` : base));
     } catch { return 0; }
   };
-  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: cyc().plan.event || null, phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan, last: lastTrained(today) });
+  const r = P.compensate(pl, { today, fallback: fb, acts, raceDate: evDate(), phase: raceCtx().phase, minutesOf, roomOf, raced: raceRan, last: lastTrained(today) });
   r.plan.comp.ran = r.plan.comp.mine = today;      // (`mine`: an older version leaves it alone, plan.js compensate)
   gym.setPlan(r.plan, false);
   if (r.notes.length) {
@@ -5327,7 +5359,7 @@ const calCtx = {
   plan: () => gym.planState(),
   setPlan: (p) => gym.setPlan(p),
   fallback: () => settings.location,
-  race: () => (cyc().plan.event ? { date: cyc().plan.event, name: raceName() } : null),
+  race: () => (evDate() ? { date: evDate(), name: raceName() } : null),
   doneToday: () => (actsByDate(P.iso(), P.iso())[P.iso()] || []).length > 0,
   loads: loadsBetween,
   acts: doneByDate,
@@ -5632,13 +5664,13 @@ function connections() {
 }
 function renderMenuTab() {
   if (!EZ.on()) { openTab('train'); return; }
-  const m = MX.mixNow(); EZ.renderMenu($('#menu'), { tonal: homeTonal(), peloton: !!m?.peloton, conn: connections() }, openEasy);
+  const m = MX.mixNow(); EZ.renderMenu($('#menu'), { race: MX.raceNow() && P.dayNum(MX.raceNow().date) >= P.dayNum(P.iso()) ? `${MX.raceTitle(MX.raceNow())}, ${P.parse(MX.raceNow().date).toLocaleDateString([], { month: 'short', day: 'numeric' })}. How ready you are` : '', tonal: homeTonal(), peloton: !!m?.peloton, conn: connections() }, openEasy);
 }
 function redrawMenu() { if (ui.view === 'menu' && EZ.on()) renderMenuTab(); }      // (what each connection does, as its answer comes in)
 function openEasy(k) {
   const hist = (v) => { openTab('history'); $(`#hist-seg [data-v=${v}]`).click(); };
   ({ add: () => openAdd(P.iso(), calCtx), lift: () => openTab('lift'), classes: () => MX.saveClassSheet(), setup: () => MX.setupSheet(), week: () => openTab('calendar'), health: () => openTab('health'), body: () => openTab('body'),
-    race: () => { openTab('race'); const f = $('#fit-form'); if (f) { f.open = true; f.scrollIntoView({ block: 'center' }); } }, strain: () => { renderStrain(); strainSheet(); }, history: () => hist('list'), progress: () => hist('progress'),
+    race: () => { openTab('race'); if (!MX.raceNow()) $('#own-race')?.scrollIntoView({ block: 'center' }); }, strain: () => { renderStrain(); strainSheet(); }, history: () => hist('list'), progress: () => hist('progress'),
     words: () => sheet(EZ.wordsHtml()) }[k] || (() => openTab('settings', k)))();
 }
 function ownToday(todo) {
@@ -5711,12 +5743,24 @@ function renderResume() {
   window.history.replaceState(null, '', location.pathname + (q.toString() ? `?${q}` : '') + location.hash);
   setTimeout(() => toast(`Settings updated: ${set.join(' · ')}`), 300);
 })();
+// Tonal's strength score by region, and what it was before (Tonal only sends today's): kept each day it changed, for someone's own week.
+const tonalScore = () => { const s = tonal.cached()?.strength; if (!s) return null; const k = (n) => +(Object.entries(s).find(([x]) => x.toLowerCase().startsWith(n))?.[1]) || 0; return { overall: k('overall'), upper: k('upper'), lower: k('lower'), core: k('core') }; };
+function noteScore() {
+  const s = EZ.on() && tonalScore(); if (!s?.overall) return; const l = (cyc().score ||= []), was = l.at(-1), v = { overall: Math.round(s.overall), upper: Math.round(s.upper), lower: Math.round(s.lower), core: Math.round(s.core) }; if (was && was.overall === v.overall && was.upper === v.upper && was.lower === v.lower && was.core === v.core) return;
+  if (was?.at === P.iso()) Object.assign(was, v); else l.push({ at: P.iso(), ...v }); cyc().score = l.slice(-80); saveCyc();
+}
+const MXdone = () => { const t = P.iso(); return matchDone(P.itemsOn(gym.planState(), t, settings.location), actsByDate(t, t)[t] || []).planned.filter((x) => x.act).map((x) => x.item); };
 MX.init({
   plan: () => gym.planState(), cyc, save: saveCyc, esc, toast: (m, x) => toast(m, x), sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), workout: workoutById, graph: (w, h) => profileHtml(w, h),
   why: (t, p) => whyBlock(t, p), feelButtons, feel: (f) => recordFeel({ ...f, feel: null }), bias: () => T.feedbackBias(fbState()), hr: () => ({ max: settings.maxHr || (hrBounds().max > 180 ? hrBounds().max : 0), about: !!settings.maxHrAbout }),
   acts: () => allActivities(), lb: () => (settings.weight ? Math.round(settings.weight * 2.20462) : ''), redraw: () => { renderToday(); renderHistory(); renderCalendarTab(); renderStrain(); }, apply: applyMix,
   lock: () => { ui.sheetLock = true; },
   racing: () => (cyc().plan.event && !fitMode() ? T.raceOf(raceType()).short : fitMode() && raceType() !== 'own' ? 'fitness' : ''),
+  setRace: setOwnRace, chev: CHEV, other: () => strava.others(),
+  // Strength in the last five weeks (Tonal, and what was done in Forge), what's still to come in the next nine days, and what today already had.
+  lifts: () => Object.values(actsByDate(P.addDays(P.iso(), -35), P.iso())).flat().filter((a) => a.kind === 'gym' || a.kind === 'tonal').map((a) => ({ at: a.at, secs: a.kind === 'tonal' ? a.tonal.durationSec || 0 : a.h.summary.secs, groups: a.groups || [] })),
+  score: () => tonalScore(), scores: () => cyc().score || [],
+  coming: () => { const t = P.iso(), done = new Set(MXdone().map((y) => y.id)); return P.itemsIn(gym.planState(), t, P.addDays(t, 9), settings.location).filter((y) => !done.has(y.id)); }, didToday: () => MXdone(),
   haveForge: () => { openTab('settings'); setTimeout(() => $('#relay-form')?.scrollIntoView({ block: 'center' }), 60); },
 });
 gym.init({
@@ -5808,6 +5852,7 @@ refreshDay();
 // (It comes back until a week is saved or the relay is connected.)
 if (store.isNew && !settings.relayKey && !history.length) { settings.setup = 'wait'; store.saveSettings(settings); }
 if (settings.setup === 'wait' && !settings.relayKey) MX.setupSheet({ first: true });
+try { keepOwnWeek(); } catch (e) { console.warn(e); }
 ownLook();
 if (location.hash === '#health') openTab('health');
 if (location.hash === '#calendar') openTab('calendar');

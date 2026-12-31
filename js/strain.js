@@ -149,10 +149,10 @@ export function dayState(r) {
   if (r.rest) return r.s <= r.hi + 0.05 ? 'hit' : 'over';
   return r.s < r.lo - 0.05 ? 'under' : r.s <= r.hi + 2 ? 'hit' : 'over';
 }
-// Over a list of dates: { hit, of } of the days with a record. Today counts once it is on target, not while it is still being trained.
+// Over a list of dates: { hit, of } of the days with a record. Past it counts as reached (the wolf howls then too). Today counts once it is reached, not while it is still being trained.
 export function tally(rec, dates, today) {
   let hit = 0, of = 0;
-  for (const d of dates) { const k = dayState(rec[d]); if (!k || d > today || (d === today && (k !== 'hit' || rec[d].rest))) continue; of++; if (k === 'hit') hit++; }
+  for (const d of dates) { const k = dayState(rec[d]); if (!k || d > today || (d === today && (k === 'under' || rec[d].rest))) continue; of++; if (k !== 'under') hit++; }
   return { hit, of };
 }
 // The climb: n columns up to where the target starts. Each is 'ice' (done), 'mid' (what today's workouts still bring) or '' (the gap).
