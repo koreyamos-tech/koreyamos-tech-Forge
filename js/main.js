@@ -4514,7 +4514,7 @@ function applyMix(mix, a) {
   if (was !== 'own') trainFor('own', true); else { saveCyc(); checkPlan(); }
   // The first time on a new phone there's no earlier week: nothing of it is shown or made up.
   if (!pl.mix && !allActivities().length) { const { past, comp, ...rest } = gym.planState(); gym.setPlan({ ...rest, since: P.iso() }); }
-  toast('Your week is set', before?.had ? { label: 'Undo', fn: () => { cyc().plan = before.cyc; settings.weight = before.weight; leaveMix(); saveCyc(); gym.setPlan(before.plan); triCache.at = 0; raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); renderCalendarTab(); renderPlanSettings(); toast('Back as it was'); } } : undefined);
+  toast(M_raceOf(pl.mix) && !mix.cardio.includes('run') && toRace(pl.mix, P.iso()) >= 0 ? `Your week is set. Without running in it, the ${MX.raceTitle(pl.mix.race)} is off your plan` : 'Your week is set', before?.had ? { label: 'Undo', fn: () => { cyc().plan = before.cyc; settings.weight = before.weight; leaveMix(); saveCyc(); gym.setPlan(before.plan); triCache.at = 0; raceTabLabel(); renderRaceTab(); renderToday(); renderCycCard(); renderFocus(); renderCalendarTab(); renderPlanSettings(); toast('Back as it was'); } } : undefined);
   ownLook(); renderToday(); renderCalendarTab(); renderRaceTab(); renderFocus(); renderPlanSettings();
 }
 // A race in someone's own week, or none.

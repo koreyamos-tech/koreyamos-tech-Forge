@@ -18,7 +18,7 @@ const brisk = (a, max) => (S(a).avgHr && max ? S(a).avgHr >= 0.6 * max : (S(a).d
 // d = { mix, acts, lifts: [{ at, secs, groups: ['legs' | 'push' | 'pull'] }], score: Tonal's { overall, upper, lower, core }, other: [{ sport: 'walk' | 'strength' | 'cardio' | 'light', startedAt, summary }], max }
 export function lately(d, now = Date.now()) {
   const on = (t) => t <= now && now - t < 7 * WEEKS * D, acts = (d.acts || []).filter((a) => on(a.startedAt)), other = (d.other || []).filter((a) => on(a.startedAt));
-  const lifting = (a) => (d.lifts || []).some((x) => Math.min(x.at + (x.secs || 0) * 1000, a.startedAt + S(a).secs * 1000) - Math.max(x.at, a.startedAt) >= 0.6 * Math.min(x.secs || 0, S(a).secs || 0) * 1000 && x.secs > 0),
+  const lifting = (a) => (d.lifts || []).some((x) => Math.min(x.at + (x.secs || 0) * 1000, a.startedAt + S(a).secs * 1000) - Math.max(x.at, a.startedAt) >= 0.6 * (S(a).secs || 0) * 1000 && x.secs > 0),
     runs = acts.filter((a) => a.sport === 'run' && !walked(a) && (S(a).secs || 0) >= 600), far = runs.reduce((b, a) => (!b || metres(a) > metres(b) ? a : b), null);
   const cardio = [...acts.filter((a) => ['run', 'bike', 'row', 'swim'].includes(a.sport) && (a.sport !== 'run' || !walked(a) || brisk(a, d.max))), ...other.filter((a) => (a.sport === 'cardio' || (a.sport === 'walk' && brisk(a, d.max)) || (a.sport === 'light' && d.max && S(a).avgHr >= 0.6 * d.max)) && !lifting(a))]
     .filter((a) => (S(a).secs || 0) >= 600).sort((a, b) => a.startedAt - b.startedAt);
