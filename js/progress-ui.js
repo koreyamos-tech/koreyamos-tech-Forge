@@ -169,7 +169,7 @@ export function renderOwn(root, data) {
   const now = Date.now(), iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, monday = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
   const weeks = Array.from({ length: 12 }, (_, k) => { const d = new Date(now); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - 7 * (11 - k)); return { week: monday(d), n: 0, cardio: 0, lift: 0 }; }), at = Object.fromEntries(weeks.map((w) => [w.week, w]));
   for (const a of data.acts) { const w = at[monday(a.startedAt)]; if (!w) continue; const m = (a.summary?.secs || 0) / 60, s = a.sport === 'strength' || a.source === 'gym'; w.n++; w[s ? 'lift' : 'cardio'] += m; }
-  for (const x of data.tonal) { const w = at[monday(Date.parse(x.start))]; if (!w) continue; w.n++; w.lift += x.durationMin ?? (x.duration || 0) / 60; }
+  for (const x of data.tonal) { const w = at[monday(Date.parse(x.start))]; if (!w) continue; w.n++; w.lift += (x.durationSec || 0) / 60; }
   const me = weeks[11], four = weeks.slice(7, 11), avg = four.reduce((t, w) => t + w.n, 0) / 4, hrs = (w) => (w.cardio + w.lift) / 60, any = weeks.some((w) => w.n);
   const L = G.liftStats(data.sessions, data.bodyLb, now), P = G.pmc(data.loads, { days: 90, now }), last = P.at(-1)?.ctl || 0, ago = P[Math.max(0, P.length - 29)]?.ctl || 0, up = Math.round(last - ago), vol = data.vol || [];
   root.innerHTML = `

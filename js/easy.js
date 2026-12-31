@@ -47,31 +47,31 @@ export function rows(s) {
   const c = s.conn;
   return [
     ['Work out', [
-      { k: 'add', t: 'Add a workout', s: 'Today or another day', w: 'extra new run ride cycle bike row swim strength tonal another different instead' },
-      { k: 'lift', t: 'Build a strength workout', s: s.tonal ? 'For your Tonal, any muscles, any length' : 'Any muscles, any length', w: 'lift weights gym tonal push pull legs core arms abs chest back shoulders glutes custom' },
+      { k: 'add', t: 'Add a workout', s: 'Today or another day', w: 'extra new run ride cycle bike row swim strength tonal another different instead yoga walk hike stretch today tomorrow' },
+      { k: 'lift', t: 'Build a strength workout', s: s.tonal ? 'For your Tonal, any muscles, any length' : 'Any muscles, any length', w: 'lift weights gym tonal push pull legs leg day core arms abs chest back shoulders glutes custom edit' },
       s.peloton && { k: 'classes', t: 'Your Peloton classes', s: 'Save the ones you like', w: 'class favorite saved link instructor ride tread row' },
     ]],
     ['Your plan', [
-      { k: 'setup', t: 'Change your week', s: 'Days, cardio, focus and how long', w: 'schedule days off rest day age weight cardio running cycling rowing swimming minutes length strength focus set up setup plan goal' },
-      { k: 'week', t: 'Skip or move a workout', s: 'On the Week page', w: 'calendar reschedule miss missed busy sick cancel swap change day tomorrow' },
+      { k: 'setup', t: 'Change your week', s: 'Days, cardio, focus and how long', w: 'schedule days off rest day edit this next age weight cardio running cycling rowing swimming minutes length strength focus set up setup plan goal' },
+      { k: 'week', t: 'Skip or move a workout', s: 'On the Week page', w: 'calendar reschedule miss missed busy sick cancel swap change day today tomorrow cant train travel vacation delete remove edit undo this next last week' },
       { k: 'race', t: 'Train for a race', s: '5K to marathon, or a triathlon', w: 'event 10k half marathon duathlon goal fitness block' },
     ]],
     ['How you’re doing', [
-      { k: 'health', t: 'Readiness and sleep', s: 'Your score, sleep and heart rate', w: 'recovery hrv resting heart rate score tired stress garmin watch rested' },
+      { k: 'health', t: 'Readiness and sleep', s: 'Your score, sleep and heart rate', w: 'recovery hrv resting heart rate score tired stress garmin watch rested no missing why low blank' },
       { k: 'body', t: 'Sore and fresh muscles', s: 'What’s recovered and what isn’t', w: 'body recovery fatigue muscle 3d legs back chest soreness' },
       { k: 'strain', t: 'Today’s strain', s: 'What today took out of you', w: 'load effort target calories movement' },
-      { k: 'history', t: 'Workouts you’ve done', s: 'Every one, by day', w: 'past log completed finished list' },
+      { k: 'history', t: 'Workouts you’ve done', s: 'Every one, by day', w: 'history past log completed finished list last yesterday' },
       { k: 'progress', t: 'Your progress', s: 'Training time, lifting and records', w: 'charts graph stats trends fitness gains pr prs personal record improvement' },
     ]],
     ['Connections', [
-      { k: 'tonal', t: 'Tonal', s: c.tonal.say, ok: c.tonal.ok, w: 'connect relay key address server login sync' },
-      { k: 'strava', t: 'Strava', s: c.strava.say, ok: c.strava.ok, w: 'connect peloton garmin import upload share sync' },
-      { k: 'apple', t: 'Apple Health', s: c.apple.say, ok: c.apple.ok, w: 'connect garmin sleep heart sync readiness watch permission' },
+      { k: 'tonal', t: 'Tonal', s: c.tonal.say, ok: c.tonal.ok, w: 'connect disconnect relay key address server login sync missing' },
+      { k: 'strava', t: 'Strava', s: c.strava.say, ok: c.strava.ok, w: 'connect disconnect peloton garmin import upload share sync missing' },
+      { k: 'apple', t: 'Apple Health', s: c.apple.say, ok: c.apple.ok, w: 'connect disconnect garmin sleep heart sync readiness watch permission no missing score' },
     ]],
     ['Settings and help', [
       { k: 'words', t: 'What the words mean', s: 'Readiness, strain, effort and more', w: `help explain glossary what is ${WORDS.map(([a]) => a).join(' ')}` },
-      { k: 'me', t: 'Weight and sounds', s: 'Beeps and spoken cues', w: 'settings volume voice pounds body weight' },
-      { k: 'data', t: 'Backup', s: 'Save or bring back your data', w: 'export import restore new phone' },
+      { k: 'me', t: 'Weight and sounds', s: 'Beeps and spoken cues', w: 'settings volume voice mute quiet loud pounds body weight' },
+      { k: 'data', t: 'Backup', s: 'Save or bring back your data', w: 'export import restore new phone delete' },
     ]],
   ].map(([g, l]) => [g, l.filter(Boolean)]);
 }
@@ -79,11 +79,11 @@ const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u
 // Every word typed starts some word of the row; titles first.
 export function find(s, q) {
   const ws = norm(q).split(' ').filter((x) => x && !FILLER.has(x)); if (!ws.length) return null;
-  const has = (t, w) => norm(t).split(' ').some((x) => x.startsWith(w) || (w.length > 4 && w.startsWith(x) && x.length > 3)), all = rows(s).flatMap(([, l]) => l);
+  const has = (t, w) => norm(t).split(' ').some((x) => x.startsWith(w) || (x.length > 4 && w.length > x.length && w.startsWith(x))), all = rows(s).flatMap(([, l]) => l);
   const hit = all.map((r) => ({ r, n: ws.every((w) => has(r.t, w)) ? 3 : ws.every((w) => has(`${r.t} ${r.s}`, w)) ? 2 : ws.every((w) => has(`${r.t} ${r.s} ${r.w}`, w)) ? 1 : 0 })).filter((x) => x.n);
   return hit.sort((a, b) => b.n - a.n).map((x) => x.r);
 }
-const FILLER = new Set('a an the my i to of in on for and or is it do how where can what see show find go get me'.split(' '));
+const FILLER = new Set('a an the my i to of in on for and or is it do how where can what see show find go get me does mean am are with from at be'.split(' '));
 const CHEV = '<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg>';
 const row = (r) => `<button class="lrow" data-ez="${r.k}"><div><b>${esc(r.t)}</b><span${r.ok === false ? ' class="ez-no"' : ''}>${esc(r.s)}</span></div>${CHEV}</button>`;
 let state = null, open = null;
@@ -92,6 +92,7 @@ export function renderMenu(root, s, onOpen) {
   if (!root.querySelector('#menu-q')) {
     root.innerHTML = '<h2 class="ez-t">Menu</h2><label class="ez-find"><span class="ez-vh">Find something</span><input id="menu-q" type="search" placeholder="Find something" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></label><div id="menu-l"></div>';
     root.querySelector('#menu-q').addEventListener('input', () => draw(root));
+    root.querySelector('#menu-q').addEventListener('keydown', (e) => { if (e.key !== 'Enter') return; e.preventDefault(); e.target.blur(); const b = e.target.value.trim() && root.querySelector('#menu-l [data-ez]'); if (b) open(b.dataset.ez); });      // (the keyboard's Search key: the first one)
     root.addEventListener('click', (e) => { const b = e.target.closest('[data-ez]'); if (b) open(b.dataset.ez); });
   }
   draw(root);

@@ -29,7 +29,8 @@
   /* The iPhone Duo keeps its camera, clock and battery in a strip on one side (84 px right, 0 on top): what's read or tapped stays out of
      it. --xl / --xr: how far the strip reaches into the 760 px column; --el / --er: the column's margins, 20 px on every other phone. */
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); --gut: max(0px, (100vw - 760px) / 2);
-  --xl: max(0px, var(--safe-l) - var(--gut)); --xr: max(0px, var(--safe-r) - var(--gut)); --el: max(20px, var(--xl)); --er: max(20px, var(--xr));
+  --sl: min(var(--safe-l), max(0px, (var(--safe-l) - 64px) * 99)); --sr: min(var(--safe-r), max(0px, (var(--safe-r) - 64px) * 99));      /* the strip: 84 there, 0 on a phone held sideways (up to 62 for its camera) */
+  --xl: max(0px, var(--sl) - var(--gut)); --xr: max(0px, var(--sr) - var(--gut)); --el: max(20px, var(--xl)); --er: max(20px, var(--xr));
   color-scheme: dark;
 }
 [hidden] { display: none !important; }
@@ -166,7 +167,7 @@ svg.profile { display: block; }
 .dev-need { display: grid; gap: 8px; margin-bottom: 12px; }
 
 /* Ride screen */
-.ride { position: fixed; inset: 0; z-index: 30; background: var(--bg); display: flex; flex-direction: column; padding: var(--safe-t) var(--safe-r) 0 var(--safe-l); }
+.ride { position: fixed; inset: 0; z-index: 30; background: var(--bg); display: flex; flex-direction: column; padding: var(--safe-t) var(--sr) 0 var(--sl); }
 .ride-top { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 8px; min-height: 56px; padding: 0 12px 0 8px; }
 .ride-title { text-align: center; font-weight: 600; min-width: 0; }
 .ride-title .sub { color: var(--mute); font-weight: 500; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -670,7 +671,7 @@ summary.fc-title { min-height: 48px; }
 .td-feel em { font-style: normal; opacity: .75; }
 
 /* Finish overview (✓ save & upload / 🗑 discard) after a ride or run */
-.finish { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; padding: calc(var(--safe-t) + 26px) max(20px, var(--safe-r)) calc(var(--safe-b) + 20px) max(20px, var(--safe-l)); }
+.finish { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; padding: calc(var(--safe-t) + 26px) max(20px, var(--sr)) calc(var(--safe-b) + 20px) max(20px, var(--sl)); }
 .finish > * { max-width: 460px; margin-left: auto; margin-right: auto; }
 .finish h2 { margin-top: 0; margin-bottom: 10px; font: 600 60px/0.9 var(--num); }
 .finish .sub { color: var(--soft); font-size: 16px; padding-right: 150px; margin-bottom: 58px; }
@@ -1084,7 +1085,7 @@ i.r-easy, i.r-good, i.r-hard, i.r-fail, i.r-max, i.r-right, i.r-xeasy { font-sty
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 /* The wolf beside the title of every other screen. */
 /* Drawn over the screen with `lighten`: words stay as bright as they are, lines and dark panels no longer cut through him. */
-.wolf { position: absolute; z-index: 2; top: calc(-22px + var(--safe-t)); right: calc(var(--safe-r) - 8px); width: 252px; height: auto; pointer-events: none; mix-blend-mode: lighten; }
+.wolf { position: absolute; z-index: 2; top: calc(-22px + var(--safe-t)); right: calc(var(--sr) - 8px); width: 252px; height: auto; pointer-events: none; mix-blend-mode: lighten; }
 #app { position: relative; overflow-x: clip; }
 main { position: relative; z-index: 1; }
 .ride { overflow: hidden; }
@@ -1187,3 +1188,5 @@ a.btn { color: inherit; text-decoration: none; }
 #menu-l > h3:first-child { margin-top: 44px; }
 /* A wide window (the Duo opened up): the whole of his face, fading out on both sides */
 @media (min-width: 800px) { .own .th { --h: 320px; } .own .th > img { left: 0; width: 68%; object-position: 50% 24%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 76%, transparent); mask-image: linear-gradient(90deg, transparent, #000 16%, #000 76%, transparent); } }
+.own-wait .tabs, .own-wait .gear, .own-wait .where-b, .own-wait #home { visibility: hidden; }      /* (until js/easy.js has put its own tabs on) */
+.own p.own-only { display: block; }

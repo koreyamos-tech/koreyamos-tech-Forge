@@ -89,7 +89,7 @@ const plain2 = (t) => String(t || '').replace(/ · /g, ', ');
 // What a schedule change just moved (P.compensate's new notes), for the toast.
 function moved(seen) {
   const n = (C.plan().comp?.log || []).filter((x) => /^New schedule: /.test(x.text) && !seen.has(x.text)).map((x) => x.text.replace(/^New schedule: /, ''));
-  return n.length ? `. ${n[0]}${n.length > 1 ? ` (+${n.length - 1} more under Plan)` : ''}` : '';
+  return n.length ? `. ${n[0]}${n.length > 1 ? ` (+${n.length - 1} more under ${C.cardio?.() ? 'Week' : 'Plan'})` : ''}` : '';
 }
 
 // What the plan changed by itself for missed sessions (P.compensate), the last week of it.

@@ -14,6 +14,7 @@
 <link rel="preload" href="fonts/sofia-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/sofia-sans-extra-condensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
+<script>try { if (localStorage.getItem('forge.own')) document.documentElement.classList.add('own-wait'); } catch (e) {}</script>
 </head>
 <body>
 <div id="app">
@@ -157,7 +158,7 @@
       </div>
       <div class="card" id="tonal-conn">
         <h3>Tonal connection</h3>
-        <p class="help-p">Forge reads Tonal through your private relay, which keeps your Tonal login off this public site.</p>
+        <p class="help-p off-own">Forge reads Tonal through your private relay, which keeps your Tonal login off this public site.</p><p class="help-p own-only">Type in the address and the key from the computer, once. Tonal, Strava and Apple Health all use this link, and it’s only yours.</p>
         <form id="relay-form" class="form inner" onsubmit="return false">
           <label class="stack">Relay address<input name="relayUrl" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://forge-relay.yourname.workers.dev"></label>
           <label class="stack">Relay key<input name="relayKey" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="the APP_KEY phrase"></label>

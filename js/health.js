@@ -346,8 +346,8 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   top.querySelector('.hh-range').onclick = (e) => { const b = e.target.closest('[data-d]'); if (b) onRange(+b.dataset.d); };
 
   if (!relay) {
-    root.append(el('div', { class: 'card' }, [el('h3', { text: 'Apple Health' }), el('p', { class: 'help-p', text: 'Connect your relay in Settings first (Tonal connection). Apple Health data travels through the same private relay.' }),
-      el('div', { class: 'btnrow' }, [el('button', { class: 'btn primary', 'data-act': 'setup', text: 'Open Settings' })])]));
+    root.append(el('div', { class: 'card' }, [el('h3', { text: 'Apple Health' }), el('p', { class: 'help-p', text: own ? 'Connect Tonal first. Your sleep and heart rate use the same private link.' : 'Connect your relay in Settings first (Tonal connection). Apple Health data travels through the same private relay.' }),
+      el('div', { class: 'btnrow' }, [el('button', { class: 'btn primary', 'data-act': 'setup', text: own ? 'Connect Tonal' : 'Open Settings' })])]));
     root.querySelector('[data-act=setup]').onclick = onSetup;
     return;
   }
@@ -358,9 +358,8 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   // Readiness summary
   const r = data?.readiness;
   const head = el('div', { class: 'card ready hh-ready' });
-  if (r?.none && own?.late) {      // (nothing from last night: what to do about it, and the last score there was)
-    const [what, ...how] = own.late.split('. ');
-    head.append(el('div', { class: 'r-reasons' }, [el('b', { text: `${what}.` }), el('div', { text: `${how.join('. ')}.` })]));
+  if ((r?.none || r?.manual) && own?.late) {      // (nothing from last night: what to do about it, and the last score there was)
+    head.append(el('div', { class: 'r-reasons' }, [el('b', { text: `${own.late.what}.` }), el('div', { text: `${own.late.how}.` })]));
   } else if (r) {
     const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
     head.append(

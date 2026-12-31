@@ -1059,7 +1059,7 @@ const rideStravaHtml = (ride) => (ride.strava?.activityId ? `On Strava ✓ <a cl
   : ride.strava?.up ? 'Sent. Strava is still reading it; Forge looks again in 2 minutes.'
   : ride.strava?.refused ? `Strava wouldn’t take it: ${esc(ride.strava.refused)} <button class="chip" id="strava-ride-up">Try again</button>`
   : ui.stravaConnected ? '<button class="btn primary" id="strava-ride-up">Upload to Strava</button>'
-  : 'Connect Strava in Settings to upload rides automatically.');
+  : `Connect Strava ${EZ.on() ? 'under Menu' : 'in Settings'} to upload rides automatically.`);
 const bindRideStrava = (ride) => $('#strava-ride-up')?.addEventListener('click', () => uploadToStrava(ride));
 async function uploadToStrava(ride, auto) {
   const el = $('#strava-state'); if (el) el.innerHTML = 'Uploading to Strava…';
@@ -1488,6 +1488,7 @@ $('#relay-show').onclick = () => {
 // All strength, whatever it was done on. (Korey, offshore: "it's only getting tonal data when I'm doing strength offshore …
 // why is it saying tonal": the card was Tonal's alone — "0 sessions, legs 100% fresh" the morning after a leg day.)
 function renderTonal(err) {
+  redrawMenu();
   if (ui.view === 'body') try { renderBodyTop(); } catch (e) { console.warn(e); }
   try { renderToday(); } catch (e) { console.warn(e); }      // a Tonal session that just arrived ticks off today's
   try { strengthCard(err); } catch (e) { console.warn('strength card', e); }      // (never in the way of the daily plan check)
@@ -1561,13 +1562,13 @@ function renderReady(err) {
   const card = $('#ready-card');
   if (!card) return;
   const d = tonal.cachedReadiness();
-  const r = d && d.readiness;
+  const r = d && d.readiness; card.classList.remove('old');
+  if (EZ.on() && d && !d.days?.length && !err && settings.relayUrl) { card.hidden = false; card.innerHTML = readyHtml(null, 'No score yet', 'Tap to connect Apple Health'); return; }
   if (!settings.relayUrl || (!r && !err)) { card.hidden = true; return; }
   card.hidden = false;
   scheduleGate();
   if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', /failed to fetch|load failed|networkerror/i.test(String(err)) ? 'No connection right now. It loads by itself once you’re online.' : String(err)); return; }
-  if (EZ.on() && r.none && !err) { const l = EZ.lastScore(d.days), late = l && P.dayNum(P.iso()) - P.dayNum(l.date) <= 4, was = l && P.parse(l.date).toLocaleDateString([], { weekday: 'long' }); card.innerHTML = readyHtml(late ? l.score : null, late ? `${was}’s score` : 'No score yet', d.days?.length ? 'Last night isn’t in yet. Tap to fix' : 'Tap to connect Apple Health'); card.classList.add('old'); return; }
-  card.classList.remove('old');
+  if (EZ.on() && r.none && !err) { const l = EZ.lastScore(d.days), late = l && P.dayNum(P.iso()) - P.dayNum(l.date) <= 4, was = l && P.parse(l.date).toLocaleDateString([], { weekday: 'long' }); card.innerHTML = readyHtml(late ? l.score : null, late ? `${was}’s score` : 'No score yet', 'Last night isn’t in yet. Tap to fix'); card.classList.add('old'); return; }
   // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
   const num = r.manual ? null : r.score;
   // A short night that holds the score down comes first; then whose sleep it is.
@@ -1600,10 +1601,11 @@ function renderHealthTab(err) {
     own: EZ.on() ? { all: !!ui.healthAll, late: lateNight(), onAll: () => { ui.healthAll = !ui.healthAll; renderHealthTab(); } } : null,
     onSync: () => syncHealth(),
     onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
-    onSetup: () => { openTab('settings', nativeHealth() ? (settings.relayKey ? 'apple' : 'tonal') : null); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
+    onSetup: () => { openTab('settings', settings.relayKey ? 'apple' : 'tonal'); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
   });
 }
 function renderHealthSettings() {
+  redrawMenu();
   const box = $('#health-status'); if (!box) return;
   if (settings.relayUrl) $('#health-url').textContent = `${settings.relayUrl.replace(/\/+$/, '')}/ingest?reply=text`;
   const li = tonal.cachedReadiness()?.lastIngest;
@@ -1628,7 +1630,7 @@ function syncHealth({ quiet = false } = {}) {
   const btn = $('#health-sync');
   if (!quiet) btn.textContent = 'Syncing…';
   healthSyncing = syncAppleHealth(settings)
-    .then((b) => { ui.healthSyncErr = null; if (!quiet && !EZ.on()) toast(b.message || 'Apple Health synced'); refreshDay(); return loadReadiness().then(() => { if (!quiet && EZ.on()) toast(lateNight() || 'Synced. Last night is in'); }); })
+    .then((b) => { ui.healthSyncErr = null; if (!quiet && !EZ.on()) toast(b.message || 'Apple Health synced'); refreshDay(); return loadReadiness().then(() => { if (!quiet && EZ.on()) { const l = lateNight(); toast(l ? `${l.what}. ${l.how}` : nightIn() ? 'Synced. Last night is in' : 'Synced'); } }); })
     .catch((e) => { ui.healthSyncErr = e.message; if (!quiet) toast(`Apple Health: ${e.message}`); renderHealthSettings(); })
     .finally(() => { healthSyncing = null; setupNativeHealthCard(); });
   return healthSyncing;
@@ -1901,7 +1903,7 @@ async function pushToStrava(opts = {}) {
   const manual = !!opts.manual;
   if (!ui.stravaConnected || !navigator.onLine) {
     if (manual) toast(!navigator.onLine ? 'No internet connection — Strava will get it when you send again online.'
-      : ui.stravaConnected === undefined ? 'Couldn’t reach Strava to check the connection — try again in a moment.' : 'Connect Strava in Settings first.');
+      : ui.stravaConnected === undefined ? 'Couldn’t reach Strava to check the connection — try again in a moment.' : `Connect Strava ${EZ.on() ? 'under Menu' : 'in Settings'} first.`);
     renderStravaSend(); return null;
   }
   if (stravaBusy) {
@@ -2117,7 +2119,7 @@ function stravaRowInner(key) {
   if (key.gym && gym.sessionById(key.gym)?.stravaUp) return 'Sent. Strava is still reading it; Forge looks again in 2 minutes.';
   const why = stravaWhyNot(key); if (why) return esc(why);
   if (ui.stravaConnected === undefined) return 'Checking the Strava connection…';
-  if (!ui.stravaConnected) return 'Connect Strava in Settings to send it.';
+  if (!ui.stravaConnected) return `Connect Strava ${EZ.on() ? 'under Menu' : 'in Settings'} to send it.`;
   if (key.run != null && !ui.stravaRuns) return 'Watch runs go to Strava once the relay has its update (Cloudflare → forge-relay).';
   if (key.swim != null && !ui.stravaRuns) return 'Swims go to Strava once the relay has its update (Cloudflare → forge-relay).';
   const k = JSON.stringify(key).replace(/"/g, '&quot;'), now = Date.now();
@@ -2236,10 +2238,10 @@ function renderStravaNote() {
 // ---------------------------------------------------------------- Strava settings
 async function renderStrava() {
   const box = $('#strava-box'); if (!box) return;
-  if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
+  if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = EZ.on() ? '<p class="help-p">Connect Tonal first. Strava uses the same link.</p>' : '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
-  try { st = await strava.status(settings); ui.stravaErr = ''; } catch (e) { ui.stravaErr = /keys not set/.test(e.message) ? 'Not set up on your server yet' : 'Didn’t answer just now'; box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? EZ.on() ? 'Strava isn’t set up on your server yet.' : 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
-  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams;
+  try { st = await strava.status(settings); ui.stravaErr = ''; } catch (e) { ui.stravaErr = /keys not set/.test(e.message) ? 'Not set up on your server yet' : 'Didn’t answer just now'; box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? EZ.on() ? 'Strava isn’t set up on your server yet.' : 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; redrawMenu(); return; }
+  ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams; redrawMenu();
   box.innerHTML = st.connected
     ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ${EZ.on() ? ' ✓ Your classes and outside workouts come in by themselves.' : ' ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.'}</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
@@ -3783,8 +3785,8 @@ function strainSheet() {
     ${(() => { const f = ui.fill = strainFill(); return f ? `<div class="today sx-fill"><h3>${f.opts.length ? 'Fill the rest of your target' : 'Under target today'}</h3><p class="fine">${fillLine(f)}</p>${fillBody(f)}</div>` : ''; })()}
     ${day.rows.length ? `<div class="sx-rows">${day.rows.map((r) => `<div class="sx-row${r.extra ? ' sx-extra' : ''}"><div class="sx-n"><b>${esc(r.name)}</b><span class="meta">${r.extra ? '' : `${fmtDur(r.secs || 0)} · `}${esc(r.how)}</span></div><span class="sx-add">+${r.adds.toFixed(1)}</span>
       ${!r.feel && (r.secs || 0) >= 300 ? `<div class="sx-ask"><span class="fine">How hard was it? It changes the strain.</span>${feelButtons(r.key)}</div>` : ''}</div>`).join('')}</div>`
-      : '<p class="fine">No workouts yet today. Each one adds strain from its power, heart rate, weights × reps and how it felt.</p>'}
-    <p class="fine">Strain runs 0–21: today’s training load from power, heart rate, sets × weight and how it felt${x ? ', plus everyday movement and stress from Apple Health' : ''}. The target comes from today’s plan and your readiness.${x ? '' : nativeHealth() && lastHealthSync() ? '' : ' In the Forge iPhone app it also builds through the day from your active calories and stress.'}</p>
+      : '<p class="fine">No workouts yet today. Each one adds strain from its ' + (EZ.on() ? '' : 'power, ') + 'heart rate, weights × reps and how it felt.</p>'}
+    <p class="fine">Strain runs 0–21: ${EZ.on() ? 'what today’s workouts took out of you, from heart rate, weights and how they felt' : 'today’s training load from power, heart rate, sets × weight and how it felt'}${x ? ', plus everyday movement and stress from Apple Health' : ''}. The target comes from today’s plan and your readiness.${x ? '' : nativeHealth() && lastHealthSync() ? '' : ' In the Forge iPhone app it also builds through the day from your active calories and stress.'}</p>
     <div class="btnrow"><button class="btn ghost" data-close>Done</button></div></div>`, (b) => {
     bindFeel(b);
     b.querySelector('[data-go-health]')?.addEventListener('click', () => { closeSheet(); openTab('health'); });
@@ -4486,7 +4488,8 @@ function raceTabLabel() { P.setFit(fitMode()); ownLook(); $$('[data-race]').forE
 // hitch is entered). And Strava: rows and Peloton classes come in only for them (Korey: "Ignore all Peloton workouts").
 function ownLook() {
   const m = MX.mixNow(), on = !!m, two = !on || !!gym.planState().hitches?.length || settings.location === 'hitch';
-  P.setOwn(on); document.body.classList.toggle('own', on); if (EZ.dress(on)) queueMicrotask(markTabs); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
+  P.setOwn(on); document.body.classList.toggle('own', on); document.documentElement.classList.remove('own-wait'); try { if (on) localStorage.setItem('forge.own', '1'); else localStorage.removeItem('forge.own'); } catch (e) {}
+  if (EZ.dress(on)) queueMicrotask(() => { if (!on && ui.view === 'menu') openTab('train'); else markTabs(); }); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
   if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row'), max: on ? settings.maxHr || 180 : 0 }) && settings.relayUrl) loadStrava(true);
 }
 // Leaving it: what the lifting is for and the highest heart rate go back to what they were.
@@ -4907,7 +4910,7 @@ function renderToday() {
   const noCardio = !raceDay && !nogo && !P.isNoGo(pl, P.iso(), settings.location) && runWeek(pl) && !planned.some(({ item }) => CARD(item.kind)) && !extra.some((a) => CARD(a.kind));
   const skip = nogo && P.skipped(pl, P.iso());
   const sug = skip ? [] : nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
-  if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under Plan.';
+  if (!nogo && !raceDay && !slots.length && !sug.length) note = 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under ' + (EZ.on() ? 'Do something else.' : 'Plan.');
   else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
@@ -5315,7 +5318,7 @@ function runCompensate() {
   gym.setPlan(r.plan, false);
   if (r.notes.length) {
     const moved = r.notes.filter(P.isChange);
-    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more under Plan)` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go, see Plan`);
+    toast(moved.length ? `${/^(New schedule|Plan fixed)/.test(moved[0]) ? '' : 'Plan adjusted: '}${moved[0]}${moved.length > 1 ? ` (+${moved.length - 1} more under ${EZ.on() ? 'Week' : 'Plan'})` : ''}` : `${r.notes.length} missed session${r.notes.length > 1 ? 's' : ''} let go${EZ.on() ? '. Nothing to catch up on' : ', see Plan'}`);
     renderToday(); renderCalendarTab();
   }
 }
@@ -5506,7 +5509,7 @@ function renderBody() {
   else if (!tc) {
     msg.hidden = false;
     msg.innerHTML = !settings.relayUrl || !settings.relayKey
-      ? 'This browser doesn’t have your Tonal connection yet. <button class="chip" id="body-go-settings">Open Settings</button>'
+      ? (EZ.on() ? 'Connect Tonal to see your muscles. <button class="chip" id="body-go-settings">Connect</button>' : 'This browser doesn’t have your Tonal connection yet. <button class="chip" id="body-go-settings">Open Settings</button>')
       : (ui.bodyTonalErr ? `Couldn’t reach Tonal: ${ui.bodyTonalErr}` : 'Loading your Tonal data…');
     $('#body-go-settings')?.addEventListener('click', () => openTab('settings', 'tonal'));
   }
@@ -5611,26 +5614,26 @@ function openTab(v, part) {
   if (v === 'settings') { renderOffline(); renderStravaNote(); renderStravaSend(); }
 }
 // ---------------------------------------------------------------- a week of one's own: the menu and Today's own rows (js/easy.js)
-// What's missing from the watch: '' when last night is in (or it's too early to tell).
+// What's missing from the watch and what to do about it; null when nothing is.
 function lateNight() {
-  const d = tonal.cachedReadiness(); if (!d?.days?.length || !d.readiness?.none) return '';
-  const l = EZ.lastNight(d.days); if (!l) return '';
-  const n = P.dayNum(P.iso()) - P.dayNum(l), day = n > 6 ? P.parse(l).toLocaleDateString([], { month: 'short', day: 'numeric' }) : n === 1 ? 'yesterday' : P.parse(l).toLocaleDateString([], { weekday: 'long' });
-  return `Nothing from your watch since ${day}. Open your watch’s app (Garmin Connect), let it finish syncing, then tap Sync here`;
+  const d = tonal.cachedReadiness(), r = d?.readiness, l = EZ.lastNight(d?.days); if (!l || l >= P.iso() || !(r?.none || r?.manual || r?.pending)) return null;      // (his own Easy / Normal / Hard pick doesn't bring the night in)
+  const n = P.dayNum(P.iso()) - P.dayNum(l), day = n > 6 ? P.parse(l).toLocaleDateString([], { month: 'short', day: 'numeric' }) : P.parse(l).toLocaleDateString([], { weekday: 'long' });
+  return { what: n === 1 ? 'Last night isn’t in yet' : `Nothing from your watch since ${day}`, how: 'Open your watch’s app (Garmin Connect, for example), let it finish syncing, then tap Sync here' };
 }
+const nightIn = () => (tonal.cachedReadiness()?.days || []).some((x) => x.date === P.iso() && (x.sleep != null || x.rhr != null));
 function connections() {
-  const on = !!(settings.relayUrl && settings.relayKey), d = tonal.cachedReadiness(), n = d?.days?.length && EZ.lastNight(d.days), first = 'Connect your server first';
+  const on = !!(settings.relayUrl && settings.relayKey), d = tonal.cachedReadiness(), n = d?.days?.length && EZ.lastNight(d.days), first = 'Connect Tonal first';
   return {
     tonal: !on ? { ok: false, say: 'Not connected yet' } : ui.tonalErr ? { ok: false, say: 'Didn’t answer just now' } : tonal.cached() ? { ok: true, say: 'Connected' } : { say: 'Checking' },
     strava: !on ? { ok: false, say: first } : ui.stravaConnected ? { ok: true, say: 'Connected' } : ui.stravaErr ? { ok: false, say: ui.stravaErr } : ui.stravaConnected === false ? { ok: false, say: 'Not connected yet' } : { say: 'Checking' },
-    apple: !on ? { ok: false, say: first } : !n ? { ok: false, say: nativeHealth() || d?.lastIngest ? 'Not connected yet' : 'Connect it in the iPhone app' } : d.readiness?.none ? { ok: false, say: lateNight().split('. ')[0] || 'Last night isn’t in yet' } : { ok: true, say: 'Connected' },
+    apple: !on ? { ok: false, say: first } : !n ? { ok: false, say: nativeHealth() || d?.lastIngest ? 'Not connected yet' : 'Connect it in the iPhone app' } : d.readiness?.none || d.readiness?.manual ? { ok: false, say: lateNight()?.what || 'Last night isn’t in yet' } : { ok: true, say: 'Connected' },
   };
 }
 function renderMenuTab() {
   if (!EZ.on()) { openTab('train'); return; }
   const m = MX.mixNow(); EZ.renderMenu($('#menu'), { tonal: homeTonal(), peloton: !!m?.peloton, conn: connections() }, openEasy);
 }
-const redrawMenu = () => { if (EZ.on() && ui.view === 'menu') renderMenuTab(); };
+function redrawMenu() { if (ui.view === 'menu' && EZ.on()) renderMenuTab(); }      // (what each connection does, as its answer comes in)
 function openEasy(k) {
   const hist = (v) => { openTab('history'); $(`#hist-seg [data-v=${v}]`).click(); };
   ({ add: () => openAdd(P.iso(), calCtx), lift: () => openTab('lift'), classes: () => MX.saveClassSheet(), setup: () => MX.setupSheet(), week: () => openTab('calendar'), health: () => openTab('health'), body: () => openTab('body'),
@@ -5638,7 +5641,7 @@ function openEasy(k) {
     words: () => sheet(EZ.wordsHtml()) }[k] || (() => openTab('settings', k)))();
 }
 function ownToday(todo) {
-  const c = connections(), next = c.tonal.ok === false && !settings.relayKey ? ['tonal', 'Connect Tonal and your server'] : c.apple.ok === false && nativeHealth() && !EZ.lastNight(tonal.cachedReadiness()?.days) ? ['apple', 'Connect Apple Health for your readiness score'] : ui.stravaConnected === false && !ui.stravaErr ? ['strava', 'Connect Strava so your workouts come in'] : null;
+  const c = connections(), next = c.tonal.ok === false && !settings.relayKey ? ['tonal', 'Connect Tonal'] : c.apple.ok === false && nativeHealth() && !EZ.lastNight(tonal.cachedReadiness()?.days) ? ['apple', 'Connect Apple Health for your readiness score'] : ui.stravaConnected === false && !ui.stravaErr ? ['strava', 'Connect Strava so your workouts come in'] : null;
   $('#ez-skip').hidden = !todo; $('#ez-setup').hidden = !next; if (next) { $('#ez-setup-s').textContent = next[1]; $('#ez-setup').onclick = () => openTab('settings', next[0]); }
   const pl = gym.planState(), mon = [P.mondayOf(P.iso()), pl.since || ''].sort().at(-1), sun = P.addDays(P.mondayOf(P.iso()), 6), done = doneByDate(mon, P.iso()), its = P.itemsIn(pl, mon, sun, settings.location).filter((x) => !x.fill); let n = 0;
   for (let d = mon; d <= P.iso(); d = P.addDays(d, 1)) n += P.matchDay(its.filter((x) => x.date === d), done[d] || []).planned.filter((x) => x.act).length;
@@ -5760,8 +5763,9 @@ loadTonal();
 loadToday();
 renderStrava().then(() => loadStrava());
 if (/strava=connected/.test(location.search) || location.hash === '#settings') {
-  if (/strava=connected/.test(location.search)) { toast('Strava connected ✓'); window.history.replaceState(null, '', location.pathname); }
-  openTab('settings');
+  const part = /strava=connected/.test(location.search) ? 'strava' : null;
+  if (part) { toast('Strava connected ✓'); window.history.replaceState(null, '', location.pathname); }
+  openTab('settings', part);
 }
 async function pullSync() {
   const r = await sync.pull(settings, history);
