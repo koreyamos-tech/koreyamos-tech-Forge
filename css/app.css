@@ -1144,3 +1144,40 @@ a.btn { color: inherit; text-decoration: none; }
 .eff-class { display: block; text-decoration: none; color: inherit; }
 .cl-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .cl-row .meta { display: block; }
+
+/* ---------------------------------------------------------------- someone's own week (js/easy.js): five named tabs, a menu, today first */
+.own-only { display: none; }
+.own .own-only:not([hidden]) { display: grid; } .own #ez-week-box.own-only { display: block; } .own .back.own-only { display: flex; }
+.own .gear, .own #focus, .own .home-more > [data-add-strength], .own #settings label:has([name=simulate]) { display: none; }
+.own .top { padding-right: 20px; }
+.own .tabs { grid-template-columns: repeat(5, 1fr); padding: 0 6px var(--safe-b); }
+.own .tabs button:not(.tab-hidden) { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 62px; font-size: 14px; }
+.own .tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.own .subnav h2, .ez-t { margin: 0; font: 600 46px/1.15 var(--num); text-shadow: 0 0 10px var(--bg), 0 1px 4px var(--bg); }
+.own .subnav .back { margin: 0; }
+.own #view-health .subnav, .own #view-body .subnav { gap: 0 20px; } .own #view-health .subnav button, .own #view-body .subnav button { font-size: 34px; } .own #view-health .subnav button.on, .own #view-body .subnav button.on { font-size: 40px; }
+.own .home-more { margin-top: 14px; }
+/* Today: him and the score on top, then what to do, all on the first screen */
+.own #home:not([hidden]) { display: flex; flex-direction: column; }
+.own #today { order: 1; } .own #today-go { order: 2; } .own #rate-card { order: 3; } .own #ez-week-box { order: 4; } .own #strain-card { order: 5; } .own #strain-fill { order: 6; } .own .home-more { order: 7; }
+.own .th { --h: clamp(262px, 33vh, 310px); }
+.own .th > img { object-position: 50% 26%; }
+.own .th-ready b { font-size: 88px; } .own .th-ready.old b { color: var(--soft); }
+.own .th-ready { top: calc(14px + var(--up)); width: 150px; }
+.ez-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 14px 0 0; border-top: 1px solid var(--line); } .ez-h b { font-size: 18px; } .ez-h span { font-size: 15px; color: var(--mute); }
+.own .th-week { position: static; display: block; width: 100%; padding: 4px 0 12px; } .own .th-week .week { transform: none; }
+.ez-g .lrow:first-child { border-top: 1px solid var(--line); } .ez-g .lrow:last-child { border-bottom: 1px solid var(--line); }
+.ez-g .lrow { min-height: 64px; }
+#menu h3 { margin: 26px 0 8px; font-size: 16px; font-weight: 400; color: var(--mute); }
+.ez-no { color: var(--warn) !important; }
+.ez-find { display: block; margin: 14px 0 0; } .ez-find input { width: 100%; min-height: 52px; padding: 0 14px; font-size: 18px; color: var(--text); background: var(--card2, #0d1112); border: 1px solid var(--line); border-radius: 0; -webkit-appearance: none; appearance: none; }
+.ez-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ez-none, .ez-say { font-size: 16px; color: var(--mute); margin: 16px 0; } .ez-find + #menu-l > .ez-g { margin-top: 18px; }
+.ez-w { padding: 12px 0; border-top: 1px solid var(--line); } .ez-w b { font-size: 18px; } .ez-w p { margin: 4px 0 0; font-size: 16px; color: var(--soft); line-height: 1.4; }
+.own #lift-back { margin: 0 0 2px; font-size: 16px; color: var(--mute); }
+#view-settings[data-only=me] > :not(.back, #settings, #save-settings), #view-settings[data-only=tonal] > :not(.back, #tonal-conn), #view-settings[data-only=strava] > :not(.back, #strava-conn), #view-settings[data-only=apple] > :not(.back, #health-setup), #view-settings[data-only=data] > :not(.back, #data-card) { display: none; }
+#view-settings[data-only] .card > h3:first-child { display: none; }
+.own .cal-own, .own .cal-own + .ez-say, .own .ez-find { margin-right: 112px; }      /* (beside him, never over him) */
+.own #view-calendar .subnav, #menu .ez-t { margin-top: 6px; } .own #view-calendar .subnav { margin-bottom: 6px; }
+.own .cal-own .lrow { border-top: 0; border-bottom: 0; min-height: 56px; } .own .cal-own + .ez-say { margin-top: 6px; }
+#menu-l > h3:first-child { margin-top: 44px; }

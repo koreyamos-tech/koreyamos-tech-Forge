@@ -40,10 +40,14 @@
         <div id="focus" class="goal-bar" role="button" tabindex="0" aria-label="Your goal, open the plan toward it" hidden></div>
         <div id="today" class="today" hidden></div>
         <button id="today-go" class="go" hidden></button>
+        <div id="ez-week-box" class="own-only"><div class="ez-h"><b>This week</b><span id="ez-done"></span></div><div id="ez-week"></div></div>
         <div id="strain-card" class="climb" role="button" tabindex="0" aria-label="Strain today, details" hidden></div>
         <div id="strain-fill" class="today strain-fill" hidden></div>
         <div id="rate-card" class="card fb-card" hidden></div>
         <div class="home-more">
+          <button class="lrow own-only" id="ez-setup" hidden><div><b>Finish setting up</b><span id="ez-setup-s"></span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
+          <button class="lrow own-only" id="ez-add"><div><b>Do something else</b><span>Add a run, a ride or a strength workout</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
+          <button class="lrow own-only" id="ez-skip" hidden><div><b>Can’t train today?</b><span>Skip it and Forge fits it in on a free day</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
           <button class="lrow" data-go="run"><div><b>Run something else</b><span>Treadmill, outdoor or a free run</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
           <button class="lrow" data-open-lib="bike"><div><b>Ride something else</b><span>Ride library, cycling levels, connections</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
           <button class="lrow" data-add-strength><div><b>Add a strength session</b><span>Pick a day, gym or Tonal, focus and length</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button>
@@ -59,6 +63,7 @@
           <div class="chips" id="lens"></div>
           <div id="list" class="list"></div>
         </div>
+        <div class="back own-only" id="lift-back"><button data-go="menu" aria-label="Back to Menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5 6 10l6.5 6.5"/></svg></button><span>Menu</span></div>
         <div id="gym-panel" class="gym-panel" hidden></div>
       </div>
     </section>
@@ -122,6 +127,8 @@
       <div id="progress" hidden></div>
     </section>
 
+    <section id="view-menu" class="view"><div id="menu"></div></section>
+
     <section id="view-settings" class="view">
       <div class="back"><button data-go="back" aria-label="Back"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5 6 10l6.5 6.5"/></svg></button><h2>Settings</h2></div>
       <form id="settings" class="form" onsubmit="return false">
@@ -144,11 +151,11 @@
         <div id="offline-box"><p class="help-p">Checking…</p></div>
         <div class="btnrow"><button class="btn primary" id="offline-save">Download everything for offshore</button></div>
       </div>
-      <div class="card">
+      <div class="card" id="strava-conn">
         <h3>Strava</h3>
         <div id="strava-box"><p class="help-p">Checking…</p></div>
       </div>
-      <div class="card">
+      <div class="card" id="tonal-conn">
         <h3>Tonal connection</h3>
         <p class="help-p">Forge reads Tonal through your private relay, which keeps your Tonal login off this public site.</p>
         <form id="relay-form" class="form inner" onsubmit="return false">
@@ -215,7 +222,7 @@
         <p id="bluefy-tip">Safari can’t talk to Bluetooth trainers. Install the free <b>Bluefy</b> browser from the App Store and open this page in it for workouts. Settings and history are kept per browser, so set your FTP in Bluefy too.</p>
         <p><b>KICKR:</b> close Zwift/TrainerRoad first — the trainer only accepts one controller. <b>BikeErg:</b> wake the PM5, then tap Connect. <b>Stryd:</b> if your watch is paired to it over Bluetooth, the pod may not show up; pause the watch connection for treadmill runs.</p>
       </div>
-      <div class="card">
+      <div class="card" id="data-card">
         <h3>Your data</h3>
         <div class="btnrow">
           <button class="btn ghost" id="export-data">Export backup</button>

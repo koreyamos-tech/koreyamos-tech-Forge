@@ -32,7 +32,8 @@ import * as RCP from './runcp.js';
 import * as RPC from './racepace.js';
 import * as AH from './ahead.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-import { renderCalendar, setupSheet, noGoWhy, undoSkip } from './calendar.js';
+import { renderCalendar, setupSheet, noGoWhy, undoSkip, skipDay, openAdd } from './calendar.js';
+import * as EZ from './easy.js';
 import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
 import * as PGM from './progress.js';
@@ -1387,11 +1388,11 @@ function renderHistory() {
   const wk = H.weekSummary(wkDays.flatMap((d) => d.rows.map((r) => ({ sport: r.sport, secs: r.secs, load: r.load, planned: !!r.item }))), wkDays.reduce((t, d) => t + d.due, 0));
   const dC = Math.round((D.ctl - D.ctl7) * 10) / 10;
   const form = PGM.formWord(D.tsb);
-  const weekCard = `<div class="card hist-week"><div class="hw-top"><b>This week</b><span class="meta">${D.race.short} training</span></div>
+  const own = EZ.on(), weekCard = `<div class="card hist-week"><div class="hw-top"><b>This week</b><span class="meta">${own ? '' : `${D.race.short} training`}</span></div>
     <div class="hw-stats"><div><b>${wk.done}/${wk.planned}</b><span>planned done${wk.sessions > wk.done ? ` · +${wk.sessions - wk.done} extra` : ''}</span></div>
     <div><b>${(wk.secs / 3600).toFixed(1)} h</b><span>${wk.sessions} workout${wk.sessions === 1 ? '' : 's'}</span></div>
-    <div><b>${wk.load}</b><span>training load</span></div></div>
-    <p class="fine">Fitness ${Math.round(D.ctl)} — ${dC >= 0 ? `up ${dC}` : `down ${-dC}`} in 7 days. ${esc(form.text)}.</p></div>`;
+    ${own ? '' : `<div><b>${wk.load}</b><span>training load</span></div>`}</div>
+    ${own ? '' : `<p class="fine">Fitness ${Math.round(D.ctl)} — ${dC >= 0 ? `up ${dC}` : `down ${-dC}`} in 7 days. ${esc(form.text)}.</p>`}</div>`;
   const dayHead = (d) => { const t = P.iso(); const y = P.addDays(t, -1); return d === t ? 'Today' : d === y ? 'Yesterday' : new Date(d + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
   const card = (r) => {
     const hx = ui.histRows.push(r) - 1;
@@ -1401,7 +1402,7 @@ function renderHistory() {
     const stats = (r.stats = (h ? histStats(h) : `Tonal · ${esc(r.a.meta)}`) + (I.aka && I.aka !== I.name ? ` · “${esc(I.aka)}”` : ''));
     const plan = r.item && standIn(r.a, r.item) ? `<div class="h-plan extra">Instead of: ${esc(P.sessionName(r.item))}</div>`
       : r.item ? `<div class="h-plan ok">✓ Planned: ${esc(P.sessionName(r.item))}${I.fromPlan ? ' <span class="h-from">· name and description from your plan</span>' : ''}</div>` : '<div class="h-plan extra">Extra session</div>';
-    const gain = r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · ${r.rpe ? `effort ${r.rpe}` : `felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}`}` : ''}</div>` : '';
+    const gain = own ? (r.rpe ? `<div class="h-gain">Effort ${r.rpe} of 10</div>` : '') : r.load ? `<div class="h-gain">Load ${Math.round(r.load)} · fitness +${r.gain.fitness}${r.feel ? ` · ${r.rpe ? `effort ${r.rpe}` : `felt ${esc((FEEL_LABEL[r.feel] || r.feel).toLowerCase())}`}` : ''}</div>` : '';
     const prs = r.prs.length ? `<div class="h-pr">★ ${r.prs.slice(0, 3).map(esc).join(' · ')}</div>` : '';
     return `<${tag} class="card hcard"${attr}><div class="row1"><b>${esc(I.name)}</b><span class="meta">${time}</span></div>
       <div class="meta">${stats}</div>${infoHtml(I)}${plan}<div class="h-eff"><b>${esc(r.effect.label)}</b> — ${esc(r.effect.why)}</div>${gain}${prs}</${tag}>`;
@@ -1457,7 +1458,7 @@ $('#save-settings').onclick = () => {
 // ---------------------------------------------------------------- Tonal
 $('#relay-save').onclick = async () => {
   const f = $('#relay-form');
-  let u = f.relayUrl.value.trim().replace(/\s+/g, '');
+  let u = f.relayUrl.value.replace(/[\s\u200B-\u200D\u2060\uFEFF\uFFFC]+/g, '');
   if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
   settings.relayUrl = u.replace(/\/+$/, ''); f.relayUrl.value = settings.relayUrl;
   // Pasted keys can carry invisible characters (zero-width spaces, BOM) that make the relay reject them.
@@ -1563,6 +1564,8 @@ function renderReady(err) {
   card.hidden = false;
   scheduleGate();
   if (!r) { card.innerHTML = readyHtml(null, 'Not loaded', /failed to fetch|load failed|networkerror/i.test(String(err)) ? 'No connection right now. It loads by itself once you’re online.' : String(err)); return; }
+  if (EZ.on() && r.none && !err) { const l = EZ.lastScore(d.days), late = l && P.dayNum(P.iso()) - P.dayNum(l.date) <= 4, was = l && P.parse(l.date).toLocaleDateString([], { weekday: 'long' }); card.innerHTML = readyHtml(late ? l.score : null, late ? `${was}’s score` : 'No score yet', d.days?.length ? 'Last night isn’t in yet. Tap to fix' : 'Tap to connect Apple Health'); card.classList.add('old'); return; }
+  card.classList.remove('old');
   // A manual Easy / Normal / Hard pick stands in for readiness with a made-up score — never show that as a number.
   const num = r.manual ? null : r.score;
   // A short night that holds the score down comes first; then whose sleep it is.
@@ -1592,9 +1595,10 @@ function renderHealthTab(err) {
     data: tonal.cachedReadiness(), activities: allActivities(), range: ui.healthRange, error: ui.healthErr,
     relay: !!(settings.relayUrl && settings.relayKey), native: nativeHealth(),
     stress: { x: dayExtras(), native: nativeHealth(), connected: !!lastHealthSync(), at: dayH?.at || null, err: ui.dayHErr || null }, strain: strainTrend(120),
+    own: EZ.on() ? { all: !!ui.healthAll, late: lateNight(), onAll: () => { ui.healthAll = !ui.healthAll; renderHealthTab(); } } : null,
     onSync: () => syncHealth(),
     onRange: (n) => { ui.healthRange = n; renderHealthTab(); },
-    onSetup: () => { openTab('settings'); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
+    onSetup: () => { openTab('settings', nativeHealth() ? (settings.relayKey ? 'apple' : 'tonal') : null); const d = $('#health-setup details'); if (d) d.open = true; $('#health-setup').scrollIntoView({ behavior: 'smooth' }); },
   });
 }
 function renderHealthSettings() {
@@ -1622,7 +1626,7 @@ function syncHealth({ quiet = false } = {}) {
   const btn = $('#health-sync');
   if (!quiet) btn.textContent = 'Syncing…';
   healthSyncing = syncAppleHealth(settings)
-    .then((b) => { ui.healthSyncErr = null; if (!quiet) toast(b.message || 'Apple Health synced'); refreshDay(); return loadReadiness(); })
+    .then((b) => { ui.healthSyncErr = null; if (!quiet && !EZ.on()) toast(b.message || 'Apple Health synced'); refreshDay(); return loadReadiness().then(() => { if (!quiet && EZ.on()) toast(lateNight() || 'Synced. Last night is in'); }); })
     .catch((e) => { ui.healthSyncErr = e.message; if (!quiet) toast(`Apple Health: ${e.message}`); renderHealthSettings(); })
     .finally(() => { healthSyncing = null; setupNativeHealthCard(); });
   return healthSyncing;
@@ -2232,14 +2236,14 @@ async function renderStrava() {
   const box = $('#strava-box'); if (!box) return;
   if (!settings.relayUrl || !settings.relayKey) { box.innerHTML = '<p class="help-p">Set up the Tonal connection (relay) first — Strava uses the same relay.</p>'; return; }
   let st;
-  try { st = await strava.status(settings); } catch (e) { box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
+  try { st = await strava.status(settings); ui.stravaErr = ''; } catch (e) { ui.stravaErr = /keys not set/.test(e.message) ? 'Not set up on your server yet' : 'Didn’t answer just now'; box.innerHTML = `<p class="help-p">${/keys not set/.test(e.message) ? EZ.on() ? 'Strava isn’t set up on your server yet.' : 'The Strava app keys aren’t in the relay yet (Cloudflare → forge-relay → Variables and Secrets).' : `Couldn’t check Strava: ${e.message}`}</p>`; return; }
   ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams;
   box.innerHTML = st.connected
-    ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.</p>
+    ? `<p class="help-p">Connected${st.athlete?.name ? ` as <b>${st.athlete.name}</b>` : ''} ${EZ.on() ? ' ✓ Your classes and outside workouts come in by themselves.' : ' ✓ — your Strava rides and runs show in History and count toward muscle fatigue and Today’s plan.'}</p>
        <label class="row inline"><input type="checkbox" id="strava-auto" ${settings.stravaAuto !== false ? 'checked' : ''}> Upload Forge rides, watch runs and gym sessions to Strava automatically</label>
        <p class="fine" id="strava-up" style="margin:4px 0 8px"></p>
        <div class="btnrow"><button class="btn primary" id="strava-send" hidden></button><button class="btn ghost" id="strava-sync">Sync now</button><button class="btn ghost" id="strava-off" style="color:var(--bad)">Disconnect</button></div>`
-    : `<p class="help-p">Pull in your Stryd runs and outdoor rides, and send Forge rides to Strava without saving files.</p>
+    : `<p class="help-p">${EZ.on() ? 'Brings in your classes and outside workouts by themselves.' : 'Pull in your Stryd runs and outdoor rides, and send Forge rides to Strava without saving files.'}</p>
        <div class="btnrow"><button class="btn primary" id="strava-on">Connect Strava</button></div>`;
   $('#strava-on')?.addEventListener('click', () => strava.connect(settings).catch((e) => toast(e.message)));
   $('#strava-off')?.addEventListener('click', async (e) => {
@@ -3646,7 +3650,8 @@ function renderStrain() {
   const ends = ui.strainEnd ?? day.strain, week = Array.from({ length: 7 }, (_, k) => P.addDays(P.mondayOf(today), k)), n = SX.tally(rec, week, today);
   const now = hit && me.seen !== today && ui.climbSeen !== today ? ' now' : '', say = me.race ? 'Race day' : me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
   el.className = `climb${hit ? ' hit' : ''}${now}`;
-  el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${say}</span><span>${me.race ? 'No target today' : `${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today`}${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
+  const plainly = EZ.on() && !me.race ? (me.rest ? say : hit ? (state === 'over' ? 'That’s plenty. Rest now' : 'You reached today’s target') : `Reach ${Math.ceil(t.lo)} and you’ve done enough today`) : '';
+  el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${plainly || say}</span><span>${plainly ? 'What today takes out of you, 0 to 21' : me.race ? 'No target today' : `${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today`}${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
     <div class="cl-g" aria-hidden="true"><img class="cl-w" src="img/${hit ? 'howl' : 'wait'}.webp" alt=""><div class="cl-c">${SX.climb(day.strain, ends, t.lo).map((c, k) => stone(5 + 34 * c.at ** 1.25, c.lit).replace('style="', `style="--k:${k};`)).join('')}</div></div>
     ${n.of ? `<div class="cl-d"><span>On target ${n.hit} of ${n.of} ${n.of === 1 ? 'day' : 'days'} this week</span><span class="cl-7" aria-hidden="true">${week.map((d) => { const k = d === today && !hit ? null : SX.dayState(rec[d]); return `<i class="${d > today || !k ? 'to' : k}"></i>`; }).join('')}</span></div>` : ''}`;
   if (now) climbSeen(el);
@@ -4479,7 +4484,7 @@ function raceTabLabel() { P.setFit(fitMode()); ownLook(); $$('[data-race]').forE
 // hitch is entered). And Strava: rows and Peloton classes come in only for them (Korey: "Ignore all Peloton workouts").
 function ownLook() {
   const m = MX.mixNow(), on = !!m, two = !on || !!gym.planState().hitches?.length || settings.location === 'hitch';
-  P.setOwn(on); document.body.classList.toggle('own', on); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
+  P.setOwn(on); document.body.classList.toggle('own', on); if (EZ.dress(on)) queueMicrotask(markTabs); $('#where-b').hidden = !two; if (!two) $('#where-seg').hidden = true;
   if (strava.setAllow({ peloton: !!m?.peloton, row: !!m?.cardio.includes('row'), max: on ? settings.maxHr || 180 : 0 }) && settings.relayUrl) loadStrava(true);
 }
 // Leaving it: what the lifting is for and the highest heart rate go back to what they were.
@@ -4910,7 +4915,7 @@ function renderToday() {
   const sugs = () => sug.map((o, i) => `<button class="sug" data-nogo-add="${i}"><span class="name">${esc(o.name)}</span><span class="kind">${esc(o.meta)}</span></button>`).join('');
   const first = slots.find((x) => !x.done);
   el.innerHTML = `
-    ${rd?.none || rd?.manual ? `<div class="td-feel"><span>No health data today. How hard? (optional)</span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
+    ${rd?.none || rd?.manual ? `<div class="td-feel"><span>${EZ.on() ? 'Last night isn’t in yet. How do you want to go today?' : 'No health data today. How hard? (optional)'}</span>${['easy', 'normal', 'hard'].map((k) => `<button class="chip ${rd.manual === k ? 'on' : ''}" data-feel="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : ''}
     ${todayPlanLine(rd, { eased: planned.map(({ item, act }) => !act && ui.todayRes[item.id]?.eased).find(Boolean) || null, toRace })}
     ${raceDay && !extra.some((a) => a.kind !== 'gym' && a.kind !== 'tonal' && (a.h?.summary?.secs || 0) >= 900) ? raceCard() : ''}
     ${slots.map((x, i) => {
@@ -4929,6 +4934,7 @@ function renderToday() {
   const go = $('#today-go');
   go.hidden = !first || raceDay;
   if (first) { go.innerHTML = first.go; go.onclick = () => begin(first); }
+  if (EZ.on()) ownToday(!!first);
   el.querySelectorAll('details[data-slot]').forEach((d) => d.addEventListener('toggle', () => { ui.todayOpen ||= new Set(); if (d.open) ui.todayOpen.add(d.dataset.slot); else ui.todayOpen.delete(d.dataset.slot); }));
   const begin = (x) => { if (MX.isEff(ui.todayRes[x.item.id]?.ref || x.item.ref)) openEff(x.item); else if (x.item.kind === 'tonal') tonalSheet(x.item); else if (x.item.kind === 'gym') startPlanned(x.item); else if (x.item.kind === 'swim') swimSheet(workoutById(x.item.ref)); else { const w = workoutById(ui.todayRes[x.item.id]?.ref); if (w?.sport === 'run') chooseWhere(w, null); else if (w) openWorkout(w); } };
   renderWeek();
@@ -5322,7 +5328,7 @@ const calCtx = {
   acts: doneByDate,
   describe,
   options: (kind, loc, date, item) => planOptions(kind, loc, date, item),
-  cardio: () => MX.cardioKinds(),
+  cardio: () => MX.cardioKinds(), onWeek: () => MX.setupSheet(),
   noGoSuggest,
   onStart: startPlanned,
   onOpenAct: (a) => openActivity(a.h, a.tonal),
@@ -5394,7 +5400,7 @@ function progressData() {
 }
 function renderProgressTab() {
   if (!$('#view-history').classList.contains('active') || ui.histView !== 'progress') return;
-  try { PG.renderProgress($('#progress'), progressData(), ui.progress || (ui.progress = {})); } catch (e) { console.warn(e); $('#progress').innerHTML = '<div class="card fine">Progress could not be drawn.</div>'; }
+  try { (EZ.on() ? PG.renderOwn : PG.renderProgress)($('#progress'), progressData(), ui.progress || (ui.progress = {})); } catch (e) { console.warn(e); $('#progress').innerHTML = '<div class="card fine">Progress could not be drawn.</div>'; }
 }
 
 // With hitch dates entered, Forge flips Home/Hitch (KICKR/BikeErg) for you once a day.
@@ -5422,7 +5428,7 @@ function renderPlanSettings() {
   const nx = P.hitchOn(pl, today) || pl.hitches.find((h) => h.start > today);
   const fmt = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const sw = (loc) => P.strengthOptions(pl, loc).map((k) => P.KIND_LABEL[k]).join(' + ') || 'off';
-  if (MX.mixNow() && !pl.hitches.length) { box.innerHTML = `<p class="help-p">Strength: <b>${sw('home')}</b>. Your week is on the plan page, under Fitness.</p>`; return; }
+  if (MX.mixNow() && !pl.hitches.length) { box.innerHTML = `<p class="help-p">Strength: <b>${sw('home')}</b>. Your week is under Menu, Change your week.</p>`; return; }
   box.innerHTML = `<p class="help-p">Strength at home: <b>${sw('home')}</b> · offshore: <b>${sw('hitch')}</b>.<br>${nx ? `${P.hitchOn(pl, today) ? 'On hitch' : 'Next hitch'}: <b>${fmt(nx.start)} – ${fmt(nx.end)}</b> · ${nx.shift === 'nights' ? 'nights' : 'days'}${nx.swapAt ? ` → ${P.shiftOn(pl, nx.swapAt)}` : ''}` : 'No offshore dates entered — the plan uses the place picked at the top of Today.'}</p>`;
 }
 $('#plan-setup').onclick = () => setupSheet(calCtx);
@@ -5500,7 +5506,7 @@ function renderBody() {
     msg.innerHTML = !settings.relayUrl || !settings.relayKey
       ? 'This browser doesn’t have your Tonal connection yet. <button class="chip" id="body-go-settings">Open Settings</button>'
       : (ui.bodyTonalErr ? `Couldn’t reach Tonal: ${ui.bodyTonalErr}` : 'Loading your Tonal data…');
-    $('#body-go-settings')?.addEventListener('click', () => openTab('settings'));
+    $('#body-go-settings')?.addEventListener('click', () => openTab('settings', 'tonal'));
   }
   else msg.hidden = true;
 
@@ -5571,7 +5577,7 @@ $('#muscle-list').addEventListener('click', (e) => {
 // and Lift. Runs, rides and settings open from Today.
 const TAB_OF = { race: 'calendar', run: 'train', health: 'body', history: 'body', settings: null };
 function markTabs() {
-  const on = ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength' ? 'lift' : ui.view in TAB_OF ? TAB_OF[ui.view] : ui.view;
+  const at = ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength' ? 'lift' : ui.view, of = EZ.on() ? EZ.TAB_OF : TAB_OF, on = at in of ? of[at] : at;
   $$('#tabs button').forEach((x) => { const y = x.dataset.view === on; x.classList.toggle('on', y); if (y) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
   headerClear();
 }
@@ -5584,9 +5590,10 @@ function headerClear() {
 }
 window.addEventListener('scroll', headerClear, { passive: true });
 headerClear();   // from the first moment, not after the first scroll: his ears were cut off on opening
-function openTab(v) {
+function openTab(v, part) {
   if (v === 'lift') { openTab('train'); openLib('strength'); return; }
   if (v === 'settings' && ui.view !== 'settings') ui.backTo = ui.view;
+  if (v === 'settings') EZ.only(EZ.on() ? part : null);      // (a week of one's own: the part that was asked for, not the long page)
   if (v === 'train') closeLib();
   ui.view = v;
   $$('.view').forEach((x) => x.classList.toggle('active', x.id === `view-${v}`));
@@ -5598,9 +5605,46 @@ function openTab(v) {
   if (v === 'calendar') renderCalendarTab();
   if (v === 'history') { if (ui.histView === 'progress') renderProgressTab(); else renderHistory(); }
   if (v === 'race') renderRaceTab();
+  if (v === 'menu') renderMenuTab();
   if (v === 'settings') { renderOffline(); renderStravaNote(); renderStravaSend(); }
 }
-$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) openTab(b.dataset.view); });
+// ---------------------------------------------------------------- a week of one's own: the menu and Today's own rows (js/easy.js)
+// What's missing from the watch: '' when last night is in (or it's too early to tell).
+function lateNight() {
+  const d = tonal.cachedReadiness(); if (!d?.days?.length || !d.readiness?.none) return '';
+  const l = EZ.lastNight(d.days); if (!l) return '';
+  const n = P.dayNum(P.iso()) - P.dayNum(l), day = n > 6 ? P.parse(l).toLocaleDateString([], { month: 'short', day: 'numeric' }) : n === 1 ? 'yesterday' : P.parse(l).toLocaleDateString([], { weekday: 'long' });
+  return `Nothing from your watch since ${day}. Open your watch’s app (Garmin Connect), let it finish syncing, then tap Sync here`;
+}
+function connections() {
+  const on = !!(settings.relayUrl && settings.relayKey), d = tonal.cachedReadiness(), n = d?.days?.length && EZ.lastNight(d.days), first = 'Connect your server first';
+  return {
+    tonal: !on ? { ok: false, say: 'Not connected yet' } : ui.tonalErr ? { ok: false, say: 'Didn’t answer just now' } : tonal.cached() ? { ok: true, say: 'Connected' } : { say: 'Checking' },
+    strava: !on ? { ok: false, say: first } : ui.stravaConnected ? { ok: true, say: 'Connected' } : ui.stravaErr ? { ok: false, say: ui.stravaErr } : ui.stravaConnected === false ? { ok: false, say: 'Not connected yet' } : { say: 'Checking' },
+    apple: !on ? { ok: false, say: first } : !n ? { ok: false, say: nativeHealth() || d?.lastIngest ? 'Not connected yet' : 'Connect it in the iPhone app' } : d.readiness?.none ? { ok: false, say: lateNight().split('. ')[0] || 'Last night isn’t in yet' } : { ok: true, say: 'Connected' },
+  };
+}
+function renderMenuTab() {
+  if (!EZ.on()) { openTab('train'); return; }
+  const m = MX.mixNow(); EZ.renderMenu($('#menu'), { tonal: homeTonal(), peloton: !!m?.peloton, conn: connections() }, openEasy);
+}
+const redrawMenu = () => { if (EZ.on() && ui.view === 'menu') renderMenuTab(); };
+function openEasy(k) {
+  const hist = (v) => { openTab('history'); $(`#hist-seg [data-v=${v}]`).click(); };
+  ({ add: () => openAdd(P.iso(), calCtx), lift: () => openTab('lift'), classes: () => MX.saveClassSheet(), setup: () => MX.setupSheet(), week: () => openTab('calendar'), health: () => openTab('health'), body: () => openTab('body'),
+    race: () => { openTab('race'); const f = $('#fit-form'); if (f) { f.open = true; f.scrollIntoView({ block: 'center' }); } }, strain: () => { renderStrain(); strainSheet(); }, history: () => hist('list'), progress: () => hist('progress'),
+    words: () => sheet(EZ.wordsHtml()) }[k] || (() => openTab('settings', k)))();
+}
+function ownToday(todo) {
+  const c = connections(), next = c.tonal.ok === false && !settings.relayKey ? ['tonal', 'Connect Tonal and your server'] : c.apple.ok === false && nativeHealth() && !EZ.lastNight(tonal.cachedReadiness()?.days) ? ['apple', 'Connect Apple Health for your readiness score'] : ui.stravaConnected === false && !ui.stravaErr ? ['strava', 'Connect Strava so your workouts come in'] : null;
+  $('#ez-skip').hidden = !todo; $('#ez-setup').hidden = !next; if (next) { $('#ez-setup-s').textContent = next[1]; $('#ez-setup').onclick = () => openTab('settings', next[0]); }
+  const pl = gym.planState(), mon = [P.mondayOf(P.iso()), pl.since || ''].sort().at(-1), sun = P.addDays(P.mondayOf(P.iso()), 6), done = doneByDate(mon, P.iso()), its = P.itemsIn(pl, mon, sun, settings.location).filter((x) => !x.fill); let n = 0;
+  for (let d = mon; d <= P.iso(); d = P.addDays(d, 1)) n += P.matchDay(its.filter((x) => x.date === d), done[d] || []).planned.filter((x) => x.act).length;
+  $('#ez-done').textContent = its.length ? `${n} of ${its.length} done` : '';
+}
+$('#ez-add').onclick = () => openAdd(P.iso(), calCtx);
+$('#ez-skip').onclick = () => skipDay(P.iso(), calCtx);
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (!b) return; if (b.dataset.view === 'menu') EZ.clearFind($('#menu')); openTab(b.dataset.view); });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) openTab(b.dataset.go === 'back' ? ui.backTo || 'train' : b.dataset.go); else if (!e.target.closest('.top')) openWhere(false); });
 $('#where-b').addEventListener('click', () => openWhere($('#where-seg').hidden));
 $('#where-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { openWhere(false); setWhere(b.dataset.v); } });

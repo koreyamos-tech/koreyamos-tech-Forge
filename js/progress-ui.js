@@ -163,3 +163,24 @@ export function renderProgress(root, data, state = {}) {
   const lb = root.querySelector('#pg-lifts');
   if (lb) lb.onclick = (e) => { const b = e.target.closest('[data-lift]'); if (b) { state.lift = b.dataset.lift; renderProgress(root, data, state); } };
 }
+
+// Someone's own week (js/easy.js): how much, how often and how heavy, in plain words. No watts, no form.
+export function renderOwn(root, data) {
+  const now = Date.now(), iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, monday = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
+  const weeks = Array.from({ length: 12 }, (_, k) => { const d = new Date(now); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - 7 * (11 - k)); return { week: monday(d), n: 0, cardio: 0, lift: 0 }; }), at = Object.fromEntries(weeks.map((w) => [w.week, w]));
+  for (const a of data.acts) { const w = at[monday(a.startedAt)]; if (!w) continue; const m = (a.summary?.secs || 0) / 60, s = a.sport === 'strength' || a.source === 'gym'; w.n++; w[s ? 'lift' : 'cardio'] += m; }
+  for (const x of data.tonal) { const w = at[monday(Date.parse(x.start))]; if (!w) continue; w.n++; w.lift += x.durationMin ?? (x.duration || 0) / 60; }
+  const me = weeks[11], four = weeks.slice(7, 11), avg = four.reduce((t, w) => t + w.n, 0) / 4, hrs = (w) => (w.cardio + w.lift) / 60, any = weeks.some((w) => w.n);
+  const L = G.liftStats(data.sessions, data.bodyLb, now), P = G.pmc(data.loads, { days: 90, now }), last = P.at(-1)?.ctl || 0, ago = P[Math.max(0, P.length - 29)]?.ctl || 0, up = Math.round(last - ago), vol = data.vol || [];
+  root.innerHTML = `
+    <div class="card pg"><div class="fc-title">This week</div>
+      <div class="pg-tiles"><div class="pg-tile"><span>Workouts</span><b>${me.n}</b><em>${any ? `usually ${Math.round(avg)}` : ''}</em></div><div class="pg-tile"><span>Hours</span><b>${hrs(me).toFixed(1)}</b><em>${any ? `usually ${(four.reduce((t, w) => t + hrs(w), 0) / 4).toFixed(1)}` : ''}</em></div></div></div>
+    <div class="card pg"><div class="fc-title">Training time, minutes a week</div><div id="po-time"></div></div>
+    <div class="card pg"><div class="fc-title">Fitness</div><p class="fine">${last < 1 ? 'Starts to show after a week or two of training.' : up > 1 ? 'Going up. What you’re doing works.' : up < -1 ? 'Going down a little. Regular weeks bring it back.' : 'Holding steady.'}</p><div id="po-fit"></div></div>
+    ${vol.some((w) => w.gym || w.tonal) ? '<div class="card pg"><div class="fc-title">Pounds lifted a week</div><div id="po-vol"></div></div>' : ''}
+    ${L.main.length ? `<div class="card pg"><div class="fc-title">Your best lifts</div><table class="pg-tab"><thead><tr><th>Lift</th><th>Heaviest</th></tr></thead><tbody>${L.main.slice(0, 10).map((p) => `<tr><td>${esc(p.name)}</td><td>${p.heavy ? `${p.heavy.w} lb × ${p.heavy.reps}` : '—'}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  const day = (d, long) => new Date(d + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric', ...(long ? { weekday: 'short' } : {}) }), wk = (d, long) => `${long ? 'Week of ' : ''}${day(d)}`, $ = (s) => root.querySelector(s);
+  chart($('#po-time'), { xs: weeks.map((w) => w.week), xFmt: wk, label: 'Minutes of training a week', empty: 'Your workouts show here as they come in.', series: [{ name: 'Cardio', color: C.blue, kind: 'bar', ys: weeks.map((w) => w.cardio) }, { name: 'Strength', color: C.aqua, kind: 'bar', ys: weeks.map((w) => w.lift) }] });
+  chart($('#po-fit'), { xs: P.map((d) => d.date), xFmt: day, label: 'Fitness', zero: true, empty: 'Your workouts show here as they come in.', series: [{ name: 'Fitness', color: C.one, ys: P.map((d) => d.ctl) }] });
+  if ($('#po-vol')) chart($('#po-vol'), { xs: vol.map((w) => w.week), xFmt: wk, label: 'Pounds lifted a week', yFmt: (v, full) => (full ? `${Math.round(v).toLocaleString()} lb` : v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)), series: [{ name: 'Pounds', color: C.one, kind: 'bar', ys: vol.map((w) => (w.gym || 0) + (w.tonal || 0)) }] });
+}

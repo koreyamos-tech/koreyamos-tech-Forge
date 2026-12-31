@@ -63,6 +63,9 @@ const PANELS = [
     about: 'Daily stress score from Forge rides plus your Strava rides and runs. Compare it with HRV and sleep to see what your body handles.' },
 ];
 
+// Someone's own week (js/easy.js): these first, the rest on a tap, training load in watts-talk never.
+const OWN_FIRST = new Set(['score', 'sleep', 'rhr', 'strain']), OWN_NOT = new Set(['load']);
+
 // ---- data shaping ----
 function buildDays(data, activities, n, strain = {}) {
   const byDate = Object.fromEntries((data?.days || []).map((d) => [d.date, d]));
@@ -335,7 +338,7 @@ function legendFor(p, info) {
 }
 
 // ---- public: render the whole tab ----
-export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable, stress, strain }) {
+export function renderHealth(root, { data, activities, range = 30, error, relay, native, onSync, onRange, onSetup, showTable, stress, strain, own }) {
   root.textContent = '';
   const top = el('div', { class: 'hh-top' }, [
     el('div', { class: 'seg small hh-range' }, [14, 30, 90].map((n) => el('button', { 'data-d': n, class: n === range ? 'on' : null, text: n === 14 ? '2 weeks' : n === 30 ? '30 days' : '90 days' }))),
@@ -355,7 +358,10 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   // Readiness summary
   const r = data?.readiness;
   const head = el('div', { class: 'card ready hh-ready' });
-  if (r) {
+  if (r?.none && own?.late) {      // (nothing from last night: what to do about it, and the last score there was)
+    const [what, ...how] = own.late.split('. ');
+    head.append(el('div', { class: 'r-reasons' }, [el('b', { text: `${what}.` }), el('div', { text: `${how.join('. ')}.` })]));
+  } else if (r) {
     const color = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--bad)', building: 'var(--z2)' }[r.status] || 'var(--mute)';
     head.append(
       el('div', { class: 'ring', style: `--c:${color};--p:${r.manual ? 0 : r.score ?? 0}` }, [el('span', { text: r.manual ? '–' : r.score ?? (r.none ? '–' : '…') })]),
@@ -366,7 +372,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   }
   const acts = el('div', { class: 'btnrow hh-acts' }, [
     el('button', { class: 'btn primary', 'data-act': 'sync', text: 'Sync Apple Health' }),
-    el('button', { class: 'btn ghost', 'data-act': hasHealth ? 'table' : 'setup', text: hasHealth ? (showTable ? 'Show charts' : 'Show as table') : 'How to set up' }),
+    el('button', { class: 'btn ghost', 'data-act': hasHealth ? 'table' : 'setup', text: hasHealth ? (showTable ? 'Show charts' : 'Show as table') : 'How to set up', hidden: own && (hasHealth || native) ? true : null }),
   ]);
   head.append(acts);
   if (error) head.append(el('div', { class: 'r-note', text: `Showing saved data — ${error}` }));
@@ -376,10 +382,10 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'sync') onSync(); else if (a === 'setup') onSetup(); else if (a === 'table') showTableToggle();
   };
-  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable, stress, strain }); }
+  function showTableToggle() { renderHealth(root, { data, activities, range, error, relay, native, onSync, onRange, onSetup, showTable: !showTable, stress, strain, own }); }
 
   if (r?.ill) root.append(el('div', { class: 'banner warn', text: 'Several warning signs at once (see above). Treat today as a rest day and check again tomorrow.' }));
-  if (stress) root.append(stressCard(stress, showTable));
+  if (stress && (!own || own.all)) root.append(stressCard(stress, showTable));
   root.append(top);
 
   if (showTable) { root.append(table(days)); return; }
@@ -387,6 +393,7 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
   const missing = [];
   const charts = [];
   for (const p of PANELS) {
+    if (own && (OWN_NOT.has(p.id) || (!own.all && !OWN_FIRST.has(p.id)))) continue;
     const has = days.some((d) => p.get(d) != null);
     if (!has) { if (p.id !== 'load' && p.id !== 'score') missing.push(p.short || p.title); continue; }
     if (!hasHealth && p.id !== 'load') continue;
@@ -403,9 +410,10 @@ export function renderHealth(root, { data, activities, range = 30, error, relay,
     root.append(card);
     charts.push({ p, card });
   }
-  if (hasHealth && missing.length) root.append(el('p', { class: 'fine', text: `Not coming in yet: ${missing.join(', ')}. ${native ? 'Check iPhone Settings → Health → Data Access & Devices → Forge has them turned on' : 'Check those fields in the Forge Health Shortcut'} (blood oxygen and wrist temperature need a recent Apple Watch).` }));
+  if (hasHealth && own) { const b = el('button', { class: 'btn ghost', text: own.all ? 'Fewer charts' : 'More charts' }); b.onclick = own.onAll; root.append(el('div', { class: 'btnrow' }, [b])); }
+  if (hasHealth && missing.length && !own) root.append(el('p', { class: 'fine', text: `Not coming in yet: ${missing.join(', ')}. ${native ? 'Check iPhone Settings → Health → Data Access & Devices → Forge has them turned on' : 'Check those fields in the Forge Health Shortcut'} (blood oxygen and wrist temperature need a recent Apple Watch).` }));
   if (!hasHealth) return;
-  root.append(el('p', { class: 'fine', text: 'Shaded band = your normal range (average ± 1 standard deviation over the previous 30 days). Tap or drag on any chart to read a day.' }));
+  root.append(el('p', { class: 'fine', text: own ? 'The shaded band is your normal range. Tap a chart to read a day.' : 'Shaded band = your normal range (average ± 1 standard deviation over the previous 30 days). Tap or drag on any chart to read a day.' }));
 
   // Draw once the cards are in the page so we know the width.
   const infos = charts.map(({ p, card }) => {

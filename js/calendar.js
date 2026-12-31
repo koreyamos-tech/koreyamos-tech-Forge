@@ -25,8 +25,8 @@ export function renderCalendar(root, ctx) {
   for (const it of items) { (byDate[it.date] ||= []).push(it); if (it.madeUp && it.madeUp !== it.date) (ghosts[it.madeUp] ||= []).push(it); }
   let load = {}; try { load = C.loads?.(from, to) || {}; } catch (e) { console.warn(e); }
   const top = Math.max(90, ...Object.values(load)), bar = (d) => stone(8 + 54 * ((load[d] || 0) / top), d === today ? 'ice' : '');
-  const weeks = [];
-  for (let w = 0; w < ui.weeks; w++) {
+  const own = !!C.cardio?.() && !plan.hitches.length, shown = own && ui.weeks === 5 ? 3 : ui.weeks, weeks = [];      // (a week of one's own: last, this and next week; more on a tap)
+  for (let w = 0; w < shown; w++) {
     const mon = P.addDays(from, w * 7);
     const days = [];
     for (let d = 0; d < 7; d++) days.push(dayHTML(P.addDays(mon, d), today, byDate, acts, plan, ghosts, bar));
@@ -39,20 +39,21 @@ export function renderCalendar(root, ctx) {
   const loc = P.locationOn(plan, today, C.fallback());
   const opts = P.strengthOptions(plan, loc);
   root.innerHTML = `
-    <div class="cal-top">
+    ${own ? `<div class="ez-g cal-own"><button class="lrow" data-c="week"><div><b>Change your week</b><span>Days, cardio, focus and how long</span></div><svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 5 7 9.5 11.5 5"/></svg></button></div><p class="ez-say">Tap a workout to open, move or change it.</p>` : `<div class="cal-top">
       <div><b>${loc === 'hitch' ? 'Offshore' : 'Home'}</b> today, strength: ${opts.length ? opts.map((k) => P.KIND_LABEL[k]).join(' + ') : 'off'}
         <div class="meta">${plan.hitches.length ? nextHitchText(plan, today) : C.cardio?.() ? `Cardio: ${C.cardio().map((k) => P.KIND_LABEL[k].toLowerCase()).join(', ')}` : 'No offshore dates yet — add your hitch so the plan switches to the gym and BikeErg on those days.'}</div></div>
-      ${C.cardio?.() && !plan.hitches.length ? '' : '<button class="linkbtn" data-c="setup">Offshore dates and equipment</button>'}
-    </div>
-    ${compCard(plan, today)}
+      <button class="linkbtn" data-c="setup">Offshore dates and equipment</button>
+    </div>`}
+    ${compCard(plan, today, own)}
     ${weeks.join('')}
-    <div class="btnrow cal-foot"><button class="btn ghost" data-c="more">Show ${ui.weeks < 13 ? '4 more weeks' : 'fewer weeks'}</button><button class="btn ghost" data-c="reset">Undo my changes from today on</button></div>
+    <div class="btnrow cal-foot"><button class="btn ghost" data-c="more">Show ${ui.weeks < 13 ? (own ? 'more weeks' : '4 more weeks') : 'fewer weeks'}</button><button class="btn ghost" data-c="reset">Undo my changes from today on</button></div>
     <p class="fine">${C.cardio?.() ? 'A hard day turns easy when you haven’t recovered. What you miss or skip goes to a free day.' : `Strength days follow your switches: ${['home', 'hitch'].map((l) => `${l === 'home' ? 'home' : 'offshore'} → ${P.strengthOptions(plan, l).map((k) => P.KIND_LABEL[k]).join(' + ') || 'none'}`).join(', ')}. Today’s ride adjusts to your readiness; Stryd still plans your runs.`}</p>`;
   root.querySelector('.cal-last')?.addEventListener('toggle', (e) => { ui.last = e.target.open; });
   root.onclick = (e) => {
     const t = e.target.closest('[data-c]'); if (!t) return;
     const c = t.dataset.c;
     if (c === 'setup') setupSheet();
+    else if (c === 'week') C.onWeek();
     else if (c === 'more') { ui.weeks = ui.weeks < 13 ? ui.weeks + 4 : 5; renderCalendar(root, C); }
     else if (c === 'reset') {
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again — puts the plan back as generated'; return; }
@@ -92,11 +93,12 @@ function moved(seen) {
 }
 
 // What the plan changed by itself for missed sessions (P.compensate), the last week of it.
-function compCard(plan, today) {
+function compCard(plan, today, own) {
   const log = (plan.comp?.log || []).filter((x) => x.at >= P.addDays(today, -6));
   if (!log.length) return '';
   const moved = log.filter((x) => x.skip || P.isChange(x.text)), gone = log.filter((x) => !moved.includes(x));
   const line = (x) => `<div class="meta">${esc(x.text)}</div>`;
+  if (own) return moved.length ? `<div class="cal-comp"><b>Forge changed your plan</b>${moved.map(line).join('')}</div>` : '';      // (what it let go needs no reading)
   return `<div class="cal-comp"><b>Plan adjusted${log.some((x) => x.skip || /^(New schedule|Plan fixed)/.test(x.text)) ? '' : ' for missed sessions'}</b>${moved.map(line).join('')}
     ${gone.length ? `<details><summary class="meta">${gone.length} let go${moved.length ? '' : ' — nothing needed moving'} · why</summary>${gone.map(line).join('')}</details>` : ''}</div>`;
 }
@@ -206,6 +208,7 @@ function itemSheet(item) {
   });
 }
 
+export function openAdd(date, ctx) { if (ctx) C = ctx; addSheet(date); }
 function addSheet(date) {
   const loc = P.locationOn(C.plan(), date, C.fallback());
   const kinds = [...P.strengthOptions(C.plan(), loc), ...(C.cardio?.() || ['bike', 'run', ...(loc === 'home' ? ['swim'] : [])])];
