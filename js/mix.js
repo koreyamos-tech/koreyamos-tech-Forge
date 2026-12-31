@@ -139,8 +139,8 @@ export function slotsOn(mix, date) {
   if (d > (far ? 14 : 7)) return base;
   if (d > 7) return base.filter((s) => !(s.startsWith('S:lower') && d <= R.legs)).map((s) => (!s.startsWith('S:') && levelOf(s) === 'long' ? { slot: s, as: s, min: Math.max(40, r5((mix.long || 60) * (R.m > 30000 ? 0.6 : 0.7))), race: 1 } : s));
   // Race week. One short hard run three to five days out keeps the legs awake; everything else is easy, and no legs in the gym.
-  // (On a day that has cardio anyway: a race week never gets more training days than a normal one. Always a run: Houmard 1994.)
-  const has = (x) => on(dn(r.date) - x), sharp = [4, 3, 5].find((x) => has(x).includes('runI')) || [4, 3, 5].find((x) => has(x).some((s) => !s.startsWith('S:'))) || [4, 3, 5].find((x) => has(x).length) || [4, 3, 5].find((x) => !(mix.off || []).includes(wdOf(dn(r.date) - x)));
+  // (On a day they train anyway: a race week never gets more training days than a normal one. Always a run: Houmard 1994.)
+  const has = (x) => on(dn(r.date) - x), sharp = [4, 3, 5].find((x) => has(x).includes('runI')) || [4, 3, 5].find((x) => has(x).length) || [4, 3, 5].find((x) => !(mix.off || []).includes(wdOf(dn(r.date) - x)));
   const out = base.map((s) => { if (s.startsWith('S:')) return d <= 2 || (s.startsWith('S:lower') && d <= R.legs) ? null : s;
     if (d === sharp) return null; const lv = levelOf(s); if (d === 2) return easy(s, 20);
     return lv === 'long' && d === 7 ? { slot: s, as: s, min: Math.max(30, r5((mix.long || 40) * (far ? 0.5 : 0.75))), race: 1 } : lv === 'easy' ? s : easy(s); }).filter(Boolean);

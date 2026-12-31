@@ -1888,13 +1888,15 @@ export const nameThen = (p, it, fallback) => sessionName(itemThen(p, it, fallbac
 // upper-body day. A missed push or pull with no day left: next week starts with it. Hard cardio may take an easy one's place.
 const mixFits = (at, y, x) => { const prev = at(addDays(x, -1)), next = at(addDays(x, 1)); return isLegs(y) ? !next.some(isKey) && ![...prev, ...next].some(isLegs) : isStr(y) || (!prev.some(isLegs) && (!HARD_INT(y) || ![...prev, ...next].some(HARD_INT))); };
 // Someone's own week: the next upper-body day trains what has waited longest. Push or pull that went a week or more without training, four days longer than the
-// other, takes the other's place, and the other takes the next one of its own. Not pull on a rowing day; never something moved, picked or changed by hand.
+// other, takes the other's place, and the other takes the next one of its own. Never something moved, picked or changed by hand, and not on a phone that has no
+// strength from more than a week ago (then nobody knows how long it waited).
 function longestWait(p, { today, fallback, acts = {}, last = {}, doneToday }) {
   if (!isMix(p)) return []; const as = { push: 'upper2', pull: 'upper' }, lastOf = (g) => [last[g] || '', ...Object.keys(acts).filter((d) => d <= today && acts[d].some((a) => (a.groups || []).includes(g)))].sort().at(-1), wait = (g) => (lastOf(g) ? dayNum(today) - dayNum(lastOf(g)) : 99);
+  if (!Object.keys(last).length && !Object.keys(acts).some((d) => dayNum(today) - dayNum(d) >= 7 && acts[d].some((a) => a.groups?.length))) return [];
   const up = itemsIn(p, doneToday ? addDays(today, 1) : today, addDays(mondayOf(today), 13), fallback).filter((y) => isStr(y) && ['push', 'pull'].includes(groupOf(y))), y = up[0]; if (!y || !y.auto || y.madeUp || hisOwn(p, y) || p.edits[y.id]?.as) return [];
-  const g = groupOf(y), o = g === 'push' ? 'pull' : 'push'; if (wait(o) < 7 || wait(o) - wait(g) < 4 || (o === 'pull' && itemsOn(p, y.date, fallback).some((z) => z.kind === 'row'))) return [];
-  p.edits[y.id] = { ...(p.edits[y.id] || {}), as: as[o] }; const z = up[1]; if (z && groupOf(z) === o && z.auto && !z.madeUp && !hisOwn(p, z) && !p.edits[z.id]?.as && !(g === 'pull' && itemsOn(p, z.date, fallback).some((q) => q.kind === 'row'))) p.edits[z.id] = { ...(p.edits[z.id] || {}), as: as[g] };
-  return [`${cap(GROUP_TXT[o] || o)} ${dayName(y.date, today)} instead of ${GROUP_TXT[g] || g}: ${lastOf(o) ? `it was last trained ${wait(o)} days ago` : 'it hasn’t been trained lately'}.`];
+  const g = groupOf(y), o = g === 'push' ? 'pull' : 'push'; if (wait(o) < 7 || wait(o) - wait(g) < 4) return [];
+  p.edits[y.id] = { ...(p.edits[y.id] || {}), as: as[o] }; const z = up[1]; if (z && groupOf(z) === o && z.auto && !z.madeUp && !hisOwn(p, z) && !p.edits[z.id]?.as) p.edits[z.id] = { ...(p.edits[z.id] || {}), as: as[g] };
+  return [`${cap(o)} ${dayName(y.date, today)} instead of ${g}: ${lastOf(o) ? `it was last trained ${wait(o)} days ago` : 'it hasn’t been trained lately'}.`];
 }
 function mixMakeUp(p, item, d, { today, fallback, doneToday, acts = {}, re = null }) {
   const was = `${wdName(d)}'s ${sessionName(item)}`, on = (x) => (x === d ? '' : x === today ? 'today' : x === addDays(today, 1) ? 'tomorrow' : wdName(x)), out = (note, q = p) => ({ plan: q, note }), gone = 'was missed';
