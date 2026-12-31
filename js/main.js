@@ -2486,7 +2486,7 @@ function todayContext() {
       const auto = item.auto && !item.fixedFocus;
       const group = auto ? plan.strength.group : item.focus;
       const offered = Object.values(ui.todayRes).map((x) => x.pick?.id).filter(Boolean);
-      const want = act ? null : gym.tonalLen(), tMax = want || (item.minutes ? Math.max(30, item.minutes) : rc ? sMin(45, item) : null);      // (want: how long he picked for today, on the workout)
+      const want = !act && planned.find((x) => x.item.kind === 'tonal' && !x.act)?.item === item ? gym.tonalLen() : null, tMax = want || (item.minutes ? Math.max(30, item.minutes) : rc ? sMin(45, item) : null);      // (want: how long he picked for today, on the workout: the one that's open there, not a second one)
       const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light,
         { heavy: !!item.fixedFocus && group === 'Legs', skip: offered, seen: settings.tonalSeen || {}, day: today,
           ...(want ? { minMin: Math.max(12, tMax - 8), maxMin: tMax + 8 } : item.minutes ? { minMin: Math.max(28, tMax - 12), maxMin: tMax + 5 } : rc ? { minMin: 28, maxMin: tMax < 45 ? tMax + 5 : 45 } : {}) });

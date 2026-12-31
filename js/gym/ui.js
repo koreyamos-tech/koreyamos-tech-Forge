@@ -488,9 +488,16 @@ function tonalPlan() {
   const key = [split, minutes, more, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, ui.raceDate, goal].join('|');
   if (tb?.key === key) return tb;
   const map = TB.matchMoves(list), place = TB.place(minutes);
-  const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(doneBuilt(day0), day0), prefs: { exclude: [...never, ...TB.without(map, split)] }, bodyLb: bodyLb(),
+  // His swaps and what he left out go along to another length (not to "Another workout", another day or another focus).
+  const ek = [today, split, ui.tseed || 0].join('|'), ed = ui.tedit?.k === ek ? ui.tedit : (ui.tedit = { k: ek, swaps: {}, gone: [] });
+  const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(doneBuilt(day0), day0), prefs: { exclude: [...never, ...ed.gone, ...TB.without(map, split)] }, bodyLb: bodyLb(),
     // Longer than the plan's: he feels good, so what he asked for, not the easy day's or race week's cut of it (lenBar says so).
     easy: auto && !!t.light && !more, seed: `${today}tonal${ui.tseed || 0}`, raceDate: more ? null : ui.raceDate });
+  for (const [from, to] of Object.entries(ed.swaps)) {
+    const bl = plan.blocks.find((x) => x.items.some((i) => i.ex === from)); if (!bl || !map[to] || never.includes(to)) continue;
+    plan.blocks = plan.blocks.filter((x) => x === bl || !x.items.some((i) => i.ex === to)); const k = bl.items.findIndex((i) => i.ex === from);
+    bl.items[k] = G.makeItem(to, bl.items[k], G.exerciseStats([], bodyLb()), place, bodyLb(), plan.goal, !!(plan.easy || plan.deload));
+  }
   TB.fill(plan, minutes, map);
   return (tb = { key, plan, split, map, focus, minutes, planned, why: auto ? t.why : '' });
 }
@@ -531,8 +538,8 @@ function renderTonalMine(el) {
     if (t.dataset.g === 'resume') { openLive(); return; }
     if (a && a !== 'howto') { if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return; } ui.tsend = null; }
     if (a === 'howto') howToSheet(t.dataset.ex);
-    else if (a === 'swap') { const [bi, ii] = at(i); swapSheet(b.plan, bi, ii, again, { p: TB.place(b.minutes), exclude: [...(pf.never || []), ...TB.without(b.map)], name: (id) => b.map[id]?.name, where: 'Tonal' }); }
-    else if (a === 'remove') { if (ls.length < 2) { H.toast('That’s the last one in it.'); return; } const [bi] = at(i); b.plan.blocks.splice(bi, 1); again(); }
+    else if (a === 'swap') { const [bi, ii] = at(i), was = b.plan.blocks[bi].items[ii].ex, ed = ui.tedit; swapSheet(b.plan, bi, ii, () => { const to = b.plan.blocks[bi]?.items[ii]?.ex; if (ed && to && to !== was) { const from = Object.keys(ed.swaps).find((x) => ed.swaps[x] === was) || was; if (from === to) delete ed.swaps[from]; else ed.swaps[from] = to; } again(); }, { p: TB.place(b.minutes), exclude: [...(pf.never || []), ...TB.without(b.map)], name: (id) => b.map[id]?.name, where: 'Tonal' }); }
+    else if (a === 'remove') { if (ls.length < 2) { H.toast('That’s the last one in it.'); return; } const [bi, ii] = at(i), ex = b.plan.blocks[bi].items[ii].ex, ed = ui.tedit; if (ed) { const from = Object.keys(ed.swaps).find((x) => ed.swaps[x] === ex); if (from) delete ed.swaps[from]; ed.gone.push(ex, ...(from ? [from] : [])); } b.plan.blocks.splice(bi, 1); again(); }
     else if (a === 'another') { ui.tseed = (ui.tseed || 0) + 1; again(); }
     else if (a === 'class') { saveTonal({ type: 'class' }); again(); H.onPlace?.(); }
     else if (a === 'send') sendTonal(b, ls, sent || left, again);
@@ -585,7 +592,7 @@ function renderTonalPlace(el) {
     ${live ? liveBanner() : ''}
     ${lenBar(planned, true)}
     ${len && first && Math.abs(first.min - len) > 8 ? `<p class="fine">No ${esc(T.focus.toLowerCase())} class near ${len} min right now. The closest is ${first.min} min.${TB.SPLITS[T.focus] ? ` Forge can build you one of ${len} instead.` : ''}</p>` : ''}
-    ${tonalFold(pf, T.focus)}
+    ${tonalFold(pf, T.focus, len || pf.minutes)}
     ${T.why ? `<p class="fine">${esc(T.why)}</p>` : ''}
     ${T.list.map((w, i) => `<button class="gp-item pl-class" data-class="${esc(w.id)}"><b>${esc(w.title)}</b><span>${w.min} min, ${esc(String(w.level || '').toLowerCase() || 'any level')}${w.regions?.length ? `: ${esc(w.regions.slice(0, 3).join(', '))}` : ''}</span></button>`).join('') || `<p class="fine">${T.loading ? 'Finding Tonal classes…' : len ? `No ${esc(T.focus.toLowerCase())} class near ${len} min. Try another length, or let Forge build one.` : `No class to show. Pick any ${esc(T.focus.toLowerCase())} class on Tonal.`}</p>`}
     ${first ? '<button class="go" data-class="' + esc(first.id) + '">Open the class</button>' : ''}
