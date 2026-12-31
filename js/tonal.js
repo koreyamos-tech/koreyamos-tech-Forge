@@ -35,7 +35,8 @@ async function relayTonal(settings, path, body = null) {
 }
 export async function fetchMoves(settings, { fresh = false } = {}) {
   const c = cachedMoves();
-  if (c && !fresh && Date.now() - c.at < 7 * 864e5) return c.moves;
+  // (A list from before app-18 doesn't say what a move needs on the arms: asked for again after ten minutes, not after a week.)
+  if (c && !fresh && Date.now() - c.at < (c.moves.some((m) => m.acc) ? 7 * 864e5 : 6e5)) return c.moves;
   const x = await relayTonal(settings, '/tonal/moves');
   if (!x.moves?.length) throw new Error('Tonal sent no list of moves');
   safe(() => localStorage.setItem(MOVES, JSON.stringify({ at: Date.now(), moves: x.moves })));

@@ -102,16 +102,22 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[‐–—]/g, '-').r
 export const isRest = (m) => norm(m?.family) === 'rest' || norm(m?.name) === 'rest';
 export const restMove = (list) => (list || []).find((m) => isRest(m) && norm(m.name) === 'rest') || (list || []).find(isRest) || null;
 
+// What a move needs on the arms, as Tonal names it, and what he doesn't have (Korey, Dec 31 2026: "I don't have Pilates loops for tonal. Remember that and
+// rebuild my workouts"). Moves that need something he lacks don't exist here; a lift with another move for it gets that one. While the list doesn't say what a
+// move needs (an older relay), or there is none, whatever hangs on a foot stays out.
+export const GEAR = { straightbar: 'Smart bar', rope: 'Rope', anklestraps: 'Ankle straps', pilatesloops: 'Pilates loops' };
+export const gearOf = (x) => String(x || '').toLowerCase().replace(/[^a-z]/g, '');
+const FOOT = ['cable-kickback', 'cable-hip-abd', 'cable-hip-flex', 'cable-leg-curl', 'cable-leg-ext'];
 // { forge id: Tonal move } — each Tonal move used once, the plainest name winning. No list: the names to look for, without ids.
-export function matchMoves(list) {
-  const out = {};
-  if (!list?.length) { for (const [id, w] of Object.entries(WANT)) if (byId[id]) out[id] = { id: null, name: w.name }; return out; }
-  const free = list.filter((m) => m && m.id && m.name && !m.generic && !isRest(m) && !TWO.test(m.name)), taken = new Set();
+export function matchMoves(list, no = []) {
+  const out = {}, told = !!list?.some((m) => m?.acc), foot = (id) => !told && no.some((k) => k === 'pilatesloops' || k === 'anklestraps') && FOOT.includes(id);
+  if (!list?.length) { for (const [id, w] of Object.entries(WANT)) if (byId[id] && !foot(id)) out[id] = { id: null, name: w.name }; return out; }
+  const free = list.filter((m) => m && m.id && m.name && !m.generic && !isRest(m) && !TWO.test(m.name) && !no.includes(gearOf(m.acc))), taken = new Set();
   // A lift with weight needs a move on the machine: next to "Resisted Step Up" Tonal can have a plain "Step Up" with nothing in his
   // hands. (Only when the list says so for enough of them.)
   const says = free.filter((m) => m.on !== false).length >= 20;
   for (const [id, w] of Object.entries(WANT)) {
-    if (!byId[id]) continue;
+    if (!byId[id] || foot(id)) continue;
     let best = null; const air = byId[id].load === 'bw' || id === 'russian-twist', hold = /hold|plank/.test(id);
     w.want.forEach((re, k) => { if (best) return;
       const c = free.filter((m) => !taken.has(m.id) && (hold || !ODD.test(m.name)) && (air || !says || m.on !== false) && re.test(norm(m.name)) && !(w.not && w.not.test(norm(m.name))));
@@ -119,6 +125,12 @@ export function matchMoves(list) {
     if (best) { out[id] = best; taken.add(best.id); }
   }
   return out;
+}
+
+// The moves in a workout sent earlier (a `built` row) that need what isn't there: their names.
+export function lacking(list, no = [], row = null) {
+  const told = !!list?.some((m) => m?.acc); if (!row || !no.length || !list?.length) return [];
+  return String(row.list || '').split(', ').map((x) => x.replace(/ \d+×.*$/, '')).filter((name, i) => (told ? no.includes(gearOf(list.find((m) => m?.name === name)?.acc)) : no.some((k) => k === 'pilatesloops' || k === 'anklestraps') && FOOT.includes(row.ex?.[i])));
 }
 
 // The Tonal as a place for the engine: all it needs is there, and whatever has no Tonal move is never suggested.

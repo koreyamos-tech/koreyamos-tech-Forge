@@ -36,6 +36,7 @@ import * as AH from './ahead.js';
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 import { renderCalendar, setupSheet, noGoWhy, undoSkip, skipDay, openAdd } from './calendar.js';
 import * as EZ from './easy.js';
+import { gearOf as TB_gear } from './gym/tonalbuild.js';
 import { makeMix, RUN_RACES, raceOf as M_raceOf, toRace, weekFor, withRace, betterWeek } from './mix.js';
 import * as RD from './readiness.js';
 import * as PG from './progress-ui.js';
@@ -2487,7 +2488,7 @@ function todayContext() {
       const group = auto ? plan.strength.group : item.focus;
       const offered = Object.values(ui.todayRes).map((x) => x.pick?.id).filter(Boolean);
       const want = !act && planned.find((x) => x.item.kind === 'tonal' && !x.act)?.item === item ? gym.tonalLen() : null, tMax = want || (item.minutes ? Math.max(30, item.minutes) : rc ? sMin(45, item) : null);      // (want: how long he picked for today, on the workout: the one that's open there, not a second one)
-      const alts = pickTonalList(ui.lib?.[group], strengthDone, auto && plan.strength.light,
+      const alts = pickTonalList(classesFor(group), strengthDone, auto && plan.strength.light,
         { heavy: !!item.fixedFocus && group === 'Legs', skip: offered, seen: settings.tonalSeen || {}, day: today,
           ...(want ? { minMin: Math.max(12, tMax - 8), maxMin: tMax + 8 } : item.minutes ? { minMin: Math.max(28, tMax - 12), maxMin: tMax + 5 } : rc ? { minMin: 28, maxMin: tMax < 45 ? tMax + 5 : 45 } : {}) });
       const chosen = settings.tonalChoice?.[item.id] && alts.find((w) => w.id === settings.tonalChoice[item.id]);
@@ -4840,13 +4841,15 @@ function openGym() {
 }
 // The place was switched in the header while Lift is open: that place's workout.
 function showLift() { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') { openGym(); gym.renderBuilder($('#gym-panel')); } }
+// Tonal's classes for a muscle group, without those that need something he doesn't have for it (Lift, Home, "For your Tonal you have").
+const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => { const a = TB_gear(JSON.stringify(w.accessories || [])); return !no.some((k) => a.includes(k)); }); };
 const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');
 // The Tonal as a place on the Lift screen: classes for a focus and length, the plan's own for today first.
 function tonalClasses(focus, minutes, picked) {
   const { plan, planned } = todayContext(), it = planned.find(({ item, act }) => item.kind === 'tonal' && !act)?.item, res = it && ui.todayRes[it.id];
   const auto = focus === 'auto', group = auto ? res?.focus || plan.strength.group : focus;
   const done = [...(tonal.cached()?.workouts || []), ...gym.asTonalLike()];
-  const list = pickTonalList(ui.lib?.[group], done, auto && plan.strength.light, { seen: settings.tonalSeen || {}, day: P.iso(), minMin: picked && gym.tonalLen() ? Math.max(12, minutes - 8) : Math.max(20, minutes - 12), maxMin: minutes + (picked && gym.tonalLen() ? 8 : 5) });
+  const list = pickTonalList(classesFor(group), done, auto && plan.strength.light, { seen: settings.tonalSeen || {}, day: P.iso(), minMin: picked && gym.tonalLen() ? Math.max(12, minutes - 8) : Math.max(20, minutes - 12), maxMin: minutes + (picked && gym.tonalLen() ? 8 : 5) });
   // The plan's own class goes first, unless he set a time here that it doesn't come near.
   const first = auto && res?.pick && (!picked || Math.abs(res.pick.min - minutes) <= 12 || !list.length) ? res.pick : null;
   return { focus: group, why: String((auto && (res?.why || plan.strength.reason)) || '').replace(/<[^>]+>/g, ''), list: [...(first ? [first] : []), ...list.filter((w) => w.id !== first?.id)].slice(0, 6), loading: !!ui.libLoading };
