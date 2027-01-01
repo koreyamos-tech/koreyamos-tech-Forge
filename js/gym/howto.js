@@ -266,6 +266,10 @@ export const HOWTO = {
     s: ['Handle at chest height; stand side-on to the stack.', 'Step out until there’s tension, feet shoulder-width.'],
     d: ['Press the handle straight out from your chest.', 'Hold 1–2 s without letting your torso turn, then bring it back.'],
     b: HOLD, x: ['Rotating toward the stack', 'Standing too close'] },
+  'cable-lift': {
+    s: ['Handle on the lowest pulley; stand side-on, both hands on it by your near hip.'],
+    d: ['Turn through the trunk and lift diagonally up, past the other shoulder, arms long.', 'Return under control.'],
+    b: EXHALE, x: ['Lifting with the arms', 'Leaning back at the top'] },
   woodchop: {
     s: ['Handle on the high pulley; stand side-on, arms long.'],
     d: ['Rotate through the trunk and pivot the back foot, pulling diagonally down across your body.', 'Return under control.'],

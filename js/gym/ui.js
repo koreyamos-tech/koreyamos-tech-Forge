@@ -2,7 +2,7 @@
 import { joining, joined } from '../store.js';
 import { put } from '../store.js';
 import * as TB from './tonalbuild.js';
-import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo, bodyLeg } from './exercises.js';
+import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo, bodyLeg, bodyCore } from './exercises.js';
 import * as G from './engine.js';
 import * as P from '../plan.js';
 import { howTo } from './howto.js';
@@ -749,7 +749,7 @@ function neverSheet(done) {
 
 function addSheet(pick, usedIds = []) {
   const at = document.getElementById('lift')?.hidden === false ? livePlace() : profile(), eq = at.equipment;
-  const avail = EXERCISES.filter((ex) => canDo(ex, eq) && !usedIds.includes(ex.id) && !neverOf(at).includes(ex.id));
+  const loaded = G.coreNeedsWeight(at, neverOf(at)), avail = EXERCISES.filter((ex) => canDo(ex, eq) && !(loaded && bodyCore(ex)) && !usedIds.includes(ex.id) && !neverOf(at).includes(ex.id));
   // Search by name, muscle or movement ("calves", "row", "curl").
   const hit = (ex, q) => !q || `${ex.name} ${PATTERNS[ex.pattern]} ${Object.entries(ex.muscles).filter(([, v]) => v >= 0.5).map(([m]) => m).join(' ')}`.toLowerCase().includes(q);
   const body = (q) => Object.keys(PATTERNS).map((pat) => {

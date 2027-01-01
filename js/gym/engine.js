@@ -21,7 +21,7 @@
 //    to another lift of the same pattern; everything else rotates every session. Rep schemes undulate across the week
 //    (Williams 2017; Grgic 2017; Moesgaard 2022). The only deload is race week — less volume, same lifts (Bell 2023).
 import { nextSet, LEFT } from './nextset.js';
-import { EXERCISES, byId, canDo, isLegMove } from './exercises.js';
+import { EXERCISES, byId, canDo, isLegMove, bodyCore } from './exercises.js';
 
 export const MUSCLES = ['Chest', 'Shoulders', 'Back', 'Biceps', 'Triceps', 'Forearms', 'Abs', 'Obliques', 'Glutes', 'Quads', 'Hamstrings', 'Calves'];
 
@@ -460,6 +460,10 @@ export function buildWorkout(opts) {
 export const sigOf = (w) => (w.blocks || []).flatMap((b) => b.items.map((i) => i.ex)).sort().join(',');
 
 const HAM_SLOT = 'hamcurl|hinge';
+// Core with weight (Korey, Jan 1 2027: "I want all core moves weighted", "Core body weight offshore is ok"): on the Tonal and at any place with a
+// cable but the two offshore gyms. Without a cable, or with every weighted core move taken off, a plank is better than no core at all.
+export const coreNeedsWeight = (place, never = []) => !!place && !['days', 'nights'].includes(place.id) && (place.equipment || []).includes('cable')
+  && EXERCISES.some((e) => e.pattern === 'core' && !bodyCore(e) && !e.low && canDo(e, place.equipment) && !never.includes(e.id));
 function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, sessions = [], prefs = {}, bodyLb = 180, easy = false, seed = '', now = Date.now(), raceDate = null, scheme: schemeIn, avoid = new Set() }) {
   const cfg = GOALS[goal];
   const sp = SPLITS[split];
@@ -489,7 +493,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   // Race week: less total work, not just fewer sets per lift — but never under 30 min (Korey). aim = the minutes to fill.
   const aim = isDeload ? Math.max(Math.min(30, minutes), 0.75 * minutes) : minutes;      // (20 only when he asks for 20 himself, on the Tonal)
   if (isDeload) budget *= Math.min(1, aim / minutes);
-  const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(prefs.exclude || []).includes(ex.id)
+  const loaded = coreNeedsWeight(profile, prefs.exclude);
+  const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(loaded && bodyCore(ex)) && !(prefs.exclude || []).includes(ex.id)
     && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
     && (ex.pattern !== 'power' || periodized) && ex.pattern !== 'hyrox');   // no HIIT / Hyrox stations offshore (Korey: no space)
   // Anchors: the first two lifting slots of the day keep one lift for the whole block.
@@ -539,7 +544,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     queue.splice(split === 'full' ? 3 : 2, 0, ...early);
   }
   let liftSlot = 0;
-  const lately = new Set([...sessions].sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 3).flatMap((x) => (x.blocks || []).flatMap((b) => (b.items || []).map((i) => i.ex))));
+  const liftsIn = (n) => new Set([...sessions].sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, n).flatMap((x) => (x.blocks || []).flatMap((b) => (b.items || []).map((i) => i.ex)))), lately = liftsIn(3), lastTime = liftsIn(1);
   // Few lifts, more sets of each (Korey: "don't have space to be bouncing around offshore"): 5 in half an hour, 6 in 45 min.
   const maxLifts = minutes <= 35 ? 5 : minutes <= 50 ? 6 : minutes <= 60 ? 7 : 99;
 
@@ -571,7 +576,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (!usedSince(ex.id, 42)) s += 0.3;
       if (avoid.has(ex.id)) s -= 4;
       // Core comes every day, so it turns over from day to day: not one of the last three, abs and obliques in turn, on the floor in a crowded gym.
-      if (must && slot === trunk) { if (lately.has(ex.id)) s -= 3; for (const m of prim(ex)) s -= 0.12 * (wk[m] || 0); if (dbf) s += !ex.equip.length || isDb(ex) ? 0.8 : ex.equip.includes('barbell') ? -1.5 : 0; }
+      if (must && slot === trunk) { if (lately.has(ex.id)) s -= 3; if (lastTime.has(ex.id)) s -= 3; for (const m of prim(ex)) s -= 0.12 * (wk[m] || 0); if (dbf) s += !ex.equip.length || isDb(ex) ? 0.8 : ex.equip.includes('barbell') ? -1.5 : 0; }
       if ((prefs.favorite || []).includes(ex.id)) s += 1;
       for (const m of prim(ex)) { if ((fatigue[m] || 0) > 60) s -= 1; if ((wk[m] || 0) >= cfg.weeklyMax) s -= 2; }
       if (ex.uni && short) s -= 0.2;
@@ -731,7 +736,8 @@ export function paceOf(sessions, now = Date.now()) {
 export function alternatives(id, profile, prefs = {}, usedIds = []) {
   const ex = byId[id];
   const main = Object.entries(ex.muscles).sort((a, b) => b[1] - a[1])[0][0];
-  return EXERCISES.filter((o) => o.id !== id && canDo(o, profile.equipment || []) && !usedIds.includes(o.id) && !(prefs.exclude || []).includes(o.id)
+  const loaded = coreNeedsWeight(profile, prefs.exclude);
+  return EXERCISES.filter((o) => o.id !== id && canDo(o, profile.equipment || []) && !(loaded && bodyCore(o)) && !usedIds.includes(o.id) && !(prefs.exclude || []).includes(o.id)
     && (o.pattern === ex.pattern || (o.muscles[main] || 0) >= 0.9))
     .sort((a, b) => (b.pattern === ex.pattern) - (a.pattern === ex.pattern) || !!(a.low || a.travel) - !!(b.low || b.travel) || (dbLead(profile) ? isDb(b) - isDb(a) : 0) || (b.muscles[main] || 0) - (a.muscles[main] || 0));
 }

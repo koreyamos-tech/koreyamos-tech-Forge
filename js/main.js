@@ -3964,7 +3964,7 @@ const STRENGTH_WHY = {
   Legs: 'Heavy legs: a strength class (heavier, fewer reps) is picked over HIIT/burn classes — heavy lifting makes cycling and running cheaper without adding bulk, high-rep burn just adds fatigue. Lift after today’s endurance session.',
   pull: 'Pull + core: rows, pull-ups/pulldowns — the swim muscles — and core for holding position on the bike.',
   Pull: 'Pull + core: back and core — the swim muscles and position on the bike.',
-  upper: 'Push + core: presses at 6–10 reps and planks — posture late in the run.',
+  upper: 'Push + core: presses at 6–10 reps and core — posture late in the run.',
   Push: 'Push + core: chest, shoulders and core.',
 };
 
@@ -4838,7 +4838,7 @@ function openGym() {
 // The place was switched in the header while Lift is open: that place's workout.
 function showLift() { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') { openGym(); gym.renderBuilder($('#gym-panel')); } }
 // Tonal's classes for a muscle group, without those that need something he doesn't have for it (Lift, Home, "For your Tonal you have").
-const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => !(group === 'Legs' && /\b(body ?weight|plyo\w*|jump\w*)\b/i.test(w.title || '')) && ![w.accessories || []].flat().flatMap((x) => (typeof x === 'string' ? [x] : [x?.name, x?.type, x?.accessory])).some((x) => typeof x === 'string' && no.includes(TB_gear(x)))); };
+const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => !(/^(Legs|Core)$/.test(group) && /\b(body ?weight|plyo\w*|jump\w*)\b/i.test(w.title || '')) && ![w.accessories || []].flat().flatMap((x) => (typeof x === 'string' ? [x] : [x?.name, x?.type, x?.accessory])).some((x) => typeof x === 'string' && no.includes(TB_gear(x)))); };
 // A kind of workout inside a sentence: "threshold", but "VO2" keeps its capitals.
 const lowKind = (s) => String(s || '').toLowerCase().replace(/\bvo2\b/g, 'VO2');
 const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');

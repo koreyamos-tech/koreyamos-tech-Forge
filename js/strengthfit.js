@@ -9,7 +9,7 @@ const LIST = {
   0: { 'bb-bench': 1, 'db-bench': 6, 'db-incline': 9, 'bb-incline': 8, 'bb-pause-bench': 1, 'db-floor-press': 7, 'db-squeeze-press': 13, 'cable-chest-press': 20, 'db-neutral-bench': 13, 'cg-bench': 4 },
   1: { 'db-calf-raise': 16, 'legpress-calf': 19, 'bb-calf-raise': 17, 'db-seated-calf': 7, 'bb-calf-stretch': 17, 'bb-seated-calf': 7, 'pogo-hop': 18 },
   3: { 'farmer-carry': 7, 'suitcase-carry': 7, 'db-rack-carry': 7, 'db-farmer-hold': 3 },
-  4: { 'cable-pull-through': 0, 'woodchop': 2 },
+  4: { 'cable-pull-through': 0, 'cable-lift': 1, 'woodchop': 2 },
   5: { 'ghd-back-ext': 41, 'pallof': 6, 'russian-twist': 46, 'bb-rollout': 3 },
   6: { 'leg-ext': 34, 'cable-leg-ext': 34, 'cable-crunch': 28, 'reverse-crunch': 46 },
   7: { 'db-incline-curl': 22, 'bayesian-curl': 7, 'db-curl': 46, 'db-hammer': 16, 'bb-curl': 3, 'db-spider-curl': 46, 'db-concentration': 44, 'cable-curl': 8, 'cable-hammer': 9, 'bb-reverse-curl': 31, 'db-preacher': 26, 'db-wrist-curl': 18, 'db-wrist-ext': 17 },

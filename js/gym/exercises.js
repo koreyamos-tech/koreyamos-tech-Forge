@@ -189,6 +189,7 @@ export const EXERCISES = [
   X('bird-dog', 'Bird dog', 'core', [], { Abs: 0.6, Back: 0.6, Glutes: 0.5, Obliques: 0.9 }, { acc: true, load: 'bw', bw: 0.2, uni: true, rep: [6, 12], cue: 'Opposite arm and leg, hips level, pause 2 s.' }),
   X('hollow-hold', 'Hollow hold', 'core', [], { Abs: 1, Obliques: 0.3 }, { acc: true, load: 'bw', timed: true, rep: [20, 45], cue: 'Lower back flat, shoulders and legs off the floor. Same shape as a good swim line.' }),
   X('reverse-crunch', 'Reverse crunch', 'core', [], { Abs: 1 }, { acc: true, load: 'bw', bw: 0.3, rep: [10, 20], cue: 'Curl the hips off the floor, lower slowly.' }),
+  X('cable-lift', 'Cable lift (low to high)', 'core', ['cable'], { Obliques: 1, Abs: 0.4 }, { kind: 'iso', load: 'cable', start: 0.1, uni: true, rep: [10, 15], cue: 'From your hip to over the other shoulder, arms long, turn through the trunk.' }),
   X('russian-twist', 'Dumbbell Russian twist', 'core', ['dumbbells'], { Obliques: 1, Abs: 0.6 }, { acc: true, load: 'db1', start: 0.08, uni: true, rep: [8, 15], low: true, cue: 'Lean back, turn your ribs — not just your arms.' }),
   X('bb-rollout', 'Barbell rollout', 'core', ['barbell'], { Abs: 1, Back: 0.3, Obliques: 0.3 }, { acc: true, load: 'bw', bw: 0.5, rep: [5, 12], stretch: true, cue: 'Kneel, roll the bar out as far as you can with a flat back.' }),
   X('hanging-leg-raise', 'Hanging straight-leg raise', 'core', ['pullup'], { Abs: 1, Obliques: 0.3 }, { acc: true, load: 'bw', bw: 0.4, rep: [5, 12], cue: 'Legs long, lift to hip height, no swinging.' }),
@@ -213,9 +214,11 @@ export const EXERCISES = [
 ];
 
 export const byId = Object.fromEntries(EXERCISES.map((e) => [e.id, e]));
-// Leg work is always weighted (Korey, Jan 1 2027: "No leg bodywork"; core and push-ups stay): no jumps, Nordics, sissy squats or wall sits in
-// a workout, a swap or the add list. They stay in EXERCISES, so old sessions still read right.
+// Leg work is always weighted (Korey, Jan 1 2027: "No leg bodywork"; push-ups stay): no jumps, Nordics, sissy squats or wall sits in
+// a workout, a swap or the add list, nor what is listed as core and done by the hips and legs ("The bird dog is still in my legs workout"). They stay in EXERCISES, so old sessions still read right.
 const LEG_PAT = new Set(['squat', 'hinge', 'lunge', 'hips', 'hamcurl', 'quadiso', 'calf', 'power']);
 export const isLegMove = (ex) => LEG_PAT.has(ex.pattern);
-export const bodyLeg = (ex) => ex.load === 'bw' && (isLegMove(ex) || ex.id === 'burpee-broad-jump');
+const HIP_CORE = new Set(['bird-dog', 'copenhagen', 'copenhagen-reps', 'ghd-hold', 'burpee-broad-jump']);
+export const bodyLeg = (ex) => ex.load === 'bw' && (isLegMove(ex) || HIP_CORE.has(ex.id));
+export const bodyCore = (ex) => ex.load === 'bw' && ex.pattern === 'core';
 export const canDo = (ex, eq) => !bodyLeg(ex) && ex.equip.every((k) => eq.includes(k));

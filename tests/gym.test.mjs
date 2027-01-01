@@ -1,8 +1,8 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
 import worker from '../relay/worker.js';
-import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, setLabel, rateOf, leftIn, makeItem, estimate, paceOf, warmups, chooseSplit, alternatives, SPLITS } from '../js/gym/engine.js';
-import { byId, EXERCISES, PATTERNS, canDo, bodyLeg } from '../js/gym/exercises.js';
+import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, setLabel, rateOf, leftIn, makeItem, estimate, paceOf, warmups, chooseSplit, alternatives, SPLITS, ownPlace } from '../js/gym/engine.js';
+import { byId, EXERCISES, PATTERNS, canDo, bodyLeg, bodyCore } from '../js/gym/exercises.js';
 import { HOWTO } from '../js/gym/howto.js';
 import { MOVES } from '../js/gym/moves.js';
 
@@ -89,7 +89,7 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
   const h = run(dp, 60), legs = h.filter((s) => /^lower/.test(s.split));
   ok(legs.every((s) => s.x.estMin >= 50), `days gym: 60-minute leg days fill the time (shortest ${Math.min(...legs.map((s) => s.x.estMin))})`);
   ok(h.filter((s) => s.split === 'lower').every((s) => s.its.filter((i) => byId[i.ex].pattern === 'lunge').length < 2), 'Legs has one single-leg lift, not two, where one leads');
-  ok(h.flatMap((s) => s.its).filter((i) => ['russian-twist', 'db-leg-curl', 'bench-dip'].includes(i.ex)).length <= 2, 'weak lifts stay rare in the dumbbell gym');
+  ok(h.flatMap((s) => s.its).filter((i) => ['db-leg-curl', 'bench-dip'].includes(i.ex)).length <= 2, 'weak lifts stay rare in the dumbbell gym');
   ok(legs.every((s) => !s.its.some((i) => ['db-shrug', 'db-wrist-curl', 'db-wrist-ext'].includes(i.ex))), 'no wrist curls or shrugs on leg day');
   const nb = run({ ...dp, equipment: dp.equipment.filter((k) => !['bench', 'incline'].includes(k)) }, 45).filter((s) => /^lower/.test(s.split));
   ok(nb.every((s) => s.its.filter((i) => i.anchor).length === 2), 'no bench: both leg days still have two main lifts');
@@ -128,6 +128,11 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
   const wrong = [], body = []; for (const p of defaultState().profiles) for (const goal of ['tri', 'muscle', 'endurance']) for (const split of ['lower', 'full', 'upper', 'push', 'pull']) for (const m of [30, 45, 60]) for (let k = 0; k < 8; k++) for (const i of buildWorkout({ profile: p, goal, split, minutes: m, bodyLb: 185, seed: 'b' + k }).blocks.flatMap((b) => b.items)) { const e = byId[i.ex]; if (bodyLeg(e) || (e.load === 'bwplus' && e.pattern === 'hinge' && !i.plan.every((x) => x.w > 0))) wrong.push(`${split} ${e.name}`); if (e.load === 'bw') body.push(e.pattern); }
   const sw = Object.keys(byId).flatMap((id) => alternatives(id, { ...profile, equipment: [...profile.equipment, 'rack', 'barbell', 'ghd'] })).filter(bodyLeg);
   ok(!wrong.length && !sw.length, 'leg work always has weight, in every workout and swap ' + wrong.slice(0, 3)); ok(body.includes('core'), 'bodyweight core stays');
+  // Core (the same day): with weight at home and at any place with a cable, body weight is fine in the two offshore gyms; a bird dog nowhere.
+  const off = [], bodyOff = new Set(), twice = []; for (const p of [...defaultState().profiles, { id: 'tonal', equipment: [...new Set(EXERCISES.flatMap((e) => e.equip))] }, ownPlace(1)]) for (const m of [30, 45, 60]) { const ss = []; let prev = null; for (let k = 0; k < 30; k++) { const at = Date.now() - (60 - k * 2) * DAY, split = ['pull', 'lower', 'push', 'full', 'upper'][k % 5], x = buildWorkout({ profile: p, goal: 'tri', split, minutes: m, sessions: ss, bodyLb: 185, seed: 'o' + k, now: at }), c = x.blocks.flatMap((b) => b.items).filter((i) => byId[i.ex].pattern === 'core'), home = !['days', 'nights'].includes(p.id);
+    if (!c.length) off.push('none ' + p.id); for (const i of c) { if (['bird-dog', 'copenhagen', 'copenhagen-reps', 'ghd-hold'].includes(i.ex)) off.push(i.ex); if (bodyCore(byId[i.ex])) { if (home) off.push(`${p.id} ${i.ex}`); else bodyOff.add(p.id); } } if (c[0]?.ex === prev) twice.push(`${p.id} ${m} ${prev}`); prev = c[0]?.ex; ss.push({ startedAt: at, split, blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((q) => ({ ...q, rating: 'right' })) })) })) }); } }
+  ok(!off.length && bodyOff.size === 2, 'core has weight at home, body weight is fine offshore, no bird dog anywhere ' + off.slice(0, 3)); ok(!twice.length, 'not the same core move two workouts running ' + twice.slice(0, 3));
+  ok(!alternatives('cable-crunch', ownPlace(1)).some(bodyCore) && alternatives('cable-crunch', defaultState().profiles[0]).some(bodyCore) && buildWorkout({ profile: { ...ownPlace(1), equipment: ['dumbbells', 'bench'] }, goal: 'tri', split: 'push', minutes: 45 }).blocks.some((b) => byId[b.items[0].ex].pattern === 'core'), 'swaps follow the same rule; without a cable there is still core');
   ok(byId['box-jump'] && byId.pushup && !bodyLeg(byId.pushup) && !bodyLeg(byId.plank) && bodyLeg(byId.nordic) && bodyLeg(byId['jump-squat']), 'push-ups and planks are no leg moves; old sessions still know the jumps');
   const np = defaultState().profiles[1], legs = []; for (let k = 0; k < 16; k++) { const at = Date.now() - (60 - k * 3) * DAY, x = buildWorkout({ profile: np, goal: 'tri', split: 'lower', minutes: 45, sessions: legs, bodyLb: 185, seed: 'c' + k, now: at }); legs.push({ startedAt: at, split: 'lower', calf: x.blocks.some((b) => byId[b.items[0].ex].pattern === 'calf'), blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((q) => ({ ...q, rating: 'right' })) })) })) }); }
   ok(legs.every((x, k) => !k || x.calf || legs[k - 1].calf), 'calves at least every other leg day');

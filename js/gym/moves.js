@@ -292,6 +292,9 @@ const BENCH = { t: 'bench', y: 0.44, z: 0.32, len: 1.2 };
   wcA.hand = { L: [-0.47, 1.72, 0.2], R: [-0.55, 1.68, 0.12] };
   const wcB = P(wcA, { yaw: 30, pitch: 22, hand: { L: [0.5, 0.6, 0.38], R: [0.42, 0.58, 0.4] } });
   M['woodchop'] = { scene: [{ t: 'cable', x: -0.8, z: -0.15, h: 1.95, who: 'both' }], loads: [{ kind: 'handle', at: 'both' }], uni: true, cam: { y: 1.15, az: -10, d: 4.2 }, steps: upDown(wcA, wcB, { upL: 'Rotate through the trunk', downL: 'Control back up' }) };
+  const clA = P(wcA, { pitch: 24, hand: { L: [-0.44, 0.62, 0.34], R: [-0.52, 0.6, 0.28] } });
+  const clB = P(wcB, { pitch: 2, hand: { L: [0.5, 1.68, 0.24], R: [0.42, 1.64, 0.28] } });
+  M['cable-lift'] = { scene: [{ t: 'cable', x: -0.8, z: -0.15, h: 0.35, who: 'both' }], loads: [{ kind: 'handle', at: 'both' }], uni: true, cam: M['woodchop'].cam, steps: upDown(clA, clB, { upL: 'Lift across, turn through the trunk', downL: 'Control back down' }) };
   // kneeling
   const kneel = { pelvis: [0, 0.5, 0.0], pitch: 0, neck: 0, foot: Fw(0.12, 0.07, -0.44), knee: Dw(0.05, -0.2, 1), toe: Dw(0, -1, -0.3) };
   const ccA = { ...kneel, pitch: 12, hand: Hc(0.07, 0.37, 0.12), elbow: Dc(0.4, -1, 0.3) };

@@ -89,6 +89,7 @@ export const WANT = {
   'cable-crunch': M('Kneeling Crunch', [/(cable|kneeling|resisted|weighted).*crunch/], /reverse|side|bicycle|twist/),
   pallof: M('Pallof Press', [/^(standing |half kneeling )?pallof press$/, /pallof/], /squat|lunge|lateral/),
   woodchop: M('Rotational Chop', [/(rotational|standing|half kneeling).*chop/, /\bchop\b/], /lift/),
+  'cable-lift': M('Half Kneeling Lift', [/(rotational|standing|half kneeling|tall kneeling) lift$/, /\b(reverse chop|low.to.high chop)\b/], /dead ?lift|single/),
   'hollow-hold': M('Hollow Body', [/^hollow body( hold)?$/, /^hollow hold$/], /rock/),
   plank: M('Plank', [/^(front |forearm )?plank$/, /^pillar bridge$/]),
   'side-plank': M('Side Plank', [/^(forearm )?side plank$/, /side plank/, /^lateral bridge$/], /\brow\b|rotation|clam/),
@@ -119,7 +120,7 @@ export function matchMoves(list, no = []) {
   const says = free.filter((m) => m.on !== false).length >= 20;
   for (const [id, w] of Object.entries(WANT)) {
     if (!byId[id]) continue; const onFoot = foot(id);
-    let best = null; const air = byId[id].load === 'bw' || id === 'russian-twist', hold = /hold|plank/.test(id);
+    let best = null; const air = byId[id].load === 'bw', hold = /hold|plank/.test(id);
     w.want.forEach((re, k) => { if (best) return;
       const c = free.filter((m) => !taken.has(m.id) && (!onFoot || m.acc) && (hold || !ODD.test(m.name)) && (air || !says || m.on !== false) && re.test(norm(m.name)) && !(w.not && w.not.test(norm(m.name))));
       best = c.sort((a, b) => a.name.split(/\s+/).length - b.name.split(/\s+/).length || a.name.length - b.name.length || a.name.localeCompare(b.name))[0] || null; });
