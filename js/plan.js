@@ -163,8 +163,9 @@ export function keyOrder(raceType, phase) {
 const TRI_REF = { swim: 'tri:swim-tech:auto', swimQ: 'tri:swim-aer:auto', swimL: 'tri:swim-long:auto', runE: 'tri:run-easy:40', runQ: 'tri:run-race:auto', runL: 'tri:run-long:auto',
   L: 'tri:bike-long:auto', brickB: 'tri:brick-bike:60', brickR: 'tri:brick-run:20' };
 // Strength focus per slot: gym split / Tonal focus.
-// Offshore the two leg days are different sessions (Tue heavy = lowerA, Thu jumps + single-leg = lowerB) and Fri is push.
-const TRI_FOCUS = { lower: ['lowerA', 'Legs'], lower2: ['lowerB', 'Legs'], upper: ['pull', 'Pull'], upper2: ['push', 'Push'] };
+// Both leg days are the one Legs workout (Korey, Jan 1 2027); plans saved before that say lowerA / lowerB (oneLegs).
+const oneLegs = (x) => (/^lower[AB]$/.test(x.focus || '') ? { ...x, focus: 'lower' } : x);
+const TRI_FOCUS = { lower: ['lower', 'Legs'], lower2: ['lower', 'Legs'], upper: ['pull', 'Pull'], upper2: ['push', 'Push'] };
 const GYM_ROT = ['lower', 'upper', 'full'];
 const TONAL_ROT = ['Legs', 'Push', 'Pull'];
 
@@ -592,7 +593,7 @@ function fitTo(it, plan, date, fallback) {
     if (!opts.length) return null;
     if (!opts.includes(it.kind)) {
       const kind = loc === 'hitch' ? (opts.includes('gym') ? 'gym' : opts[0]) : (opts.includes('tonal') ? 'tonal' : opts[0]);
-      // Its own slot's pair first: Tonal has one legs focus, the gym two different leg days.
+      // Its own slot's pair first.
       const slot = TRI_FOCUS[String(it.id || '').split(':S:')[1]], pair = [slot, ...Object.values(TRI_FOCUS)].filter(Boolean).find(([g, t]) => (it.kind === 'gym' ? g : t) === it.focus);
       const i = (it.kind === 'gym' ? GYM_ROT : TONAL_ROT).indexOf(it.focus);
       const focus = pair ? pair[kind === 'gym' ? 0 : 1] : i >= 0 ? (kind === 'gym' ? GYM_ROT : TONAL_ROT)[i] : it.focus;
@@ -700,10 +701,10 @@ export function itemsIn(plan, from, to, fallback) {
       if (e?.as && !e.picked && !e.focus && isStr(x)) x.focus = TRI_FOCUS[e.as][x.kind === 'gym' ? 0 : 1];
       // A missed leg day made up as upper body (makeUp).
       if (e?.upper && !e.picked && isLegs(x)) x.focus = TRI_FOCUS[e.upper][x.kind === 'gym' ? 0 : 1];
-      if (x.date >= from && x.date <= to) out.push(x);
+      if (x.date >= from && x.date <= to) out.push(oneLegs(x));
     }
   }
-  for (const a of plan.added) if (!a.removed && a.date >= from && a.date <= to) out.push({ ...a, added: true });
+  for (const a of plan.added) if (!a.removed && a.date >= from && a.date <= to) out.push(oneLegs({ ...a, added: true }));
   // Strength that shares its day with a key ride or run after a move is trimmed like any key day.
   const keyDays = new Set(out.filter(isKey).map((y) => y.date));
   for (const y of out) if (isStr(y) && y.fixedFocus) y.keyDay = keyDays.has(y.date);
@@ -938,7 +939,7 @@ export function matchDay(items, acts) {
 // acts: { date: [act] } as matchDay takes them. Returns { plan, notes } — notes in plain words for a toast/card.
 export const ROLE_NAME = { Q: 'quality ride', E: 'easy ride', L: 'long ride', R: 'recovery spin', runE: 'easy run', runQ: 'race-pace run', runI: 'run intervals',
   runL: 'long run', brickB: 'brick ride', brickR: 'brick run', swim: 'swim', swimQ: 'swim', swimL: 'long swim', rowQ: 'hard row', rowE: 'easy row', rowL: 'long row' };
-const FOCUS_NAME = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', pull: 'pull', Pull: 'pull', push: 'push', Push: 'push', full: 'full body', Core: 'core' };
+const FOCUS_NAME = { lower: 'legs', Legs: 'legs', upper: 'upper body', pull: 'pull', Pull: 'pull', push: 'push', Push: 'push', full: 'full body', Core: 'core' };
 // No race: Thursday's run is tempo, not race pace (main.js raceTabLabel sets it with the race type).
 export const WORDS = { power: 'race power' };
 // Someone's own week says it the way its pages do.
@@ -1045,7 +1046,7 @@ function calmAfter(p, { today, fallback, acts }) {
   return notes;
 }
 // Legs trained the day before a planned leg day (a session of his own, or the builder's Auto): that leg day is done, so the
-// planned one is upper body. Korey: "Why do I have leg workouts back to back" — Lower body on Sunday, Legs A on Monday.
+// planned one is upper body. Korey: "Why do I have leg workouts back to back" — Lower body on Sunday, the plan's leg day on Monday.
 // acts[d][].legs: true = that session trained the legs (main.js).
 function legsAgain(p, { today, fallback, acts }) {
   const notes = [], did = (d) => (acts[d] || []).some((a) => a.legs === true);
@@ -1828,7 +1829,7 @@ function redeal(p, item, d, { today, fallback, raceDate, doneToday, acts = {}, l
   if (!best) return null;
   // The free days left would only train the same muscles two days running: better let go.
   if (!best.ex && best.S.every((s, i) => s.g === best.g[i])) return extra.length ? { plan: p, note: `${cap(wdName(d))}'s ${sessionName(item)} was missed${item.madeUp ? ' again' : ''} — let go: another one this week would train the same muscles two days running.` } : null;
-  const q = clone(p), leg = (y) => (/:S:lower2$/.test(y.id) || /lowerB/.test(y.focus || '') ? 'lower2' : 'lower');
+  const q = clone(p), leg = (y) => (/:S:lower2$/.test(y.id) ? 'lower2' : 'lower');
   const spare = [...best.S.filter((s, i) => !s.extra && s.g === 'legs' && best.g[i] !== 'legs').map((s) => leg(s.y)), ...(own === 'legs' ? [leg(item)] : [])], told = [];
   best.S.forEach((s, i) => {
     const g = best.g[i]; if (!s.extra && s.g === g) return;

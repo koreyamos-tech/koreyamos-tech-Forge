@@ -1,8 +1,8 @@
 // Strength variety on the 70.3 week, offshore gym alternating with Tonal at home every two weeks.
 // Run: node tests/gym.test.mjs
 import worker from '../relay/worker.js';
-import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, setLabel, rateOf, leftIn, makeItem, estimate, paceOf, warmups, chooseSplit } from '../js/gym/engine.js';
-import { byId, EXERCISES, PATTERNS, canDo } from '../js/gym/exercises.js';
+import { MUSCLES, mergeState, defaultState, buildWorkout, blockOf, sigOf, DEFAULT_EQUIP, adjustAfter, suggest, exerciseStats, RATINGS, rateKey, rateLabel, pushRecord, rightStreak, setLabel, rateOf, leftIn, makeItem, estimate, paceOf, warmups, chooseSplit, alternatives, SPLITS } from '../js/gym/engine.js';
+import { byId, EXERCISES, PATTERNS, canDo, bodyLeg } from '../js/gym/exercises.js';
 import { HOWTO } from '../js/gym/howto.js';
 import { MOVES } from '../js/gym/moves.js';
 
@@ -11,7 +11,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 const DAY = 864e5;
 const profile = { id: 'days', equipment: [...DEFAULT_EQUIP, 'kettlebell', 'box'], minutes: 45, dbMin: 5, dbMax: 100, dbStep: 5, cableStep: 10, barStep: 5 };
 const t0 = new Date(2027, 0, 4, 18).getTime();   // a Monday evening
-const DAYS = [[0, 'pull'], [1, 'lowerA'], [3, 'lowerB'], [4, 'push']];
+const DAYS = [[0, 'pull'], [1, 'lower'], [3, 'lower'], [4, 'push']];
 const sessions = [], log = [];
 for (let wk = 0; wk < 24; wk++) {
   const offshore = Math.floor(wk / 2) % 2 === 0;       // 2 weeks gym, 2 weeks home (Tonal — no gym sessions)
@@ -26,20 +26,16 @@ for (let wk = 0; wk < 24; wk++) {
 }
 const all = log.flatMap((x) => x.ids);
 ok(!all.some((id) => byId[id].pattern === 'hyrox') && log.every((x) => x.w.blocks.every((b) => b.kind !== 'circuit')), 'no HIIT / Hyrox circuits offshore');
-for (const goal of ['tri', 'muscle', 'strength', 'endurance']) for (const minutes of [30, 45, 60]) for (const split of ['full', 'upper', 'lower', 'push', 'pull', 'lowerA', 'lowerB']) for (const profile of defaultState().profiles) { const w = buildWorkout({ profile, goal, split, minutes }); if (w.blocks.some((b) => b.kind !== 'single' || b.items.length !== 1) || w.estMin > minutes + 3 || w.blocks.length < 3) ok(false, `one exercise at a time: ${goal} ${split} ${minutes} ${profile.id} (${w.blocks.length} lifts, ${w.estMin} min)`); }
+for (const goal of ['tri', 'muscle', 'strength', 'endurance']) for (const minutes of [30, 45, 60]) for (const split of ['full', 'upper', 'lower', 'push', 'pull']) for (const profile of defaultState().profiles) { const w = buildWorkout({ profile, goal, split, minutes }); if (w.blocks.some((b) => b.kind !== 'single' || b.items.length !== 1) || w.estMin > minutes + 3 || w.blocks.length < 3) ok(false, `one exercise at a time: ${goal} ${split} ${minutes} ${profile.id} (${w.blocks.length} lifts, ${w.estMin} min)`); }
 ok(true, 'no supersets: one exercise at a time');
-// Tue and Thu of the same week never share a lift.
-const shared = [];
-for (const a of log.filter((x) => x.split === 'lowerA')) {
-  const b = log.find((x) => x.split === 'lowerB' && x.wk === a.wk);
-  const s = a.ids.filter((id) => b.ids.includes(id) && byId[id].pattern !== 'power');
-  if (s.length) shared.push(`wk${a.wk}: ${s}`);
-}
-ok(!shared.length, `leg days never share a lift (power jumps aside) ${shared.slice(0, 3)}`);
+// Both leg days are the one Legs workout (Jan 1 2027): the same main lifts, the lifts around them change, and always with weight.
+const pairs = log.filter((x) => x.split === 'lower' && x.d === 1).map((a) => [a, log.find((x) => x.split === 'lower' && x.wk === a.wk && x.d === 3)]);
+ok(pairs.every(([a, b]) => a.anchors.join() === b.anchors.join()) && pairs.every(([a, b]) => a.ids.filter((id) => b.ids.includes(id) && !a.anchors.includes(id)).length <= 1) && pairs.filter(([a, b]) => a.ids.some((id) => b.ids.includes(id) && !a.anchors.includes(id))).length <= 4, 'the week’s two leg days: same main lifts, other lifts around them');
+ok(!SPLITS.lowerA && !SPLITS.lowerB && SPLITS.lower.label === 'Legs' && buildWorkout({ profile, goal: 'tri', split: 'lowerB', minutes: 45 }).split === 'lower', 'one Legs; a plan that still says Legs A or B builds it');
 // Anchors: steady within a block, different in the next block.
 const byBlock = {};
-for (const x of log.filter((x) => x.split === 'lowerA')) (byBlock[x.blk.n] ||= []).push(x.anchors.join('+'));
-console.log('Legs A main lifts by block:', Object.entries(byBlock).map(([n, a]) => `${n}: ${[...new Set(a)].join(' / ')}`).join(' | '));
+for (const x of log.filter((x) => x.split === 'lower')) (byBlock[x.blk.n] ||= []).push(x.anchors.join('+'));
+console.log('Legs main lifts by block:', Object.entries(byBlock).map(([n, a]) => `${n}: ${[...new Set(a)].join(' / ')}`).join(' | '));
 ok(Object.values(byBlock).every((a) => new Set(a).size === 1), 'main lifts stay the same within a block');
 const seq = Object.keys(byBlock).sort((a, b) => a - b).map((n) => byBlock[n][0]);
 ok(seq.every((a, i) => i === 0 || a !== seq[i - 1]), `main lifts change every block (${seq.join(' → ')})`);
@@ -49,13 +45,13 @@ ok(Object.keys(byBlock).length === 3, `blocks count gym weeks, not home weeks ($
 const sets = (w) => w.blocks.reduce((a, b) => a + b.items.reduce((c, i) => c + i.sets, 0), 0);
 ok(log.every((x) => !x.w.deload), 'no deload weeks in normal training');
 { const now = t0 + 300 * DAY, race = new Date(now + 4 * DAY), rd = `${race.getFullYear()}-${String(race.getMonth() + 1).padStart(2, '0')}-${String(race.getDate()).padStart(2, '0')}`;
-  const o = { profile, goal: 'tri', split: 'lowerA', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, seed: 'x', now };
+  const o = { profile, goal: 'tri', split: 'lower', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, seed: 'x', now };
   const normal = buildWorkout(o), rw = buildWorkout({ ...o, raceDate: rd }), far = buildWorkout({ ...o, raceDate: '2099-01-01' });
   ok(rw.deload && sets(rw) < sets(normal) && rw.blocks.length >= 3, `race week: lighter but still strength (${sets(normal)} → ${sets(rw)} sets)`);
   ok(!far.deload, 'race far away: no deload'); }
 // Accessories rotate: a non-anchor lift isn't repeated in back-to-back sessions of the same kind.
 let rep = 0, chk = 0;
-for (const split of ['pull', 'push', 'lowerA', 'lowerB']) {
+for (const split of ['pull', 'push', 'lower']) {
   const xs = log.filter((x) => x.split === split);
   for (let i = 1; i < xs.length; i++) { const prev = new Set(xs[i - 1].ids); for (const id of xs[i].ids) if (!xs[i].anchors.includes(id) && byId[id].pattern !== 'power' && byId[id].pattern !== 'core') { chk++; if (prev.has(id)) rep++; } }
 }
@@ -66,8 +62,8 @@ if (dup.length) console.log('dups:', dup.map((x) => `wk${x.wk} ${x.split}: ${x.i
 ok(!dup.length, `no identical session within 6 weeks (${dup.length})`);
 // Rep schemes differ by day.
 const sch = Object.fromEntries(DAYS.map(([, s]) => [s, log.find((x) => x.split === s).w.scheme]));
-ok(sch.lowerA === 'heavy' && sch.lowerB === 'power' && sch.pull === 'strhyp' && sch.push === 'hyp', `rep scheme per day ${JSON.stringify(sch)}`);
-const firstA = log.find((x) => x.split === 'lowerA').w.blocks.flatMap((b) => b.items).find((i) => i.anchor);
+ok(sch.lower === 'heavy' && sch.pull === 'strhyp' && sch.push === 'hyp', `rep scheme per day ${JSON.stringify(sch)}`);
+const firstA = log.find((x) => x.split === 'lower').w.blocks.flatMap((b) => b.items).find((i) => i.anchor);
 ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA.lo}–${firstA.hi})`);
 // Offshore · days is dumbbell-led (Korey: "significantly more dumbbell lifts bc of limited space"); nights stays mixed.
 {
@@ -92,7 +88,7 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
     ss.push({ split, x, its: x.blocks.flatMap((b) => b.items), startedAt: now, blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((p) => ({ w: p.w, reps: p.reps, rating: 'right' })) })) })) }); } return ss; };
   const h = run(dp, 60), legs = h.filter((s) => /^lower/.test(s.split));
   ok(legs.every((s) => s.x.estMin >= 50), `days gym: 60-minute leg days fill the time (shortest ${Math.min(...legs.map((s) => s.x.estMin))})`);
-  ok(h.filter((s) => s.split === 'lowerA').every((s) => s.its.filter((i) => byId[i.ex].pattern === 'lunge').length < 2), 'Legs A has one single-leg lift, not two');
+  ok(h.filter((s) => s.split === 'lower').every((s) => s.its.filter((i) => byId[i.ex].pattern === 'lunge').length < 2), 'Legs has one single-leg lift, not two, where one leads');
   ok(h.flatMap((s) => s.its).filter((i) => ['russian-twist', 'db-leg-curl', 'bench-dip'].includes(i.ex)).length <= 2, 'weak lifts stay rare in the dumbbell gym');
   ok(legs.every((s) => !s.its.some((i) => ['db-shrug', 'db-wrist-curl', 'db-wrist-ext'].includes(i.ex))), 'no wrist curls or shrugs on leg day');
   const nb = run({ ...dp, equipment: dp.equipment.filter((k) => !['bench', 'incline'].includes(k)) }, 45).filter((s) => /^lower/.test(s.split));
@@ -120,7 +116,7 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
     ok(!bad.length, `${goal} ${p.id} ${split} ${m} min: arm work every time, main lifts kept ${bad.slice(0, 2).join(' / ')}`);
   }
   ok(prog('jump-squat', 5, 8, 14).every((x) => x.reps <= 8), 'jumps never turn into long sets');
-  const few = run({ ...dp }, 45) && buildWorkout({ profile: dp, goal: 'tri', split: 'lowerB', minutes: 45, sessions: [], prefs: { exclude: ['db-rdl', 'db-sl-rdl', 'db-hip-thrust'] }, bodyLb: 185, seed: 'x' });
+  const few = run({ ...dp }, 45) && buildWorkout({ profile: dp, goal: 'tri', split: 'lower', minutes: 45, sessions: [], prefs: { exclude: ['db-rdl', 'db-sl-rdl', 'db-hip-thrust'] }, bodyLb: 185, seed: 'x' });
   ok(!few.blocks.some((b) => b.items[0].anchor && byId[b.items[0].ex].load === 'bb'), 'dumbbell gym: excluding lifts never brings a barbell main lift');
   const hold = (a, b) => suggest(byId['db-farmer-hold'], 20, 45, 2, exerciseStats([{ startedAt: Date.now() - DAY, blocks: [{ items: [{ ex: 'db-farmer-hold', done: [a, b] }] }] }], 180), dp, 180);
   const h1 = hold({ w: 60, reps: 40, rating: 'easy' }, { w: 60, reps: 40, rating: 'max' }); ok(h1.w === 60 && h1.reps < 40, `a hold that ran out isn't made harder (${h1.w} × ${h1.reps}s)`);
@@ -128,15 +124,21 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
   const pu = prog('pullup', 5, 6, 8).map((s) => s.w); ok(pu.every((w, i) => !i || w >= pu[i - 1]) && pu[7] > 5, `weighted pull-ups keep climbing (${pu})`);
   const fh = prog('db-farmer-hold', 20, 45, 6); ok(fh[1].reps > fh[0].reps && fh[5].w > fh[0].w, 'holds get longer, then heavier');
 }
-ok(log.filter((x) => x.split === 'lowerB').every((x) => x.ids.filter((id) => byId[id].pattern === 'power').length >= 1), 'Legs B starts with jumps');
+{ // No leg work with body weight alone (Korey, Jan 1 2027), in any workout, swap or place; core and push-ups stay; the GHD's extensions start with a dumbbell.
+  const wrong = [], body = []; for (const p of defaultState().profiles) for (const goal of ['tri', 'muscle', 'endurance']) for (const split of ['lower', 'full', 'upper', 'push', 'pull']) for (const m of [30, 45, 60]) for (let k = 0; k < 8; k++) for (const i of buildWorkout({ profile: p, goal, split, minutes: m, bodyLb: 185, seed: 'b' + k }).blocks.flatMap((b) => b.items)) { const e = byId[i.ex]; if (bodyLeg(e) || (e.load === 'bwplus' && e.pattern === 'hinge' && !i.plan.every((x) => x.w > 0))) wrong.push(`${split} ${e.name}`); if (e.load === 'bw') body.push(e.pattern); }
+  const sw = Object.keys(byId).flatMap((id) => alternatives(id, { ...profile, equipment: [...profile.equipment, 'rack', 'barbell', 'ghd'] })).filter(bodyLeg);
+  ok(!wrong.length && !sw.length, 'leg work always has weight, in every workout and swap ' + wrong.slice(0, 3)); ok(body.includes('core'), 'bodyweight core stays');
+  ok(byId['box-jump'] && byId.pushup && !bodyLeg(byId.pushup) && !bodyLeg(byId.plank) && bodyLeg(byId.nordic) && bodyLeg(byId['jump-squat']), 'push-ups and planks are no leg moves; old sessions still know the jumps');
+  const np = defaultState().profiles[1], legs = []; for (let k = 0; k < 16; k++) { const at = Date.now() - (60 - k * 3) * DAY, x = buildWorkout({ profile: np, goal: 'tri', split: 'lower', minutes: 45, sessions: legs, bodyLb: 185, seed: 'c' + k, now: at }); legs.push({ startedAt: at, split: 'lower', calf: x.blocks.some((b) => byId[b.items[0].ex].pattern === 'calf'), blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((q) => ({ ...q, rating: 'right' })) })) })) }); }
+  ok(legs.every((x, k) => !k || x.calf || legs[k - 1].calf), 'calves at least every other leg day'); }
 // Variety overall: how many different exercises in 12 gym weeks.
 console.log('different exercises used:', new Set(all).size, 'of', Object.keys(byId).length);
 ok(new Set(all).size >= 35, 'lots of different exercises across 12 gym weeks');
 ok(log.every((x) => x.w.estMin <= 47), 'sessions fit 45 min');
 // Small gym (nights: dumbbells + bench only) still builds full sessions.
 const small = { ...profile, id: 'nights', equipment: ['dumbbells', 'bench'] };
-const ws = buildWorkout({ profile: small, goal: 'tri', split: 'lowerB', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, now: t0 + 200 * DAY });
-ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatMap((b) => b.items.map((i) => i.ex))})`);
+const ws = buildWorkout({ profile: small, goal: 'tri', split: 'lower', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, now: t0 + 200 * DAY });
+ok(ws.blocks.length >= 4, `small gym still gets a full Legs (${ws.blocks.flatMap((b) => b.items.map((i) => i.ex))})`);
 // ---------------------------------------------------------------- set ratings (Korey: No more / Just right / Easy / Super easy)
 {
   ok(RATINGS.map((r) => r[1]).join('|') === 'No more|Just right|Easy|Super easy', 'four ratings in order');
@@ -283,7 +285,7 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   ok(!stars.some((id) => byId[id]?.acc), `no new exercise became a main lift (${new Set(stars).size} main lifts seen)`);
   ok(!log.some((s) => s.ids.some((id) => byId[id].travel)), 'nothing that needs walking room is ever planned');
   const his = EXERCISES.filter((e) => canDo(e, DEFAULT_EQUIP));
-  ok(his.length >= 150, `${his.length} of them work with his equipment`);
+  ok(his.length >= 140, `${his.length} of them work with his equipment`);      // (canDo: no leg moves with body weight alone)
 }
 // ---------------------------------------------------------------- "My workouts aren't lasting what they say they should be"
 {
@@ -317,7 +319,7 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
     let ss = [];
     for (let d = 0; d < 28; d++) {
       if (d % 7 > 4) continue;
-      const at = now + d * DAY, split = ['lowerA', 'push', 'lowerB', 'pull', 'lower'][d % 7], w = buildWorkout({ profile: { ...p0, id: pid, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 's' + d, now: at, sessions: ss });
+      const at = now + d * DAY, split = ['lower', 'push', 'lower', 'pull', 'full'][d % 7], w = buildWorkout({ profile: { ...p0, id: pid, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 's' + d, now: at, sessions: ss });
       const s = save(w.blocks, at, { k, goal, split, tail: 0 }), real = (s.endedAt - at) / 60e3;
       if (d >= 7) { out.push(real / m); if (real < m * 0.92 || real > m * (m <= 30 ? 1.1 : 1.08) || Math.abs(w.estMin - real) > 2.5) short.push(`${goal} ${pid} ${split} ${m} ×${k}: ${real.toFixed(0)} (says ${w.estMin})`); }
       if (!w.blocks.every((b) => b.kind === 'single' && b.items.length === 1 && b.items[0].sets >= 2 && b.items[0].sets <= 4 && b.items[0].plan.length === b.items[0].sets) || new Set(w.blocks.map((b) => b.items[0].ex)).size !== w.blocks.length || w.blocks.some((b) => byId[b.items[0].ex].travel)) bad.push(`${pid} ${split} ${m}`);
@@ -331,7 +333,7 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   ok(bar < lifts * 0.015, `days gym: ${bar} barbell lifts in ${lifts}`);
   ok(short.length <= out.length * 0.02 && Math.min(...out) >= 0.86, `sessions last what they say: ${Math.round(Math.min(...out) * 100)}–${Math.round(Math.max(...out) * 100)}% of the minutes, ${short.length} of ${out.length} off by more than 8% ${short.slice(0, 4).join(' / ')}`);
   // Easy days: at least half an hour, lighter than the normal day; race week stays shorter.
-  const ez = []; for (const [eq, dbLead] of [[DEFAULT_EQUIP, true], [all, false]]) for (const goal of ['muscle', 'tri']) for (const split of ['lowerA', 'push', 'lowerB', 'pull', 'upper', 'lower']) for (const m of [30, 40, 45]) for (let k = 0; k < 5; k++) { const w = buildWorkout({ profile: { ...p0, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 'e' + k, now, sessions: [], easy: true }), full = buildWorkout({ profile: { ...p0, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 'e' + k, now, sessions: [] }), n = (x) => x.blocks.reduce((t, b) => t + b.items[0].sets, 0); ez.push({ m, more: n(w) - n(full), heavy: w.blocks.filter((b) => byId[b.items[0].ex].kind !== 'iso').reduce((t, b) => t + b.items[0].sets, 0) - full.blocks.filter((b) => byId[b.items[0].ex].kind !== 'iso').reduce((t, b) => t + b.items[0].sets, 0), r: estimate({ blocks: w.blocks }) / 60, main: Math.max(...w.blocks.map((b) => b.items[0].sets)), t: `${goal} ${split} ${m} ${w.estMin}` }); }
+  const ez = []; for (const [eq, dbLead] of [[DEFAULT_EQUIP, true], [all, false]]) for (const goal of ['muscle', 'tri']) for (const split of ['lower', 'push', 'pull', 'upper']) for (const m of [30, 40, 45]) for (let k = 0; k < 5; k++) { const w = buildWorkout({ profile: { ...p0, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 'e' + k, now, sessions: [], easy: true }), full = buildWorkout({ profile: { ...p0, equipment: eq, dbLead }, goal, split, minutes: m, bodyLb: 180, seed: 'e' + k, now, sessions: [] }), n = (x) => x.blocks.reduce((t, b) => t + b.items[0].sets, 0); ez.push({ m, more: n(w) - n(full), heavy: w.blocks.filter((b) => byId[b.items[0].ex].kind !== 'iso').reduce((t, b) => t + b.items[0].sets, 0) - full.blocks.filter((b) => byId[b.items[0].ex].kind !== 'iso').reduce((t, b) => t + b.items[0].sets, 0), r: estimate({ blocks: w.blocks }) / 60, main: Math.max(...w.blocks.map((b) => b.items[0].sets)), t: `${goal} ${split} ${m} ${w.estMin}` }); }
   ok(ez.every((x) => x.r >= 28 && x.main <= 3) && ez.every((x) => x.more <= (x.m > 30 ? 1 : 4)) && ez.reduce((t, x) => t + x.heavy, 0) / ez.length <= -1, `easy days: never under half an hour (${Math.min(...ez.map((x) => x.r)).toFixed(0)}–${Math.max(...ez.map((x) => x.r)).toFixed(0)} min), at most 3 sets a lift, ${(-ez.reduce((t, x) => t + x.heavy, 0) / ez.length).toFixed(1)} fewer sets of the big lifts (at most ${Math.max(...ez.map((x) => x.more))} more in all)`);
   ok(paceOf([1, 2, 3].map((d) => { const s = save(push, now - d * DAY); for (const b of s.blocks) for (const i of b.items) { const L = i.done.at(-1).t; for (const x of i.done) x.t = L; } return s; }), now) === 1, 'sets filled in afterwards don\'t read as a quick pace');
   const light = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [], easy: true }), full = buildWorkout({ profile: p0, goal: 'tri', split: 'push', minutes: 45, bodyLb: 180, seed: 'x', now, sessions: [] }), n = (w) => w.blocks.reduce((t, b) => t + b.items[0].sets, 0);
@@ -354,16 +356,16 @@ ok(ws.blocks.length >= 4, `small gym still gets a full Legs B (${ws.blocks.flatM
   const chest = { name: 'Chest', start: iso(3), durationSec: 2700, muscles: [['Chest', 100], ['Triceps', 60], ['Quads', 3], ['Glutes', 3], ['Abs', 5]].map(([group, value]) => ({ group, value })) }, fc = fatigueNow({ readiness: full, readinessAt: iso(40), workouts: [chest] }, []).f;
   ok(fc.Chest > 35 && fc.Triceps > 15 && fc.Triceps < fc.Chest && fc.Quads < 5 && fc.Abs < 5, `a chest class tires the chest, not the legs (chest ${fc.Chest.toFixed(0)}, quads ${fc.Quads.toFixed(0)})`);
   // Half an hour is a floor.
-  const p0 = defaultState().profiles[0], low = []; for (const goal of ['tri', 'muscle']) for (const split of ['lowerA', 'push', 'lowerB', 'pull', 'upper']) for (let k = 0; k < 12; k++) { const x = buildWorkout({ profile: { ...p0, dbLead: true }, goal, split, minutes: 30, bodyLb: 180, seed: 'f' + k, now, sessions: [] }); low.push(estimate({ blocks: x.blocks }) / 60); }
+  const p0 = defaultState().profiles[0], low = []; for (const goal of ['tri', 'muscle']) for (const split of ['lower', 'push', 'pull', 'upper']) for (let k = 0; k < 12; k++) { const x = buildWorkout({ profile: { ...p0, dbLead: true }, goal, split, minutes: 30, bodyLb: 180, seed: 'f' + k, now, sessions: [] }); low.push(estimate({ blocks: x.blocks }) / 60); }
   ok(low.filter((x) => x >= 29.9).length >= low.length * 0.9 && Math.min(...low) >= 29 && Math.max(...low) <= 32.6, `"30 min" is at least 30 (${Math.min(...low).toFixed(1)}–${Math.max(...low).toFixed(1)}, ${low.filter((x) => x < 29.9).length} of ${low.length} under)`);
 }
 { // Race week is lighter than usual but never under half an hour, whatever length was asked for.
-  const E = await import('../js/gym/engine.js'), nw = Date.parse('2027-03-18T10:00:00'), low = [], lighter = []; for (const split of ['pull', 'push', 'lowerA', 'upper']) for (const minutes of [30, 35, 40, 45, 60]) { const o = { profile, goal: 'tri', split, minutes, sessions: [], prefs: { exclude: [] }, bodyLb: 185, seed: 'x', now: nw }, w = E.estimate(E.buildWorkout({ ...o, raceDate: '2027-03-21' })) / 60, n = E.estimate(E.buildWorkout(o)) / 60; low.push(w); if (minutes >= 40) lighter.push(n - w); }
+  const E = await import('../js/gym/engine.js'), nw = Date.parse('2027-03-18T10:00:00'), low = [], lighter = []; for (const split of ['pull', 'push', 'lower', 'upper']) for (const minutes of [30, 35, 40, 45, 60]) { const o = { profile, goal: 'tri', split, minutes, sessions: [], prefs: { exclude: [] }, bodyLb: 185, seed: 'x', now: nw }, w = E.estimate(E.buildWorkout({ ...o, raceDate: '2027-03-21' })) / 60, n = E.estimate(E.buildWorkout(o)) / 60; low.push(w); if (minutes >= 40) lighter.push(n - w); }
   ok(Math.min(...low) >= 29.5 && Math.min(...lighter) > 3, `race week: at least 30 min (${Math.min(...low).toFixed(1)}–${Math.max(...low).toFixed(1)}), and lighter than a normal week from 40 min up`); }
 // A little core in every session (Korey, Dec 30 2026): every day kind, gym, length and goal, in a season of sessions; both main lifts stay, and not the same move day after day.
 {
   const E = await import('../js/gym/engine.js'), { byId } = await import('../js/gym/exercises.js'), st = defaultState(), t0 = Date.parse('2027-03-18T10:00:00'), no = [], noMain = [], again = [], off = [];
-  for (const goal of ['tri', 'muscle']) for (const p of st.profiles) for (const m of [30, 40, 45, 60]) { const ss = []; let prev = null; for (let w = 0; w < 5; w++) for (const [d, split] of [[0, 'pull'], [1, 'lowerA'], [3, 'lowerB'], [4, 'push'], [5, 'upper']]) {
+  for (const goal of ['tri', 'muscle']) for (const p of st.profiles) for (const m of [30, 40, 45, 60]) { const ss = []; let prev = null; for (let w = 0; w < 5; w++) for (const [d, split] of [[0, 'pull'], [1, 'lower'], [3, 'lower'], [4, 'push'], [5, 'upper']]) {
     const at = t0 - (35 - w * 7 - d) * 864e5, x = buildWorkout({ profile: p, goal, split, minutes: m, sessions: ss, prefs: { exclude: [] }, bodyLb: 185, seed: `c${w}${d}`, now: at }), its = x.blocks.flatMap((b) => b.items), c = its.filter((i) => byId[i.ex].pattern === 'core'), tag = `${goal} ${p.id} ${m} ${split}`;
     if (!c.length || c.some((i) => i.sets < 2)) no.push(tag); if (its.filter((i) => i.anchor).length < 2) noMain.push(tag); if (c[0] && c[0].ex === prev) again.push(tag); prev = c[0]?.ex; const e = E.estimate(x) / 60; if (e < m * 0.93 || e > m + 3.5) off.push(`${tag} ${e.toFixed(0)}`);
     ss.push({ id: 'c' + at, startedAt: at, endedAt: at + m * 6e4, split, goal, profileId: p.id, blocks: x.blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, done: i.plan.map((q, z) => ({ ...q, t: at + z * 1e5, left: 2, rating: 'right' })) })) })) }); } }

@@ -43,7 +43,7 @@ export const EXERCISES = [
   X('db-rdl', 'Dumbbell Romanian deadlift', 'hinge', ['dumbbells'], { Hamstrings: 1, Glutes: 0.8, Back: 0.3 }, { kind: 'compound', load: 'db', start: 0.22, stretch: true, top: true, cue: 'Dumbbells slide down your thighs, hips back, flat back.' }),
   X('bb-deadlift', 'Barbell deadlift', 'hinge', ['barbell'], { Glutes: 0.8, Hamstrings: 0.7, Back: 0.6, Quads: 0.4, Forearms: 0.3 }, { kind: 'big', load: 'bb', start: 0.8, cue: 'Bar over mid-foot, push the floor away, lock out with glutes.', goals: ['strength', 'endurance'] }),
   X('db-sl-rdl', 'Single-leg dumbbell RDL', 'hinge', ['dumbbells'], { Hamstrings: 0.9, Glutes: 1 }, { kind: 'compound', load: 'db', start: 0.15, uni: true, stretch: true, cue: 'Hips square, reach the free leg back, slow lower.' }),
-  X('ghd-hip-ext', 'GHD hip extension', 'hinge', ['ghd'], { Glutes: 1, Hamstrings: 0.8, Back: 0.4 }, { kind: 'compound', load: 'bwplus', bw: 0.5, top: true, cue: 'Hips just past the pads, feet flat on the plate. Fold down, squeeze glutes to come up. Hold a dumbbell to add load.' }),
+  X('ghd-hip-ext', 'GHD hip extension', 'hinge', ['ghd'], { Glutes: 1, Hamstrings: 0.8, Back: 0.4 }, { kind: 'compound', load: 'bwplus', bw: 0.5, start: 0.15, top: true, cue: 'Hips just past the pads, feet flat on the plate. Fold down, squeeze glutes to come up. Hold a dumbbell to add load.' }),
   X('bb-hip-thrust', 'Barbell hip thrust', 'hinge', ['barbell', 'bench'], { Glutes: 1, Hamstrings: 0.3 }, { kind: 'compound', load: 'bb', start: 0.7, top: true, cue: 'Upper back on the bench, chin tucked, full lockout, 1 s squeeze.' }),
   X('db-hip-thrust', 'Dumbbell hip thrust', 'hinge', ['dumbbells', 'bench'], { Glutes: 1, Hamstrings: 0.3 }, { kind: 'compound', load: 'db1', start: 0.3, cue: 'Dumbbell on hips, drive through heels, pause at the top.' }),
   X('cable-pull-through', 'Cable pull-through', 'hinge', ['cable'], { Glutes: 1, Hamstrings: 0.5 }, { kind: 'iso', load: 'cable', start: 0.3, cue: 'Rope between legs, hips back, snap hips through.' }),
@@ -53,7 +53,7 @@ export const EXERCISES = [
   X('db-bstance-rdl', 'Staggered-stance dumbbell RDL', 'hinge', ['dumbbells'], { Hamstrings: 1, Glutes: 0.9 }, { acc: true, kind: 'compound', load: 'db', start: 0.18, uni: true, stretch: true, cue: 'Most of your weight on the front leg; the back foot is a kickstand.' }),
   X('sl-hip-thrust', 'Single-leg hip thrust', 'hinge', ['bench'], { Glutes: 1, Hamstrings: 0.4 }, { acc: true, load: 'bw', bw: 0.6, uni: true, rep: [8, 15], cue: 'Drive through one heel, keep both hips level.' }),
   X('ghd-sl-hip-ext', 'Single-leg GHD hip extension', 'hinge', ['ghd'], { Glutes: 1, Hamstrings: 0.9, Back: 0.3 }, { acc: true, load: 'bw', bw: 0.7, uni: true, rep: [6, 12], stretch: true, cue: 'One foot locked in, hips square, come up to a straight line.' }),
-  X('ghd-back-ext', 'GHD back extension', 'hinge', ['ghd'], { Back: 0.6, Glutes: 0.7, Hamstrings: 0.5 }, { acc: true, load: 'bwplus', bw: 0.45, rep: [12, 20], cue: 'Flat back the whole way, stop in a straight line. Holds your bike position late in the ride.' }),
+  X('ghd-back-ext', 'GHD back extension', 'hinge', ['ghd'], { Back: 0.6, Glutes: 0.7, Hamstrings: 0.5 }, { acc: true, load: 'bwplus', bw: 0.45, start: 0.08, rep: [12, 20], cue: 'Flat back the whole way, stop in a straight line. Holds your bike position late in the ride.' }),
   X('cable-kickback', 'Cable glute kickback', 'hips', ['cable'], { Glutes: 1, Hamstrings: 0.3 }, { acc: true, load: 'cable', start: 0.08, uni: true, rep: [10, 15], top: true, cue: 'Push the heel back, not up — no arching.' }),
   // ---- single leg
   X('db-bulgarian', 'Bulgarian split squat', 'lunge', ['dumbbells', 'bench'], { Quads: 1, Glutes: 0.9 }, { kind: 'compound', load: 'db', start: 0.13, uni: true, stretch: true, top: true, cue: 'Rear foot on the bench, lean slightly forward for glutes, deep front knee.' }),
@@ -213,4 +213,9 @@ export const EXERCISES = [
 ];
 
 export const byId = Object.fromEntries(EXERCISES.map((e) => [e.id, e]));
-export const canDo = (ex, eq) => ex.equip.every((k) => eq.includes(k));
+// Leg work is always weighted (Korey, Jan 1 2027: "No leg bodywork"; core and push-ups stay): no jumps, Nordics, sissy squats or wall sits in
+// a workout, a swap or the add list. They stay in EXERCISES, so old sessions still read right.
+const LEG_PAT = new Set(['squat', 'hinge', 'lunge', 'hips', 'hamcurl', 'quadiso', 'calf', 'power']);
+export const isLegMove = (ex) => LEG_PAT.has(ex.pattern);
+export const bodyLeg = (ex) => ex.load === 'bw' && (isLegMove(ex) || ex.id === 'burpee-broad-jump');
+export const canDo = (ex, eq) => !bodyLeg(ex) && ex.equip.every((k) => eq.includes(k));

@@ -1221,7 +1221,7 @@ extension WorkoutManager {
         Stryd.shared.demoPod(watts: 210, mps: 2.5)
         let st = [Step(d: 20, p: 0.7, p2: 0.8, label: "Warm-up"), Step(d: 60, p: 1, p2: 1, label: "Threshold"), Step(d: 30, p: 0.7, p2: 0.7, label: "Easy"), Step(d: 600, p: 1, p2: 1, label: "Threshold")]
         let ex = [LiftExercise(id: "bb-front-squat", name: "Barbell front squat", unit: "lb", step: 5, bw: false, timed: false, lo: 4, hi: 6, cue: nil), LiftExercise(id: "pullup", name: "Pull-up", unit: "reps", step: 0, bw: true, timed: false, lo: 6, hi: 10, cue: nil)]
-        var l = LiftWorkout(id: kind == "mirror" ? "g\(Int(Date().timeIntervalSince1970 * 1000))" : "w1", name: "Legs A", mins: 45, exercises: ex, sets: (0..<8).map { LiftSet(e: $0 / 4, w: $0 < 4 ? 185 : 0, reps: 5, rest: 20, warm: $0 == 0, ref: "x\($0 / 4 + 1).\($0 % 4)") })
+        var l = LiftWorkout(id: kind == "mirror" ? "g\(Int(Date().timeIntervalSince1970 * 1000))" : "w1", name: "Legs", mins: 45, exercises: ex, sets: (0..<8).map { LiftSet(e: $0 / 4, w: $0 < 4 ? 185 : 0, reps: 5, rest: 20, warm: $0 == 0, ref: "x\($0 / 4 + 1).\($0 % 4)") })
         if kind == "mirror" { l.mirror = true }
         switch kind {
         case "run", "outdoor": startRun(RunWorkout(id: "t1", name: "Threshold test", cat: "Threshold", desc: "d", mins: 12, steps: st), outdoor: kind == "outdoor")
@@ -1321,12 +1321,12 @@ extension WorkoutManager {
             var e2 = exs
             e2[0].prev = "180×5"; e2[0].prevE1 = 222; e2[0].bestE1 = 225
             e2[1].prev = "8 reps"; e2[1].prevE1 = 144; e2[1].bestE1 = 150; e2[1].base = 108
-            let l = LiftWorkout(id: "w1", name: "Legs A · heavy", mins: 45, exercises: e2, sets: sets)
+            let l = LiftWorkout(id: "w1", name: "Legs", mins: 45, exercises: e2, sets: sets)
             let done = sets.enumerated().map { i, s in DoneSet(e: s.e, w: s.w, reps: s.e == 1 && i == 7 ? 9 : s.reps, rating: "right", t: 0, warm: s.isWarm, ref: nil) }
             liftSummary = LiftSummary(lift: l, done: done, time: 2950, avgHr: 118, maxHr: 156, start: 0, at: 0, kcal: 312)
             return
         }
-        lift = LiftWorkout(id: "w1", name: "Legs A · heavy", mins: 45, exercises: exs, sets: sets)
+        lift = LiftWorkout(id: "w1", name: "Legs", mins: 45, exercises: exs, sets: sets)
         liftSets = sets; hr = 128; elapsed = 754; mode = .lift
         switch screen {
         case "warm": liftIdx = 0

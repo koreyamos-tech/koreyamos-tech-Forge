@@ -1794,7 +1794,7 @@ function runStravaActivity(r) {
   return { name, sportType: 'Run', start: r.start, secs: Math.round(r.secs), distance: (+r.miles || 0) * 1609.34,
     ...(r.outdoor === true ? { trainer: false } : {}), tz: -new Date(r.start).getTimezoneOffset(), description };
 }
-// A gym session's Strava name: the workout ("Legs A · heavy"), or — a watch session that didn't say — the plan's.
+// A gym session's Strava name: the workout ("Legs"), or — a watch session that didn't say — the plan's.
 function gymStravaName(x) {
   const own = gym.stravaName(x);
   if (own && !UNNAMED.test(own)) return own;
@@ -3958,11 +3958,8 @@ function runForPlan(item, rd) {
 }
 // Why each strength day on the 70.3 week is what it is (gym split / Tonal focus).
 const STRENGTH_WHY = {
-  lower: 'Heavy legs: 3 × 4–6 squats, deadlifts/RDLs and split squats, 2 reps in reserve, jumps first. Makes cycling and running cheaper. Lift after today’s endurance session.',
-  lowerA: 'Legs A — heavy: jumps first, then 4 × 4–6 on a squat and a hinge (the block’s main lifts — same for about two hitches so the weight can go up), then rotating single-leg/hamstring, calf and core work. Makes cycling and running cheaper. Lift after today’s endurance session.',
-  'tn-lowerA': 'Heavy legs: a squat and a hip hinge at 4–6 reps, then single-leg, calf and core work. It makes running and cycling cheaper. The main lifts stay the same for a few weeks.',
-  'tn-lowerB': 'Single-leg strength and a hip hinge, with other lifts than on Legs A. It builds stability for running.',
-  lowerB: 'Legs B — power + single-leg: two jump exercises, then single-leg strength and a different hinge, never the same lifts as Legs A. Builds the spring and stability for running.',
+  lower: 'Legs: a heavy squat and a hip hinge at 4–6 reps, then one leg at a time, hamstrings or hips, calves and core. Always with weight. It makes cycling and running cheaper. The main lifts stay the same for about two hitches so the weight can go up. Lift after today’s endurance session.',
+  'tn-lower': 'Legs: a squat and a hip hinge at 4–6 reps, then one leg at a time, calves and core. Always with weight. It makes running and cycling cheaper. The main lifts stay the same for a few weeks.',
   push: 'Push + core: presses at 8–12 reps, shoulders, triceps and core — posture late in the run. Accessories change every session.',
   Legs: 'Heavy legs: a strength class (heavier, fewer reps) is picked over HIIT/burn classes — heavy lifting makes cycling and running cheaper without adding bulk, high-rep burn just adds fatigue. Lift after today’s endurance session.',
   pull: 'Pull + core: rows, pull-ups/pulldowns — the swim muscles — and core for holding position on the bike.',
@@ -4029,7 +4026,7 @@ function weekParagraph(r) {
   else if (bl) { const hard = [...keyRuns, ...days((i) => i.role === 'Q').map((d) => `quality ride ${d}`)]; if (hard.length) plan.push(`hard sessions: ${list(hard)}`); }
   const easyRides = days((i) => i.kind === 'bike' && i.role === 'E');
   if (easyRides.length && P.weekKind(pl) === 'run') plan.push(`${home ? 'the bike' : 'the BikeErg'} ${list(easyRides)} (${ridePhase(from).taper ? 'easy spins this close to the race' : 'easy next to a hard run, harder only when recovery is good'})`);
-  const FOC = { lower: 'legs', lowerA: 'heavy legs', lowerB: 'legs', Legs: 'legs', upper: 'upper body', Core: 'core', pull: 'pull', Pull: 'pull', upper2: 'push', push: 'push', Push: 'push', full: 'full body', Full: 'full body' };
+  const FOC = { lower: 'legs', Legs: 'legs', upper: 'upper body', Core: 'core', pull: 'pull', Pull: 'pull', upper2: 'push', push: 'push', Push: 'push', full: 'full body', Full: 'full body' };
   if (strength.length) plan.push(`strength ${strength.length}× (${list(strength.map((i) => `${day(i.date)} ${FOC[i.focus] || 'strength'}`))})`);
   if (plan.length) parts.push(`This week: ${list(plan)}.`);
   if (!home && r.raceInfo?.sports?.includes('swim')) parts.push('Offshore there’s no pool, so swims wait until you’re home — the bike and run carry the week.');
@@ -4427,8 +4424,7 @@ function strengthWeekCard() {
 const ADD_FOCUS = {
   gym: [['full', 'Full body', 'A bit of everything — the safest extra session'], ['upper', 'Upper body', 'Push + pull, legs stay fresh for the runs'],
     ['pull', 'Pull', 'Back and biceps — posture, and the swim muscles'], ['push', 'Push', 'Chest, shoulders, triceps and core'],
-    ['lower', 'Lower body', 'Squat, hinge, lunge'], ['lowerA', 'Legs A · heavy', 'Heavy 4–6 reps — the big strength day'],
-    ['lowerB', 'Legs B · power + single-leg', 'Jumps and single-leg work for running spring']],
+    ['lower', 'Legs', 'Heavy squat and hinge, one leg at a time, calves — always weighted']],
   tonal: [['Push', 'Push', 'Chest, shoulders, triceps'], ['Pull', 'Pull', 'Back and biceps'], ['Legs', 'Legs', 'Quads, glutes, hamstrings'], ['Core', 'Core', 'Short core class — easy on the legs']],
 };
 function addStrengthSheet() {
@@ -4440,7 +4436,7 @@ function addStrengthSheet() {
   const KEY = { L: 'long ride', brickB: 'long ride', runL: 'long run', runQ: 'race-pace run', runI: 'run intervals', Q: 'quality ride' };
   // Suggestion: the freshest muscles by that day that aren't planned or trained right around it (P.freshOrder).
   const fresh = {}, order = (day) => (fresh[day] ||= freshFor(day));
-  const suggest = (day, where) => { const o = order(day).find((x) => !x.why) || order(day)[0]; return { id: where === 'gym' ? { pull: 'pull', push: 'push', legs: 'lowerB' }[o.g] : FRESH_TONAL[o.g], why: freshWhy(o, true) }; };
+  const suggest = (day, where) => { const o = order(day).find((x) => !x.why) || order(day)[0]; return { id: where === 'gym' ? { pull: 'pull', push: 'push', legs: 'lower' }[o.g] : FRESH_TONAL[o.g], why: freshWhy(o, true) }; };
   const inOrder = (day, where) => { const L = ADD_FOCUS[where], at = (id) => { const k = order(day).findIndex((o) => (where === 'gym' ? FRESH_GYM[o.g].includes(id) : FRESH_TONAL[o.g] === id)); return k < 0 ? 9 : k; }; return L.map((x, i) => ({ x, i })).sort((a, b) => at(a.x[0]) - at(b.x[0]) || a.i - b.i).map(({ x }) => { const o = order(day)[at(x[0])]; return [...x, o?.why || '']; }); };
   const st = { day: null, where: null, focus: null, min: 45 };
   const draw = (b) => {
@@ -4824,8 +4820,8 @@ function racePurpose(item) {
 }
 // The workout library (ride list, cycling levels, connections, Strength builder) lives on its own page now, opened
 // from Home — it used to hang below Today as an endless list of rides (Korey: "random rides at the bottom").
-// The Strength screen opens on today's planned gym session (its focus, gym and minutes) while that isn't done yet. "Legs B"
-// on the card used to open on Auto, which can't even pick Legs A or B.
+// The Strength screen opens on today's planned gym session (its focus, gym and minutes) while that isn't done yet. A leg day
+// on the card used to open on Auto, which can pick something else.
 const gymToday = () => todayContext().planned.find(({ item, act }) => item.kind === 'gym' && !act)?.item || null;
 function prepareGym(item) {
   gym.prepare({ planned: true, profile: item.profile, split: item.auto && !item.fixedFocus ? 'auto' : ui.todayRes?.[item.id]?.focus || item.focus, minutes: ui.todayRes?.[item.id]?.minutes || strengthMins(gym.profiles().find((p) => p.id === item.profile)?.minutes || 45, item) });
@@ -4842,7 +4838,7 @@ function openGym() {
 // The place was switched in the header while Lift is open: that place's workout.
 function showLift() { if (ui.view === 'train' && !$('#lib').hidden && ui.sport === 'strength') { openGym(); gym.renderBuilder($('#gym-panel')); } }
 // Tonal's classes for a muscle group, without those that need something he doesn't have for it (Lift, Home, "For your Tonal you have").
-const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => ![w.accessories || []].flat().flatMap((x) => (typeof x === 'string' ? [x] : [x?.name, x?.type, x?.accessory])).some((x) => typeof x === 'string' && no.includes(TB_gear(x)))); };
+const classesFor = (group) => { const no = gym.tonalPrefs().no || []; return (ui.lib?.[group] || []).filter((w) => !(group === 'Legs' && /\b(body ?weight|plyo\w*|jump\w*)\b/i.test(w.title || '')) && ![w.accessories || []].flat().flatMap((x) => (typeof x === 'string' ? [x] : [x?.name, x?.type, x?.accessory])).some((x) => typeof x === 'string' && no.includes(TB_gear(x)))); };
 // A kind of workout inside a sentence: "threshold", but "VO2" keeps its capitals.
 const lowKind = (s) => String(s || '').toLowerCase().replace(/\bvo2\b/g, 'VO2');
 const homeTonal = () => P.strengthOptions(gym.planState(), 'home').includes('tonal');
@@ -5236,7 +5232,7 @@ function freshFor(date, skip = null) {
   return P.freshOrder(gym.planState(), date || t, { today: t, fallback: settings.location, acts: actsByDate(P.addDays(t, -21), t), last: lastTrained(t), skip });
 }
 const freshWhy = (o, first) => o.why || (first ? (o.days < 60 ? `freshest, ${o.days} days since the last one` : 'freshest') : '');
-const FRESH_GYM = { legs: ['lowerA', 'lowerB', 'lower'], push: ['push'], pull: ['pull'] };
+const FRESH_GYM = { legs: ['lower'], push: ['push'], pull: ['pull'] };
 const FRESH_TONAL = { legs: 'Legs', push: 'Push', pull: 'Pull' };
 function planOptions(kind, loc, date, item = null) {
   if (CARDS.includes(kind)) { const l = MX.optionsFor(kind, !!item); if (l) return l; }

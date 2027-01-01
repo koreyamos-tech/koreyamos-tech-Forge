@@ -2,7 +2,7 @@
 import { joining, joined } from '../store.js';
 import { put } from '../store.js';
 import * as TB from './tonalbuild.js';
-import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo } from './exercises.js';
+import { EXERCISES, EQUIPMENT, PATTERNS, byId, canDo, bodyLeg } from './exercises.js';
 import * as G from './engine.js';
 import * as P from '../plan.js';
 import { howTo } from './howto.js';
@@ -69,7 +69,7 @@ function applyEarly() {
 const goalOf = (p) => (G.GOALS[p?.goal] ? p.goal : state.prefs.goal);
 const neverOf = (p) => (Array.isArray(p?.exclude) ? p.exclude : state.prefs.exclude || []);
 const prefsOf = (p) => ({ ...state.prefs, goal: goalOf(p), exclude: neverOf(p) });
-const focusOf = (p) => (G.SPLITS[p?.split] ? p.split : 'auto');
+const focusOf = (p) => (G.SPLITS[G.splitKey(p?.split)] ? G.splitKey(p.split) : 'auto');
 const neverAgain = (id, p = profile()) => savePlace({ exclude: [...new Set([...neverOf(p), id])] }, [p.id]);
 export const placeName = (n) => String(n || '').replace(/ · /g, ' ');
 const goalName = (k) => (k === 'tri' ? (H.raceShort?.() === 'Fitness' ? 'Endurance' : `${H.raceShort?.() || '70.3'} race`) : G.GOALS[k].label);   // 'Fitness' = no race
@@ -122,9 +122,9 @@ export async function pull() {
 // ---------------------------------------------------------------- for the rest of Forge
 export const allSessions = () => sessions();
 export const bodyWeightLb = () => bodyLb();
-// "Legs A · heavy · Offshore · days" reads "Legs A, heavy, Offshore days".
+// "Pull · Offshore · days" reads "Pull, Offshore days" (and sessions from when there was a Legs A and a Legs B read "Legs").
 export function titleOf(name) {
-  const n = String(name || ''), p = state.profiles.find((x) => x.name && n.endsWith(' · ' + x.name));
+  const n = String(name || '').replace(/^Legs [AB] · [^·]+(?= ·|$)/, 'Legs'), p = state.profiles.find((x) => x.name && n.endsWith(' · ' + x.name));
   return p ? `${n.slice(0, -(p.name.length + 3)).replace(/ · /g, ', ')}, ${placeName(p.name)}` : n.replace(/ · /g, ', ');
 }
 export function historyEntries() { return sessions().map((s) => ({ ...G.historyEntry(s, bodyLb()), name: titleOf(s.name) })); }
@@ -203,7 +203,7 @@ export function toWatchLift(plan, { id, name, profile: p = profile() } = {}) {
 export function watchLiftFor({ profileId, split, minutes } = {}) {
   const p = state.profiles.find((x) => x.id === profileId) || stored();
   const sug = suggestion(p.id);
-  const sp = split && G.SPLITS[split] ? split : sug.split;
+  const sp = split && G.SPLITS[G.splitKey(split)] ? G.splitKey(split) : sug.split;
   const plan = G.buildWorkout({ profile: p, goal: goalOf(p), split: sp, minutes: Math.max(30, minutes || p.minutes || 45), fatigue: H.fatigue(), sessions: sessions(), prefs: prefsOf(p),
     bodyLb: bodyLb(), easy: !split && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
   const lift = toWatchLift(plan, { profile: p });
@@ -263,9 +263,9 @@ export function stravaUnsent(now = Date.now(), days = 30) {
 export function stravaWaiting(now = Date.now()) {
   return stravaCand(now).filter((x) => watchTracked(x) && now - x.endedAt < WATCH_WAIT).map((x) => ({ x, due: x.endedAt + WATCH_WAIT }));
 }
-// A session's name on Strava: the workout ("Legs A · heavy", "Pull"), without the gym it was done in.
+// A session's name on Strava: the workout ("Legs", "Pull"), without the gym it was done in.
 export function stravaName(x) {
-  const lab = G.SPLITS[x.split]?.label;
+  const lab = G.SPLITS[G.splitKey(x.split)]?.label;
   if (lab) return lab;
   let n = String(x.name || '').trim();
   for (const p of state.profiles) if (p.name && n.endsWith(' · ' + p.name)) n = n.slice(0, -(p.name.length + 3));
@@ -330,12 +330,12 @@ export const profiles = () => state.profiles.map((p) => ({ id: p.id, name: p.nam
 export function prepare({ profile: pid, split, minutes, planned = false, tonal = false, today = false } = {}) {
   ui.tday = today;      // the Tonal opened from Today: today's session, whatever focus Home has saved
   if (pid && state.profiles.some((p) => p.id === pid) && state.activeProfile !== pid) { setActive(pid); save({ sync: false }); }
-  ui.split = split && (split === 'auto' || G.SPLITS[split]) ? split : null;
+  ui.split = split && (split === 'auto' || G.SPLITS[G.splitKey(split)]) ? G.splitKey(split) : null;
   ui.minutes = minutes || null; ui.planned = planned; ui.tonal = tonal;
 }
 // The race date (Race tab): strength's only deload is the 7 days before it.
 export function setRaceDate(d) { ui.raceDate = d || null; }
-export const splitLabel = (k) => (G.SPLITS[k]?.label || k).replace(' · ', ', ');
+export const splitLabel = (k) => (G.SPLITS[G.splitKey(k)]?.label || k).replace(' · ', ', ');
 export const SPLIT_KEYS = Object.keys(G.SPLITS);
 
 const splitNow = () => ui.split || focusOf(profile());
@@ -475,7 +475,7 @@ export const tonalPrefs = () => ({ minutes: 45, focus: 'auto', type: 'mine', bui
 const LENS = [20, 30, 45, 60, 75];
 export const tonalLen = () => { const t = tonalPrefs().today; return t && t.on === P.iso() && t.min > 0 ? t.min : null; };
 const doneBuilt = (day0 = new Date().setHours(0, 0, 0, 0)) => tonalPrefs().built.filter((b) => b.at < day0 && (!H?.tonal || H.tonal.done(b)));
-export const tonalSplit = (focus, item) => TB.splitFor(focus, item, doneBuilt());
+export const tonalSplit = (focus) => TB.splitFor(focus);
 export const useTonalMine = () => saveTonal({ type: 'mine' });
 export const tonalMine = (focus) => tonalPrefs().type !== 'class' && !!TB.SPLITS[focus];
 function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPrefs(), ...patch } }; state.prefsAt = Date.now(); save(); }
@@ -483,7 +483,7 @@ function saveTonal(patch) { state.prefs = { ...state.prefs, tonal: { ...tonalPre
 let tb = null;      // { key, plan, split, map, note }
 function tonalPlan() {
   const pf = tonalPrefs(), t = H.tonal.today(), auto = pf.focus === 'auto' || !!ui.tday, focus = auto ? t.focus : pf.focus, item = auto ? t.item : null;
-  const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus, item, doneBuilt(day0)), planned = Math.max(30, (auto && t.minutes) || pf.minutes), want = tonalLen(), minutes = want || planned, more = want > planned;
+  const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus), planned = Math.max(30, (auto && t.minutes) || pf.minutes), want = tonalLen(), minutes = want || planned, more = want > planned;
   const never = [...new Set([...(state.prefs.exclude || []), ...(pf.never || [])])], goal = goalOf(profile());
   const key = [split, minutes, more, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, !!list?.some((m) => m.acc), pf.no.join(), ui.raceDate, goal].join('|');
   if (tb?.key === key) return tb;
@@ -512,7 +512,7 @@ const tonalTitle = (split) => `Forge ${splitLabel(split).split(',')[0]}, ${new D
 function renderTonalMine(el) {
   const pf = tonalPrefs(), b = tonalPlan(), ls = TB.lines(b.plan, b.map), day0 = new Date().setHours(0, 0, 0, 0), n = splitLabel(b.split);
   // One he sent for a day he then skipped or missed is still on his Tonal: sending today's puts it in that one's place, not next to it.
-  const last = [...pf.built].reverse(), sent = last.find((x) => x.at >= day0 && x.split === b.split && x.id), left = !sent && last.find((x) => x.id && x.at < day0 && x.at >= day0 - 6 * 864e5 && x.split === b.split && !H.tonal.done(x)), over = sent && H.tonal.done(sent), lost = TB.lacking(H.tonal.moves(), pf.no, over ? null : sent || left),      // (over: he did it anyway)
+  const last = [...pf.built].reverse(), sent = last.find((x) => x.at >= day0 && G.splitKey(x.split) === b.split && x.id), left = !sent && last.find((x) => x.id && x.at < day0 && x.at >= day0 - 6 * 864e5 && G.splitKey(x.split) === b.split && !H.tonal.done(x)), over = sent && H.tonal.done(sent), lost = TB.lacking(H.tonal.moves(), pf.no, over ? null : sent || left),      // (over: he did it anyway)
      same = sent && sent.sig === TB.sig(ls) && !lost.length, ready = !!H.tonal.moves(), S = ui.tsend || {};
   const total = Math.round(TB.secsOf(ls) / 60), reps = (l) => (l.secs ? `${l.secs} s` : `${l.reps}${l.uni ? ' a side' : ''}`);
   el.innerHTML = `
@@ -717,7 +717,7 @@ function excludeAndReplace(plan, bi, ii) {
 // Every exercise in the library, grouped by movement; tap to never see it again (or to allow it back).
 function neverSheet(done) {
   const groups = {};
-  for (const ex of EXERCISES) (groups[ex.pattern] ||= []).push(ex);
+  for (const ex of EXERCISES) if (!bodyLeg(ex)) (groups[ex.pattern] ||= []).push(ex);
   const eq = profile().equipment;
   const body = (q) => Object.entries(groups).map(([pat, list]) => {
     const l = list.filter((ex) => !q || ex.name.toLowerCase().includes(q));

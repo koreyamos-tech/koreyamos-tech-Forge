@@ -352,12 +352,12 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   // On Tuesday morning, before training: Tuesday turns into a travel day, its leg day goes to Wednesday; Monday stays.
   a = live(hp, '2027-02-02');
   r = change(P.addHitch(a.p, { start: '2027-02-03', end: '2027-02-16', shift: 'days' }), '2027-02-02', a.acts);
-  ok(wk(r.plan, '2027-02-01') === 'runE+Pull | - | runI+lowerA | runE+push | runQ+lowerB | E | runL', `today turned into a day off (${wk(r.plan, '2027-02-01')})`);
+  ok(wk(r.plan, '2027-02-01') === 'runE+Pull | - | runI+lower | runE+push | runQ+lower | E | runL', `today turned into a day off (${wk(r.plan, '2027-02-01')})`);
 
   // A make-up already done keeps its 48 h: Tuesday missed, intervals done Wednesday, then a hitch from Friday.
   a = live(hp, '2027-02-04', ['2027-02-02']);
   r = change(P.addHitch(a.p, { start: '2027-02-05', end: '2027-02-18', shift: 'nights' }), '2027-02-04', a.acts);
-  ok(!names(r.plan, '2027-02-04').includes('runQ') && P.itemsOn(r.plan, '2027-02-05', fallback).some((i) => i.role === 'runQ') && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.kind === 'gym' && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.profile === 'nights' && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.focus === 'lowerB', `moved sessions follow the place: gym, nights (${wk(r.plan, '2027-02-01')})`);
+  ok(!names(r.plan, '2027-02-04').includes('runQ') && P.itemsOn(r.plan, '2027-02-05', fallback).some((i) => i.role === 'runQ') && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.kind === 'gym' && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.profile === 'nights' && P.itemsOn(r.plan, '2027-02-05', fallback).find(isStr)?.focus === 'lower', `moved sessions follow the place: gym, nights (${wk(r.plan, '2027-02-01')})`);
 
   // Your own move onto a day that is now off goes back to the week, with a word about it; what you added stays.
   a = live(hp, '2027-02-01');
@@ -662,7 +662,7 @@ const names = (plan, d) => P.itemsOn(plan, d, 'home').map((i) => i.role || i.foc
   // "If I miss upper body the following day should have upper body and vice versa for any other muscle group."
   const first = (r, from) => { for (let x = from; x <= add(M, 6); x = add(x, 1)) { const y = on(r.p, x).find(S); if (y) return `${x.slice(8)} ${y.focus}`; } return '-'; }, F = (r) => wk(r.p, M);
   ok(first(run(M, [add(M, 2)], H), add(M, 3)) === '21 pull', `offshore, Pull missed Wednesday: Thursday is Pull, Push moves on (${F(run(M, [add(M, 2)], H))})`);
-  ok(first(run(M, [M], H), add(M, 1)) === '20 lowerA' && run(M, [M], H).lifts[1] === 0, `offshore, legs missed Monday: Wednesday is legs, Tuesday stays off (${F(run(M, [M], H))})`);
+  ok(first(run(M, [M], H), add(M, 1)) === '20 lower' && run(M, [M], H).lifts[1] === 0, `offshore, legs missed Monday: Wednesday is legs, Tuesday stays off (${F(run(M, [M], H))})`);
   ok(first(run(M, [add(M, 3)]), add(M, 4)) === '22 Legs', `home, legs missed Thursday: Friday is legs, Push Saturday (${F(run(M, [add(M, 3)]))})`);
   ok(first(run(M, [add(M, 4)]), add(M, 5)) === '23 Push', 'home, Push missed Friday: Saturday is Push');
   // Upper body goes first also when the next day was a leg day: one leg day less that week, and it says so. Legs wait only for a hard run or another leg day.

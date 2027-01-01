@@ -21,7 +21,7 @@
 //    to another lift of the same pattern; everything else rotates every session. Rep schemes undulate across the week
 //    (Williams 2017; Grgic 2017; Moesgaard 2022). The only deload is race week — less volume, same lifts (Bell 2023).
 import { nextSet, LEFT } from './nextset.js';
-import { EXERCISES, byId, canDo } from './exercises.js';
+import { EXERCISES, byId, canDo, isLegMove } from './exercises.js';
 
 export const MUSCLES = ['Chest', 'Shoulders', 'Back', 'Biceps', 'Triceps', 'Forearms', 'Abs', 'Obliques', 'Glutes', 'Quads', 'Hamstrings', 'Calves'];
 
@@ -37,30 +37,24 @@ export const SPLITS = {
     slots: ['squat', 'hpush', 'vpull|hpull', 'hinge', 'vpush', 'hpull|vpull', 'lunge', 'lateral', 'biceps', 'triceps', 'core', 'calf'] },
   upper: { label: 'Upper body', muscles: ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps'],
     slots: ['hpush', 'vpull', 'vpush|hpush', 'hpull', 'lateral', 'biceps', 'triceps', 'fly', 'reardelt', 'core'] },
-  lower: { label: 'Lower body', muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
-    slots: ['squat', 'hinge', 'lunge', 'hamcurl', 'quadiso|squat', 'calf', 'hips', 'hinge', 'core'] },
-  // The 70.3 week's two leg days are different sessions (never the same lifts on both): Tue heavy bilateral,
-  // Thu jumps + single-leg strength. Picked by the calendar only (auto: false keeps them out of chooseSplit).
-  lowerA: { label: 'Legs A · heavy', auto: false, muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
-    slots: ['squat', 'hinge', 'lunge|hamcurl', 'calf|hips', 'core', 'calf|hips'] },
-  lowerB: { label: 'Legs B · power + single-leg', auto: false, muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
-    slots: ['lunge', 'hinge', 'hamcurl|hips', 'quadiso|hips', 'calf', 'core|carry'] },
+  // One leg workout, always weighted (Korey, Jan 1 2027: "Get rid of legs b and legs a workouts. I want just legs"): a heavy squat and hinge, then one leg at a time, hamstrings or hips, calves and core.
+  lower: { label: 'Legs', muscles: ['Quads', 'Glutes', 'Hamstrings', 'Calves'],
+    slots: ['squat', 'hinge', 'lunge', 'hamcurl|hips', 'calf', 'quadiso|hips', 'core', 'calf|hips'] },
   push: { label: 'Push', muscles: ['Chest', 'Shoulders', 'Triceps'],
     slots: ['hpush', 'vpush', 'hpush', 'lateral', 'triceps', 'fly', 'triceps', 'core'] },
   pull: { label: 'Pull', muscles: ['Back', 'Biceps'],
     slots: ['vpull', 'hpull', 'vpull|hpull', 'reardelt', 'biceps', 'biceps', 'core', 'carry'] },
 };
-const LEGS = new Set(['lower', 'lowerA', 'lowerB']);
-const family = (k) => (LEGS.has(k) ? 'legs' : k);
+// Plans, places and sessions saved before Jan 2027 say lowerA / lowerB (Legs A and Legs B): both are Legs now.
+export const splitKey = (k) => (k === 'lowerA' || k === 'lowerB' ? 'lower' : k);
 
 // Rep schemes by day on the 70.3 / endurance goals — undulating across the week instead of one scheme every day.
 export const SCHEMES = {
   heavy: { label: 'Heavy', big: { rep: [4, 6], rir: 2, sets: 3, rest: 180 }, compound: { rep: [5, 6], rir: 2, sets: 3, rest: 150 }, iso: { rep: [8, 12], rir: 2, sets: 2, rest: 75 } },
-  power: { label: 'Power + single-leg', big: { rep: [3, 5], rir: 3, sets: 3, rest: 150 }, compound: { rep: [6, 8], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 12], rir: 2, sets: 2, rest: 60 } },
   strhyp: { label: 'Strength + size', big: { rep: [6, 8], rir: 2, sets: 3, rest: 150 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 1, sets: 2, rest: 60 } },
   hyp: { label: 'Size', big: { rep: [8, 12], rir: 2, sets: 3, rest: 120 }, compound: { rep: [8, 12], rir: 2, sets: 3, rest: 90 }, iso: { rep: [12, 15], rir: 1, sets: 2, rest: 60 } },
 };
-export const SPLIT_SCHEME = { lowerA: 'heavy', lowerB: 'power', pull: 'strhyp', push: 'hyp', upper: 'strhyp', lower: 'heavy' };
+export const SPLIT_SCHEME = { lower: 'heavy', pull: 'strhyp', push: 'hyp', upper: 'strhyp' };
 
 // Blocks count GYM weeks, not calendar weeks: Korey is two weeks offshore (gym) then two weeks home (Tonal), so a
 // calendar block would split across Tonal stints. A gym week = a week (Mon–Sun) with 2+ gym sessions. Four gym weeks
@@ -274,7 +268,13 @@ export function rightStreak(hist, w, lo) {
 }
 
 // Weight and reps for a set aiming at `rir` reps in reserve within [lo, hi].
-export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = false } = {}) {
+export function suggest(ex, lo, hi, rir, stats, profile, bodyLb, opts = {}) {
+  const x = suggestAny(ex, lo, hi, rir, stats, profile, bodyLb, opts);
+  // The GHD's hip and back extensions are leg work, so never with body weight alone: a dumbbell from the first set.
+  if (ex.load !== 'bwplus' || !isLegMove(ex) || x.w > 0) return x;
+  return { ...x, w: Math.max(stepOf(ex, profile), roundW(ex, (ex.start || 0.1) * bodyLb * 0.9 * (profile?.startK || 1), profile, -1)) };
+}
+function suggestAny(ex, lo, hi, rir, stats, profile, bodyLb, { noPush = false } = {}) {
   const s = stats[ex.id];
   if (ex.timed) {
     // The hardest-rated set decides: a hold that ran out on the second set isn't made longer or heavier.
@@ -395,7 +395,7 @@ export function adjustAfter(ex, item, set, profile, bodyLb) {
 }
 
 // ---------------------------------------------------------------- choosing the focus
-// noLegs: why the legs wait today ('Legs A is planned for tomorrow') → upper body only.
+// noLegs: why the legs wait today ('Legs is planned for tomorrow') → upper body only.
 export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minutes = 45, status, legDaysAgo, noLegs = '' }) {
   const cfg = GOALS[goal];
   const wk = weekSets(sessions);
@@ -411,8 +411,8 @@ export function chooseSplit({ fatigue = {}, sessions = [], goal = 'muscle', minu
     const per = sp.muscles.map((m) => (ready(m) / 100) ** 2 * need(m));
     let sc = per.reduce((a, b) => a + b, 0) / per.length;
     if (Math.min(...sp.muscles.map(ready)) < 50) sc *= 0.35;
-    if (last && last.split === k && Date.now() - last.startedAt < 2 * DAY) sc *= 0.6;
-    if (sp.auto === false || (noLegs && (k === 'full' || LEGS.has(k)))) sc = -1;
+    if (last && splitKey(last.split) === k && Date.now() - last.startedAt < 2 * DAY) sc *= 0.6;
+    if (sp.auto === false || (noLegs && (k === 'full' || k === 'lower'))) sc = -1;
     if (k === 'full' && minutes <= 30) sc *= 1.15;
     return { k, sc, sp };
   }).sort((a, b) => b.sc - a.sc);
@@ -445,6 +445,7 @@ export function anchorFor(cands, key, n, taken = new Set()) {
 }
 
 export function buildWorkout(opts) {
+  opts = { ...opts, split: splitKey(opts.split) };
   // Never the exact same session as one in the last 6 weeks: rebuild with fresh accessories (anchors stay) if it is.
   const recentSigs = new Set((opts.sessions || []).filter((s) => (opts.now || Date.now()) - s.startedAt < 42 * DAY).map(sigOf));
   let w, avoid = new Set();
@@ -470,13 +471,10 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const short = minutes <= 45;
   let spent = 0;
   const items = [];
-  // Same kind of day, newest first (legs days count together), and what the other leg day did this week.
-  const fam = family(split);
-  const sameType = [...sessions].filter((s) => family(s.split) === fam).sort((a, b) => b.startedAt - a.startedAt);
+  // Same kind of day, newest first.
+  const sameType = [...sessions].filter((s) => splitKey(s.split) === split).sort((a, b) => b.startedAt - a.startedAt);
   const inLast = (id, n) => sameType.slice(0, n).some((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id)));
   const usedSince = (id, days) => sessions.some((s) => now - s.startedAt < days * DAY && (s.blocks || []).some((b) => b.items.some((i) => i.ex === id)));
-  const otherLegDay = LEGS.has(split) ? sessions.filter((s) => LEGS.has(s.split) && s.split !== split && now - s.startedAt < 6 * DAY) : [];
-  const onOtherLegDay = (id) => otherLegDay.some((s) => (s.blocks || []).some((b) => b.items.some((i) => i.ex === id)));
   // Rep scheme for the day (70.3 / endurance), and the block's deload week.
   const periodized = goal === 'tri' || goal === 'endurance';
   const scheme = schemeIn || (periodized ? SPLIT_SCHEME[split] : null);
@@ -492,18 +490,16 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const fits = (pats) => EXERCISES.filter((ex) => pats.includes(ex.pattern) && canDo(ex, eq) && !(prefs.exclude || []).includes(ex.id)
     && (!ex.goals || ex.goals.includes(goal) || (goal === 'tri' && ex.goals.includes('endurance')))
     && (ex.pattern !== 'power' || periodized) && ex.pattern !== 'hyrox');   // no HIIT / Hyrox stations offshore (Korey: no space)
-  // Anchors: the first two lifting slots of the day keep one lift for the whole block. The other leg day's anchors
-  // are taken first so Tue and Thu never share a main lift.
+  // Anchors: the first two lifting slots of the day keep one lift for the whole block.
   const anchorsOf = (sk) => {
     const out = [], taken = new Set();
-    if (sk === 'lowerB') for (const a of anchorsOf('lowerA')) if (a) taken.add(a.id);
-    const list = SPLITS[sk].slots.filter((x) => x !== 'power').slice(0, 2);
+    const list = SPLITS[sk].slots.slice(0, 2);
     list.forEach((slot, i) => {
       let c = fits(slot.split('|')); const all = c;
       // Dumbbell gym: a goblet squat is too light for the heavy slot, so split squats / step-ups lead leg day instead.
       if (dbf && slot === 'squat' && fits(['lunge']).some((e) => isDb(e) && !e.travel)) c = fits(['lunge']);
       if (dbf) { const d = c.filter((e) => isDb(e) && e.kind !== 'iso' && !e.travel && !e.low), nb = c.filter((e) => e.load !== 'bb'); c = d.length ? d : nb.length ? nb : c; }
-      const key = `${profile.id}|${sk}|${i}`;
+      const key = `${profile.id}|${sk === 'lower' ? 'lowerA' : sk}|${i}`;      // (Legs keeps Legs A's main lifts, so the weights carry on)
       const a = anchorFor(c, key, blk.n, taken) || (dbf && anchorFor(all.filter((e) => e.load !== 'bb'), key, blk.n, taken))
         || anchorFor(all.filter((e) => e.acc && e.kind !== 'iso' && !e.low && (!dbf || e.load !== 'bb')), key, blk.n, taken)
         || anchorFor(all, key, blk.n, taken);   // small gyms: any lift that fits beats no main lift
@@ -512,21 +508,19 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     return out;
   };
   const anchors = periodized || goal === 'strength' || goal === 'muscle' ? anchorsOf(split) : [];
-  const otherAnchors = split === 'lowerA' ? anchorsOf('lowerB') : split === 'lowerB' ? anchorsOf('lowerA') : [];
 
   let slots = [...sp.slots];
   // A split squat already leads leg day in a dumbbell gym: the later single-leg slot becomes a two-leg squat or a hamstring curl.
-  if (dbf && slots[0] === 'squat' && anchors[0]?.pattern === 'lunge') slots = slots.map((x) => (x === 'lunge' ? 'squat' : x === 'lunge|hamcurl' ? 'hamcurl|squat' : x));
-  if (periodized && (LEGS.has(split) || split === 'full')) slots = ['power', ...slots];
-  if (periodized && split === 'lowerB' && minutes > 35) slots = ['power', ...slots];   // Legs B: two jump exercises first (one in half an hour, so both main lifts fit)
-  if (minutes >= 75) slots = [...slots, ...slots.filter((x) => x !== 'power').slice(2)];   // long sessions: a second round of accessories
+  if (dbf && slots[0] === 'squat' && anchors[0]?.pattern === 'lunge') slots = slots.map((x) => (x === 'lunge' ? 'squat' : x));
+  // No room for both every time: a leg day without calves puts them first on the next one, before the hamstrings (he runs, and no muscle is left out).
+  if (split === 'lower' && sameType[0] && !(sameType[0].blocks || []).some((b) => b.items.some((i) => byId[i.ex]?.pattern === 'calf'))) slots = slots.map((x) => (x === 'hamcurl|hips' ? 'calf' : x === 'calf' ? 'hamcurl|hips' : x));
+  if (minutes >= 75) slots = [...slots, ...slots.slice(2)];   // long sessions: a second round of accessories
   // Arms are never squeezed out by the clock (Korey: "I haven't done any bicep work yet"): curls on pull and upper days,
   // triceps on push days (and upper days from 45 min), and whichever is longest ago on full-body days. The slot is filled
   // early so it gets its time, then goes back to its normal place in the order.
   const lastArm = (pat) => Math.max(0, ...sessions.filter((s) => (s.blocks || []).some((b) => b.items.some((i) => byId[i.ex]?.pattern === pat && i.done?.length))).map((s) => s.startedAt || 0));
   const arms = split === 'pull' ? ['biceps'] : split === 'push' ? ['triceps'] : split === 'upper' ? (minutes >= 45 ? ['biceps', 'triceps'] : ['biceps'])
     : split === 'full' ? [lastArm('triceps') < lastArm('biceps') ? 'triceps' : 'biceps'] : [];
-  if (split === 'full' && minutes <= 40) slots = slots.filter((x) => x !== 'power');   // short whole-body day: a row or pulldown beats jumps
   let queue = slots.map((slot, at) => ({ slot, at }));
   // A little core in every session (Korey, Dec 30 2026: "Need to make sure core is worked a little bit in the workouts too"; it was in 1 to 8 of 24
   // half-hour ones): two sets, placed like the arms so the clock can't squeeze them out, done where its slot is, near the end.
@@ -534,7 +528,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const early = [...arms, ...(trunk ? [trunk] : [])].map((a) => ({ ...queue.find((q) => q.slot === a), must: true })).filter((q) => q.slot);
   if (early.length) {
     queue = queue.filter((q) => !early.some((e) => e.at === q.at));
-    queue.splice(slots.findIndex((x) => x !== 'power') + (split === 'full' ? 3 : 2), 0, ...early);
+    queue.splice(split === 'full' ? 3 : 2, 0, ...early);
   }
   let liftSlot = 0;
   const lately = new Set([...sessions].sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 3).flatMap((x) => (x.blocks || []).flatMap((b) => (b.items || []).map((i) => i.ex))));
@@ -551,7 +545,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       && !(must && slot === trunk && ex.pattern !== 'core'));
     const bigs = items.filter((i) => !i.must).length;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
-    const ai = slot === 'power' || must ? -1 : liftSlot++;
+    const ai = must ? -1 : liftSlot++;
     const anchor = ai >= 0 && ai < 2 ? anchors[ai] : null;
     if (anchor && !cands.includes(anchor) && !used.has(anchor.id)) cands.push(anchor);
     if (!cands.length) continue;
@@ -559,7 +553,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       let s = 1 + hash(seed + ex.id) * 0.6;
       if (anchor) return { ex, s: ex.id === anchor.id ? 99 : s - 5 };
       if (ex.stretch) s += goal === 'muscle' ? 0.35 : 0.2;
-      if (ex.top) s += 0.5; if (ex.low) s -= 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
+      if (ex.top) s += 0.5; if (ex.low) s -= ex.pattern === 'hamcurl' ? 2.5 : 0.8;   // best-supported lifts more often (Korey: "most effective lifts")
       if (dbf && !pats.includes('core')) s += isDb(ex) ? (ex.low ? 0 : 1.6) : ex.load === 'bb' ? -4 : 0;
       const main = bigs < 3 && !must;
       if (main) s += ex.kind === 'big' ? (goal === 'muscle' ? 0.5 : 1) : ex.kind === 'compound' ? 0.4 : -0.6;
@@ -570,8 +564,6 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
       if (avoid.has(ex.id)) s -= 4;
       // Core comes every day, so it turns over from day to day: not one of the last three, abs and obliques in turn, on the floor in a crowded gym.
       if (must && slot === trunk) { if (lately.has(ex.id)) s -= 3; for (const m of prim(ex)) s -= 0.12 * (wk[m] || 0); if (dbf) s += !ex.equip.length || isDb(ex) ? 0.8 : ex.equip.includes('barbell') ? -1.5 : 0; }
-      // Never the same lift on both leg days (a small calf lift may come back in a dumbbell gym, before a barbell does).
-      if (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id)) s -= dbf && ex.kind === 'iso' && ex.pattern === 'calf' ? 1 : 5;
       if ((prefs.favorite || []).includes(ex.id)) s += 1;
       for (const m of prim(ex)) { if ((fatigue[m] || 0) > 60) s -= 1; if ((wk[m] || 0) >= cfg.weeklyMax) s -= 2; }
       if (ex.uni && short) s -= 0.2;
@@ -647,10 +639,10 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   // … and if the main lifts are full, up to three small lifts of the day's own kind (or calves / trunk) at the end.
   // An easy day is lighter, so shorter than the card — but never under half an hour (Korey: "no shorter"). Race week stays short.
   for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? Math.min(30, minutes) : minutes) * (blocks.length > maxLifts && !easy ? 54 : easy ? 57 : floor); k++) {
-    const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(LEGS.has(split) || split === 'full' ? ['calf'] : [])])];
+    const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(split === 'lower' || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
     const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
-      .map((ex) => ({ ex, s: hash(seed + ex.id) * 0.6 + (ex.kind === 'iso' ? 1 : 0) + (blocks.some((b) => byId[b.items[0].ex].pattern === ex.pattern) ? -0.8 : 0) - (inLast(ex.id, 2) ? 2 : 0) - (ex.low ? 0.8 : 0) - (onOtherLegDay(ex.id) || otherAnchors.some((a) => a?.id === ex.id) ? 5 : 0) }))
+      .map((ex) => ({ ex, s: hash(seed + ex.id) * 0.6 + (ex.kind === 'iso' ? 1 : 0) + (blocks.some((b) => byId[b.items[0].ex].pattern === ex.pattern) ? -0.8 : 0) - (inLast(ex.id, 2) ? 2 : 0) - (ex.low ? 0.8 : 0) }))
       .sort((a, b) => b.s - a.s);
     let put = false;
     for (const { ex } of add.slice(0, 8)) {

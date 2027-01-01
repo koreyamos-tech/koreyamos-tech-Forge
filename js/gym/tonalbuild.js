@@ -138,16 +138,11 @@ export function lacking(list, no = [], row = null) {
 export const EQUIP = [...new Set(EXERCISES.flatMap((e) => e.equip))];
 export const place = (minutes) => ({ id: 'tonal', name: 'Home', equipment: EQUIP, minutes, dbFirst: false });
 // The heavy leg day leads with a barbell when there is one: a goblet squat runs out of arms long before legs at 4–6 reps.
-export const without = (map, split = null) => EXERCISES.filter((e) => !map[e.id] || (split === 'lowerA' && /goblet|heel-squat/.test(e.id) && (map['bb-front-squat'] || map['bb-back-squat']))).map((e) => e.id);
+export const without = (map, split = null) => EXERCISES.filter((e) => !map[e.id] || (split === 'lower' && /goblet|heel-squat/.test(e.id) && (map['bb-front-squat'] || map['bb-back-squat']))).map((e) => e.id);
 
-// The plan's strength days by Tonal focus. Legs: the week's second leg day is Legs B; on his own, the other one than last time.
-export const SPLITS = { Legs: 'lowerA', Push: 'push', Pull: 'pull' };
-export function splitFor(focus, item = null, built = []) {
-  if (focus !== 'Legs') return SPLITS[focus] || null;
-  if (item) return /lower2/.test(item.as || item.id || '') ? 'lowerB' : 'lowerA';
-  const last = [...built].reverse().find((b) => /^lower/.test(b.split || ''));
-  return last?.split === 'lowerA' ? 'lowerB' : 'lowerA';
-}
+// The plan's strength days by Tonal focus.
+export const SPLITS = { Legs: 'lower', Push: 'push', Pull: 'pull' };
+export const splitFor = (focus) => SPLITS[focus] || null;
 // The ones built before, as sessions for the engine: its main lifts hold, the rest changes.
 export const asSessions = (built = [], before = Infinity) => built.filter((b) => b.at < before).map((b) => ({ id: 't' + b.at, startedAt: b.at, split: b.split, goal: b.goal, blocks: (b.ex || []).map((ex) => ({ kind: 'single', rest: 90, items: [{ ex, sets: 0, plan: [], done: [] }] })) }));
 
