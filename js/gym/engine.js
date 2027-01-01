@@ -76,7 +76,7 @@ export const WHY = [
   ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). No supersets: finish one exercise before moving to the next, so you hold one spot in a small gym.'],
   ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
   ['Endurance', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh and volume stays modest (Schumann 2022). No HIIT circuits in the gym — there’s no room offshore.'],
-  ['Variety', 'Main lifts stay the same for a 4-week block so you can add weight, then switch to another lift of the same kind; everything else changes every session, both leg days keep the same main lifts with other lifts around them, and the same session never repeats within 6 weeks. Blocks count gym weeks only (about two hitches) — Tonal weeks at home don’t use them up, so each hitch carries on where the last stopped. Each day has its own rep scheme (heavy legs Tue, jumps + single-leg Thu, 6–8-rep pulls Mon, 8–12-rep pushes Fri), and the only lighter week is the one before your race — fewer sets, same lifts; strength never stops (Fonseca 2014; Kassiano 2022; Baz-Valle 2019; Grgic 2017; Bell 2023).'],
+  ['Variety', 'Main lifts stay the same for a 4-week block so you can add weight, then switch to another lift of the same kind; everything else changes every session, both leg days keep the same main lifts with other lifts around them, and the same session never repeats within 6 weeks. Blocks count gym weeks only (about two hitches) — Tonal weeks at home don’t use them up, so each hitch carries on where the last stopped. Each day has its own rep scheme (legs 4–6 reps, pulls 6–8, pushes 8–12), and the only lighter week is the one before your race — fewer sets, same lifts; strength never stops (Fonseca 2014; Kassiano 2022; Baz-Valle 2019; Grgic 2017; Bell 2023).'],
   ['70.3', 'Heavy legs twice a week — 3 × 4–6 reps of squats, deadlifts/RDLs and split squats, 2 reps left in the tank — makes cycling and running cheaper (better economy) without adding bulk (Rønnestad & Mujika 2014; Blagrove 2018; Llanos-Lagos 2024). Jumps go first while fresh. Upper days lean on pulling (rows, pull-ups, pulldowns) for the swim and on core for holding position on the bike and late in the run. Lift after the endurance session, or 6 h+ apart, and keep heavy legs 48 h away from the long ride and long run.'],
   ['Weights', 'After each set: how many more could you have done? 2 left: the same again. 1 left: same weight, a rep fewer, because the next set is harder. 3+: one small step up — or more reps when the next weight up is too big a jump, which works as well (Plotkin 2022; Chaves 2024) — and bigger steps when you keep saying 3+. Nothing left takes a rep or two off, or 4% of the weight at the bottom of the range, and every rep you couldn’t do takes another 4% (Helms 2018). The scale stops at 3+ because close to the end people judge it to within a rep, further away they don’t (Refalo 2023; Zourdos 2021). Your sets also give an estimated max, and the next workout starts from that.'],
 ];
@@ -526,6 +526,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   const lastArm = (pat) => Math.max(0, ...sessions.filter((s) => (s.blocks || []).some((b) => b.items.some((i) => byId[i.ex]?.pattern === pat && i.done?.length))).map((s) => s.startedAt || 0));
   const arms = split === 'pull' ? ['biceps'] : split === 'push' ? ['triceps'] : split === 'upper' ? (minutes >= 45 ? ['biceps', 'triceps'] : ['biceps'])
     : split === 'full' ? [lastArm('triceps') < lastArm('biceps') ? 'triceps' : 'biceps'] : [];
+  // Two hip hinges at most on a leg day, the main one included: a third is too much for the lower back.
+  const hinged = (ex, its) => split === 'lower' && ex.pattern === 'hinge' && its.filter((i) => byId[i.ex].pattern === 'hinge').length >= 2;
   let queue = slots.map((slot, at) => ({ slot, at }));
   if (calfDue) { const k = queue.findIndex((q) => q.slot === 'calf'); queue.splice(2, 0, ...queue.splice(k, 1)); }
   // A little core in every session (Korey, Dec 30 2026: "Need to make sure core is worked a little bit in the workouts too"; it was in 1 to 8 of 24
@@ -548,7 +550,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     const ghd = pats.includes('hips') ? fits(['hinge']).filter((e) => e.equip.includes('ghd')) : [];
     const cands = [...fits(pats), ...ghd].filter((ex) => !used.has(ex.id) && !ex.travel && !(slot === 'core|carry' && ex.pattern === 'carry' && ex.kind === 'iso')   // no wrist curls or shrugs in the trunk slot
       && !(must && slot === 'biceps' && (ex.muscles.Biceps || 0) < 0.7)   // a guaranteed curl is a real curl, not a forearm lift
-      && !(must && slot === trunk && ex.pattern !== 'core') && !(slot === HAM_SLOT && !hams(ex)));
+      && !(must && slot === trunk && ex.pattern !== 'core') && !(slot === HAM_SLOT && !hams(ex)) && !hinged(ex, items));
     const bigs = items.filter((i) => !i.must).length;
     const prim = (ex) => Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => m);
     const ai = must ? -1 : liftSlot++;
@@ -647,7 +649,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   for (let k = 0; k < (minutes >= 75 || easy ? 6 : 3) && !isDeload && est() < (easy ? Math.min(30, minutes) : minutes) * (blocks.length > maxLifts && !easy ? 54 : easy ? 57 : floor); k++) {
     const own = [...new Set([...sp.slots.flatMap((x) => x.split('|')), 'core', ...(split === 'lower' || split === 'full' ? ['calf'] : [])])];
     const room = (ex) => Math.min(...Object.entries(ex.muscles).filter(([, v]) => v >= 0.9).map(([m]) => cfg.perSession * 1.2 - (perSession[m] || 0)), 99);
-    const add = fits(own).filter((ex) => !used.has(ex.id) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
+    const add = fits(own).filter((ex) => !used.has(ex.id) && !hinged(ex, blocks.map((b) => b.items[0])) && !ex.travel && ex.kind !== 'big' && ex.pattern !== 'power' && !(ex.pattern === 'carry' && ex.kind === 'iso') && room(ex) >= 2 && !(dbf && ex.load === 'bb'))
       .map((ex) => ({ ex, s: hash(seed + ex.id) * 0.6 + (ex.kind === 'iso' ? 1 : 0) + (blocks.some((b) => byId[b.items[0].ex].pattern === ex.pattern) ? -0.8 : 0) - (inLast(ex.id, 2) ? 2 : 0) - (ex.low ? 0.8 : 0) }))
       .sort((a, b) => b.s - a.s);
     let put = false;
