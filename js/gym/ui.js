@@ -468,7 +468,7 @@ function placeClick(t, el) {
 const liveBanner = () => `<div class="banner warn"><b>Workout in progress:</b> ${esc(titleOf(live.name))}, ${G.workingSets(live).length} sets logged.<div class="btnrow"><button class="btn primary" data-g="resume">Resume</button></div></div>`;
 // ---- Home = the Tonal: coach-led classes by focus and length (H.tonal from main.js), its own time and focus saved.
 // type: 'mine' = built by Forge with the rests in it (Korey, Dec 29 2026), 'class' = a coach's class.
-export const tonalPrefs = () => ({ minutes: 45, focus: 'auto', type: 'mine', built: [], no: ['pilatesloops'], ...(state.prefs.tonal || {}) });      // (no: what isn't there for the Tonal, TB.GEAR)
+export const tonalPrefs = () => ({ minutes: 45, focus: 'auto', type: 'mine', built: [], no: ['pilatesloops', 'anklestraps'], ...(state.prefs.tonal || {}) });      // (no: what isn't there for the Tonal, TB.GEAR)
 // (The ones done before today: one only sent isn't last time's workout.)
 // How long today (Korey, Dec 30 2026: "one day if I feel good I could request 60 min. If I'm tired 20 min"): his pick for one day, kept with the other Tonal
 // settings so his phone and the website agree. The plan itself never goes under 30, and tomorrow it's the plan's length again. null = the plan's.
