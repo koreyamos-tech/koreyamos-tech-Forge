@@ -233,21 +233,34 @@ export function resolve(id, o = {}) {
       why: level === 'long' ? 'The longest one of the week, slow. It builds the engine everything else runs on.' : S.why || (level === 'hard' ? 'A hard one. Hard sessions lift your fitness the most, so the days around them stay easy.' : 'Easy cardio adds fitness without costing the lifting or the hard days.') };
   }
 }
-// Heart rate and pace for a run with a watch. max = highest heart rate (known, or 208 − 0.7 × age, Tanaka 2001; `about` then).
+// Heart rate and pace for a run with a watch. max = highest heart rate (known, or 208 − 0.7 × age, Tanaka 2001; `about` then). pace = paces() below.
 export function runTargets(level, { hrMax = 0, about = false, pace = null, type = '' } = {}) {
-  const at = (x) => Math.round(hrMax * x), l = [];
+  const at = (x) => Math.round(hrMax * x), l = [], r = pace && ((a) => `${clock(a[0])} to ${clock(a[1])}`);
+  if (r) {
+    l.push(type === 'hills' ? `Target pace ${r(pace.easy)} a mile on the flat. Up the hills go by effort, not by pace` : type === 'tempo' ? `Target pace ${r(pace.tempo)} a mile in the hard part, ${r(pace.easy)} before and after` : level === 'hard' ? `Target pace ${r(pace.fast)} a mile in the hard parts, ${r(pace.easy)} or slower in between`
+      : type === 'recovery' ? `Target pace ${clock(pace.easy[1])} a mile or slower` : level === 'long' ? `Target pace ${r(pace.long)} a mile. Start at the slow end` : `Target pace ${r(pace.easy)} a mile. Slower is fine`);
+  }
   if (hrMax > 0) l.push(type === 'tempo' ? `Heart rate ${about ? 'about ' : ''}${at(0.8)} to ${at(0.88)} in the hard part` : level === 'hard' ? `Heart rate ${about ? 'about ' : ''}${at(0.85)} to ${at(0.92)} by the end of the hard parts` : `Heart rate under ${about ? 'about ' : ''}${at(type === 'recovery' ? 0.7 : level === 'long' ? 0.77 : 0.75)}`);
-  if (pace && level !== 'hard') l.push(`About ${clock(pace * 0.98)} to ${clock(pace * 1.05)} a mile, whatever keeps it easy`);
   return l;
 }
-export const clock = (s) => { const x = Math.round(s / 5) * 5; return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
-// Her own easy pace, seconds a mile: the middle of her easy runs outside in the last six weeks (two at least, by heart rate where it's known).
-export function easyPace(acts, { hrMax = 0, now = Date.now() } = {}) {
-  const l = acts.filter((a) => a.sport === 'run' && now - a.startedAt < 42 * 864e5 && a.summary?.distance > 2000 && a.summary.secs > 900 && !/peloton/i.test(`${a.summary.device || ''} ${a.name || ''}`) && (!hrMax || !a.summary.avgHr || a.summary.avgHr <= hrMax * 0.8))
-    .map((a) => a.summary.secs / (a.summary.distance / 1609.344)).filter((x) => x > 300 && x < 1500).sort((a, b) => a - b);
-  return l.length < 2 ? null : Math.round(l.length % 2 ? l[(l.length - 1) / 2] : (l[l.length / 2 - 1] + l[l.length / 2]) / 2);
+// What the runs say can be held outside, seconds a mile, quick end first (Jan 1 2027: runs outside need a target pace, and most of the running is on a
+// Tread). Every run of the last three months, on the Tread too: its speed costs so much oxygen (Daniels), its heart rate says what share of her best
+// that was (Swain 1994: %HRmax = 0.64 × %VO2max + 37), the middle of what they point to is her ceiling, and each kind of run is a share of it (close to
+// Daniels' easy, threshold and interval). Without a heart rate a run is taken for what it was called. Runs outside count twice; a Tread's pace outside is
+// 2% slower (wind, turns, small hills: a judgement). Hilly and walked ones say nothing about pace on the flat.
+const cost = (v) => -4.6 + 0.182258 * v + 0.000104 * v * v, speed = (o) => (-0.182258 + Math.sqrt(0.182258 ** 2 + 4 * 0.000104 * (o + 4.6))) / (2 * 0.000104), MILE = 1609.344;
+const SHARE = { easy: [0.7, 0.61], long: [0.69, 0.6], tempo: [0.84, 0.78], fast: [0.96, 0.9] };
+export function paces(acts, { hrMax = 0, now = Date.now() } = {}) {
+  const l = []; let tread = 0, out = 0;
+  for (const a of acts) {
+    const s = a.summary || {}, v = s.secs > 0 ? (60 * (s.distance || 0)) / s.secs : 0, words = `${s.device || ''} ${a.name || ''}`; if (a.sport !== 'run' || a.startedAt > now || now - a.startedAt > 91 * 864e5 || s.secs < 600 || s.distance < 1500 || v < 95 || v > 340 || /\b(walk|hike|hill|climb|incline|bootcamp)/i.test(words)) continue;
+    const on = /peloton|tread/i.test(words), of = s.avgHr && hrMax ? (100 * s.avgHr / hrMax - 37) / 64 : /interval|hiit|tempo|speed|race|progression/i.test(words) ? 0.78 : 0.68; if (of < 0.5 || of > 0.97) continue;
+    const top = cost(v * (on ? 0.98 : 1)) / of; if (top < 18 || top > 75) continue; if (on) tread++; else out++; l.push(top); if (!on) l.push(top);
+  }
+  if (!l.length) return null; l.sort((a, b) => a - b); const top = l.length % 2 ? l[l.length >> 1] : (l[l.length / 2 - 1] + l[l.length / 2]) / 2, at = (x) => (60 * MILE) / speed(top * x);
+  return { ...Object.fromEntries(Object.entries(SHARE).map(([k, [a, b]]) => [k, [at(a), at(b)]])), tread, out, runs: tread + out };
 }
-
+export const clock = (s) => { const x = Math.round(s / 5) * 5; return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
 // ---------------------------------------------------------------- Peloton: what to look for, and the classes she saved
 // No sign-in with Peloton: its terms don't allow giving the password to other apps. She pastes a class's link once.
 const WORDS = [['row', /\brow(ing)?\b/i], ['run', /\b(run(ning)?|tread|walk)\b/i], ['bike', /\b(rid(e|ing)|bike|cycling|spin)\b/i]];

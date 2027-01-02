@@ -21,7 +21,7 @@ const median = (l) => { const s = [...l].sort((a, b) => a - b), k = s.length >> 
 // base = where the number was at the end of a day some six weeks ago ({ d, v }, kept in the settings and moved along every day: f.base). The number runs
 // on from it, so it only moves by training and by time. Without one (the first time, or after two months away) it runs through everything known, four
 // months of Strava and Tonal's weeks (`start`); again when older workouts turn up.
-// There is no waiting (Korey, Jan 1 2027: "use her history to gauge fitness off the bat. Don't have a waiting period. It can calibrate as she goes"):
+// There is no waiting (Jan 1 2027: start from the history, calibrate along the way):
 // cardio, or strength, from before the first one Forge knows is taken to have been like the (up to four) weeks after it. Worked out once and kept with
 // the base (u), or it would move the number by itself; it weighs less every day. (Strength first seen well inside the 45 days Tonal shows really began then.)
 const BACK = 120, LIFT = (w) => w.sport === 'strength', byDay = (l) => { const m = {}; for (const w of l) m[iso(w.at)] = (m[iso(w.at)] || 0) + w.load; return m; };
