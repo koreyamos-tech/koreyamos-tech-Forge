@@ -91,11 +91,11 @@ function gapPart(x, d) {
   return `<div class="gp-h"><span>Your biggest gap, last 4 weeks</span><div><b>${nameOf(p)}</b><b>${haveOf(p)}</b></div>${bar(p)}</div>${slow}${p.k === 'strong' && partSaid(x.str) ? `<p class="gp-s">${partSaid(x.str)}</p>` : ''}<p class="gp-do">${gapDo(p, x)}</p>${gapRows(x.parts.filter((y) => y !== p))}`;
 }
 // ---------------------------------------------------------------- the fitness meter (js/fitness.js)
-const fitNow = () => { const f = FT.fitness(H.work(), P.iso(), Date.now(), H.fitBase()); if (f) H.keepFit(f.base); return f; };
+const fitNow = () => { if (!mixNow()) return H.hisFit(); const f = FT.fitness(H.work(), P.iso(), Date.now(), H.fitBase()); if (f) H.keepFit(f.base); return f; };
 const hmin = (m) => { const x = m < 60 ? Math.round(m) : 5 * Math.round(m / 5), h = Math.floor(x / 60), r = x % 60; return h ? `${h} h${r ? ` ${r} min` : ''}` : `${x} min`; }, about = (m) => hmin(Math.max(10, 5 * Math.round(m / 5)));
 const wk = (n) => `${n} workout${n === 1 ? '' : 's'}`, KIND = { up: 'Going up', down: 'Going down', level: 'Holding steady' };
 // The next four in the plan within a week, with what each is worth. (Strength first today: then it's first here too.)
-function nextUp() { const t = P.iso(), up = liftFirst(), rank = (y) => (up && y.date === t && (y.kind === 'gym' || y.kind === 'tonal') ? 0 : y.date === t ? 1 : 2), l = H.coming(); return [...l.filter((y) => rank(y) < 2).sort((a, b) => rank(a) - rank(b)), ...l.filter((y) => rank(y) === 2)].filter((y) => P.dayNum(y.date) - P.dayNum(P.iso()) <= 6).map((y) => { const a = H.ahead(y), w = whatOf(a.ref ? { ...y, ref: a.ref } : y); return w && a.load > 0 ? { d: y.date, name: w.name, load: a.load, item: y } : null; }).filter(Boolean).slice(0, 4); }
+function nextUp() { if (!mixNow()) return H.hisNext(); const t = P.iso(), up = liftFirst(), rank = (y) => (up && y.date === t && (y.kind === 'gym' || y.kind === 'tonal') ? 0 : y.date === t ? 1 : 2), l = H.coming(); return [...l.filter((y) => rank(y) < 2).sort((a, b) => rank(a) - rank(b)), ...l.filter((y) => rank(y) === 2)].filter((y) => P.dayNum(y.date) - P.dayNum(P.iso()) <= 6).map((y) => { const a = H.ahead(y), w = whatOf(a.ref ? { ...y, ref: a.ref } : y); return w && a.load > 0 ? { d: y.date, name: w.name, load: a.load, item: y } : null; }).filter(Boolean).slice(0, 4); }
 // Why it moved, in hers against what holding takes.
 function whySaid(f) {
   const w = f.week, hold = `It takes about ${about(w.hold)} to hold your level.`;
@@ -106,9 +106,11 @@ function whySaid(f) {
   return `${did} That’s about what it takes to hold your level.`;
 }
 const capit = (s) => s.replace(/^./, (c) => c.toUpperCase());
+const soon = () => (mixNow() ? raceSoon() : H.hisRace());
 // What raises it: the next workouts, where they take it, and where skipping them does.
 function raiseSaid(f, l, a) {
-  if (raceSoon()) return 'Race week. Let it dip a little: fresh legs beat a high number.';
+  if (soon()) return 'Race week. Let it dip a little: fresh legs beat a high number.';
+  if (f && H.low()) return `Rest first. You’re run down today, and a day off costs about ${Math.max(1, Math.round(f.score * 0.024))}.`;
   const r = raceNow(), gone = r ? -M.toRace(mixNow(), P.iso()) : 0, easy = r && M.RUN_RACES[r.type].easy; if (gone > 0 && gone <= easy) return `Nothing yet. Easy days until ${dayTxt(P.addDays(r.date, easy + 1))}: your legs need them. Then it climbs again.`;
   if (!l.length) return 'Nothing planned this week. Add a workout: tap Do something else further down.';
   const t = l[0], first = t.d === P.iso() ? `Do today’s ${H.esc(t.name)}` : `Do ${dayTxt(t.d)}’s ${H.esc(t.name)}`, rest = l.length - 1, by = a.end === P.iso() ? 'tonight' : a.end === P.addDays(P.iso(), 1) ? 'tomorrow' : dayTxt(a.end);
@@ -117,19 +119,25 @@ function raiseSaid(f, l, a) {
 }
 // Half a dial of ticks, lit up to where it stands; the small mark outside it is last week.
 function dial(f) {
-  const N = 60, s = f ? f.score : 0, cx = 160, cy = 154, pt = (x, r) => { const a = Math.PI * (1 - x / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)].map((v) => v.toFixed(1)).join(' '); };
+  const top = f?.scale === 1 ? Math.max(100, 20 * Math.ceil((f.score + 10) / 20)) : 100, N = 60, s = f ? (100 * f.score) / top : 0, was = f ? (100 * f.was) / top : 0, cx = 160, cy = 154, pt = (x, r) => { const a = Math.PI * (1 - x / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)].map((v) => v.toFixed(1)).join(' '); };
   const tick = (k) => { const x = (100 * k) / N, big = k % 12 === 0; return `<path class="${x <= s && s ? 'on' : ''}" d="M${pt(x, big ? 116 : 122)}L${pt(x, 142)}"/>`; };
-  return `<svg viewBox="0 0 320 164" aria-hidden="true">${Array.from({ length: N + 1 }, (_, k) => tick(k)).join('')}${f && f.was !== s ? `<path class="was" d="M${pt(f.was, 147)}L${pt(f.was, 156)}"/>` : ''}</svg>`;
+  return `<svg viewBox="0 0 320 164" aria-hidden="true">${Array.from({ length: N + 1 }, (_, k) => tick(k)).join('')}${f && f.was !== f.score ? `<path class="was" d="M${pt(was, 147)}L${pt(was, 156)}"/>` : ''}</svg>`;
 }
 const ARROW = { up: 'M8 13V3M3.5 7.5 8 3l4.5 4.5', down: 'M8 3v10M3.5 8.5 8 13l4.5-4.5', level: 'M3 8h10M8.5 3.5 13 8l-4.5 4.5' };
 const trend = (f) => `<div class="fm-t ${f.kind}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ARROW[f.kind]}"/></svg><b>${KIND[f.kind]}</b>${f.d7 ? `<span>${Math.abs(f.d7)} since last week</span>` : ''}</div>`;
 const shortDay = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 // One line to be proud of, or the next thing in reach.
-const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
+const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.scars ? (f.scars.next && f.scars.next - f.score <= 3 ? `Next scar at ${f.scars.next}` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '') : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
 function meter() {
   const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null;
-  return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score} of 100, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}<span class="fm-l">${lineOf(f)}</span>` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
-    ${f ? `<div class="fm-w"><span>Why</span><p>${whySaid(f)}</p></div>` : ''}<div class="fm-w do"><span>${raceSoon() ? 'This week' : 'To raise it'}</span><p>${raiseSaid(f, l, a)}</p></div>`;
+  return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score}${f.scale === 1 ? '' : ' of 100'}, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}${lineOf(f) ? `<span class="fm-l">${lineOf(f)}</span>` : ''}` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
+    ${f ? `<div class="fm-w"><span>Why</span><p>${whySaid(f)}</p></div>` : ''}<div class="fm-w do"><span>${soon() ? 'This week' : 'To raise it'}</span><p>${raiseSaid(f, l, a)}</p></div>`;
+}
+export const hisMeter = () => { const f = fitNow(); return f ? meter() : ''; };
+// What the scars stand for.
+function scarPart(s, f) {
+  const from = `${Math.round(s.from)} on ${shortDay(s.at)}`;
+  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets one for every ${FT.SCAR}% your fitness goes up from ${from}, and he keeps it. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}</p>`;
 }
 // Tapped: six weeks as a line, what counted, what each coming workout brings, and how it works.
 export function fitSheet() {
@@ -143,7 +151,8 @@ export function fitSheet() {
     ${f && f.week.n ? `<div class="fm-h">What counted, last 7 days</div>${f.week.list.map((w) => row(dd(w.d), `${H.esc(w.name || capit(w.sport))}<i>${hmin(w.min)}</i>`, pts(w.pts))).join('')}` : ''}
     <div class="fm-h">What raises it</div><p class="desc">${raiseSaid(f, l, a)}</p>${l.map((y, k) => row(dd(y.d), H.esc(capit(y.name)), a.pts[k] > 0 ? `+${a.pts[k]}` : 'a little')).join('')}
     ${f && f.d7 >= 7 ? '<p class="desc">That’s a fast climb. Don’t add more this week, your body needs time to catch up.</p>' : `<p class="desc">Longer and harder workouts raise it more. ${f ? `A day off costs about ${Math.max(1, Math.round(f.score * 0.024))}, so rest when you’re tired.` : ''} A whole week off costs about a sixth of it.</p>`}
-    <details class="fm-how"><summary class="fc-title">How it works${H.chev}</summary><p class="fine">Everything counts: runs, rides, rows, Tonal, classes and brisk walks, by how long and how hard they were. The newest weeks count most.</p>${f ? `<p class="fine">${fromSaid(f)}</p>` : ''}<p class="fine">${FT.LEVELS.map(([n, x]) => `${n} ${x}`).join(', ')}. About two and a half hours of real training a week, kept up, gets you to 40.</p><p class="fine">It’s worked out from your training. It isn’t a lab test, so watch where it’s going more than the number.</p></details>`);
+    ${f?.scars ? scarPart(f.scars, f) : ''}
+    <details class="fm-how"><summary class="fc-title">How it works${H.chev}</summary><p class="fine">Everything counts: runs, rides, rows, Tonal, classes and brisk walks, by how long and how hard they were. The newest weeks count most.</p>${f ? `<p class="fine">${fromSaid(f)}</p>` : ''}${f?.scale === 1 ? '<p class="fine">It’s the Fitness you see in History, Progress and the race forecast.</p>' : `<p class="fine">${FT.LEVELS.map(([n, x]) => `${n} ${x}`).join(', ')}. About two and a half hours of real training a week, kept up, gets you to 40.</p>`}<p class="fine">It’s worked out from your training. It isn’t a lab test, so watch where it’s going more than the number.</p></details>`);
 }
 // Where it started from, for who wonders.
 function fromSaid(f) {

@@ -1,5 +1,5 @@
 // The fitness meter (js/fitness.js): up, down and level, why, and what the next workouts bring. Run: node tests/fitness.test.mjs
-import { fitness, ahead, once, add, LEVELS } from '../js/fitness.js';
+import { fitness, ahead, once, add, scars, LEVELS } from '../js/fitness.js';
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const T = '2027-03-10', at = (d, h = 9) => Date.parse(`${add(T, -d)}T${String(h).padStart(2, '0')}:00:00`), now = at(0, 20), W = (d, min = 40, load = 40, sport = 'run', h = 9) => ({ at: at(d, h), sport, name: `${min} min ${sport}`, min, load });
 const weeks = (pat, n = 9, skip = 0) => Array.from({ length: n * 7 }, (_, k) => k).filter((k) => k >= skip && pat.includes(k % 7)).map((k) => W(k, 40, 40, k % 2 ? 'run' : 'bike'));
@@ -36,5 +36,8 @@ for (const [name, pick] of [['every other day', (k) => k % 2 === 0], ['every thi
   const quit = [...every((k) => k % 2 === 0, 130), ...[190, 193, 196].map((k) => on(add(S0, k)))], q = fitness(quit.filter((w) => w.at <= t && t - w.at < 120 * 864e5), d, t); ok(q.score < 0.5 * truth && q.kind === 'up', `two months off and just back: low and going up (${q.score}), the history says so`);
   const lifts = fitness([...cut(120).filter((w) => w.sport !== 'strength'), on(add(d, -3), 50, 'strength')], d, t), none = fitness(cut(120).filter((w) => w.sport !== 'strength'), d, t); ok(lifts.score - none.score <= 3, `a first strength workout three days ago is one workout, not months of them (${none.score} → ${lifts.score})`); }
 { const f = fitness(every(() => true).map((w) => ({ ...w, load: 130 })), add(S0, 190), Date.parse(add(S0, 190) + 'T07:00:00')), a = ahead(f, [{ d: f.today, load: 130 }, { d: add(f.today, 1), load: 130 }]); ok(f.score === 100 && a.to === 100 && a.pts.reduce((x, y) => x + y, 0) === a.to - a.skip, `at the top of the scale the points still add up (${a.skip} to ${a.to}: ${a.pts})`); }
+{ // The alpha's scars: one per 5% over the first day, five in all, never taken back; all of the first day is the start.
+  const f = (cur) => ({ cur, score: Math.round(cur), scale: 1 }), d0 = scars(f(18), null, T), d1 = scars(f(60), d0, T), o = scars(f(60), d1, add(T, 1)); ok(d0.n === 0 && d1.from === 60 && d1.n === 0 && o.from === 60 && o.n === 0 && o.next === 63, 'the first day sets where he starts, however it loads');
+  let s = o; const seen = []; for (const v of [61, 62.9, 63, 65, 66, 62, 69, 80, 50]) { const r = scars(f(v), s, add(T, 9)); seen.push(r.n); s = { from: r.from, at: r.at, n: r.n }; } ok(seen.join() === '0,0,1,1,2,2,3,5,5', 'every 5% one more, and they stay when it drops: ' + seen); ok(scars(f(63), o, add(T, 9)).now === true && scars(null, o, T) === o && scars(f(90), s, T).next === null, 'a new one is told once; without a number nothing changes'); }
 ok(LEVELS.every(([n], k) => !k || n > LEVELS[k - 1][0]), 'levels in order');
 console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);

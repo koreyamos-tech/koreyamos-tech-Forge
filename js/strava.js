@@ -125,16 +125,18 @@ export function extras(history) {
   return dedupe(fromStrava);
 }
 
-// Before the two months every screen uses: four months back, once (and again every 30 days), only for someone's own week, so the fitness meter starts
-// from what they really did (js/fitness.js). Kept small, and apart from the rest: nothing else looks at it.
+// Before the two months every screen uses: four months back, once (and again every 30 days), so the fitness number starts from what was really done
+// (js/fitness.js). Kept small, and apart from the rest: nothing else looks at it.
 const HIST = 'forge.strava.hist.v1', HDAY = 864e5;
 const histNow = parsed(HIST, (x) => x);
-export const older = () => (allow.all && histNow()?.list) || [];
+const histKey = () => [allow.peloton, allow.row, !!allow.all].map(Number).join('');
+export const older = () => { const h = histNow(); return h && h.k === histKey() ? h.list : []; };
+export const histReady = () => histNow()?.k === histKey();
 export async function history(s) {
-  const c = histNow(); if (!ok(s) || !allow.all || (c && Date.now() - c.at < 30 * HDAY)) return false;
-  const j = await call(s, '/strava/activities?days=120&rows=1&other=1'), cut = Date.now() - 50 * HDAY;
-  const list = [...(j.activities || []).filter(wanted).map(plain), ...(j.other || [])].filter((a) => a.startedAt < cut).map((a) => ({ at: a.startedAt, sport: a.sport, secs: a.summary?.secs || 0, distance: a.summary?.distance || 0, avgHr: a.summary?.avgHr || null, ...(a.summary?.tssFrom === 'relative effort' ? { effort: a.summary.tss } : {}) }));
-  safe(() => localStorage.setItem(HIST, JSON.stringify({ at: Date.now(), list }))); return list.length > 0;
+  const c = histNow(); if (!ok(s) || (c && c.k === histKey() && Date.now() - c.at < 30 * HDAY)) return false;
+  const j = await call(s, `/strava/activities?days=120${allow.row ? '&rows=1' : ''}${allow.all ? '&other=1' : ''}`), cut = Date.now() - 50 * HDAY;
+  const list = [...(j.activities || []).filter(wanted).map(plain), ...(j.other || [])].filter((a) => a.startedAt < cut).map((a) => ({ at: a.startedAt, sport: a.sport, secs: a.summary?.secs || 0, distance: a.summary?.distance || 0, avgHr: a.summary?.avgHr || null, ...(a.summary?.tssFrom === 'relative effort' ? { effort: a.summary.tss } : a.summary?.tssFrom === 'power' ? { power: a.summary.tss } : {}) }));
+  safe(() => localStorage.setItem(HIST, JSON.stringify({ at: Date.now(), k: histKey(), list }))); return list.length > 0;
 }
 
 // Walks, strength, yoga and classes that aren't one of the four sports: only for someone's own week, and only to count them (js/gaps.js).
