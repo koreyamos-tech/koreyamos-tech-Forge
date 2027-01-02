@@ -705,13 +705,15 @@ function sheet(html, bind) {
   bind?.($('#sheet-body'));
 }
 function closeSheet() { $('#sheet').hidden = true; ui.openWorkout = null; ui.runSheet = null; }
-$('#sheet').addEventListener('click', (e) => {
-  if (!e.target.closest('[data-close]') || ui.sheetLock) return;      // (locked: the first setup, no way past it by a stray tap)
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden && !e.defaultPrevented) shutSheet(); });
+$('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) shutSheet(); });
+function shutSheet() {
+  if (ui.sheetLock) return;      // (locked: the first setup, no way past it by a stray tap)
   // Closing the pre-ride check cancels it; closing a sheet opened from it (device, cadence, ERG) goes back to it.
   if ($('#prc')) ui.preRide = null;
   closeSheet();
   backToPre();
-});
+}
 
 let toastT;
 const toastQ = [];
@@ -1685,7 +1687,7 @@ async function loadTonal(fresh = false) {
   const c = tonal.cached();
   if (!fresh && c && Date.now() - Date.parse(c.fetchedAt) < 15 * 60e3) { renderTonal(); noteLoaded('tonal'); return; }
   renderTonal();
-  try { await tonal.fetchTonal(settings, { fresh }); ui.tonalErr = null; noteScore(); renderTonal(); if (EZ.on()) renderFocus(); noteLoaded('tonal', !tonal.cached()?.stale); }
+  try { await tonal.fetchTonal(settings, { fresh }); ui.tonalErr = null; noteScore(); renderTonal(); renderFocus(); noteLoaded('tonal', !tonal.cached()?.stale); }
   catch (e) { ui.tonalErr = e.message; renderTonal(); noteLoaded('tonal', !homeLately()); }
 }
 
@@ -3464,6 +3466,12 @@ function hrBounds() {
   const seen = Math.max(0, ...history.map((h) => h.summary?.maxHr || 0));
   return { rest, max: settings.maxHr || Math.max(180, seen) };
 }
+// The same for adding up weeks and months: his usual resting heart rate, the middle of the last three weeks. With last night's alone one bad night scored every
+// workout of the last months again, and the fitness number (and the alpha's scars) moved by 3 without any training.
+function hrUsual() {
+  const l = [...(tonal.cachedReadiness()?.days || [])].filter((d) => d.rhr).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-21).map((d) => d.rhr).sort((a, b) => a - b);
+  return { rest: l.length ? l[l.length >> 1] : 55, max: hrBounds().max };
+}
 // Relative effort for a ride or run, against his usual heart-rate-for-watts in that sport at a similar intensity
 // (heart-rate load rises faster than power load as sessions get harder): median of the last 10 within ±0.1 IF.
 function effortOf(sport, x) {
@@ -4188,12 +4196,15 @@ function goalBar() {
 function goalNow() { try { const r = raceSpec(); return r && !r.need && r.goal ? { goal: r.goal, way: r.way, now: Math.round(RPC.bestTime(r.dist, r)) } : null; } catch (e) { return null; } }
 // Fitness (the 42-day load, as in History) and how it moved since this block began — or over a week, in its first one.
 let fitCache = { key: '' };
+// The number of a week of one's own (0 to 100), the same on Today, the plan page and in Progress.
+const ownFit = () => FT.fitness(workLately(), P.iso(), Date.now(), settings.fitBase);
 function fitnessNow() {
   const b = blockNow(), acts = allActivities(), key = [P.iso(), b.day, acts.length, acts[0]?.startedAt, gym.allSessions().length].join('|');
   if (fitCache.key === key) return fitCache.v;
   let v = null;
   try {
-    const now = Date.now(), n = b.day >= 7 ? b.day : 7;
+    const now = Date.now(), n = b.day >= 7 ? b.day : 7, own = EZ.on() && ownFit();
+    if (EZ.on()) { const s = own?.series || [], was = s[Math.max(0, s.length - 1 - n)]; fitCache = { key, v: own ? { ctl: own.score, up: own.score - Math.round(was?.v ?? own.score), since: b.day >= 7 ? 'this block' : 'in 7 days' } : null }; return fitCache.v; }
     const pm = PGM.shownDays(PGM.pmc(fitLoads(), { days: n + 2, now })).slice(-n - 1), last = pm[pm.length - 1];
     if (last?.ctl) v = { ctl: last.ctl, up: Math.round(last.ctl - pm[0].ctl), since: b.day >= 7 ? 'this block' : 'in 7 days' };
   } catch (e) { console.warn(e); }
@@ -4230,6 +4241,7 @@ function lookAheadNow(acts, pl, end, today) {
   const loadOf = (i, next = null) => { const k = kind(i); if (!loads.has(k)) { let L = 40; try { const w = next && short(i.date) && String(i.ref || '').startsWith('tri:') && i.kind !== 'swim' ? thenW(i, next) : null; L = w ? plannedLoad(w, refFor(w.sport)).TSS : itemLoad(i); if ((i.kind === 'gym' || i.kind === 'tonal') && phase(i.date) === 'race') L *= 0.65; } catch (e) { L = 40; } loads.set(k, L); } return loads.get(k); };      // (race week lifts less: fewer sets)
   const now = Date.now(), pm = PGM.pmc(fitLoads(), { days: 43, now }), y = pm.at(-2), t = pm.at(-1);
   const v = AH.lookAhead({ acts, items, type: raceType(), end, today, opts, minutesOf, loadOf, fit: y?.ctl ? { ctl: y.ctl, atl: y.atl } : null, loadToday: t?.load || 0, cap: (sim, at) => { const c = GD.longRunCap(sim, at, { push: pushSetting() }); return c && !c.warn ? c.min : null; }, race: spec && !spec.need ? spec : { cp: settings.cp } });
+  if (v) v.fitNow = PGM.shownDays(pm).at(-1)?.ctl ?? null;
   // One likely time everywhere: rounded, and today's own once there's no training left to gain from.
   return v && { ...v, likely: v.time ? (v.weeks > 0.5 ? RPC.roundTime(v.time.mid) : Math.round(v.time.now)) : null, F, end, past: pm.slice(0, -1).map((x) => ({ date: x.date, ctl: x.ctl })), way: spec?.way || null, short: T.raceOf(raceType()).short };
 }
@@ -4245,7 +4257,7 @@ function aheadHTML() {
   const row = (name, x, sub, cls = '') => `<div class="hl ${cls}"><div class="hl-h"><span>${name}</span><b>${x}%</b></div><div class="hl-bar"><i style="width:${Math.max(2, x)}%"></i></div>${sub ? `<div class="ah-s">${sub}</div>` : ''}</div>`;
   const parts = (r) => (v.legs.length > 1 ? v.legs.map((k) => `${k} ${r[k]}%`).join(', ') : '');
   const g = v.gap, own = v.own && !v.same && !v.resting, gap = own && g ? `<p class="ah-p"><b>What would help most:</b> ${g.k === 'often' ? `${LEG[g.sport][0]} ${g.goal}× a week. At your rate it’s ${wk(g.v)}×.` : `the long ${LEG[g.sport][0]}. At your rate it gets to ${long(g.sport, g.v)}, the ${v.F ? 'block' : 'race'} asks for ${long(g.sport, g.goal)}.`}</p>` : '';
-  const num = (n, k, e) => `<div><b>${n}</b><span>${k}</span><em>${e}</em></div>`, t = v.time, f = v.fitness, c = v.cp, up = f ? Math.round(f.then) - Math.round(f.now) : 0;
+  const num = (n, k, e) => `<div><b>${n}</b><span>${k}</span><em>${e}</em></div>`, t = v.time, f = v.fitness, c = v.cp, up = f ? Math.round(f.then) - Math.round(v.fitNow ?? f.now) : 0;
   const nums = [t ? num(fmtRace(v.likely), `${esc(v.short)}, likely`, v.weeks > 0.5 ? `${aboutTime(t.fast)} to ${fmtRace(Math.min(RPC.roundTime(t.slow), Math.floor(t.now / 10) * 10))}` : 'what you have now') : v.F && c ? num(`${c.mid} W`, 'Run power (CP)', `${c.low} to ${c.high} W, ${c.now} now`) : '',
     f ? num(Math.round(f.then), 'Fitness', up > 0 ? `up ${up} from now` : up < 0 ? `down ${-up} from now` : 'as now') : '', f && !v.F ? num(`${f.fresh > 0 ? '+' : f.fresh < 0 ? '−' : ''}${Math.abs(Math.round(f.fresh))}`, 'Freshness', FRESH(f.fresh)) : ''].filter(Boolean).join('');
   const w = v.goal && !v.way && GOAL_THEN[v.goal.then.verdict], goal = w ? `<div class="rp-say" style="--c:${w[0]}"><b>${fmtRace(v.goal.t)}: ${w[1].toLowerCase()}</b><div class="sub">It takes ${v.goal.then.need} W for the race. You can hold about ${v.goal.now.can} W that long now, likely ${v.goal.then.can} W by then${v.goal.then.verdict === 'out' && v.goal.best.verdict !== 'out' ? ', a little more if everything goes well' : ''}.</div></div>` : '';
@@ -5402,7 +5414,7 @@ $('#hist-seg').addEventListener('click', (e) => {
 // Progress (Calendar → Progress): training load (fitness / fatigue / form), records, strength and cardio gains.
 // Daily load = the strain meter's load for every workout that day (js/strain.js), so the two always agree.
 function dailyLoads(days = 300) {
-  const byDay = {}, hb = hrBounds();
+  const byDay = {}, hb = hrUsual();
   for (const [d, list] of Object.entries(strainByDay(Date.now() - days * 864e5))) byDay[d] = list.reduce((a, w) => a + SX.workoutLoad(w, hb).load, 0);
   return byDay;
 }
@@ -5437,7 +5449,7 @@ function progressData() {
   const vol = PGM.weeklyVolume({ gym: gym.historyEntries() }, { weeks: 12, now }).map((w) => ({ ...w, tonal: Math.round(keptTonal.all[w.week] || 0) }));
   const months = PGM.monthlyCardio([], { months: 6, now }).map((m) => ({ ...m, ...(keptMonths.all[m.month] || {}), label: m.label }));
   return {
-    loads: loads.all, fit: fit2, since: loads.since, sessions: gym.allSessions(), bodyLb: gym.bodyWeightLb(), tonal: tonalW,
+    loads: loads.all, fit: fit2, own: EZ.on() ? (ownFit()?.series || []).map((x) => ({ d: x.d, v: Math.min(100, x.v) })) : null, since: loads.since, sessions: gym.allSessions(), bodyLb: gym.bodyWeightLb(), tonal: tonalW,
     gymEntries: gym.historyEntries(), acts, vol, months,
     fitLog: fit.sort((a, b) => a.at - b.at), ftp: settings.ftp, cp: settings.cp,
   };
@@ -5760,8 +5772,8 @@ function noteScore() {
 // classes and strength from Strava, which nothing else counts as load.
 let workCache = { key: '' };
 function workLately() {
-  const o = strava.others(), h = strava.older(), key = [P.iso(), h.length, allActivities().length, allActivities()[0]?.startedAt, (tonal.cached()?.workouts || []).length, o.length, fbState().length, (settings.runLog || []).length, hrBounds().max].join('|'); if (workCache.key === key) return workCache.v;
-  const from = Date.now() - 125 * 864e5, hb = hrBounds(), v = Object.values(strainByDay(from)).flat().map((w) => ({ at: w.at, sport: w.sport, name: String(w.name || '').replace(/^Tonal · /, ''), min: (w.secs || 0) / 60, load: SX.workoutLoad(w, hb).load }));
+  const o = strava.others(), h = strava.older(), key = [P.iso(), h.length, allActivities().length, allActivities()[0]?.startedAt, (tonal.cached()?.workouts || []).length, o.length, fbState().length, (settings.runLog || []).length, hrUsual().max, hrUsual().rest].join('|'); if (workCache.key === key) return workCache.v;
+  const from = Date.now() - 125 * 864e5, hb = hrUsual(), v = Object.values(strainByDay(from)).flat().map((w) => ({ at: w.at, sport: w.sport, name: String(w.name || '').replace(/^Tonal · /, ''), min: (w.secs || 0) / 60, load: SX.workoutLoad(w, hb).load }));
   const counts = (a) => a.sport === 'strength' || a.sport === 'cardio' || (a.sport === 'walk' ? GAPS.brisk(a, hb.max) : (a.summary?.avgHr || 0) >= 0.6 * hb.max);      // (a stroll or some stretching is no workout: the same line as the gaps')
   for (const a of o) { const s = a.summary || {}, min = (s.secs || 0) / 60; if (a.startedAt >= from && counts(a)) v.push({ at: a.startedAt, sport: a.sport, name: a.name || '', min, load: a.sport === 'strength' || s.avgHr ? SX.workoutLoad({ sport: a.sport === 'strength' ? 'strength' : 'walk', secs: s.secs, avgHr: s.avgHr || null }, hb).load : min * (a.sport === 'cardio' ? 0.75 : 0.45) }); }
   // The two months before those, from Strava too: the same rules.
@@ -5790,7 +5802,9 @@ function fitLoads() {
 }
 // His meter: the same number, which way it goes, why, what raises it (MX.meter) and the alpha's scars.
 function hisFit() {
-  try { const now = Date.now(), pm = PGM.pmc(fitLoads(), { days: 50, now }), f = FT.fitness(workLately(), P.iso(), now, settings.fitBase, { series: pm, scale: 1 }); if (f) { keepFit(f.base); hisScars(f); } return f; } catch (e) { console.warn('fitness', e); return null; }
+  // A new phone: not a number from the Tonal alone, and another one a second later.
+  if (!(strava.histReady() && tonal.cached()) && !allIn() && !(settings.fitBase?.on < P.iso())) return null;
+  try { const now = Date.now(), pm = PGM.pmc(fitLoads(), { days: 50, now }), f = FT.fitness(workLately(), P.iso(), now, settings.fitBase, { series: pm, scale: 1 }); if (f) { keepFit(f.base); hisScars(f); } else if (allIn() && settings.scars?.n) { settings.scars = { ...settings.scars, n: 0 }; store.saveSettings(settings); showScars(); } return f; } catch (e) { console.warn('fitness', e); return null; }
 }
 const hisRaceWeek = () => { const d = raceDays(); return d != null && d >= 0 && d <= 7 && !fitMode(); };
 function hisScars(f) {
@@ -5805,8 +5819,8 @@ function hisScars(f) {
 function showScars() { const n = EZ.on() ? 0 : Math.min(settings.scars?.n || 0, FT.SCARS), i = $('.th > img'), src = n ? `img/scar${n}.webp` : 'img/stare.webp'; if (i && !EZ.on() && i.getAttribute('src') !== src) i.src = src; }
 // His next four within a week, for "To raise it".
 function hisNext() {
-  const t = P.iso(), done = new Set(MXdone().map((y) => y.id)), its = P.itemsIn(gym.planState(), t, P.addDays(t, 6), settings.location).filter((y) => !done.has(y.id)).sort((a, b) => a.date.localeCompare(b.date));
-  return its.map((y) => { const str = y.kind === 'gym' || y.kind === 'tonal', n = str ? `${P.sessionName(y)} workout` : plannedInfo(y)?.name; return n ? { d: y.date, name: n, load: itemLoad(y) } : null; }).filter((x) => x && x.load > 0).slice(0, 4);
+  const t = P.iso(), race = evDate(), done = new Set(MXdone().map((y) => y.id)), its = P.itemsIn(gym.planState(), t, P.addDays(t, 6), settings.location).filter((y) => !done.has(y.id) && !(y.date === race && !fitMode())).sort((a, b) => a.date.localeCompare(b.date));
+  return its.map((y) => { const str = y.kind === 'gym' || y.kind === 'tonal', n = str ? `${P.sessionName(y)} workout` : plannedInfo(y)?.name || byIdSafe(planWorkoutId(y))?.name; return n ? { d: y.date, name: n, load: itemLoad(y) } : null; }).filter((x) => x && x.load > 0).slice(0, 4);
 }
 const MXdone = () => { const t = P.iso(); return matchDone(P.itemsOn(gym.planState(), t, settings.location), actsByDate(t, t)[t] || []).planned.filter((x) => x.act).map((x) => x.item); };
 MX.init({

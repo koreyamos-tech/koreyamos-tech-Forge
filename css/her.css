@@ -39,13 +39,17 @@ html:has(body.own) { background: #150f12; }
 .own .stone { --rock: url(../img/her/rock.webp); border-radius: 2px 2px 0 0; }
 .own .stone.ice, .own .rate-b.on .stone, .own .rate-b:active .stone { --rock: url(../img/her/ice.webp); }
 .own .stone.mid { filter: brightness(1.55); }
-.own .brand img { filter: sepia(.7) hue-rotate(-22deg) saturate(1.25) brightness(1.06); }
+.own .brand img, .own-wait .brand img { filter: sepia(.7) hue-rotate(-22deg) saturate(1.25) brightness(1.06); }
+
+/* (the picture lightens what is behind it, and that has to be her page, not nothing: else it sits in a black box) */
+.own .th, .own-wait .th { background: var(--bg); }
 
 /* type: a weight lighter, a little more room between the lines */
 body.own { line-height: 1.46; }
 .own .subnav h2, .own .ez-t, .own .subnav button, .own .back h2, .own .sheet-body h2, .own .lb-top h1, .own .th-ready b, .own .fm-d > b,
 .own .lrow .ln-n, .own .hl-h b, .own .cal-d b, .own .rate-b b { font-weight: 500; letter-spacing: .005em; }
 .own .subnav h2, .own .ez-t { font-size: 44px; }
+.own .back h2 { font-size: clamp(28px, 9vw, 40px); }      /* (clear of the wolf beside it) */
 .own .lrow b, .own .cal-it .ci-n, .own .ez-h b, .own .ez-w b, .own .cal-wh b, .own .fm-h, .own .card h3 { font-weight: 500; }
 .own .fm-w.do p, .own .fr b, .own .fm-t b { font-weight: 500; }
 .own .tabs button.on, .own .seg button.on, .own .week .on em { font-weight: 600; }
@@ -64,6 +68,7 @@ body.own { line-height: 1.46; }
 .own .btn.small, .own .btn.sm { min-height: 44px; padding: 0 16px; }
 .own .btn.ghost { padding: 0 14px; }
 .own .btn.round { padding: 0; }
+.own .sdone { border-radius: 999px; } .own .stp button:first-of-type { border-radius: 999px 0 0 999px; } .own .stp button:last-of-type { border-radius: 0 999px 999px 0; }
 .own .btn:disabled { background: var(--line); border-color: transparent; color: var(--soft); }
 .own .chip { border-radius: 999px; padding: 0 16px; border-color: var(--line2); }
 .own .chip.on { font-weight: 600; }
@@ -131,10 +136,14 @@ body.own { line-height: 1.46; }
 .own [stroke="#93a0a5"] { stroke: var(--mute); }
 .own [fill="#eef3f4"] { fill: var(--text); }
 .own [stroke="#8a9499"] { stroke: var(--mute); }
-.own .k[style*="#cbeff8"] { --c: var(--ember) !important; }
+.own .k[style*="#cbeff8"] { --c: var(--ember) !important; } .own .k[style*="#93a0a5"] { --c: var(--mute) !important; }
 .own [fill="#338ced"] { fill: #e9ae95; } .own [stroke="#338ced"] { stroke: #e9ae95; } .own .k[style*="#338ced"] { --c: #e9ae95 !important; }
 .own [fill="#00a888"] { fill: #a78a9c; } .own [stroke="#00a888"] { stroke: #a78a9c; } .own .k[style*="#00a888"] { --c: #a78a9c !important; }
 .own i[style*="background:#cbeff8"] { background: var(--ember) !important; }
 .own i[style*="background:#338ced"] { background: #e9ae95 !important; }
 .own i[style*="background:#00a888"] { background: #a78a9c !important; }
 .own .pc-legend i, .own .k { border-radius: 2px; }
+
+/* a small phone: the howling wolf stays clear of the words; a wide screen: her face over the numbers, not under them */
+@media (max-width: 374px) { .own .cl-w { width: 116px; } .own .cl-t { max-width: 56%; } }
+@media (min-width: 700px) { .own .bh > img { object-fit: contain; object-position: 50% 0; } }

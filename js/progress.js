@@ -12,16 +12,16 @@ const r1 = (x) => Math.round(x * 10) / 10;
 // ---------------------------------------------------------------- training load (fitness / fatigue / form)
 // The standard performance-management model: fitness = 42-day exponentially weighted daily load, fatigue = 7-day,
 // form = yesterday's fitness − fatigue. Load is Forge's strain load (≈ TSS; strength from sets and pounds).
-// (warm: the run-up before the days asked for. Long enough that every screen shows the same number, however many days it draws.)
-export function pmc(loads, { days = 90, now = Date.now(), warm = 300 } = {}) {
-  const end = iso(now), start = addDays(end, -(days + warm - 1));
+// (Always from the same day, 700 back, however many days are asked for: starting elsewhere for each screen made one in thirty differ by 1.)
+export function pmc(loads, { days = 90, now = Date.now() } = {}) {
+  const run = Math.max(days, 700), end = iso(now), start = addDays(end, 1 - run);
   const kC = 1 - Math.exp(-1 / 42), kA = 1 - Math.exp(-1 / 7);
   let ctl = 0, atl = 0;
   const out = [];
   for (let d = start, i = 0; d <= end; d = addDays(d, 1), i++) {
     const tsb = ctl - atl, load = loads[d] || 0;
     ctl += (load - ctl) * kC; atl += (load - atl) * kA;
-    if (i >= warm) out.push({ date: d, load: r1(load), ctl: r1(ctl), atl: r1(atl), tsb: r1(tsb) });
+    if (i >= run - days) out.push({ date: d, load: r1(load), ctl: r1(ctl), atl: r1(atl), tsb: r1(tsb) });
   }
   return out;
 }

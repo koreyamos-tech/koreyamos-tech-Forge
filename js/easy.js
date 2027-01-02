@@ -113,6 +113,7 @@ const WORDS = [
   ['Effort', '1 to 10: how hard a workout felt. 1 is barely moving, 5 is some work, 10 is everything you have.'],
   ['Easy', 'You could hold a conversation the whole way.'],
   ['Hard', 'Short hard parts with easy breaks between them. One hard day for each kind of cardio is plenty.'],
+  ['Target pace', 'How fast to run outside, in minutes a mile. It comes from your own runs and heart rate and is on every run outside. Start at the slow end.'],
   ['Long', 'Easy, only longer. It builds how far you can go.'],
   ['Push, Pull, Legs', 'Push is chest, shoulders and triceps. Pull is back and biceps. Legs is legs and glutes.'],
   ['Missed', 'A workout you didn’t get to. Forge moves it to a free day when one fits. There’s nothing to catch up on.'],

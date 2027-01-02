@@ -27,13 +27,13 @@ const effortTxt = (w) => `effort ${w.eff.rpe.join(' to ')} of 10`, hardTxt = (w)
 const inText = (n) => (/^[A-Z]{2}/.test(n) ? n : n.toLowerCase());
 export const infoOf = (w) => { const m = mixNow(); return { kind: `${placeOf(w, m)}, ${hardTxt(w)}`, name: w.name, meta: `${w.minutes} min, ${effortTxt(w)}`, why: w.why }; };
 // Its target pace, on Today already (a run outside only).
-const outPace = (w, m) => { const p = outside(w, m) && paceNow(), t = p && M.runTargets(w.eff.level, { type: w.eff.type, pace: p })[0]; return t ? ` ${t}.` : ''; };
+const outPace = (w, m) => { const p = outside(w, m) && paceNow(), t = p && M.runTargets(w.eff.level, { type: w.eff.type, pace: p, reps: w.eff.reps })[0]; return t ? ` ${t}.` : ''; };
 // … and short, on the line itself.
-const paceShort = (w, m) => { const p = outside(w, m) && paceNow(), k = w.eff.level === 'long' ? 'long' : w.eff.type === 'tempo' ? 'tempo' : w.eff.level === 'hard' && w.eff.type !== 'hills' ? 'fast' : 'easy'; return !p ? '' : w.eff.type === 'hills' ? '' : w.eff.type === 'recovery' ? `, ${M.clock(p.easy[1])} a mile or slower` : `, ${k === 'tempo' || k === 'fast' ? 'hard parts ' : ''}${M.clock(p[k][0])} to ${M.clock(p[k][1])} a mile`; };
+const paceShort = (w, m) => { const p = outside(w, m) && paceNow(), k = w.eff.level === 'long' ? 'long' : w.eff.type === 'tempo' ? 'tempo' : w.eff.level === 'hard' && w.eff.type !== 'hills' ? 'fast' : 'easy'; return !p ? '' : w.eff.type === 'hills' ? '' : w.eff.type === 'recovery' ? `, ${M.clock(p.easy[1])} a mile or slower` : `, ${k === 'tempo' || k === 'fast' ? `hard part${w.eff.reps === 1 ? '' : 's'} ` : ''}${M.clock(p[k][0])} to ${M.clock(p[k][1])} a mile`; };
 // One of Today's lines.
 export function slotOf(item, r) {
   const w = H.workout(r.ref || item.ref); if (!w) return null; const m = mixNow();
-  return { legs: false, min: w.minutes, name: w.name, kind: `${placeOf(w, m)}, ${hardTxt(w)}${paceShort(w, m)}`, meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.${outPace(w, m)}`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
+  return { legs: false, min: w.minutes, name: w.name, kind: `${placeOf(w, m)}, ${hardTxt(w)}${paceShort(w, m)}`.replace(', hard, hard', ', hard'), meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.${outPace(w, m)}`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
 }
 // Tired today: a hard one becomes an easy one, the same length.
 export function todayRef(item, tired) {
@@ -112,7 +112,9 @@ const soon = () => (mixNow() ? raceSoon() : H.hisRace());
 // What raises it: the next workouts, where they take it, and where skipping them does.
 function raiseSaid(f, l, a) {
   if (soon()) return 'Race week. Let it dip a little: fresh legs beat a high number.';
-  if (f && H.low()) return `Rest first. You’re run down today, and a day off costs about ${Math.max(1, Math.round(f.score * 0.024))}.`;
+  const off = f && Math.max(1, Math.round(f.score * 0.024));
+  // (Something planned on a run-down day is an easy day in the words, never a rest day: the button to start it is right there.)
+  if (f && H.low()) return l[0]?.d === P.iso() ? `You’re run down, so keep today easy or skip it. A day off only costs about ${off}.` : `Rest first. You’re run down today, and a day off costs about ${off}.`;
   const r = raceNow(), gone = r ? -M.toRace(mixNow(), P.iso()) : 0, easy = r && M.RUN_RACES[r.type].easy; if (gone > 0 && gone <= easy) return `Nothing yet. Easy days until ${dayTxt(P.addDays(r.date, easy + 1))}: your legs need them. Then it climbs again.`;
   if (!l.length) return mixNow() ? 'Nothing planned this week. Add a workout: tap Do something else further down.' : 'Nothing planned this week. Add something under Plan.';
   const t = l[0], first = t.d === P.iso() ? `Do today’s ${H.esc(t.name)}` : `Do ${dayTxt(t.d)}’s ${H.esc(t.name)}`, rest = l.length - 1, by = a.end === P.iso() ? 'tonight' : a.end === P.addDays(P.iso(), 1) ? 'tomorrow' : dayTxt(a.end);
@@ -129,7 +131,8 @@ const ARROW = { up: 'M8 13V3M3.5 7.5 8 3l4.5 4.5', down: 'M8 3v10M3.5 8.5 8 13l4
 const trend = (f) => `<div class="fm-t ${f.kind}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ARROW[f.kind]}"/></svg><b>${KIND[f.kind]}</b>${f.d7 ? `<span>${Math.abs(f.d7)} since last week</span>` : ''}</div>`;
 const shortDay = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 // One line to be proud of, or the next thing in reach.
-const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' && soon() ? '' : f.scars?.under && !soon() && f.kind !== 'up' && f.score <= f.scars.under + 1 ? (f.score < f.scars.under ? 'The alpha is about to lose a scar' : `The alpha loses a scar under ${f.scars.under}`) : f.kind === 'down' ? 'A few workouts turn it around' : f.scars ? (f.scars.next && f.scars.next - f.score <= 3 ? (f.scars.next > f.score ? `Next scar at ${f.scars.next}` : 'Hold this a few days for the next scar') : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '') : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
+const four = (f) => (f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '');
+const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' && soon() ? '' : f.scars?.under && !soon() && f.kind !== 'up' && f.score <= f.scars.under + 1 ? (f.score < f.scars.under ? 'The alpha is about to lose a scar' : `The alpha loses a scar under ${f.scars.under}`) : f.kind === 'down' ? 'A few workouts turn it around' : f.scale === 1 ? (f.scars?.next && !soon() && f.scars.next - f.score <= 3 ? (f.scars.next > f.score ? `Next scar at ${f.scars.next}` : 'Hold this a few days for the next scar') : four(f)) : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : four(f) || f.level);
 function meter() {
   const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null;
   return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score}${f.scale === 1 ? '' : ' of 100'}, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}${lineOf(f) ? `<span class="fm-l">${lineOf(f)}</span>` : ''}` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
@@ -151,10 +154,11 @@ export function fitSheet() {
   }
   H.sheet(`<h2>Your fitness${f ? `: ${f.score}` : ''}</h2>${f ? `${trend(f)}<p class="desc">${whySaid(f)}</p>` : '<p class="desc">It starts with your first workout.</p>'}${line}
     ${f && f.week.n ? `<div class="fm-h">What counted, last 7 days</div>${f.week.list.map((w) => row(dd(w.d), `${H.esc(w.name || capit(w.sport))}<i>${hmin(w.min)}</i>`, pts(w.pts))).join('')}` : ''}
-    <div class="fm-h">What raises it</div><p class="desc">${raiseSaid(f, l, a)}</p>${l.map((y, k) => row(dd(y.d), H.esc(capit(y.name)), a.pts[k] > 0 ? `+${a.pts[k]}` : 'a little')).join('')}
+    <div class="fm-h">${soon() ? 'This week' : 'What raises it'}</div><p class="desc">${raiseSaid(f, l, a)}</p>${l.map((y, k) => row(dd(y.d), H.esc(capit(y.name)), a.pts[k] > 0 ? `+${a.pts[k]}` : 'a little')).join('')}
     ${f && f.d7 >= 7 ? '<p class="desc">That’s a fast climb. Don’t add more this week, your body needs time to catch up.</p>' : `<p class="desc">Longer and harder workouts raise it more. ${f ? `A day off costs about ${Math.max(1, Math.round(f.score * 0.024))}, so rest when you’re tired.` : ''} A whole week off costs about a sixth of it.</p>`}
     ${f?.scars ? scarPart(f.scars, f) : ''}
-    <details class="fm-how"><summary class="fc-title">How it works${H.chev}</summary><p class="fine">Everything counts: runs, rides, rows, Tonal, classes and brisk walks, by how long and how hard they were. The newest weeks count most.</p>${f ? `<p class="fine">${fromSaid(f)}</p>` : ''}${f?.scale === 1 ? '<p class="fine">It’s the Fitness you see in History, Progress and the race forecast.</p>' : `<p class="fine">${FT.LEVELS.map(([n, x]) => `${n} ${x}`).join(', ')}. About two and a half hours of real training a week, kept up, gets you to 40.</p>`}<p class="fine">It’s worked out from your training. It isn’t a lab test, so watch where it’s going more than the number.</p></details>`);
+    <details class="fm-how"><summary class="fc-title">How it works${H.chev}</summary><p class="fine">Everything counts: runs, rides, rows, Tonal, classes and brisk walks, by how long and how hard they were. The newest weeks count most.</p>${f ? `<p class="fine">${fromSaid(f)}</p>` : ''}${f?.scale === 1 ? '<p class="fine">It’s the Fitness you see in History, Progress and the race forecast.</p>' : `<p class="fine">${FT.LEVELS.map(([n, x]) => `${n} ${x}`).join(', ')}. About two and a half hours of real training a week, kept up, gets you to 40.</p>`}<p class="fine">It’s worked out from your training. It isn’t a lab test, so watch where it’s going more than the number.</p></details>
+    <div class="btnrow"><button class="btn" data-close>Done</button></div>`);
 }
 // Where it started from, for who wonders.
 function fromSaid(f) {
@@ -219,14 +223,14 @@ export function effSheet(item, why = '') {
   const key = 'd' + Date.now(), hb = H.hr(), T = M.TYPES[w.sport] || {}, kinds = w.eff.level === 'long' ? [] : Object.entries(T).filter(([, x]) => x.lv === w.eff.level && w.minutes <= (x.max || 999));
   const pick = () => M.classFor(classes(), { sport: w.sport, level: w.eff.level, min: w.minutes, type: w.eff.type });
   const draw = (root) => {
-    const k = T[w.eff.type], L = k ? k.n : '', c = pel && !out ? pick() : null, ck = c && M.typeIn(w.sport, `${c.title || ''} ${c.url || ''}`), other = ck && w.eff.type && ck !== w.eff.type, t = w.sport === 'run' && out ? M.runTargets(w.eff.level, { type: w.eff.type, hrMax: hb.max, about: hb.about, pace: paceNow() }) : [], pc = t.length ? paceNow() : null;
+    const k = T[w.eff.type], L = k ? k.n : '', c = pel && !out ? pick() : null, ck = c && M.typeIn(w.sport, `${c.title || ''} ${c.url || ''}`), other = ck && w.eff.type && ck !== w.eff.type, t = w.sport === 'run' && out ? M.runTargets(w.eff.level, { type: w.eff.type, hrMax: hb.max, about: hb.about, pace: paceNow(), reps: w.eff.reps }) : [], pc = t.length ? paceNow() : null;
     const [wu] = w.steps, cd = w.steps.at(-1), mins = (d) => { const x = Math.round(d / 30) / 2; return `${x} min`; };
     root.innerHTML = `<h2>${H.esc(w.name)}</h2><div class="desc">${H.esc(w.desc)}</div>
       ${pel && w.sport === 'run' ? `<div class="seg small" id="eff-where" role="group" aria-label="Where"><button data-out="0" class="${out ? '' : 'on'}" aria-pressed="${!out}">Tread class</button><button data-out="1" class="${out ? 'on' : ''}" aria-pressed="${out}">Outside</button></div>` : ''}
       ${kinds.length > 1 ? `<div class="chips wrap eff-kinds" role="group" aria-label="Kind of class">${kinds.map(([id, x]) => `<button class="chip ${id === w.eff.type ? 'on' : ''}" data-kindof="${id}" aria-pressed="${id === w.eff.type}">${H.esc(x.n)}</button>`).join('')}</div>` : ''}
       ${H.graph(w, 110)}
       <p class="eff-line"><b>Effort ${w.eff.rpe.join(' to ')}</b> of 10</p>
-      ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}${w.sport === 'run' && out ? `<p class="fine">${pc ? `The pace comes from your ${pc.out && pc.tread ? 'runs outside and on the Tread' : pc.tread ? 'Tread runs' : 'own runs'}${hb.max ? ' and heart rate' : ''}${pc.tread && !pc.out ? ', a little slower for wind and hills' : ''}. It moves with you. If it feels too hard, slow down.` : 'Your target pace shows here after your first run.'}</p>` : ''}
+      ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}${w.sport === 'run' && out ? `<p class="fine">${pc ? `The pace comes from your ${pc.out && pc.tread ? 'runs outside and on the Tread' : pc.tread ? 'Tread runs' : 'own runs'}${pc.hr ? ' and heart rate' : ''}${pc.tread && !pc.out ? ', a little slower for wind and hills' : ''}. It moves with you. If it feels too hard, slow down.` : 'Your target pace shows here after your first run.'}</p>` : ''}
       ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${w.eff.reps === 1 ? `${mins(wu.d)} easy, then ${mins(w.eff.on)} steady and hard, then ${mins(w.steps[2].d + cd.d)} easy` : `${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy`}</p>` : ''}
       ${pel && !out ? `${c ? `<div class="gym-l">${other ? 'One you saved, another kind' : 'One you saved'}</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
         <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, <b>${H.esc(L)}</b>${w.eff.level === 'long' && w.minutes - near(w.minutes) >= 5 ? `. Then ${w.minutes - near(w.minutes)} more minutes on your own, just as easy` : ''}</p>

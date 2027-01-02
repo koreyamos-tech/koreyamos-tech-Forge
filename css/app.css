@@ -406,7 +406,7 @@ label.row.inline input { width: 20px; height: 20px; accent-color: var(--ember); 
 .cal-foot { justify-content: center; margin-top: 4px; }
 .cal-days .chip { padding: 7px 11px; }
 .cal-opts { max-height: 38vh; overflow: auto; }
-.cal-opts .wcard { padding: 10px 12px; gap: 2px; }
+.cal-opts .wcard { padding: 10px 12px; gap: 2px; } .cal-opts .wcard > * { min-width: 0; } .cal-opts .wcard .meta { white-space: normal; }
 .cal-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .cal-modes > div { background: var(--card); border: 1px solid var(--line); padding: 10px 12px; }
 .cal-hitches { display: grid; gap: 6px; }
@@ -516,9 +516,9 @@ summary.fc-title { min-height: 48px; }
 .fb-card .fc-head { gap: 8px; flex-wrap: wrap; }
 .rate-it { padding: 8px 0; border-top: 1px solid var(--line); }
 .fc-head + .rate-it { border-top: 0; }
-.ri-n { display: flex; align-items: baseline; gap: 4px; font-weight: 600; font-size: 15px; margin-bottom: 6px; }
-.ri-n .meta { font-weight: 400; flex: 1; }
-.ri-skip { margin: -8px -14px -8px auto; min-width: 44px; min-height: 44px; color: var(--mute); }
+.ri-n { position: relative; padding-right: 36px; font-weight: 600; font-size: 15px; line-height: 1.35; margin-bottom: 6px; }      /* (one running line: a long class name doesn't push the day into a column of its own) */
+.ri-n .meta { font-weight: 400; }
+.ri-skip { position: absolute; right: -14px; top: -12px; min-width: 44px; min-height: 44px; color: var(--mute); }
 .feel-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .feel-b { border: 1px solid var(--line2); min-height: 48px; padding: 4px; font-size: 15px; line-height: 1.15; }
 .feel-b:active { transform: scale(.97); }
@@ -1250,10 +1250,9 @@ body:not(.own) .gym-panel > .fine:has(+ .gp-item) { margin: 16px 0 12px; }
 body:not(.own) #progress :is([stroke="#338ced"]) { stroke: var(--ember); } body:not(.own) #progress :is([fill="#338ced"]) { fill: var(--ember); } body:not(.own) #progress [style*="#338ced"] { background: var(--ember) !important; }
 body:not(.own) #progress :is([stroke="#e76624"]) { stroke: var(--z3); } body:not(.own) #progress :is([fill="#e76624"]) { fill: var(--z3); } body:not(.own) #progress [style*="#e76624"] { background: var(--z3) !important; }
 /* Today: him a little shorter on a tall phone (the stones stay under his chin), so the meter fits and the race, the workout and Start stay on the first screen */
-body:not(.own) .th { --h: clamp(396px, 51.5vh, 450px); }
+@media (max-width: 520px) { body:not(.own) .th { --h: clamp(396px, 51.5vh, 450px); } body:not(.own) .banner:not([hidden]) + .th { --h: clamp(396px, 58vh, 506px); } }      /* (under an unfinished workout he is cut at the top already) */
 /* The fitness meter in his look: one row under him, built like the rows below it. Words on the left, the half dial with the number in it
-   on the right. "Why" and "To raise it" are a tap away (the sheet), so the race bar stays high; once nothing is left to start today, the
-   line on what raises it shows. Same markup as hers, inside <div id="fit-card">, between .th and #focus. */
+   on the right. "Why" and "To raise it" are a tap away (the sheet), so the race bar and what is done stay high. Same markup as hers, inside <div id="fit-card">, between .th and #focus. */
 body:not(.own) #fit-card { padding: 10px 0; border-top: 1px solid var(--line); }
 body:not(.own) #fit-card .fm { display: grid; grid-template-columns: minmax(0, 1fr) 112px; grid-template-rows: auto auto auto; column-gap: 16px; align-items: center; min-height: 60px; padding: 0; text-align: left; cursor: pointer; }
 body:not(.own) #fit-card .fm-d { display: contents; }
@@ -1266,8 +1265,5 @@ body:not(.own) #fit-card .fm-t.up { color: var(--ember); } body:not(.own) #fit-c
 body:not(.own) #fit-card .fm-t b { font-weight: 600; white-space: nowrap; } body:not(.own) #fit-card .fm-t span { font-size: 15px; white-space: nowrap; } body:not(.own) #fit-card .fm-t svg { width: 16px; height: 16px; }
 body:not(.own) #fit-card .fm-l { grid-column: 1; grid-row: 3; margin-top: 0; font-size: 15px; line-height: 1.35; color: var(--mute); }
 body:not(.own) #fit-card .fm-w { display: none; }
-body:not(.own) #home:has(#today-go[hidden]) #fit-card .fm-w.do { display: block; margin-top: 10px; }
-body:not(.own) #fit-card .fm-w.do span { display: none; }
-body:not(.own) #fit-card .fm-w.do p { margin: 0; font-size: 15px; font-weight: 400; line-height: 1.35; color: var(--soft); }
 /* a short phone: the number without its dial, one line shorter */
 @media (max-height: 760px) { body:not(.own) #fit-card { padding: 8px 0; } body:not(.own) #fit-card .fm { grid-template-columns: minmax(0, 1fr) auto; min-height: 48px; } body:not(.own) #fit-card .fm-d > svg, body:not(.own) #fit-card .fm-l { display: none; } body:not(.own) #fit-card .fm-d > b { align-self: center; font-size: 44px; line-height: 1; margin: 0; } }

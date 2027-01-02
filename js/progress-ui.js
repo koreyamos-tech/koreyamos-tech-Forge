@@ -101,7 +101,7 @@ export function renderProgress(root, data, state = {}) {
   const months = data.months || G.monthlyCardio(data.acts, { months: 6, now });
   // Fitness reads true only with ~6 weeks of history before the day shown (and 4 more for "in 4 wk").
   const histWk = data.since ? Math.floor((now - Date.parse(data.since + 'T12:00:00')) / (7 * 864e5)) : 0;
-  const building = histWk < 10;
+  const building = !data.fit && histWk < 10;      // (with the run-up in data.fit it reads true from the start)
   const ftpS = G.thresholdSeries(data.fitLog, 'ftp', data.ftp, now), cpS = G.thresholdSeries(data.fitLog, 'cp', data.cp, now);
   const lift = L.main.find((p) => p.id === state.lift) || L.main[0];
   const sign = (v) => (v > 0 ? '+' : '') + Math.round(v);
@@ -171,7 +171,7 @@ export function renderOwn(root, data) {
   for (const a of data.acts) { const w = at[monday(a.startedAt)]; if (!w) continue; const m = (a.summary?.secs || 0) / 60, s = a.sport === 'strength' || a.source === 'gym'; w.n++; w[s ? 'lift' : 'cardio'] += m; }
   for (const x of data.tonal) { const w = at[monday(Date.parse(x.start))]; if (!w) continue; w.n++; w.lift += (x.durationSec || 0) / 60; }
   const me = weeks[11], four = weeks.slice(7, 11), avg = four.reduce((t, w) => t + w.n, 0) / 4, hrs = (w) => (w.cardio + w.lift) / 60, any = weeks.some((w) => w.n);
-  const L = G.liftStats(data.sessions, data.bodyLb, now), P = G.shownDays(G.pmc(data.fit || data.loads, { days: 90, now })), last = P.at(-1)?.ctl || 0, ago = P[Math.max(0, P.length - 29)]?.ctl || 0, up = Math.round(last - ago), vol = data.vol || [];
+  const L = G.liftStats(data.sessions, data.bodyLb, now), P = (data.own || []).map((x) => ({ date: x.d, ctl: x.v })), last = P.at(-1)?.ctl || 0, ago = P[Math.max(0, P.length - 29)]?.ctl || 0, up = Math.round(last - ago), vol = data.vol || [];
   root.innerHTML = `
     <div class="card pg"><div class="fc-title">This week</div>
       <div class="pg-tiles"><div class="pg-tile"><span>Workouts</span><b>${me.n}</b><em>${any ? `usually ${Math.round(avg)}` : ''}</em></div><div class="pg-tile"><span>Hours</span><b>${hrs(me).toFixed(1)}</b><em>${any ? `usually ${(four.reduce((t, w) => t + hrs(w), 0) / 4).toFixed(1)}` : ''}</em></div></div></div>

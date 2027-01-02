@@ -15,7 +15,7 @@
 <link rel="preload" href="fonts/sofia-sans-extra-condensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/her.css">
-<script>try { if (localStorage.getItem('forge.own')) { const h = document.documentElement.classList; h.add('own-wait'); setTimeout(() => h.remove('own-wait'), 3000); } } catch (e) {}</script>
+<script>try { if (localStorage.getItem('forge.own')) { const h = document.documentElement.classList; h.add('own-wait'); addEventListener('load', () => setTimeout(() => h.remove('own-wait'), 4000)); } } catch (e) {}</script>
 </head>
 <body>
 <div id="app">
@@ -35,7 +35,7 @@
       <div id="home">
         <div id="resume-banner" class="banner warn" hidden></div>
         <div class="th">
-          <img src="img/stare.webp" alt="" fetchpriority="high">
+          <img src="img/stare.webp" alt="" fetchpriority="high"><script>try { const n = JSON.parse(localStorage.getItem('forge.settings.v1')).scars?.n; if (n > 0 && !localStorage.getItem('forge.own')) document.currentScript.previousElementSibling.src = `img/scar${Math.min(5, n)}.webp`; } catch (e) {}</script>
           <div id="ready-card" class="th-ready" role="button" tabindex="0" aria-label="Readiness, open Health" hidden></div>
           <button id="week-chart" class="th-week" aria-label="This week, open the plan"></button>
         </div>
