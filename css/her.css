@@ -49,7 +49,7 @@ body.own { line-height: 1.46; }
 .own .subnav h2, .own .ez-t, .own .subnav button, .own .back h2, .own .sheet-body h2, .own .lb-top h1, .own .th-ready b, .own .fm-d > b,
 .own .lrow .ln-n, .own .hl-h b, .own .cal-d b, .own .rate-b b { font-weight: 500; letter-spacing: .005em; }
 .own .subnav h2, .own .ez-t { font-size: 44px; }
-.own .back h2 { font-size: clamp(28px, 9vw, 40px); }      /* (clear of the wolf beside it) */
+.own .back h2 { font-size: clamp(24px, calc(14.6vw - 23px), 40px); }      /* (clear of the wolf beside it) */
 .own .lrow b, .own .cal-it .ci-n, .own .ez-h b, .own .ez-w b, .own .cal-wh b, .own .fm-h, .own .card h3 { font-weight: 500; }
 .own .fm-w.do p, .own .fr b, .own .fm-t b { font-weight: 500; }
 .own .tabs button.on, .own .seg button.on, .own .week .on em { font-weight: 600; }
@@ -146,4 +146,4 @@ body.own { line-height: 1.46; }
 
 /* a small phone: the howling wolf stays clear of the words; a wide screen: her face over the numbers, not under them */
 @media (max-width: 374px) { .own .cl-w { width: 116px; } .own .cl-t { max-width: 56%; } }
-@media (min-width: 700px) { .own .bh > img { object-fit: contain; object-position: 50% 0; } }
+@media (min-width: 700px) { .own .bh { background: var(--bg); } .own .bh > img { object-fit: contain; object-position: 50% 0; mix-blend-mode: lighten; } }

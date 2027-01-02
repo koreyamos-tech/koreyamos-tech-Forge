@@ -16,7 +16,7 @@ function ticks(lo, hi, n = 3) {
 // spec: { xs: [labels or ms], xFmt, series: [{ name, color, ys, kind: 'line'|'bar', stack?, dots? }], yFmt, zero, h, ref? }
 // Renders into host (replaces its content) and wires the read-out.
 export function chart(host, spec) {
-  const { xs, series, xFmt = String, yFmt = (v) => Math.round(v), h = 150, zero = false, ref = null, minY = null } = spec;
+  const { xs, series, xFmt = String, yFmt = (v) => Math.round(v), h = 150, zero = false, ref = null, minY = null, maxY = null } = spec;
   host.innerHTML = '';
   host.classList.add('pc');
   const W = Math.max(260, host.clientWidth || 320), H = h, pad = { l: 34, r: 8, t: 8, b: 20 };
@@ -26,6 +26,7 @@ export function chart(host, spec) {
   if (!vals.some((v) => v !== 0)) { host.innerHTML = `<div class="pc-empty">${esc(spec.empty || 'No data yet.')}</div>`; return; }
   let lo = Math.min(...vals, ...(zero || bars.length ? [0] : []), ...(ref != null ? [ref] : [])), hi = Math.max(...vals, ...(ref != null ? [ref] : []));
   if (minY != null) lo = Math.min(lo, minY);
+  if (maxY != null) hi = Math.max(hi, maxY);
   if (!bars.length && !zero) { const p = (hi - lo) * 0.12 || Math.abs(hi) * 0.05 || 1; lo -= p; hi += p; }
   if (hi === lo) hi = lo + 1;
   const tk = ticks(lo, hi); lo = Math.min(lo, tk[0]); hi = Math.max(hi, tk[tk.length - 1]);
@@ -181,6 +182,6 @@ export function renderOwn(root, data) {
     ${L.main.length ? `<div class="card pg"><div class="fc-title">Your best lifts</div><table class="pg-tab"><thead><tr><th>Lift</th><th>Heaviest</th></tr></thead><tbody>${L.main.slice(0, 10).map((p) => `<tr><td>${esc(p.name)}</td><td>${p.heavy ? `${p.heavy.w} lb × ${p.heavy.reps}` : '—'}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
   const day = (d, long) => new Date(d + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric', ...(long ? { weekday: 'short' } : {}) }), wk = (d, long) => `${long ? 'Week of ' : ''}${day(d)}`, $ = (s) => root.querySelector(s);
   chart($('#po-time'), { xs: weeks.map((w) => w.week), xFmt: wk, label: 'Minutes of training a week', empty: 'Your workouts show here as they come in.', series: [{ name: 'Cardio', color: C.blue, kind: 'bar', ys: weeks.map((w) => w.cardio) }, { name: 'Strength', color: C.aqua, kind: 'bar', ys: weeks.map((w) => w.lift) }] });
-  chart($('#po-fit'), { xs: P.map((d) => d.date), xFmt: day, label: 'Fitness', zero: true, empty: 'Your workouts show here as they come in.', series: [{ name: 'Fitness', color: C.one, ys: P.map((d) => d.ctl) }] });
+  chart($('#po-fit'), { xs: P.map((d) => d.date), xFmt: day, label: 'Fitness', zero: true, maxY: 20 * Math.ceil((Math.max(0, ...P.map((d) => d.ctl)) + 1) / 20), empty: 'Your workouts show here as they come in.', series: [{ name: 'Fitness', color: C.one, ys: P.map((d) => d.ctl) }] });
   if ($('#po-vol')) chart($('#po-vol'), { xs: vol.map((w) => w.week), xFmt: wk, label: 'Pounds lifted a week', yFmt: (v, full) => (full ? `${Math.round(v).toLocaleString()} lb` : v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)), series: [{ name: 'Pounds', color: C.one, kind: 'bar', ys: vol.map((w) => (w.gym || 0) + (w.tonal || 0)) }] });
 }
