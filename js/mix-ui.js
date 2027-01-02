@@ -28,10 +28,12 @@ const inText = (n) => (/^[A-Z]{2}/.test(n) ? n : n.toLowerCase());
 export const infoOf = (w) => { const m = mixNow(); return { kind: `${placeOf(w, m)}, ${hardTxt(w)}`, name: w.name, meta: `${w.minutes} min, ${effortTxt(w)}`, why: w.why }; };
 // Its target pace, on Today already (a run outside only).
 const outPace = (w, m) => { const p = outside(w, m) && paceNow(), t = p && M.runTargets(w.eff.level, { type: w.eff.type, pace: p })[0]; return t ? ` ${t}.` : ''; };
+// … and short, on the line itself.
+const paceShort = (w, m) => { const p = outside(w, m) && paceNow(), k = w.eff.level === 'long' ? 'long' : w.eff.type === 'tempo' ? 'tempo' : w.eff.level === 'hard' && w.eff.type !== 'hills' ? 'fast' : 'easy'; return !p ? '' : w.eff.type === 'hills' ? '' : w.eff.type === 'recovery' ? `, ${M.clock(p.easy[1])} a mile or slower` : `, ${k === 'tempo' || k === 'fast' ? 'hard parts ' : ''}${M.clock(p[k][0])} to ${M.clock(p[k][1])} a mile`; };
 // One of Today's lines.
 export function slotOf(item, r) {
   const w = H.workout(r.ref || item.ref); if (!w) return null; const m = mixNow();
-  return { legs: false, min: w.minutes, name: w.name, kind: `${placeOf(w, m)}, ${hardTxt(w)}`, meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.${outPace(w, m)}`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
+  return { legs: false, min: w.minutes, name: w.name, kind: `${placeOf(w, m)}, ${hardTxt(w)}${paceShort(w, m)}`, meta: `${w.desc} ${effortTxt(w).replace(/^e/, 'E')}.${outPace(w, m)}`, why: r.why || (item.taper ? taperWhy(item) : w.why), pic: H.graph(w, 72), go: outside(w, m) ? 'See the run' : m?.peloton && MACHINE[w.sport] ? 'Find the class' : 'See what to do', btn: `data-today-eff="${H.esc(item.id)}"` };
 }
 // Tired today: a hard one becomes an easy one, the same length.
 export function todayRef(item, tired) {
@@ -224,7 +226,7 @@ export function effSheet(item, why = '') {
       ${kinds.length > 1 ? `<div class="chips wrap eff-kinds" role="group" aria-label="Kind of class">${kinds.map(([id, x]) => `<button class="chip ${id === w.eff.type ? 'on' : ''}" data-kindof="${id}" aria-pressed="${id === w.eff.type}">${H.esc(x.n)}</button>`).join('')}</div>` : ''}
       ${H.graph(w, 110)}
       <p class="eff-line"><b>Effort ${w.eff.rpe.join(' to ')}</b> of 10</p>
-      ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}${w.sport === 'run' && out ? `<p class="fine">${pc ? `The pace comes from your ${pc.out && pc.tread ? 'runs outside and on the Tread' : pc.tread ? 'Tread runs, a little slower for wind and hills' : 'own runs'}${hb.max ? ' and your heart rate' : ''}. It moves with you. If it feels too hard, slow down.` : 'Your target pace shows here after your first run.'}</p>` : ''}
+      ${t.map((x) => `<p class="eff-line">${H.esc(x)}</p>`).join('')}${w.sport === 'run' && out ? `<p class="fine">${pc ? `The pace comes from your ${pc.out && pc.tread ? 'runs outside and on the Tread' : pc.tread ? 'Tread runs' : 'own runs'}${hb.max ? ' and heart rate' : ''}${pc.tread && !pc.out ? ', a little slower for wind and hills' : ''}. It moves with you. If it feels too hard, slow down.` : 'Your target pace shows here after your first run.'}</p>` : ''}
       ${(out || !pel) && w.eff.level === 'hard' ? `<p class="eff-line">${w.eff.reps === 1 ? `${mins(wu.d)} easy, then ${mins(w.eff.on)} steady and hard, then ${mins(w.steps[2].d + cd.d)} easy` : `${mins(wu.d)} easy, then ${w.eff.reps} times ${mins(w.eff.on)} hard and ${mins(w.steps[2].d)} easy, then ${mins(cd.d)} easy`}</p>` : ''}
       ${pel && !out ? `${c ? `<div class="gym-l">${other ? 'One you saved, another kind' : 'One you saved'}</div><a class="card wcard eff-class" id="eff-open" href="${H.esc(c.url)}" target="_blank" rel="noopener noreferrer"><div class="name">${H.esc(c.title || w.name)}</div><div class="meta">${c.min ? `${c.min} min, ` : ''}${lastTxt(c)}. Opens in Peloton</div></a>` : ''}
         <div class="gym-l">${c ? 'Or find another' : 'What to look for'}</div><p class="eff-line">In the Peloton app: <b>${{ run: 'Running', bike: 'Cycling', row: 'Rowing' }[w.sport]}</b>, <b>${near(w.minutes)} min</b>, <b>${H.esc(L)}</b>${w.eff.level === 'long' && w.minutes - near(w.minutes) >= 5 ? `. Then ${w.minutes - near(w.minutes)} more minutes on your own, just as easy` : ''}</p>

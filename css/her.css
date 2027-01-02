@@ -1,0 +1,140 @@
+/* Forge, "First light": the look of a week of one's own (body.own, js/mix.js). The same app in the hour before sunrise: warm
+   dark instead of black, one accent (dawn rose instead of ice), cream type a weight lighter, round ends instead of square ones,
+   a little more air. Her wolf is a pale she-wolf in first light (img/her/, made with Higgsfield). Everything here sits behind
+   .own (or .own-wait, the moment before easy.js has run), so the other app doesn't change by a pixel.
+   Colours with a job stay what they were: green up, amber down or off target, coral trouble and heart rate; the muscle map keeps
+   its own colours. */
+.own, .own-wait {
+  --bg: #150f12;
+  --bg2: #20171c;
+  --card: #20171c;
+  --card2: #1b1317;
+  --line: #34282d;
+  --line2: #776268;
+  --text: #f8f0ea;
+  --soft: #dfd0ca;
+  --mute: #b3a19e;
+  --ember: #f3c7b1;   /* the accent: first light */
+  --ember2: #e9ae95;
+  --on: #2a1611;      /* text on it */
+  --good: #8fdbb7;
+  --warn: #f4c659;
+  --bad: #ff7d6e;
+  --z1: #4a3c41;      /* intensity, easy → very hard: dusk to dawn to white */
+  --z2: #6a565b;
+  --z3: #957b7b;
+  --z4: #c7a298;
+  --z5: #f3c7b1;
+  --z6: #ffffff;
+  --r: 14px;          /* corners */
+}
+html.own-wait, html.own-wait body, body.own { background: var(--bg); color: var(--text); }
+html:has(body.own) { background: #150f12; }
+
+/* her wolf and her stones, in place of his (the pictures the page and the JS name stay the same) */
+.own .th > img, .own-wait .th > img { content: url(../img/her/stare.webp); mix-blend-mode: lighten; }
+.own img.wolf, .own-wait img.wolf, .own .bh > img { content: url(../img/her/face.webp); }
+.own .cl-w[src*="howl"] { content: url(../img/her/howl.webp); }
+.own .cl-w[src*="wait"] { content: url(../img/her/wait.webp); }
+.own .stone { --rock: url(../img/her/rock.webp); border-radius: 2px 2px 0 0; }
+.own .stone.ice, .own .rate-b.on .stone, .own .rate-b:active .stone { --rock: url(../img/her/ice.webp); }
+.own .stone.mid { filter: brightness(1.55); }
+.own .brand img { filter: sepia(.7) hue-rotate(-22deg) saturate(1.25) brightness(1.06); }
+
+/* type: a weight lighter, a little more room between the lines */
+body.own { line-height: 1.46; }
+.own .subnav h2, .own .ez-t, .own .subnav button, .own .back h2, .own .sheet-body h2, .own .lb-top h1, .own .th-ready b, .own .fm-d > b,
+.own .lrow .ln-n, .own .hl-h b, .own .cal-d b, .own .rate-b b { font-weight: 500; letter-spacing: .005em; }
+.own .subnav h2, .own .ez-t { font-size: 44px; }
+.own .lrow b, .own .cal-it .ci-n, .own .ez-h b, .own .ez-w b, .own .cal-wh b, .own .fm-h, .own .card h3 { font-weight: 500; }
+.own .fm-w.do p, .own .fr b, .own .fm-t b { font-weight: 500; }
+.own .tabs button.on, .own .seg button.on, .own .week .on em { font-weight: 600; }
+
+/* the top and the bottom */
+.own .top:not(.clear) { background: linear-gradient(var(--bg) 80%, rgba(21,15,18,.92)); }
+.own .tabs { border-top-color: transparent; box-shadow: 0 -1px 0 var(--line), 0 -18px 24px -12px rgba(21,15,18,.9); }
+.own .tabs svg { stroke-width: 1.4; }
+.own .tabs button.on { position: relative; }
+.own .tabs button.on::before { content: ""; position: absolute; top: -1px; left: 50%; width: 22px; height: 2px; margin-left: -11px; border-radius: 2px; background: var(--ember); }
+
+/* round ends */
+.own .btn { border-radius: 999px; min-height: 52px; padding: 0 22px; font-weight: 500; border-color: var(--line2); }
+.own .btn.primary { background: linear-gradient(180deg, #f6d2bf, var(--ember2)); border-color: transparent; font-weight: 600; letter-spacing: .01em; }
+.own .btn.primary:active { background: var(--ember2); }
+.own .btn.small, .own .btn.sm { min-height: 44px; padding: 0 16px; }
+.own .btn.ghost { padding: 0 14px; }
+.own .btn.round { padding: 0; }
+.own .btn:disabled { background: var(--line); border-color: transparent; color: var(--soft); }
+.own .chip { border-radius: 999px; padding: 0 16px; border-color: var(--line2); }
+.own .chip.on { font-weight: 600; }
+.own .tn-len .chip, .own .cal-days .chip { padding-left: 0; padding-right: 0; }
+.own .cal-days .chip { padding: 7px 12px; }
+.own .chips.sm .chip { padding: 4px 11px; }
+.own .chip.x { background: rgba(255,125,110,.12); }
+.own input, .own select, .own textarea { border-radius: var(--r); }
+.own .ez-find input { border-radius: 999px; padding: 0 20px; background: var(--card2); border-color: var(--line); }
+.own .ez-find input::placeholder { color: var(--mute); opacity: 1; }
+.own .seg { border-bottom-color: var(--line); }
+.own .seg button { border-bottom-width: 2px; border-radius: 2px 2px 0 0; }
+.own .lrow .ln-bar, .own .lrow .ln-bar > *, .own .hl-bar, .own .hl-bar i, .own .fr i, .own .fr u { border-radius: 4px; }
+.own .cal-h, .own .cal-modes > div, .own .pick { border-radius: var(--r); }
+.own .cal-h { background: rgba(179,161,158,.1); border-color: rgba(179,161,158,.3); }
+.own .pick, .own .body-ctrls .chip { background: rgba(21,15,18,.8); }
+.own .bh::before { background: linear-gradient(rgba(21,15,18,.5) 0, rgba(21,15,18,0) 100px, rgba(21,15,18,0) 42%, var(--bg) 88%); }
+.own .as-focus .hcard.on { background: rgba(243,199,177,.08); }
+.own :focus-visible { border-radius: 6px; }
+
+/* the one button: a pill of first light (it sticks above the tabs, so the page colour behind it is a layer of its own) */
+.own .go { background: none; box-shadow: none; isolation: isolate; font-weight: 600; letter-spacing: .01em; min-height: 60px; }
+.own .go::before { content: ""; position: absolute; z-index: -2; inset: -10px 0 -14px; background: var(--bg); }
+.own .go::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 999px; background: linear-gradient(180deg, #f6d2bf, var(--ember2)); }
+.own .go:active::after { background: var(--ember2); }
+.own .go:disabled { background: none; } .own .go:disabled::after { background: var(--line); }
+.own #sheet-body .sheet-go { box-shadow: none; } .own #sheet-body .sheet-go::before { inset: -10px 0 calc(-24px - var(--safe-b)); background: var(--bg2); }
+
+/* sheets and messages */
+.own .sheet-bg { background: rgba(10,6,8,.7); }
+.own .sheet-body { border-top: 0; border-radius: 26px 26px 0 0; box-shadow: 0 -1px 0 var(--line2); }
+.own #toast { border-bottom-color: var(--ember); border-radius: 0 0 18px 18px; }
+.own .banner { border-top-color: var(--line); }
+.own .banner.warn { border-top-color: var(--ember); }
+
+/* Today: the wolf in first light */
+.own .th::after { background: linear-gradient(rgba(21,15,18,.55) 0, rgba(21,15,18,0) 110px, rgba(21,15,18,0) 66%, var(--bg) 98%), linear-gradient(90deg, rgba(21,15,18,0) calc(100% - 150px), rgba(21,15,18,.55) calc(100% - 70px), var(--bg) calc(100% - 20px)); }
+.own .th > img { object-position: 50% 0%; }
+.own .th-ready { text-shadow: 0 1px 14px var(--bg), 0 0 4px var(--bg); }
+.own .th-ready b { color: var(--text); }
+.own .th-week .stone { opacity: .8; }
+.own .th-week .stone.ice { opacity: 1; }
+
+/* the fitness meter: a fine ring of light */
+.own .fm-d path { stroke-width: 2; stroke-linecap: round; }
+.own .fm-d path.was { stroke-width: 2.6; }
+.own .fm-d > span { letter-spacing: .04em; }
+.own .fm-w.do { margin-top: 12px; padding: 10px 16px 12px; border-radius: 16px; background: var(--card2); box-shadow: inset 0 0 0 1px var(--line); }
+.own .fm-w.do span { color: var(--ember); }
+.own .fm-c path { stroke-width: 2; stroke-linecap: round; }
+
+/* rows breathe a little more */
+.own .lrow { min-height: 74px; padding: 12px 0; }
+.own .ez-g .lrow { min-height: 68px; }
+.own .cal-day { min-height: 82px; }
+.own .cal-add, .own .cal-skip { border-radius: 999px; }
+
+/* charts drawn by the JS with his ice in them (Body, History, the plan page) */
+.own [stroke="#cbeff8"] { stroke: var(--ember); }
+.own [fill="#cbeff8"] { fill: var(--ember); }
+.own [stroke="#20282b"] { stroke: var(--line); }
+.own [fill="#050606"] { fill: var(--bg); }
+.own [stroke="#050606"] { stroke: var(--bg); }
+.own [fill="#93a0a5"] { fill: var(--mute); }
+.own [stroke="#93a0a5"] { stroke: var(--mute); }
+.own [fill="#eef3f4"] { fill: var(--text); }
+.own [stroke="#8a9499"] { stroke: var(--mute); }
+.own .k[style*="#cbeff8"] { --c: var(--ember) !important; }
+.own [fill="#338ced"] { fill: #e9ae95; } .own [stroke="#338ced"] { stroke: #e9ae95; } .own .k[style*="#338ced"] { --c: #e9ae95 !important; }
+.own [fill="#00a888"] { fill: #a78a9c; } .own [stroke="#00a888"] { stroke: #a78a9c; } .own .k[style*="#00a888"] { --c: #a78a9c !important; }
+.own i[style*="background:#cbeff8"] { background: var(--ember) !important; }
+.own i[style*="background:#338ced"] { background: #e9ae95 !important; }
+.own i[style*="background:#00a888"] { background: #a78a9c !important; }
+.own .pc-legend i, .own .k { border-radius: 2px; }
