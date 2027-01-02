@@ -2269,6 +2269,7 @@ async function loadStrava(force) {
     if (ui.stravaConnected === undefined) { ui.stravaStatusFailed = true; const st = await strava.status(settings); ui.stravaStatusFailed = false; ui.stravaConnected = !!st.connected; ui.stravaRuns = st.manual >= 6; ui.stravaTrack = st.manual >= 7; ui.stravaFit = st.manual >= 8; ui.stravaSets = st.manual >= 9; ui.stravaStreams = !!st.streams; refreshStravaRows(); }
     if (!ui.stravaConnected) { noteLoaded('strava'); return; }
     await strava.refresh(settings, { force });
+    if (EZ.on()) await strava.history(settings).catch((e) => console.warn('strava history', e));      // (once: where the fitness meter starts)
     settleTaps();
     noteLoaded('strava');
     pushStravaSoon();   // after a fresh list, so a run Strava already has isn't sent again
@@ -3652,13 +3653,13 @@ function renderStrain() {
   ui.feelMeta = { ...(ui.feelMeta || {}), ...Object.fromEntries(unrated.map((r) => [r.key, { key: r.key, sport: r.sport, name: r.name, at: r.at }])) };
   ui.strainX = x;
   const t = day.target, rec = noteStrain(day), today = P.iso(), me = rec[today], state = SX.dayState(me),
-    // A day off he trained on anyway: reached counts too (not when he should be resting).
-    anyway = me.rest && !me.race && !rundown(rd) && day.strain >= t.lo - 0.05 && day.rows.some((r) => !r.extra && (r.secs || 0) >= 600), hit = anyway || ((state === 'hit' || (state === 'over' && !rundown(rd))) && !me.rest);      // (Dec 30 2026: he had gone quiet again at 2 past the target)
+    // A day off he trained on anyway, or a run-down day (its target is already a low one): reached is reached, and he howls (Korey, Jan 1 2027, "My wolf isn't howling").
+    low = rundown(rd), anyway = me.rest && !me.race && day.strain >= t.lo - 0.05 && day.rows.some((r) => !r.extra && (r.secs || 0) >= 600), hit = anyway || ((state === 'hit' || state === 'over') && !me.rest);      // (Dec 30 2026: he had gone quiet again at 2 past the target)
   try { renderFill(); } catch (e) { console.warn(e); }
   // Korey, Dec 30 2026: "some kind of way that emphasizes hitting strain target. Think of your way to do it". The day is a climb up the basalt to
   // where the wolf waits: ice = done, lighter stone = what today's workouts still bring, dark = the gap. On target he howls, once a day with a flash.
-  const ends = ui.strainEnd ?? day.strain, week = Array.from({ length: 7 }, (_, k) => P.addDays(P.mondayOf(today), k)), n = SX.tally(rec, week, today);
-  const now = hit && me.seen !== today && ui.climbSeen !== today ? ' now' : '', say = me.race ? 'Race day' : anyway ? (state === 'over' ? 'Day off, and well past target. Rest now' : 'Day off, and you hit it anyway') : me.rest ? (state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
+  const ends = ui.strainEnd ?? day.strain, week = Array.from({ length: 7 }, (_, k) => P.addDays(P.mondayOf(today), k)), n = SX.tally(rec, week, today, hit);
+  const now = hit && me.seen !== today && ui.climbSeen !== today ? ' now' : '', say = me.race ? 'Race day' : hit && low ? (state === 'over' ? 'Target hit, and more. Rest up now' : 'Target hit. That’s enough today') : anyway ? (state === 'over' ? 'Day off, and well past target. Rest now' : 'Day off, and you hit it anyway') : me.rest ? (low && ui.strainPlanned > 0 ? (state === 'over' ? 'Enough for today. Rest up now' : 'Easy day. Doing less is fine') : state === 'over' ? 'More than a rest day needs' : 'Rest day. Take it') : day.standing.state === 'under' && !hit ? `${(t.lo - day.strain).toFixed(1)} to target` : state === 'over' ? 'Well past target. Rest now' : day.strain > t.hi ? 'Target hit, and a little more' : 'Target hit';
   el.className = `climb${hit ? ' hit' : ''}${now}`;
   const plainly = EZ.on() && !me.race ? (me.rest ? say : hit ? (state === 'over' ? 'You reached today’s target, and more. Rest now' : 'You reached today’s target') : `Reach ${Math.ceil(t.lo)} and you’ve done enough today`) : '';
   el.innerHTML = `<div class="cl-t"><b>Strain</b><div class="ln-n">${day.strain.toFixed(1)}</div><span class="cl-s">${plainly || say}</span><span>${plainly ? 'What today takes out of you, 0 to 21' : me.race ? 'No target today' : `${t.lo.toFixed(1)}–${t.hi.toFixed(1)} today`}${unrated.length ? `, ${unrated.length} to rate` : ''}</span></div>
@@ -4946,7 +4947,7 @@ function renderToday() {
   const skip = nogo && P.skipped(pl, P.iso());
   const sug = skip ? [] : nogo ? noGoSuggest(P.iso()) : noCardio ? cardioSuggest(rd) : [];
   if (!nogo && !raceDay && !slots.length && !sug.length) note = EZ.on() && MX.raceSoon() ? `Rest on purpose, so your legs are fresh for the ${esc(MX.raceTitle(MX.raceNow()))}. Adding something now only costs you.` : 'Rest day. Recovery is when the training sinks in. Feeling great? Add something under ' + (EZ.on() ? 'Do something else.' : 'Plan.');
-  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = EZ.on() && slots.some((x) => x.done && !x.extra) ? '' : first1 ? 'Lift first today. Strength is your weak spot, and doing it first is how it gets done.' : triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
+  else if (hasStrength && (hasRide || planned.some(({ item }) => item.kind === 'run'))) note = slots.every((x) => x.done) || (EZ.on() && slots.some((x) => x.done && !x.extra)) ? '' : first1 ? 'Lift first today. Strength is your weak spot, and doing it first is how it gets done.' : triWeek ? `Ride or run first, then lift — or split them morning and evening (6 h+ apart). The endurance session is the one that matters most${fitMode() ? '' : ' for the race'}.` : slots[0].legs ? 'Leg day and a ride: lift first while the legs are fresh, or split them morning and evening.' : 'Ride first while you’re fresh, then lift — or split them morning and evening.';
   // Not when a leg session is coming in the next two days anyway, or a hard run is (heavy legs the day before cost it).
   const legsSoon = P.itemsIn(pl, P.addDays(P.iso(), 1), P.addDays(P.iso(), 2), settings.location).some((i) => /lower|Legs/.test(i.focus || '') || (i.date === P.addDays(P.iso(), 1) && P.KEY_ROLES.includes(i.role)));
   if (!nogo && !raceDay && !hasStrength && strengthOn && legsDue && !legsSoon && !raceRest(P.iso())?.legs) note += `${note ? ' ' : ''}Legs are fresh and a leg day is due — move a strength session onto today under Plan.`;
@@ -5752,14 +5753,16 @@ function noteScore() {
   const s = EZ.on() && tonalScore(); if (!s?.overall) return; const l = (cyc().score ||= []), was = l.at(-1), v = { overall: Math.round(s.overall), upper: Math.round(s.upper), lower: Math.round(s.lower), core: Math.round(s.core) }; if (was && was.overall === v.overall && was.upper === v.upper && was.lower === v.lower && was.core === v.core) return;
   if (was?.at === P.iso()) Object.assign(was, v); else l.push({ at: P.iso(), ...v }); cyc().score = l.slice(-80); saveCyc();
 }
-// Everything done in the last two months with its load, the strain meter's own, for the fitness meter of a week of one's own (js/fitness.js): with walks,
+// Everything done in the last four months with its load, the strain meter's own, for the fitness meter of a week of one's own (js/fitness.js): with walks,
 // classes and strength from Strava, which nothing else counts as load.
 let workCache = { key: '' };
 function workLately() {
-  const o = strava.others(), key = [P.iso(), allActivities().length, allActivities()[0]?.startedAt, (tonal.cached()?.workouts || []).length, o.length, fbState().length, (settings.runLog || []).length, hrBounds().max].join('|'); if (workCache.key === key) return workCache.v;
-  const from = Date.now() - 63 * 864e5, hb = hrBounds(), v = Object.values(strainByDay(from)).flat().map((w) => ({ at: w.at, sport: w.sport, name: String(w.name || '').replace(/^Tonal · /, ''), min: (w.secs || 0) / 60, load: SX.workoutLoad(w, hb).load }));
+  const o = strava.others(), h = strava.older(), key = [P.iso(), h.length, allActivities().length, allActivities()[0]?.startedAt, (tonal.cached()?.workouts || []).length, o.length, fbState().length, (settings.runLog || []).length, hrBounds().max].join('|'); if (workCache.key === key) return workCache.v;
+  const from = Date.now() - 125 * 864e5, hb = hrBounds(), v = Object.values(strainByDay(from)).flat().map((w) => ({ at: w.at, sport: w.sport, name: String(w.name || '').replace(/^Tonal · /, ''), min: (w.secs || 0) / 60, load: SX.workoutLoad(w, hb).load }));
   const counts = (a) => a.sport === 'strength' || a.sport === 'cardio' || (a.sport === 'walk' ? GAPS.brisk(a, hb.max) : (a.summary?.avgHr || 0) >= 0.6 * hb.max);      // (a stroll or some stretching is no workout: the same line as the gaps')
   for (const a of o) { const s = a.summary || {}, min = (s.secs || 0) / 60; if (a.startedAt >= from && counts(a)) v.push({ at: a.startedAt, sport: a.sport, name: a.name || '', min, load: a.sport === 'strength' || s.avgHr ? SX.workoutLoad({ sport: a.sport === 'strength' ? 'strength' : 'walk', secs: s.secs, avgHr: s.avgHr || null }, hb).load : min * (a.sport === 'cardio' ? 0.75 : 0.45) }); }
+  // The two months before those, from Strava too: the same rules.
+  for (const a of h) if (['run', 'bike', 'row', 'swim'].includes(a.sport) || counts({ ...a, summary: a })) v.push({ at: a.at, sport: a.sport, name: '', min: a.secs / 60, load: SX.workoutLoad({ sport: a.sport, secs: a.secs, avgHr: a.avgHr, effort: a.effort }, hb).load });
   workCache = { key, v }; return v;
 }
 const MXdone = () => { const t = P.iso(); return matchDone(P.itemsOn(gym.planState(), t, settings.location), actsByDate(t, t)[t] || []).planned.filter((x) => x.act).map((x) => x.item); };
@@ -5774,7 +5777,7 @@ MX.init({
   lifts: () => Object.values(actsByDate(P.addDays(P.iso(), -35), P.iso())).flat().filter((a) => a.kind === 'gym' || a.kind === 'tonal').map((a) => ({ at: a.at, secs: a.kind === 'tonal' ? a.tonal.durationSec || 0 : a.h.summary.secs, groups: a.groups || [] })),
   score: () => tonalScore(), scores: () => cyc().score || [], work: () => workLately(),
   // Where the fitness number runs on from, moved along once a day. Kept with the settings, without calling it an edit of his or hers (another phone's newer plan stays).
-  fitBase: () => settings.fitBase || null, keepFit: (b) => { const o = settings.fitBase; if (b && (!o || o.d !== b.d || o.on !== b.on)) { settings.fitBase = b; store.saveSettings(settings); } },
+  fitBase: () => settings.fitBase || null, keepFit: (b) => { const o = settings.fitBase; if (b && (!o || ['d', 'on', 'c', 's'].some((k) => o[k] !== b[k]))) { settings.fitBase = b; store.saveSettings(settings); } },
   // A workout still to come as load, and today's as it is now (an easy one when not recovered).
   ahead: (y) => { const r = (y.date === P.iso() && ui.todayRes?.[y.id]) || {}; if (y.kind === 'gym' || y.kind === 'tonal') return { load: liftLoad(y, r), ref: null }; const ref = r.ref || y.ref, w = workoutById(ref); return { load: w ? (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS) : 0, ref }; },
   coming: () => { const t = P.iso(), done = new Set(MXdone().map((y) => y.id)); return P.itemsIn(gym.planState(), t, P.addDays(t, 9), settings.location).filter((y) => !done.has(y.id)); }, didToday: () => MXdone(),

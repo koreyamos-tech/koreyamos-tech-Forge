@@ -831,8 +831,8 @@ summary.fc-title { min-height: 48px; }
 .cl-d { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0 14px; font-size: 15px; color: var(--mute); }
 .cl-7 { display: flex; gap: 4px; }
 .cl-7 i { width: 12px; height: 12px; background: var(--line2); }
-.cl-7 i.hit { background: var(--ember); }
-.cl-7 i.under, .cl-7 i.over { background: var(--mute); opacity: .55; }
+.cl-7 i.hit, .cl-7 i.over { background: var(--ember); }      /* (past it is reached too, as the count says) */
+.cl-7 i.under { background: var(--mute); opacity: .55; }
 .cl-7 i.to { background: none; box-shadow: inset 0 0 0 1px var(--line2); }
 .climb.now.play .cl-c .stone { animation: freeze .7s calc(var(--k) * 45ms) both ease-out; }
 .climb.now.play .cl-w { animation: howl 1.5s .5s both ease-out; }

@@ -2,7 +2,7 @@
 // raises it). The usual training model: every workout's load (js/strain.js: heart rate, effort, sets and pounds, or time), the last six weeks, the
 // recent days most (a 42-day running average). Shown from 0 to 100: twice that average, so 40 is about two and a half hours of real training a week, kept up.
 // The scale and its names are a judgement; the direction, and what a workout adds, are the model's. Pure: no DOM, no clock of its own.
-const D = 864e5, K = 1 - Math.exp(-1 / 42), SPAN = 45, SEED = 21;
+const D = 864e5, K = 1 - Math.exp(-1 / 42), SPAN = 45;
 export const SCALE = 2, LEVELS = [[0, 'Just starting'], [20, 'Getting going'], [40, 'Fit'], [60, 'Very fit'], [80, 'Race sharp']];
 const iso = (t) => { const d = new Date(t), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 export const add = (d, n) => iso(Date.parse(d + 'T12:00:00') + n * D), between = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / D);
@@ -16,30 +16,37 @@ export function once(work) {
   }
   return out;
 }
-const CARDIO = new Set(['run', 'bike', 'row', 'swim', 'cardio']);
 const median = (l) => { const s = [...l].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
 // work = [{ at, sport, name, min, load }]. null = nothing in the last six weeks.
 // base = where the number was at the end of a day some six weeks ago ({ d, v }, kept in the settings and moved along every day: f.base). The number runs
-// on from it, so it only moves by training and by time. Without one (the first time, or after two months away) it starts from the average of the first
-// three weeks Forge knows; again when older workouts turn up (Strava or Tonal connected later).
+// on from it, so it only moves by training and by time. Without one (the first time, or after two months away) it runs through everything known, four
+// months of Strava and Tonal's weeks (`start`); again when older workouts turn up.
+// There is no waiting (Korey, Jan 1 2027: "use her history to gauge fitness off the bat. Don't have a waiting period. It can calibrate as she goes"):
+// cardio, or strength, from before the first one Forge knows is taken to have been like the (up to four) weeks after it. Worked out once and kept with
+// the base (u), or it would move the number by itself; it weighs less every day. (Strength first seen well inside the 45 days Tonal shows really began then.)
+const BACK = 120, LIFT = (w) => w.sport === 'strength', byDay = (l) => { const m = {}; for (const w of l) m[iso(w.at)] = (m[iso(w.at)] || 0) + w.load; return m; };
+function start(l, today) {
+  const kind = (x) => { if (!x.length) return null; const f = iso(x[0].at), by = byDay(x), n = Math.min(28, between(f, today) + 1); let t = 0; for (let k = 0; k < n; k++) t += by[add(f, k)] || 0; return { f, by, u: t / Math.max(7, n) }; };
+  const C = kind(l.filter((w) => !LIFT(w))), S = kind(l.filter(LIFT)); if (S && between(S.f, today) < 30) S.u = 0; const all = [C, S].filter(Boolean), d = add(today, -46), from = [add(today, -BACK), all.map((x) => x.f).sort()[0]].sort()[1]; let v = all.reduce((t, x) => t + x.u, 0);
+  for (let x = from; x <= d; x = add(x, 1)) v += (all.reduce((t, k) => t + (x < k.f ? k.u : k.by[x] || 0), 0) - v) * K;      // (known for less than that: as it has been since)
+  return { d, v, c: C?.f || null, s: S?.f || null, u: [C?.u || 0, S?.u || 0], on: today };
+}
 export function fitness(work, today, now = Date.now(), base = null) {
-  const l = once(work.filter((w) => w.at <= now)), from = add(today, 1 - SPAN), by = {}, seen = l.filter((w) => iso(w.at) >= from); if (!seen.length) return null;
-  for (const w of l) by[iso(w.at)] = (by[iso(w.at)] || 0) + w.load;
-  const first = l[0], cardio = l.find((w) => CARDIO.has(w.sport)), strong = l.find((w) => w.sport === 'strength'), c = cardio ? iso(cardio.at) : null, s = strong ? iso(strong.at) : null, older = (known, seenOn) => seenOn && seenOn < (known || base.on);
-  let b = base && Number.isFinite(base.v) && base.d >= add(today, -62) && base.d <= add(today, -14) && !older(base.c, c) && !older(base.s, s) ? base : null;
-  if (!b) { const l3 = Array.from({ length: SEED }, (_, k) => by[add(from, k)] || 0); b = { d: add(from, -1), v: l3.reduce((t, x) => t + x, 0) / SEED, c, s, on: today }; }
+  const l = once(work.filter((w) => w.at <= now)), from = add(today, 1 - SPAN), seen = l.filter((w) => iso(w.at) >= from); if (!seen.length) return null; const by = byDay(l);
+  const cardio = l.find((w) => !LIFT(w)), strong = l.find(LIFT), older = (w, known) => w && iso(w.at) < (known || base.on);
+  const b = base && Number.isFinite(base.v) && Array.isArray(base.u) && base.d >= add(today, -62) && base.d <= add(today, -14) && !older(cardio, base.c) && !older(strong, base.s) ? base : start(l, today);
+  const guess = (d) => (b.c && d < b.c ? b.u[0] : 0) + (b.s && d < b.s ? b.u[1] : 0);      // what isn't known of the weeks it runs over
   const n = between(b.d, today), days = Array.from({ length: n }, (_, k) => add(b.d, k + 1)); let v = b.v;
-  const val = days.map((d) => (v += ((by[d] || 0) - v) * K));
+  const val = days.map((d) => (v += ((by[d] || 0) + guess(d) - v) * K));
   // A day that isn't over doesn't count against it: until today's workout is done, it's yesterday's number.
   const r = by[today] ? n - 1 : n - 2, cur = val[r], ago = (k) => val[Math.max(0, r - k)], d7 = SCALE * (cur - ago(7));
   // Up or down takes most of a workout more or less than holding it does, and a point: every other day is four workouts one week and three the next.
   const dead = Math.max(1, 0.75 * median(seen.map((w) => w.load)) * K * SCALE), kind = d7 >= dead ? 'up' : d7 <= -dead ? 'down' : 'level';
   const lo = days[r - 6], hi = days[r], week = seen.filter((w) => iso(w.at) >= lo && iso(w.at) <= hi), min = week.reduce((t, w) => t + w.min, 0), load = week.reduce((t, w) => t + w.load, 0);
   const all = seen.reduce((t, w) => t + w.min, 0), rate = all >= 60 ? seen.reduce((t, w) => t + w.load, 0) / all : 1, need = ago(7) * 7, hold = need / Math.max(0.3, rate);
-  const known = between(iso(first.at), today), score = shown(cur), lv = LEVELS.filter(([x]) => x <= score).at(-1), next = LEVELS.find(([x]) => x > score), keep = days.indexOf(add(today, -42));
-  const settle = cardio && between(c, today) < 28 ? c : !cardio && known < 28 ? iso(first.at) : null;
-  return { score, was: kind === 'level' ? score : shown(ago(7)), kind, cardio: !!cardio, d7: kind === 'level' ? 0 : Math.max(1, Math.round(Math.abs(d7))) * Math.sign(d7), d28: known >= 35 && !settle && r >= 28 ? score - shown(ago(28)) : null, high: !settle && known >= 35 && cur >= Math.max(...val.slice(Math.min(SEED - 1, r), r + 1)) - 1e-9 && kind === 'up',
-    level: lv[1], next: next ? { n: next[0] - score, name: next[1] } : null, settle, series: days.slice(0, r + 1).map((d, k) => ({ d, v: SCALE * val[k] })), base: keep >= 0 ? { ...b, d: days[keep], v: Math.round(val[keep] * 1e4) / 1e4 } : b,
+  const known = between(b.c || b.s, today), score = shown(cur), lv = LEVELS.filter(([x]) => x <= score).at(-1), next = LEVELS.find(([x]) => x > score), keep = days.indexOf(add(today, -42));
+  return { score, was: kind === 'level' ? score : shown(ago(7)), kind, cardio: !!cardio, d7: kind === 'level' ? 0 : Math.max(1, Math.round(Math.abs(d7))) * Math.sign(d7), d28: known >= 35 && r >= 28 ? score - shown(ago(28)) : null, high: known >= 42 && cur >= Math.max(...val.slice(0, r + 1)) - 1e-9 && kind === 'up',
+    level: lv[1], next: next ? { n: next[0] - score, name: next[1] } : null, since: { cardio: b.c, strength: b.s }, known, series: days.slice(0, r + 1).map((d, k) => ({ d, v: SCALE * val[k] })), base: keep >= 0 ? { ...b, d: days[keep], v: Math.round(val[keep] * 1e4) / 1e4 } : b,
     week: { n: week.length, min, hold, harder: load > need && min <= hold, easier: load < need && min >= hold, idle: between(iso(l.at(-1).at), today), list: week.map((w) => ({ ...w, d: iso(w.at), pts: SCALE * w.load * K * (1 - K) ** between(iso(w.at), hi) })).sort((a, b) => b.at - a.at) }, end: val[n - 1], cur, open: !by[today], today };
 }
 // What's still to come, [{ d, load }]: what it says on the last of those days with all of it and with none (a day without a workout still shows the

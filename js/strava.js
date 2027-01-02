@@ -42,7 +42,7 @@ export async function connect(s) {
   location.href = url;
 }
 
-export async function disconnect(s) { await call(s, '/strava/disconnect', {}); safe(() => localStorage.removeItem(CACHE)); }
+export async function disconnect(s) { await call(s, '/strava/disconnect', {}); safe(() => { localStorage.removeItem(CACHE); localStorage.removeItem(HIST); }); }
 
 export async function refresh(s, { force = false } = {}) {
   if (!ok(s)) return null;
@@ -123,6 +123,18 @@ export function extras(history) {
   // this phone's run log); Forge's plain run copies (by id) and its ride uploads never do.
   const fromStrava = c.activities.filter((a) => !(a.external && /^forge-(?!wr)/.test(a.external)) && !(a.stravaId != null && ownIds().has(String(a.stravaId))) && !mine.some((h) => sameWorkout(h, a)));
   return dedupe(fromStrava);
+}
+
+// Before the two months every screen uses: four months back, once (and again every 30 days), only for someone's own week, so the fitness meter starts
+// from what they really did (js/fitness.js). Kept small, and apart from the rest: nothing else looks at it.
+const HIST = 'forge.strava.hist.v1', HDAY = 864e5;
+const histNow = parsed(HIST, (x) => x);
+export const older = () => (allow.all && histNow()?.list) || [];
+export async function history(s) {
+  const c = histNow(); if (!ok(s) || !allow.all || (c && Date.now() - c.at < 30 * HDAY)) return false;
+  const j = await call(s, '/strava/activities?days=120&rows=1&other=1'), cut = Date.now() - 50 * HDAY;
+  const list = [...(j.activities || []).filter(wanted).map(plain), ...(j.other || [])].filter((a) => a.startedAt < cut).map((a) => ({ at: a.startedAt, sport: a.sport, secs: a.summary?.secs || 0, distance: a.summary?.distance || 0, avgHr: a.summary?.avgHr || null, ...(a.summary?.tssFrom === 'relative effort' ? { effort: a.summary.tss } : {}) }));
+  safe(() => localStorage.setItem(HIST, JSON.stringify({ at: Date.now(), list }))); return list.length > 0;
 }
 
 // Walks, strength, yoga and classes that aren't one of the four sports: only for someone's own week, and only to count them (js/gaps.js).

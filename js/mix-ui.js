@@ -122,7 +122,7 @@ const ARROW = { up: 'M8 13V3M3.5 7.5 8 3l4.5 4.5', down: 'M8 3v10M3.5 8.5 8 13l4
 const trend = (f) => `<div class="fm-t ${f.kind}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ARROW[f.kind]}"/></svg><b>${KIND[f.kind]}</b>${f.d7 ? `<span>${Math.abs(f.d7)} since last week</span>` : ''}</div>`;
 const shortDay = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 // One line to be proud of, or the next thing in reach.
-const lineOf = (f) => (f.settle ? `Still settling. Forge sees your ${f.cardio ? 'cardio' : 'workouts'} since ${shortDay(f.settle)}.` : f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
+const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
 function meter() {
   const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null;
   return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score} of 100, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}<span class="fm-l">${lineOf(f)}</span>` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
@@ -140,7 +140,12 @@ export function fitSheet() {
     ${f && f.week.n ? `<div class="fm-h">What counted, last 7 days</div>${f.week.list.map((w) => row(dd(w.d), `${H.esc(w.name || capit(w.sport))}<i>${hmin(w.min)}</i>`, pts(w.pts))).join('')}` : ''}
     <div class="fm-h">What raises it</div><p class="desc">${raiseSaid(f, l, a)}</p>${l.map((y, k) => row(dd(y.d), H.esc(capit(y.name)), a.pts[k] > 0 ? `+${a.pts[k]}` : 'a little')).join('')}
     ${f && f.d7 >= 7 ? '<p class="desc">That’s a fast climb. Don’t add more this week, your body needs time to catch up.</p>' : `<p class="desc">Longer and harder workouts raise it more. ${f ? `A day off costs about ${Math.max(1, Math.round(f.score * 0.024))}, so rest when you’re tired.` : ''} A whole week off costs about a sixth of it.</p>`}
-    <details class="fm-how"><summary class="fc-title">How it works${H.chev}</summary><p class="fine">Everything counts: runs, rides, rows, Tonal, classes and brisk walks, by how long and how hard they were. The last 6 weeks count, the newest most.</p><p class="fine">${FT.LEVELS.map(([n, x]) => `${n} ${x}`).join(', ')}. About two and a half hours of real training a week, kept up, gets you to 40.</p><p class="fine">It’s worked out from your training. It isn’t a lab test, so watch where it’s going more than the number.</p></details>`);
+    <details class="fm-how"><summary class="fc-title">How it works${H.chev}</summary><p class="fine">Everything counts: runs, rides, rows, Tonal, classes and brisk walks, by how long and how hard they were. The newest weeks count most.</p>${f ? `<p class="fine">${fromSaid(f)}</p>` : ''}<p class="fine">${FT.LEVELS.map(([n, x]) => `${n} ${x}`).join(', ')}. About two and a half hours of real training a week, kept up, gets you to 40.</p><p class="fine">It’s worked out from your training. It isn’t a lab test, so watch where it’s going more than the number.</p></details>`);
+}
+// Where it started from, for who wonders.
+function fromSaid(f) {
+  const c = f.since.cardio;
+  return c && P.dayNum(P.iso()) - P.dayNum(c) < 42 ? `Forge knows your cardio since ${shortDay(c)}. It takes what came before to be about the same, and gets more exact with every workout.` : 'It started from your own history, so there’s nothing to wait for.';
 }
 // The race (or the plan) and the biggest gap in two short rows under the meter: all four, and what to do about them, are on the plan page.
 function shortGap(x, d) {
