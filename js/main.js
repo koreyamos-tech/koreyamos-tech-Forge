@@ -1379,7 +1379,7 @@ function historyData(weeks) {
   }
   // Fitness now vs 7 days ago (same model as Progress).
   const now = Date.now();
-  const pm = PGM.pmc(fitLoads(), { days: 8, now });
+  const pm = PGM.shownDays(PGM.pmc(fitLoads(), { days: 9, now })).slice(-8);
   return { days, race, ctl: pm[pm.length - 1]?.ctl || 0, ctl7: pm[0]?.ctl || 0, tsb: pm[pm.length - 1]?.tsb || 0 };
 }
 function renderHistory() {
@@ -4194,7 +4194,7 @@ function fitnessNow() {
   let v = null;
   try {
     const now = Date.now(), n = b.day >= 7 ? b.day : 7;
-    const pm = PGM.pmc(fitLoads(), { days: n + 1, now }), last = pm[pm.length - 1];
+    const pm = PGM.shownDays(PGM.pmc(fitLoads(), { days: n + 2, now })).slice(-n - 1), last = pm[pm.length - 1];
     if (last?.ctl) v = { ctl: last.ctl, up: Math.round(last.ctl - pm[0].ctl), since: b.day >= 7 ? 'this block' : 'in 7 days' };
   } catch (e) { console.warn(e); }
   fitCache = { key, v };
@@ -5781,7 +5781,9 @@ function fitLoads() {
   // (Strength is known from the first day Progress kept, when that is before Tonal's own 45 days.)
   if (b && !b.sf) b = { ...b, sf: b.s && kept && kept < b.s && !settings.pgKeep.on ? kept : b.s }; if (b) keepFit(b);
   if (settings.pgKeep?.on !== today && Object.keys(m.kept).length) { settings.pgKeep = { ...settings.pgKeep, loads: m.kept, on: today }; store.saveSettings(settings); }
-  if (b) for (let d = P.addDays(today, -700); d < today; d = P.addDays(d, 1)) { const g = (b.c && d < b.c ? b.u[0] : 0) + (b.s && d < (b.sf || b.s) ? b.u[1] : 0); if (!g) { if (d >= (b.c || d) && d >= (b.s || d)) break; continue; } v[d] = (v[d] || 0) + g; }
+  // (Cardio only before the very first load there is: what Progress kept from before has it in already.)
+  const first = Object.keys(m.all).sort()[0] || today, cf = b?.c && (b.c < first ? b.c : first), sf = b?.s && (b.sf || b.s);
+  if (b) for (let d = P.addDays(today, -700); d < today && (d < cf || d < sf); d = P.addDays(d, 1)) { const g = (cf && d < cf ? b.u[0] : 0) + (sf && d < sf ? b.u[1] : 0); if (g) v[d] = (v[d] || 0) + g; }
   fitCacheL = { key: `${workCache.key}|${Object.keys(settings.pgKeep?.loads || {}).length}|${settings.fitBase?.on}|${gym.allSessions().length}`, v }; return v;
 }
 // His meter: the same number, which way it goes, why, what raises it (MX.meter) and the alpha's scars.

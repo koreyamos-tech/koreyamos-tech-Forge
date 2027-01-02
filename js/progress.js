@@ -25,6 +25,8 @@ export function pmc(loads, { days = 90, now = Date.now(), warm = 300 } = {}) {
   }
   return out;
 }
+// The days as they are shown: today counts from its first workout on, until then it is yesterday's number everywhere (a morning isn't a day off).
+export const shownDays = (pm) => (pm.length > 1 && !(pm.at(-1).load > 0) ? pm.slice(0, -1) : pm);
 // What form means, in words (ranges as commonly used with this model).
 export function formWord(tsb) {
   if (tsb > 15) return { k: 'fresh', text: 'Very fresh — good for racing; fitness slowly fades if it stays here' };

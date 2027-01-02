@@ -94,7 +94,7 @@ export function renderProgress(root, data, state = {}) {
   const now = Date.now();
   const range = state.range || 90;
   const P = G.pmc(data.fit || data.loads, { days: range, now });
-  const last = P[P.length - 1] || { ctl: 0, atl: 0, tsb: 0 }, ago = P[Math.max(0, P.length - 29)] || last;
+  const Q = G.shownDays(P), last = Q[Q.length - 1] || { ctl: 0, atl: 0, tsb: 0 }, ago = Q[Math.max(0, Q.length - 29)] || last;
   const fw = G.formWord(last.tsb);
   const L = G.liftStats(data.sessions, data.bodyLb, now);
   const vol = data.vol || G.weeklyVolume({ gym: data.gymEntries, tonal: data.tonal }, { weeks: 12, now });
@@ -171,7 +171,7 @@ export function renderOwn(root, data) {
   for (const a of data.acts) { const w = at[monday(a.startedAt)]; if (!w) continue; const m = (a.summary?.secs || 0) / 60, s = a.sport === 'strength' || a.source === 'gym'; w.n++; w[s ? 'lift' : 'cardio'] += m; }
   for (const x of data.tonal) { const w = at[monday(Date.parse(x.start))]; if (!w) continue; w.n++; w.lift += (x.durationSec || 0) / 60; }
   const me = weeks[11], four = weeks.slice(7, 11), avg = four.reduce((t, w) => t + w.n, 0) / 4, hrs = (w) => (w.cardio + w.lift) / 60, any = weeks.some((w) => w.n);
-  const L = G.liftStats(data.sessions, data.bodyLb, now), P = G.pmc(data.fit || data.loads, { days: 90, now }), last = P.at(-1)?.ctl || 0, ago = P[Math.max(0, P.length - 29)]?.ctl || 0, up = Math.round(last - ago), vol = data.vol || [];
+  const L = G.liftStats(data.sessions, data.bodyLb, now), P = G.shownDays(G.pmc(data.fit || data.loads, { days: 90, now })), last = P.at(-1)?.ctl || 0, ago = P[Math.max(0, P.length - 29)]?.ctl || 0, up = Math.round(last - ago), vol = data.vol || [];
   root.innerHTML = `
     <div class="card pg"><div class="fc-title">This week</div>
       <div class="pg-tiles"><div class="pg-tile"><span>Workouts</span><b>${me.n}</b><em>${any ? `usually ${Math.round(avg)}` : ''}</em></div><div class="pg-tile"><span>Hours</span><b>${hrs(me).toFixed(1)}</b><em>${any ? `usually ${(four.reduce((t, w) => t + hrs(w), 0) / 4).toFixed(1)}` : ''}</em></div></div></div>

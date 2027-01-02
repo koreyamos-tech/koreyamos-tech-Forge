@@ -53,7 +53,7 @@ export function fitness(work, today, now = Date.now(), base = null, { series = n
   const known = between(b.c || b.s, today), score = S(cur), lv = LEVELS.filter(([x]) => x <= score).at(-1), next = LEVELS.find(([x]) => x > score), keep = days.indexOf(add(today, -42));
   return { score, was: kind === 'level' ? score : S(ago(7)), kind, cardio, scale, d7: kind === 'level' ? 0 : Math.max(1, Math.round(Math.abs(d7))) * Math.sign(d7), d28: known >= 35 && r >= 28 ? score - S(ago(28)) : null, high: known >= 42 && cur >= Math.max(...val.slice(0, r + 1)) - 1e-9 && kind === 'up',
     level: lv[1], next: next ? { n: next[0] - score, name: next[1] } : null, since: { cardio: b.c, strength: b.s }, known, series: days.slice(0, r + 1).map((d, k) => ({ d, v: scale * val[k] })), base: keep >= 0 ? { ...b, d: days[keep], v: Math.round(val[keep] * 1e4) / 1e4 } : b,
-    week: { n: week.length, min, hold, harder: load > need && min <= hold, easier: load < need && min >= hold, idle: between(iso(l.at(-1).at), today), list: week.map((w) => ({ ...w, d: iso(w.at), pts: scale * w.load * K * (1 - K) ** between(iso(w.at), hi) })).sort((a, b) => b.at - a.at) }, end: val[n - 1], cur, open: !by[today], today };
+    week: { n: week.length, min, hold, harder: load > need && min <= hold, easier: load < need && min >= hold, idle: between(iso(l.at(-1).at), today), list: week.map((w) => ({ ...w, d: iso(w.at), pts: scale * w.load * K * (1 - K) ** between(iso(w.at), hi) })).sort((a, b) => b.at - a.at) }, end: val[n - 1], cur, avg: val.slice(Math.max(0, r - 6), r + 1).reduce((t, x) => t + x, 0) / Math.min(7, r + 1), open: !by[today], today };
 }
 // What's still to come, [{ d, load }]: what it says on the last of those days with all of it and with none (a day without a workout still shows the
 // day before), and what each one brings (whole points that add up).
@@ -65,9 +65,10 @@ export function ahead(f, list) {
   return { end, to, skip: no, pts };
 }
 // The alpha's scars (Korey, Jan 1 2027: "as my fitness goes up a certain percent the alpha gets more scars"): one for every 5% over where he was the day it
-// began, five in all, and a scar stays. was = { from, at, n }. (All of that first day is where he starts.)
+// began, five in all, and a scar stays. The week's average counts, then and now: three workouts a week swing the number by 5% inside every week.
+// was = { from, at, n }. (All of that first day is where he starts, the highest of it: lists arrive one after the other.)
 export const SCAR = 5, SCARS = 5;
 export function scars(f, was, today) {
-  if (!f || !(f.cur > 0)) return was || null; const o = was && was.from > 0 && !(was.at === today && !was.n) ? was : { from: Math.round(f.cur * 10) / 10, at: today, n: 0 }, up = 100 * (f.cur / o.from - 1), n = Math.max(o.n, Math.min(SCARS, Math.floor(up / SCAR + 1e-9)));
+  if (!f || !(f.avg > 0)) return was || null; const o = was && was.from > 0 && !(was.at === today && !was.n && f.avg > was.from) ? was : { from: Math.round(f.avg * 10) / 10, at: today, n: 0 }, up = 100 * (f.avg / o.from - 1), n = Math.max(o.n, Math.min(SCARS, Math.floor(up / SCAR + 1e-9)));
   return { ...o, n, ...(n > o.n ? { last: today } : {}), up: Math.round(up), next: n < SCARS ? Math.ceil(f.scale * o.from * (1 + (SCAR * (n + 1)) / 100) - 1e-9) : null, now: n > o.n };
 }

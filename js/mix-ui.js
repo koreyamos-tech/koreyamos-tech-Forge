@@ -112,7 +112,7 @@ function raiseSaid(f, l, a) {
   if (soon()) return 'Race week. Let it dip a little: fresh legs beat a high number.';
   if (f && H.low()) return `Rest first. You’re run down today, and a day off costs about ${Math.max(1, Math.round(f.score * 0.024))}.`;
   const r = raceNow(), gone = r ? -M.toRace(mixNow(), P.iso()) : 0, easy = r && M.RUN_RACES[r.type].easy; if (gone > 0 && gone <= easy) return `Nothing yet. Easy days until ${dayTxt(P.addDays(r.date, easy + 1))}: your legs need them. Then it climbs again.`;
-  if (!l.length) return 'Nothing planned this week. Add a workout: tap Do something else further down.';
+  if (!l.length) return mixNow() ? 'Nothing planned this week. Add a workout: tap Do something else further down.' : 'Nothing planned this week. Add something under Plan.';
   const t = l[0], first = t.d === P.iso() ? `Do today’s ${H.esc(t.name)}` : `Do ${dayTxt(t.d)}’s ${H.esc(t.name)}`, rest = l.length - 1, by = a.end === P.iso() ? 'tonight' : a.end === P.addDays(P.iso(), 1) ? 'tomorrow' : dayTxt(a.end);
   const s = f ? f.score : 0, go = a.to > s ? `you’re at ${a.to} ${by === 'tonight' || by === 'tomorrow' ? by : `by ${by}`}` : a.to === s ? `you hold ${a.to}` : `it only slips to ${a.to}`;
   return `${first}${rest ? ` and the ${rest === 1 ? 'one' : rest} after it` : ''}, and ${go}.${f && a.skip < Math.min(s, a.to) ? ` Skip ${rest ? 'them' : 'it'} and it drops to ${a.skip}.` : ''}`;
@@ -127,7 +127,7 @@ const ARROW = { up: 'M8 13V3M3.5 7.5 8 3l4.5 4.5', down: 'M8 3v10M3.5 8.5 8 13l4
 const trend = (f) => `<div class="fm-t ${f.kind}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ARROW[f.kind]}"/></svg><b>${KIND[f.kind]}</b>${f.d7 ? `<span>${Math.abs(f.d7)} since last week</span>` : ''}</div>`;
 const shortDay = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 // One line to be proud of, or the next thing in reach.
-const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.scars ? (f.scars.next && f.scars.next - f.score <= 3 ? `Next scar at ${f.scars.next}` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '') : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
+const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.scars ? (f.scars.next && f.scars.next - f.score <= 3 ? (f.scars.next > f.score ? `Next scar at ${f.scars.next}` : 'Hold this a few days for the next scar') : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '') : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
 function meter() {
   const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null;
   return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score}${f.scale === 1 ? '' : ' of 100'}, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}${lineOf(f) ? `<span class="fm-l">${lineOf(f)}</span>` : ''}` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
@@ -137,7 +137,7 @@ export const hisMeter = () => { const f = fitNow(); return f ? meter() : ''; };
 // What the scars stand for.
 function scarPart(s, f) {
   const from = `${Math.round(s.from)} on ${shortDay(s.at)}`;
-  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets one for every ${FT.SCAR}% your fitness goes up from ${from}, and he keeps it. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}</p>`;
+  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets one for every ${FT.SCAR}% your fitness goes up from ${from}, and he keeps it. Your average over a week counts. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}</p>`;
 }
 // Tapped: six weeks as a line, what counted, what each coming workout brings, and how it works.
 export function fitSheet() {
