@@ -5773,6 +5773,8 @@ MX.init({
   // Strength in the last five weeks (Tonal, and what was done in Forge), what's still to come in the next nine days, and what today already had.
   lifts: () => Object.values(actsByDate(P.addDays(P.iso(), -35), P.iso())).flat().filter((a) => a.kind === 'gym' || a.kind === 'tonal').map((a) => ({ at: a.at, secs: a.kind === 'tonal' ? a.tonal.durationSec || 0 : a.h.summary.secs, groups: a.groups || [] })),
   score: () => tonalScore(), scores: () => cyc().score || [], work: () => workLately(),
+  // Where the fitness number runs on from, moved along once a day. Kept with the settings, without calling it an edit of his or hers (another phone's newer plan stays).
+  fitBase: () => settings.fitBase || null, keepFit: (b) => { const o = settings.fitBase; if (b && (!o || o.d !== b.d || o.on !== b.on)) { settings.fitBase = b; store.saveSettings(settings); } },
   // A workout still to come as load, and today's as it is now (an easy one when not recovered).
   ahead: (y) => { const r = (y.date === P.iso() && ui.todayRes?.[y.id]) || {}; if (y.kind === 'gym' || y.kind === 'tonal') return { load: liftLoad(y, r), ref: null }; const ref = r.ref || y.ref, w = workoutById(ref); return { load: w ? (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS) : 0, ref }; },
   coming: () => { const t = P.iso(), done = new Set(MXdone().map((y) => y.id)); return P.itemsIn(gym.planState(), t, P.addDays(t, 9), settings.location).filter((y) => !done.has(y.id)); }, didToday: () => MXdone(),

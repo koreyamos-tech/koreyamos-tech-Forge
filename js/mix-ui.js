@@ -88,7 +88,7 @@ function gapPart(x, d) {
   return `<div class="gp-h"><span>Your biggest gap, last 4 weeks</span><div><b>${nameOf(p)}</b><b>${haveOf(p)}</b></div>${bar(p)}</div>${slow}${p.k === 'strong' && partSaid(x.str) ? `<p class="gp-s">${partSaid(x.str)}</p>` : ''}<p class="gp-do">${gapDo(p, x)}</p>${gapRows(x.parts.filter((y) => y !== p))}`;
 }
 // ---------------------------------------------------------------- the fitness meter (js/fitness.js)
-const fitNow = () => FT.fitness(H.work(), P.iso());
+const fitNow = () => { const f = FT.fitness(H.work(), P.iso(), Date.now(), H.fitBase()); if (f) H.keepFit(f.base); return f; };
 const hmin = (m) => { const x = m < 60 ? Math.round(m) : 5 * Math.round(m / 5), h = Math.floor(x / 60), r = x % 60; return h ? `${h} h${r ? ` ${r} min` : ''}` : `${x} min`; }, about = (m) => hmin(Math.max(10, 5 * Math.round(m / 5)));
 const wk = (n) => `${n} workout${n === 1 ? '' : 's'}`, KIND = { up: 'Going up', down: 'Going down', level: 'Holding steady' };
 // The next four in the plan within a week, with what each is worth. (Strength first today: then it's first here too.)

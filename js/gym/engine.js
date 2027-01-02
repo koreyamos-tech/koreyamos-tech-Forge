@@ -676,7 +676,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     fill(1.2);
   }
   // Nothing more to add and still over 5% short (short rests on a long day): another set of what's there, so it lasts what it says.
-  for (const x of [1.4, 1.7]) if (!easy && !isDeload && est() < aim * floor) fill(x);
+  for (const x of [1.4, 1.7]) if (!easy && !isDeload && est() < aim * 57) fill(x);
   for (const b of blocks) if (b.items.length === 1) b.kind = 'single';
 
   return { goal, split, minutes, easy, scheme, deload: !!isDeload, block: blk, blocks, pace, estMin: Math.round(est() / 60) };
