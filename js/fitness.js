@@ -40,12 +40,13 @@ export function fitness(work, today, now = Date.now(), base = null) {
   const settle = cardio && between(c, today) < 28 ? c : !cardio && known < 28 ? iso(first.at) : null;
   return { score, was: kind === 'level' ? score : shown(ago(7)), kind, cardio: !!cardio, d7: kind === 'level' ? 0 : Math.max(1, Math.round(Math.abs(d7))) * Math.sign(d7), d28: known >= 35 && !settle && r >= 28 ? score - shown(ago(28)) : null, high: !settle && known >= 35 && cur >= Math.max(...val.slice(Math.min(SEED - 1, r), r + 1)) - 1e-9 && kind === 'up',
     level: lv[1], next: next ? { n: next[0] - score, name: next[1] } : null, settle, series: days.slice(0, r + 1).map((d, k) => ({ d, v: SCALE * val[k] })), base: keep >= 0 ? { ...b, d: days[keep], v: Math.round(val[keep] * 1e4) / 1e4 } : b,
-    week: { n: week.length, min, hold, harder: load > need && min <= hold, easier: load < need && min >= hold, idle: between(iso(l.at(-1).at), today), list: week.map((w) => ({ ...w, d: iso(w.at), pts: SCALE * w.load * K * (1 - K) ** between(iso(w.at), hi) })).sort((a, b) => b.at - a.at) }, end: val[n - 1], today };
+    week: { n: week.length, min, hold, harder: load > need && min <= hold, easier: load < need && min >= hold, idle: between(iso(l.at(-1).at), today), list: week.map((w) => ({ ...w, d: iso(w.at), pts: SCALE * w.load * K * (1 - K) ** between(iso(w.at), hi) })).sort((a, b) => b.at - a.at) }, end: val[n - 1], cur, open: !by[today], today };
 }
-// What's still to come, [{ d, load }]: where it ends up with all of it and with none, and what each one brings (whole points that add up).
+// What's still to come, [{ d, load }]: what it says on the last of those days with all of it and with none (a day without a workout still shows the
+// day before), and what each one brings (whole points that add up).
 export function ahead(f, list) {
   const l = list.filter((x) => x.d >= f.today).sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0)); if (!l.length) return null; const end = l.at(-1).d, n = between(f.today, end);
-  const skip = f.end * (1 - K) ** n, full = l.map((x) => SCALE * x.load * K * (1 - K) ** between(x.d, end)), sum = full.reduce((a, b) => a + b, 0), to = shown(skip + sum / SCALE), no = shown(skip), cut = Math.min(1, (to - no) / (sum || 1)), raw = full.map((x) => x * cut), pts = raw.map(Math.floor);
+  const skip = f.end * (1 - K) ** n, full = l.map((x) => SCALE * x.load * K * (1 - K) ** between(x.d, end)), sum = full.reduce((a, b) => a + b, 0), to = shown(skip + sum / SCALE), no = shown(n ? skip / (1 - K) : f.open ? f.cur : skip), cut = Math.min(1, (to - no) / (sum || 1)), raw = full.map((x) => x * cut), pts = raw.map(Math.floor);
   for (let left = to - no - pts.reduce((a, b) => a + b, 0), i = 0, o = raw.map((x, k) => [x - Math.floor(x), k]).sort((a, b) => b[0] - a[0]); left > 0 && i < o.length; i++, left--) pts[o[i][1]]++;
   return { end, to, skip: no, pts };
 }

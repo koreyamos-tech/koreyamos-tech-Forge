@@ -124,13 +124,13 @@ const shortDay = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day:
 // One line to be proud of, or the next thing in reach.
 const lineOf = (f) => (f.settle ? `Still settling. Forge sees your ${f.cardio ? 'cardio' : 'workouts'} since ${shortDay(f.settle)}.` : f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
 function meter() {
-  const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0 }, l) : null;
+  const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null;
   return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score} of 100, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}<span class="fm-l">${lineOf(f)}</span>` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
     ${f ? `<div class="fm-w"><span>Why</span><p>${whySaid(f)}</p></div>` : ''}<div class="fm-w do"><span>${raceSoon() ? 'This week' : 'To raise it'}</span><p>${raiseSaid(f, l, a)}</p></div>`;
 }
 // Tapped: six weeks as a line, what counted, what each coming workout brings, and how it works.
 export function fitSheet() {
-  const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0 }, l) : null, row = (x, n, v) => `<div class="fm-r"><span>${x}</span><span>${n}</span><b>${v}</b></div>`, dd = (d) => (d === P.iso() ? 'Today' : P.parse(d).toLocaleDateString([], { weekday: 'short' })), pts = (v) => (v >= 0.5 ? `+${Math.round(v)}` : 'a little');
+  const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null, row = (x, n, v) => `<div class="fm-r"><span>${x}</span><span>${n}</span><b>${v}</b></div>`, dd = (d) => (d === P.iso() ? 'Today' : P.parse(d).toLocaleDateString([], { weekday: 'short' })), pts = (v) => (v >= 0.5 ? `+${Math.round(v)}` : 'a little');
   let line = '';
   if (f && f.series.length > 10) {
     const s = f.series.slice(-42), lo = Math.max(0, Math.min(...s.map((x) => x.v)) - 4), hi = Math.max(...s.map((x) => x.v)) + 4, X = (k) => (6 + (308 * k) / (s.length - 1)).toFixed(1), Y = (v) => (104 - (96 * (v - lo)) / (hi - lo)).toFixed(1), e = s.at(-1);
