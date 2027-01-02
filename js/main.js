@@ -5321,9 +5321,10 @@ function cardioSuggest(rd) {
 // Each holds the day it last loaded: a page left open past midnight looks again before it calls yesterday's work missed.
 const loaded = { strava: false, tonal: false, sync: false, gym: false };
 const doneByDate = (from, to, pl = gym.planState()) => { const acts = actsByDate(from, to); for (const [d, l] of Object.entries(acts)) if (needHard(P.itemsOn(pl, d, settings.location), l)) markHard(l); return acts; };
+const allIn = () => { const t = P.iso(); return Object.values(loaded).every((x) => x === t); };
 function checkPlan() {
-  const v = Object.values(loaded), t = P.iso();
-  if (v.every((x) => x === t)) runCompensate();
+  const v = Object.values(loaded);
+  if (allIn()) { runCompensate(); if (!EZ.on()) renderFocus(); }
   else if (v.every(Boolean) && !session) refreshAll();
 }
 function noteLoaded(k, ok = true) {
@@ -5791,11 +5792,13 @@ function fitLoads() {
 function hisFit() {
   try { const now = Date.now(), pm = PGM.pmc(fitLoads(), { days: 50, now }), f = FT.fitness(workLately(), P.iso(), now, settings.fitBase, { series: pm, scale: 1 }); if (f) { keepFit(f.base); hisScars(f); } return f; } catch (e) { console.warn('fitness', e); return null; }
 }
+const hisRaceWeek = () => { const d = raceDays(); return d != null && d >= 0 && d <= 7 && !fitMode(); };
 function hisScars(f) {
   // Only once everything he did is in (the first drawing of a new phone knows the Tonal alone): a low start would hand out all five at once.
   if (!strava.histReady() || !tonal.cached()) { showScars(); return; }
-  const was = settings.scars, s = FT.scars(f, was, P.iso()); if (!s) return; f.scars = s;
-  if (!was || s.n !== was.n || s.from !== was.from) { settings.scars = { from: s.from, at: s.at, n: s.n, ...(s.last ? { last: s.last } : {}) }; store.saveSettings(settings); if (was && s.now) setTimeout(() => toast(`Fitness up ${s.up}%. The alpha has a new scar`), 1200); }
+  // And none is taken while a list is still loading (days without opening Forge look like days off until they are in), nor in race week, when resting is the plan.
+  const was = settings.scars, s = FT.scars(f, was, P.iso(), !allIn() || hisRaceWeek()); if (!s) return; f.scars = s;
+  if (!was || s.n !== was.n || s.from !== was.from) { settings.scars = { from: s.from, at: s.at, n: s.n }; store.saveSettings(settings); if (was && (s.won || s.lost)) setTimeout(() => toast(s.won ? `Stronger. Your fitness is up ${s.up}%, and the alpha has a new scar` : 'Weaker. Your fitness dropped, and the alpha lost a scar'), 1200); }
   showScars();
 }
 // The picture on Today (and the wolf behind the other screens stays as he is).
@@ -5817,7 +5820,7 @@ MX.init({
   lifts: () => Object.values(actsByDate(P.addDays(P.iso(), -35), P.iso())).flat().filter((a) => a.kind === 'gym' || a.kind === 'tonal').map((a) => ({ at: a.at, secs: a.kind === 'tonal' ? a.tonal.durationSec || 0 : a.h.summary.secs, groups: a.groups || [] })),
   score: () => tonalScore(), scores: () => cyc().score || [], work: () => workLately(),
   // Where the fitness number runs on from, moved along once a day. Kept with the settings, without calling it an edit of his or hers (another phone's newer plan stays).
-  fitBase: () => settings.fitBase || null, keepFit, hisFit, hisNext, hisRace: () => { const d = raceDays(); return d != null && d >= 0 && d <= 7 && !fitMode(); }, low: () => rundown(tonal.cachedReadiness()?.readiness || null),
+  fitBase: () => settings.fitBase || null, keepFit, hisFit, hisNext, hisRace: () => hisRaceWeek(), low: () => rundown(tonal.cachedReadiness()?.readiness || null),
   // A workout still to come as load, and today's as it is now (an easy one when not recovered).
   ahead: (y) => { const r = (y.date === P.iso() && ui.todayRes?.[y.id]) || {}; if (y.kind === 'gym' || y.kind === 'tonal') return { load: liftLoad(y, r), ref: null }; const ref = r.ref || y.ref, w = workoutById(ref); return { load: w ? (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS) : 0, ref }; },
   coming: () => { const t = P.iso(), done = new Set(MXdone().map((y) => y.id)); return P.itemsIn(gym.planState(), t, P.addDays(t, 9), settings.location).filter((y) => !done.has(y.id)); }, didToday: () => MXdone(),

@@ -64,11 +64,15 @@ export function ahead(f, list) {
   for (let left = to - no - pts.reduce((a, b) => a + b, 0), i = 0, o = raw.map((x, k) => [x - Math.floor(x), k]).sort((a, b) => b[0] - a[0]); left > 0 && i < o.length; i++, left--) pts[o[i][1]]++;
   return { end, to, skip: no, pts };
 }
-// The alpha's scars (Korey, Jan 1 2027: "as my fitness goes up a certain percent the alpha gets more scars"): one for every 5% over where he was the day it
-// began, five in all, and a scar stays. The week's average counts, then and now: three workouts a week swing the number by 5% inside every week.
-// was = { from, at, n }. (All of that first day is where he starts, the highest of it: lists arrive one after the other.)
-export const SCAR = 5, SCARS = 5;
-export function scars(f, was, today) {
-  if (!f || !(f.avg > 0)) return was || null; const o = was && was.from > 0 && !(was.at === today && !was.n && f.avg > was.from) ? was : { from: Math.round(f.avg * 10) / 10, at: today, n: 0 }, up = 100 * (f.avg / o.from - 1), n = Math.max(o.n, Math.min(SCARS, Math.floor(up / SCAR + 1e-9)));
-  return { ...o, n, ...(n > o.n ? { last: today } : {}), up: Math.round(up), next: n < SCARS ? Math.ceil(f.scale * o.from * (1 + (SCAR * (n + 1)) / 100) - 1e-9) : null, now: n > o.n };
+// The alpha's scars (Korey, Jan 1 2027: "as my fitness goes up a certain percent the alpha gets more scars", Jan 2: "he should lose scars if I lose fitness.
+// Think stronger or weaker"): one for every 5% over where he was the day it began, five in all, and it goes again when the fitness that earned it does.
+// The week's average counts, then and now: three workouts a week swing the number by 5% inside every week. A scar goes 2 points under what earned it, so it
+// doesn't come and go on the line. was = { from, at, n }. keep = nothing is taken away now (a list is still loading, race week).
+// (All of that first day is where he starts, the highest of it: lists arrive one after the other.)
+export const SCAR = 5, SCARS = 5, SLACK = 2;
+export function scars(f, was, today, keep = false) {
+  if (!f || !(f.avg > 0)) return was || null;
+  const o = was && was.from > 0 && !(was.at === today && !was.n && f.avg > was.from) ? was : { from: Math.round(f.avg * 10) / 10, at: today, n: 0 }, up = 100 * (f.avg / o.from - 1) + 1e-9, at = (p) => Math.ceil(f.scale * o.from * (1 + p / 100) - 1e-9);
+  let n = o.n; while (n < SCARS && up >= SCAR * (n + 1)) n++; while (n > 0 && !keep && up < SCAR * n - SLACK) n--;
+  return { from: o.from, at: o.at, n, up: Math.round(up), next: n < SCARS ? at(SCAR * (n + 1)) : null, under: n ? at(SCAR * n - SLACK) : null, won: n > o.n, lost: n < o.n };
 }

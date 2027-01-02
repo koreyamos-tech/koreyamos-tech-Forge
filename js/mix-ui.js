@@ -129,7 +129,7 @@ const ARROW = { up: 'M8 13V3M3.5 7.5 8 3l4.5 4.5', down: 'M8 3v10M3.5 8.5 8 13l4
 const trend = (f) => `<div class="fm-t ${f.kind}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ARROW[f.kind]}"/></svg><b>${KIND[f.kind]}</b>${f.d7 ? `<span>${Math.abs(f.d7)} since last week</span>` : ''}</div>`;
 const shortDay = (d) => P.parse(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 // One line to be proud of, or the next thing in reach.
-const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' ? 'A few workouts turn it around' : f.scars ? (f.scars.next && f.scars.next - f.score <= 3 ? (f.scars.next > f.score ? `Next scar at ${f.scars.next}` : 'Hold this a few days for the next scar') : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '') : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
+const lineOf = (f) => (f.high ? 'Your highest in 6 weeks' : f.kind === 'down' && soon() ? '' : f.scars?.under && !soon() && f.kind !== 'up' && f.score <= f.scars.under + 1 ? (f.score < f.scars.under ? 'The alpha is about to lose a scar' : `The alpha loses a scar under ${f.scars.under}`) : f.kind === 'down' ? 'A few workouts turn it around' : f.scars ? (f.scars.next && f.scars.next - f.score <= 3 ? (f.scars.next > f.score ? `Next scar at ${f.scars.next}` : 'Hold this a few days for the next scar') : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : '') : f.next && f.next.n <= 6 ? `${f.next.n} more to “${f.next.name}”` : f.d28 >= 3 ? `Up ${f.d28} in 4 weeks` : f.level);
 function meter() {
   const f = fitNow(), l = nextUp(), a = l.length ? FT.ahead(f || { today: P.iso(), end: 0, cur: 0 }, l) : null;
   return `<button class="fm" data-fit aria-label="Your fitness: ${f ? `${f.score}${f.scale === 1 ? '' : ' of 100'}, ${KIND[f.kind].toLowerCase()}` : 'no workouts yet'}. Open the details"><span class="fm-d">${dial(f)}<span>Fitness</span><b>${f ? f.score : '–'}</b></span>${f ? `${trend(f)}${lineOf(f) ? `<span class="fm-l">${lineOf(f)}</span>` : ''}` : '<span class="fm-l">It starts with your first workout.</span>'}</button>
@@ -139,7 +139,7 @@ export const hisMeter = () => { const f = fitNow(); return f ? meter() : ''; };
 // What the scars stand for.
 function scarPart(s, f) {
   const from = `${Math.round(s.from)} on ${shortDay(s.at)}`;
-  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets one for every ${FT.SCAR}% your fitness goes up from ${from}, and he keeps it. Your average over a week counts. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}</p>`;
+  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets stronger and weaker with you: a scar for every ${FT.SCAR}% your fitness goes up from ${from}, and it goes again when your fitness drops. Your average over a week counts. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}${!s.under ? '' : soon() ? ' Resting in race week costs him none.' : ` He loses one under ${s.under}.`}</p>`;
 }
 // Tapped: six weeks as a line, what counted, what each coming workout brings, and how it works.
 export function fitSheet() {
