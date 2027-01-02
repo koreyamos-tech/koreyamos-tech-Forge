@@ -142,7 +142,7 @@ export const hisMeter = () => { const f = fitNow(); return f ? meter() : ''; };
 // What the scars stand for.
 function scarPart(s, f) {
   const from = `${Math.round(s.from)} on ${shortDay(s.at)}`;
-  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets stronger and weaker with you: a scar for every ${FT.SCAR}% your fitness goes up from ${from}, and it goes again when your fitness drops. Your average over a week counts. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}${!s.under ? '' : soon() ? ' Resting in race week costs him none.' : ` He loses one under ${s.under}.`}</p>`;
+  return `<div class="fm-h">The alpha’s scars</div><p class="desc">${s.n ? `${s.n} of ${FT.SCARS}. ` : 'None yet. '}He gets stronger and weaker with you: a scar for every ${FT.SCAR}% your fitness goes up from ${from}, and it goes again when your fitness drops. Your average over a week counts. ${s.next ? `Next one at ${s.next}.` : 'He has them all.'}${!s.n ? '' : s.race ? ' Resting for a race, and the week after it, costs him none.' : s.under ? ` He loses one under ${s.under}.` : ''}</p>`;
 }
 // Tapped: six weeks as a line, what counted, what each coming workout brings, and how it works.
 export function fitSheet() {

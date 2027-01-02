@@ -5810,8 +5810,10 @@ const hisRaceWeek = () => { const d = raceDays(); return d != null && d >= 0 && 
 function hisScars(f) {
   // Only once everything he did is in (the first drawing of a new phone knows the Tonal alone): a low start would hand out all five at once.
   if (!strava.histReady() || !tonal.cached()) { showScars(); return; }
-  // And none is taken while a list is still loading (days without opening Forge look like days off until they are in), nor in race week, when resting is the plan.
-  const was = settings.scars, s = FT.scars(f, was, P.iso(), !allIn() || hisRaceWeek()); if (!s) return; f.scars = s;
+  // And none is taken while a list is still loading (days without opening Forge look like days off until they are in), nor around a race: its own week and the
+  // one after it, when resting is the plan (the dip of the last days before it shows the morning after). Then there is no word of losing one either.
+  const d = raceDays(), race = !fitMode() && d != null && d >= -7 && d <= 7 || !!raceRest(P.iso()), keep = race || !allIn();
+  const was = settings.scars, s = FT.scars(f, was, P.iso(), keep); if (!s) return; f.scars = { ...s, ...(keep ? { under: null } : {}), race };
   if (!was || s.n !== was.n || s.from !== was.from) { settings.scars = { from: s.from, at: s.at, n: s.n }; store.saveSettings(settings); if (was && (s.won || s.lost)) setTimeout(() => toast(s.won ? `Stronger. Your fitness is up ${s.up}%, and the alpha has a new scar` : 'Weaker. Your fitness dropped, and the alpha lost a scar'), 1200); }
   showScars();
 }

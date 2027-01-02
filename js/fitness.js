@@ -67,7 +67,7 @@ export function ahead(f, list) {
 }
 // The alpha's scars (Korey, Jan 1 2027: "as my fitness goes up a certain percent the alpha gets more scars", Jan 2: "he should lose scars if I lose fitness.
 // Think stronger or weaker"): one for every 5% over where he was the day it began, five in all, and it goes again when the fitness that earned it does.
-// The week's average counts, then and now: three workouts a week swing the number by 5% inside every week. A scar goes 2 points under what earned it, so it
+// The week's average counts, then and now: three workouts a week swing the number by 5% inside every week. A scar goes 2% under what earned it, so it
 // doesn't come and go on the line. was = { from, at, n }. keep = nothing is taken away now (a list is still loading, race week).
 // (All of that first day is where he starts, the highest of it: lists arrive one after the other.)
 export const SCAR = 5, SCARS = 5, SLACK = 2;
