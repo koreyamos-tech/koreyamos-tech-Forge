@@ -29,6 +29,7 @@ import * as T from './tri.js';
 import * as RX from './runs.js';
 import * as RP from './runpush.js';
 import * as MX from './mix-ui.js';
+import * as GAPS from './gaps.js';
 import * as CPS from './cpsignal.js';
 import * as RCP from './runcp.js';
 import * as RPC from './racepace.js';
@@ -4276,8 +4277,8 @@ function phaseBar(rc) {
       <u style="width:${pos.toFixed(1)}%"></u><b class="ht-now" style="left:${pos.toFixed(1)}%"></b></div>
     <div class="hero-tl-l">${segs.map(([k, a, b]) => `<span style="width:${(((a - b) / H) * 100).toFixed(2)}%"${k === rc.phase ? ' class="on"' : ''}>${(a - b) / H > 0.09 ? SHORT[k] : ''}</span>`).join('')}</div>`;
 }
-$('#focus').addEventListener('click', () => openTab('race'));
-$('#focus').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTab('race'); } });
+$('#focus').addEventListener('click', (e) => { if (e.target.closest('[data-fit]')) { MX.fitSheet(); return; } openTab('race'); });
+$('#focus').addEventListener('keydown', (e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTab('race'); } });
 const raceDays = () => { const ev = cyc().plan.event; return ev ? P.dayNum(ev) - P.dayNum(P.iso()) : null; };   // calendar days, 0 = race day
 const raceCount = (days, rc) => (days >= 14 ? [Math.round(Math.max(0, rc.weeksToGo)), 'weeks to go'] : days === 0 ? ['Today', 'race day'] : [days, days === 1 ? 'day to go' : 'days to go']);
 function raceHero() {
@@ -5751,6 +5752,16 @@ function noteScore() {
   const s = EZ.on() && tonalScore(); if (!s?.overall) return; const l = (cyc().score ||= []), was = l.at(-1), v = { overall: Math.round(s.overall), upper: Math.round(s.upper), lower: Math.round(s.lower), core: Math.round(s.core) }; if (was && was.overall === v.overall && was.upper === v.upper && was.lower === v.lower && was.core === v.core) return;
   if (was?.at === P.iso()) Object.assign(was, v); else l.push({ at: P.iso(), ...v }); cyc().score = l.slice(-80); saveCyc();
 }
+// Everything done in the last two months with its load, the strain meter's own, for the fitness meter of a week of one's own (js/fitness.js): with walks,
+// classes and strength from Strava, which nothing else counts as load.
+let workCache = { key: '' };
+function workLately() {
+  const o = strava.others(), key = [P.iso(), allActivities().length, allActivities()[0]?.startedAt, (tonal.cached()?.workouts || []).length, o.length, fbState().length, (settings.runLog || []).length, hrBounds().max].join('|'); if (workCache.key === key) return workCache.v;
+  const from = Date.now() - 63 * 864e5, hb = hrBounds(), v = Object.values(strainByDay(from)).flat().map((w) => ({ at: w.at, sport: w.sport, name: String(w.name || '').replace(/^Tonal · /, ''), min: (w.secs || 0) / 60, load: SX.workoutLoad(w, hb).load }));
+  const counts = (a) => a.sport === 'strength' || a.sport === 'cardio' || (a.sport === 'walk' ? GAPS.brisk(a, hb.max) : (a.summary?.avgHr || 0) >= 0.6 * hb.max);      // (a stroll or some stretching is no workout: the same line as the gaps')
+  for (const a of o) { const s = a.summary || {}, min = (s.secs || 0) / 60; if (a.startedAt >= from && counts(a)) v.push({ at: a.startedAt, sport: a.sport, name: a.name || '', min, load: a.sport === 'strength' || s.avgHr ? SX.workoutLoad({ sport: a.sport === 'strength' ? 'strength' : 'walk', secs: s.secs, avgHr: s.avgHr || null }, hb).load : min * (a.sport === 'cardio' ? 0.75 : 0.45) }); }
+  workCache = { key, v }; return v;
+}
 const MXdone = () => { const t = P.iso(); return matchDone(P.itemsOn(gym.planState(), t, settings.location), actsByDate(t, t)[t] || []).planned.filter((x) => x.act).map((x) => x.item); };
 MX.init({
   plan: () => gym.planState(), cyc, save: saveCyc, esc, toast: (m, x) => toast(m, x), sheet: (h, b) => sheet(h, b), closeSheet: () => closeSheet(), workout: workoutById, graph: (w, h) => profileHtml(w, h),
@@ -5761,7 +5772,9 @@ MX.init({
   setRace: setOwnRace, chev: CHEV, other: () => strava.others(),
   // Strength in the last five weeks (Tonal, and what was done in Forge), what's still to come in the next nine days, and what today already had.
   lifts: () => Object.values(actsByDate(P.addDays(P.iso(), -35), P.iso())).flat().filter((a) => a.kind === 'gym' || a.kind === 'tonal').map((a) => ({ at: a.at, secs: a.kind === 'tonal' ? a.tonal.durationSec || 0 : a.h.summary.secs, groups: a.groups || [] })),
-  score: () => tonalScore(), scores: () => cyc().score || [],
+  score: () => tonalScore(), scores: () => cyc().score || [], work: () => workLately(),
+  // A workout still to come as load, and today's as it is now (an easy one when not recovered).
+  ahead: (y) => { const r = (y.date === P.iso() && ui.todayRes?.[y.id]) || {}; if (y.kind === 'gym' || y.kind === 'tonal') return { load: liftLoad(y, r), ref: null }; const ref = r.ref || y.ref, w = workoutById(ref); return { load: w ? (MX.isEff(w.id) ? MX.loadOf(w) : plannedLoad(w, refFor(w.sport)).TSS) : 0, ref }; },
   coming: () => { const t = P.iso(), done = new Set(MXdone().map((y) => y.id)); return P.itemsIn(gym.planState(), t, P.addDays(t, 9), settings.location).filter((y) => !done.has(y.id)); }, didToday: () => MXdone(),
   haveForge: () => { openTab('settings'); setTimeout(() => $('#relay-form')?.scrollIntoView({ block: 'center' }), 60); },
 });

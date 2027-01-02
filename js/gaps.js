@@ -14,7 +14,7 @@ const walked = (a) => WALK.test(a.name || '') || (S(a).distance > 0 && S(a).secs
 // (No distance, or one nobody runs, under 2:50 a km: a GPS slip. Then from the time.)
 export const metres = (a) => (S(a).distance > 0 && !(S(a).secs / S(a).distance < 0.17) ? S(a).distance : (S(a).secs || 0) * 2.1);
 // A walk counts as cardio when it's brisk: 60% of the highest heart rate, or 3 miles an hour when no heart rate came with it.
-const brisk = (a, max) => (S(a).avgHr && max ? S(a).avgHr >= 0.6 * max : (S(a).distance || 0) / (S(a).secs || 1) >= 1.34);
+export const brisk = (a, max) => (S(a).avgHr && max ? S(a).avgHr >= 0.6 * max : (S(a).distance || 0) / (S(a).secs || 1) >= 1.34);
 // d = { mix, acts, lifts: [{ at, secs, groups: ['legs' | 'push' | 'pull'] }], score: Tonal's { overall, upper, lower, core }, other: [{ sport: 'walk' | 'strength' | 'cardio' | 'light', startedAt, summary }], max }
 export function lately(d, now = Date.now()) {
   const on = (t) => t <= now && now - t < 7 * WEEKS * D, acts = (d.acts || []).filter((a) => on(a.startedAt)), other = (d.other || []).filter((a) => on(a.startedAt));

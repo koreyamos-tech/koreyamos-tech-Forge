@@ -143,6 +143,10 @@ ok(firstA.lo >= 4 && firstA.hi === 6, `heavy legs main lift 4–6 reps (${firstA
 console.log('different exercises used:', new Set(all).size, 'of', Object.keys(byId).length);
 ok(new Set(all).size >= 35, 'lots of different exercises across 12 gym weeks');
 ok(log.every((x) => x.w.estMin <= 47), 'sessions fit 45 min');
+{ // Shorter rests (Korey, Jan 1 2027): every rest cut, the minutes the same, more sets, the same main lifts; nothing set = the full ones.
+  const E = await import('../js/gym/engine.js'), wrong = []; let more = 0, n = 0; for (const p of defaultState().profiles) for (const goal of ['tri', 'muscle', 'strength']) for (const split of ['lower', 'push', 'pull', 'upper', 'full']) for (const m of [30, 45, 60]) { const mk = (restK) => buildWorkout({ profile: p, goal, split, minutes: m, bodyLb: 185, seed: 'r', now: t0, prefs: { exclude: [], ...(restK ? { restK } : {}) } }), a = mk(), b = mk(0.83), sets = (x) => x.blocks.reduce((t, y) => t + y.items[0].sets, 0), main = (x) => x.blocks.flatMap((y) => y.items).filter((i) => i.anchor).map((i) => i.ex).join(), rest = (x) => Math.max(...x.blocks.map((y) => y.items[0].rest));
+    n++; more += sets(b) - sets(a); if (rest(b) >= rest(a) || b.blocks.some((y) => y.items[0].rest < 45) || Math.abs(b.estMin - m) > Math.max(2, 0.06 * m) || main(a) !== main(b) || sets(b) < sets(a) - 1 || sigOf(mk(1)) !== sigOf(a)) wrong.push(`${p.id} ${goal} ${split} ${m}: ${a.estMin}/${b.estMin} min, ${sets(a)}/${sets(b)} sets`); }
+  ok(!wrong.length && more / n > 1, `shorter rests: the same minutes and main lifts, ${(more / n).toFixed(1)} more sets ${wrong.slice(0, 3).join(' | ')}`); ok(E.cutRest(180, 0.83) === 150 && E.cutRest(60, 0.7) === 45 && E.cutRest(40, 0.7) === 40 && E.cutRest(0, 0.7) === 0, 'never under 45 s'); }
 // Small gym (nights: dumbbells + bench only) still builds full sessions.
 const small = { ...profile, id: 'nights', equipment: ['dumbbells', 'bench'] };
 const ws = buildWorkout({ profile: small, goal: 'tri', split: 'lower', minutes: 45, sessions, prefs: { exclude: [] }, bodyLb: 185, now: t0 + 200 * DAY });

@@ -54,6 +54,12 @@ export const SCHEMES = {
   strhyp: { label: 'Strength + size', big: { rep: [6, 8], rir: 2, sets: 3, rest: 150 }, compound: { rep: [6, 10], rir: 2, sets: 3, rest: 120 }, iso: { rep: [10, 15], rir: 1, sets: 2, rest: 60 } },
   hyp: { label: 'Size', big: { rep: [8, 12], rir: 2, sets: 3, rest: 120 }, compound: { rep: [8, 12], rir: 2, sets: 3, rest: 90 }, iso: { rep: [12, 15], rir: 1, sets: 2, rest: 60 } },
 };
+// How long the rests are (Korey, Jan 1 2027: "Rest times are a touch too long for me"): prefs.restK takes that share of every rest between sets, to the
+// next 5 s and never under 45. The time it saves goes into sets, so the workout still lasts what it says.
+export const RESTS = [[1, 'Full'], [0.83, 'A bit shorter'], [0.7, 'Short']];
+export const cutRest = (s, k = 1) => (!s || !k || k === 1 ? s : Math.max(Math.min(s, 45), Math.round((s * k) / 5) * 5));
+const cutTiers = (t, k) => (!k || k === 1 ? t : { ...t, ...Object.fromEntries(['big', 'compound', 'iso'].map((x) => [x, { ...t[x], rest: cutRest(t[x].rest, k) }])) });
+export const restsOf = (goal, split, k) => { const t = cutTiers((goal === 'tri' || goal === 'endurance') && SCHEMES[SPLIT_SCHEME[split]] || GOALS[goal], k); return [t.big.rest, t.compound.rest, t.iso.rest]; };
 export const SPLIT_SCHEME = { lower: 'heavy', pull: 'strhyp', push: 'hyp', upper: 'strhyp' };
 
 // Blocks count GYM weeks, not calendar weeks: Korey is two weeks offshore (gym) then two weeks home (Tonal), so a
@@ -73,7 +79,7 @@ export const WHY = [
   ['Sets per week', '10–20 hard sets per muscle per week. More keeps helping, with diminishing returns — Forge aims for the middle and stops adding once a muscle has had its week (Schoenfeld 2017; Pelland 2024/25).'],
   ['How hard', 'Finish most sets with 1–3 reps left. Going all the way to failure grows about the same muscle but costs more recovery (Refalo 2023; Robinson 2024). After each set you tell Forge how many more you could have done: that is how it knows.'],
   ['Reps', 'Anything from about 5 to 30 reps builds muscle when it’s close to failure. Big lifts sit at 6–10, isolation at 10–20 so joints stay happy (Schoenfeld 2017, 2021).'],
-  ['Rest', '2–3 minutes on big lifts, 60–90 s on small ones. Short rest on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). No supersets: finish one exercise before moving to the next, so you hold one spot in a small gym.'],
+  ['Rest', 'Full is 2 to 3 minutes on big lifts and 60 to 90 s on small ones. “A bit shorter” takes a sixth off, which costs next to nothing, and the time goes into sets. Much shorter on squats and presses costs reps and growth (Schoenfeld 2016; Singer 2024). No supersets: finish one exercise before moving to the next, so you hold one spot in a small gym.'],
   ['Exercise choice', 'Exercises that load the muscle at a long length — RDLs, deep split squats, overhead triceps, incline curls, cable flyes, seated curls — are preferred (Maeo 2021, 2023; Wolf 2023).'],
   ['Endurance', 'Heavy 4–6-rep leg strength twice a week improves cycling and running economy without adding bulk (Rønnestad & Mujika 2014; Llanos-Lagos 2024). Jumps go first while you’re fresh and volume stays modest (Schumann 2022). No HIIT circuits in the gym — there’s no room offshore.'],
   ['Variety', 'Main lifts stay the same for a 4-week block so you can add weight, then switch to another lift of the same kind; everything else changes every session, both leg days keep the same main lifts with other lifts around them, and the same session never repeats within 6 weeks. Blocks count gym weeks only (about two hitches) — Tonal weeks at home don’t use them up, so each hitch carries on where the last stopped. Each day has its own rep scheme (legs 4–6 reps, pulls 6–8, pushes 8–12), and the only lighter week is the one before your race — fewer sets, same lifts; strength never stops (Fonseca 2014; Kassiano 2022; Baz-Valle 2019; Grgic 2017; Bell 2023).'],
@@ -484,7 +490,7 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
   // Rep scheme for the day (70.3 / endurance), and the block's deload week.
   const periodized = goal === 'tri' || goal === 'endurance';
   const scheme = schemeIn || (periodized ? SPLIT_SCHEME[split] : null);
-  const tiers = scheme ? SCHEMES[scheme] : cfg;
+  const tiers = cutTiers(scheme ? SCHEMES[scheme] : cfg, prefs.restK);
   const blk = blockOf(sessions, now);
   // The only planned deload: the last 7 days before the race (fewer sets, same lifts, a rep more in reserve) — strength
   // is kept, never dropped (Rønnestad 2010: one heavy session a week keeps the gains).
@@ -669,6 +675,8 @@ function buildOnce({ profile, goal = 'muscle', split, minutes, fatigue = {}, ses
     if (!put) break;
     fill(1.2);
   }
+  // Nothing more to add and still over 5% short (short rests on a long day): another set of what's there, so it lasts what it says.
+  for (const x of [1.4, 1.7]) if (!easy && !isDeload && est() < aim * floor) fill(x);
   for (const b of blocks) if (b.items.length === 1) b.kind = 'single';
 
   return { goal, split, minutes, easy, scheme, deload: !!isDeload, block: blk, blocks, pace, estMin: Math.round(est() / 60) };

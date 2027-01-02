@@ -68,7 +68,12 @@ function applyEarly() {
 }
 const goalOf = (p) => (G.GOALS[p?.goal] ? p.goal : state.prefs.goal);
 const neverOf = (p) => (Array.isArray(p?.exclude) ? p.exclude : state.prefs.exclude || []);
-const prefsOf = (p) => ({ ...state.prefs, goal: goalOf(p), exclude: neverOf(p) });
+const prefsOf = (p) => ({ ...state.prefs, goal: goalOf(p), exclude: neverOf(p), restK: restK() });
+// Rests between sets: his are a bit shorter than the book's; a week of one's own starts with the full ones. The same at every place.
+const restK = () => state.prefs.restK || (P.isOwn(state.plan) ? 1 : 0.83);
+const addedItem = (id, place, goal, light) => { const it = G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), place, bodyLb(), goal, light); return { ...it, rest: G.cutRest(it.rest, restK()) }; };
+const restRow = (goal, split) => { const k = restK(), [a, b, c] = G.restsOf(goal, split, k); return setRow('rest', 'Rest between sets', G.RESTS.find((x) => x[0] === k)?.[1] || `${Math.round(k * 100)}%`, `<div class="chips wrap">${G.RESTS.map(([v, n]) => chip(v === k, `data-rest="${v}"`, n)).join('')}</div><div class="gym-why">Now ${restTxt(a)} after the main lifts, ${b === c ? '' : `${restTxt(b)} after the other big ones, `}${restTxt(c)} after the small ones. Shorter rests mean more sets in the same time. Counts at every place.</div>`); };
+const saveRest = (v) => { state.prefs = { ...state.prefs, restK: +v }; state.prefsAt = Date.now(); ui.tsend = null; save(); };
 const focusOf = (p) => (G.SPLITS[G.splitKey(p?.split)] ? G.splitKey(p.split) : 'auto');
 const neverAgain = (id, p = profile()) => savePlace({ exclude: [...new Set([...neverOf(p), id])] }, [p.id]);
 export const placeName = (n) => String(n || '').replace(/ · /g, ' ');
@@ -344,7 +349,7 @@ function currentPlan(force) {
   const minutes = Math.max(30, ui.minutes || p.minutes || 45);
   const sug = suggestion(null, ui.minutes);
   const split = want === 'auto' ? sug.split : want;
-  const key = [p.id, p.equipment.join(','), G.dbLead(p), prefs.goal, split, minutes, ui.seed, prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
+  const key = [p.id, p.equipment.join(','), G.dbLead(p), prefs.goal, prefs.restK, split, minutes, ui.seed, prefs.exclude.join(','), sessions().length, ui.raceDate, new Date().toDateString()].join('|');
   if (!force && ui.plan && ui.planKey === key) return { plan: ui.plan, sug };
   ui.plan = G.buildWorkout({ profile: p, goal: prefs.goal, split, minutes, fatigue: H.fatigue(), sessions: sessions(), prefs,
     bodyLb: bodyLb(), easy: (want === 'auto' || (!ui.split && !ui.planned)) && sug.easy, seed: new Date().toDateString() + ui.seed, raceDate: ui.raceDate });
@@ -385,6 +390,7 @@ export function renderBuilder(el) {
       ${setRow('time', 'Time', `${minutes} min${ui.minutes && ui.minutes !== p.minutes ? ' today' : ''}`, `<div class="chips wrap">${DUR.map((d) => chip(d === minutes, `data-min="${d}"`, `${d} min`)).join('')}</div>${ui.minutes && ui.minutes !== p.minutes ? `<div class="gym-why">Your plan asks for ${ui.minutes} min today. ${esc(placeName(p.name))} is saved as ${Math.max(30, p.minutes || 45)} min.</div>` : ''}`)}
       ${setRow('focus', 'Focus', splitNow() === 'auto' ? `Auto, ${G.SPLITS[sug.split].label.split(' · ')[0].toLowerCase()} today` : splitLabel(splitNow()), focusHtml(p, sug))}
       ${setRow('goal', 'Goal', goalName(goal), `<div class="chips wrap" id="gym-goal">${Object.keys(G.GOALS).map((k) => chip(k === goal, `data-goal="${k}"`, goalName(k))).join('')}</div>`)}
+      ${restRow(goal, splitNow() === 'auto' ? sug.split : splitNow())}
       ${setRow('gear', 'Equipment', `${p.equipment.length} of ${EQUIPMENT.length}`, `<div class="chips wrap gym-eqs" id="gym-eqs">${EQUIPMENT.map(([k, lab]) => `<button class="chip ${p.equipment.includes(k) ? 'on' : ''}" data-eq="${k}" aria-pressed="${p.equipment.includes(k)}">${esc(lab)}</button>`).join('')}</div>
         <div class="gp-acts"><button class="linkbtn" data-g="eq-all">All</button><button class="linkbtn" data-g="eq-none">None</button>${undoable(p) ? '<button class="linkbtn" data-g="eq-undo">Undo changes</button>' : ''}</div>
         ${undoable(p) ? `<div class="chips wrap" id="gym-save">${state.profiles.filter((x) => x.id !== p.id && !sameSet(x.equipment, p.equipment)).map((x) => `<button class="chip" data-copy-to="${esc(x.id)}">Use the same for ${esc(placeName(x.name))}</button>`).join('')}</div>` : ''}`)}
@@ -423,6 +429,7 @@ export function renderBuilder(el) {
     // The time is the place's from now on. The plan's shorter days still get theirs, but not over what he just picked.
     if (t.dataset.min) { const m = +t.dataset.min; ui.minutes = ui.planned ? m : null; savePlace({ minutes: m }); renderBuilder(el); return; }
     // On a day the plan has a focus for, another one is for today; else it's the place's, until he puts it back on Auto.
+    if (t.dataset.rest) { saveRest(t.dataset.rest); renderBuilder(el); el.querySelector(`[data-rest="${t.dataset.rest}"]`)?.focus?.({ preventScroll: true }); return; }
     if (t.dataset.split) { if (ui.planned) ui.split = t.dataset.split; else { ui.split = null; savePlace({ split: t.dataset.split }); } renderBuilder(el); return; }
     const g = t.dataset.g;
     if (g === 'reshuffle') { ui.seed++; renderBuilder(el); }
@@ -442,7 +449,7 @@ export function renderBuilder(el) {
     else if (g === 'edit-profile') editProfile(stored(), el);
     else if (g === 'start') start(plan);
     else if (g === 'resume') openLive();
-    else if (g === 'add') addSheet((id) => { const it = G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), p, bodyLb(), plan.goal, !!(plan.easy || plan.deload)); plan.blocks.push({ kind: 'single', items: [it], rest: it.rest }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
+    else if (g === 'add') addSheet((id) => { const it = addedItem(id, p, plan.goal, !!(plan.easy || plan.deload)); plan.blocks.push({ kind: 'single', items: [it], rest: it.rest }); plan.estMin = Math.round(G.estimate(plan) / 60); renderBuilder(el); });
     else if (g === 'howto') howToSheet(t.dataset.ex);
     else if (g === 'swap') swapSheet(plan, +t.dataset.b, +t.dataset.i, () => renderBuilder(el));
     else if (g === 'remove') {
@@ -485,12 +492,12 @@ function tonalPlan() {
   const pf = tonalPrefs(), t = H.tonal.today(), auto = pf.focus === 'auto' || !!ui.tday, focus = auto ? t.focus : pf.focus, item = auto ? t.item : null;
   const list = H.tonal.moves(), today = new Date().toDateString(), day0 = new Date().setHours(0, 0, 0, 0), split = TB.splitFor(focus), planned = Math.max(30, (auto && t.minutes) || pf.minutes), want = tonalLen(), minutes = want || planned, more = want > planned;
   const never = [...new Set([...(state.prefs.exclude || []), ...(pf.never || [])])], goal = goalOf(profile());
-  const key = [split, minutes, more, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, !!list?.some((m) => m.acc), pf.no.join(), ui.raceDate, goal].join('|');
+  const key = [split, minutes, more, ui.tseed || 0, never.join(','), today, list ? list.map((m) => m.id).join('').length + list.length : 0, !!list?.some((m) => m.acc), pf.no.join(), ui.raceDate, goal, restK()].join('|');
   if (tb?.key === key) return tb;
   const map = TB.matchMoves(list, pf.no), place = TB.place(minutes);
   // His swaps and what he left out go along to another length (not to "Another workout", another day or another focus).
   const ek = [today, split, ui.tseed || 0].join('|'), ed = ui.tedit?.k === ek ? ui.tedit : (ui.tedit = { k: ek, swaps: {}, gone: [] });
-  const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(doneBuilt(day0), day0), prefs: { exclude: [...never, ...ed.gone, ...TB.without(map, split)] }, bodyLb: bodyLb(),
+  const plan = G.buildWorkout({ profile: place, goal, split, minutes, fatigue: H.fatigue(), sessions: TB.asSessions(doneBuilt(day0), day0), prefs: { exclude: [...never, ...ed.gone, ...TB.without(map, split)], restK: restK() }, bodyLb: bodyLb(),
     // Longer than the plan's: he feels good, so what he asked for, not the easy day's or race week's cut of it (lenBar says so).
     easy: auto && !!t.light && !more, seed: `${today}tonal${ui.tseed || 0}`, raceDate: more ? null : ui.raceDate });
   for (const [from, to] of Object.entries(ed.swaps)) {
@@ -569,6 +576,7 @@ function tonalFold(pf, focus, min = pf.minutes) {
       ${setRow('type', 'Workouts', pf.type === 'class' ? 'Coach’s classes' : 'Built by Forge', `<div class="chips wrap">${chip(pf.type !== 'class', 'data-ttype="mine"', 'Built by Forge')}${chip(pf.type === 'class', 'data-ttype="class"', 'Coach’s classes')}</div><div class="gym-why">Built by Forge: your lifts for the day with a rest after every set, sent to your Tonal. Core days are always a class.</div>`)}
       ${setRow('time', 'Time', `${pf.minutes} min`, `<div class="chips wrap">${[30, 45, 60].map((d) => chip(d === pf.minutes, `data-min="${d}"`, `${d} min`)).join('')}</div>`)}
       ${setRow('focus', 'Focus', pf.focus === 'auto' ? `Auto, ${focus.toLowerCase()} today` : ui.tday && focus !== pf.focus ? `${focus} from today’s plan` : esc(pf.focus), `<div class="chips wrap">${chip(pf.focus === 'auto', 'data-split="auto"', 'Auto')}${H.tonal.focuses.map((f) => chip(pf.focus === f, `data-split="${esc(f)}"`, esc(f))).join('')}</div>`)}
+      ${pf.type === 'class' ? '' : restRow(goalOf(profile()), TB.splitFor(focus) || 'lower')}
       ${setRow('gear', 'For your Tonal you have', pf.no.length ? `No ${esc(pf.no.map((k) => TB.GEAR[k]?.toLowerCase()).filter(Boolean).join(' or '))}` : 'Everything', `<div class="chips wrap">${Object.entries(TB.GEAR).map(([k, n]) => chip(!pf.no.includes(k), `data-gear="${k}"`, n)).join('')}</div><div class="gym-why">Lit is what you have. Moves and classes that need anything else never come up.</div>`)}
       <div class="gym-why">Changes save by themselves, for Home only.</div>
     </div></details>`;
@@ -577,6 +585,10 @@ function tonalClick(t, el) {
   if (t.dataset.gear) {
     if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return true; }
     const no = tonalPrefs().no, k = t.dataset.gear; ui.tsend = null; saveTonal({ no: no.includes(k) ? no.filter((x) => x !== k) : [...no, k] }); renderBuilder(el); el.querySelector(`[data-gear="${k}"]`)?.focus?.({ preventScroll: true }); H.onPlace?.(); return true;
+  }
+  if (t.dataset.rest) {
+    if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return true; }
+    saveRest(t.dataset.rest); renderBuilder(el); el.querySelector(`[data-rest="${t.dataset.rest}"]`)?.focus?.({ preventScroll: true }); H.onPlace?.(); return true;
   }
   if (t.dataset.len) {
     if (ui.tsend?.busy) { H.toast('One moment, it’s being sent'); return true; }
@@ -1096,7 +1108,7 @@ function onLiveClick(e) {
   if (a === 'rest-15') { live.restEnd -= 15000; saveLive(); return; }
   if (a === 'rest+30') { live.restEnd += 30000; live.restFor += 30; saveLive(); return; }
   if (a === 'rest-skip') { live.restEnd = null; saveLive(); tickLive(); return; }
-  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), livePlace(), bodyLb(), live.goal, !!live.light)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
+  if (a === 'add') { addSheet((id) => { live.blocks.push({ kind: 'single', rest: 90, items: [addedItem(id, livePlace(), live.goal, !!live.light)] }); live.focus = live.blocks.length - 1; uids(); saveLive(); renderLive(); }, live.blocks.flatMap((b) => b.items.map((i) => i.ex))); return; }
   const { b, it, ex, k, warm } = target(t);
   if (a === 'howto') { howToSheet(it.ex); return; }
   if (a === 'w-' || a === 'w+' || a === 'r-' || a === 'r+') {
@@ -1255,7 +1267,7 @@ export function mergeWatchSets(x) {
   if (!work.length || work.filter((id) => mine.some((i) => i.ex === id)).length < work.length / 2) return null;
   for (const id of new Set(work)) {
     const n = work.filter((y) => y === id).length, its = items().filter((i) => i.ex === id), room = its.reduce((t, i) => t + i.sets - (i.done || []).filter(Boolean).length, 0);
-    if (!its.length) { const it = { ...G.makeItem(id, null, G.exerciseStats(sessions(), bodyLb()), livePlace(), bodyLb(), live.goal, !!live.light), sets: n, warmup: false }; it.plan = Array.from({ length: n }, () => ({ ...(it.plan[0] || { w: 0, reps: 8 }) })); live.blocks.push({ kind: 'single', rest: it.rest, items: [it] }); }
+    if (!its.length) { const it = { ...addedItem(id, livePlace(), live.goal, !!live.light), sets: n, warmup: false }; it.plan = Array.from({ length: n }, () => ({ ...(it.plan[0] || { w: 0, reps: 8 }) })); live.blocks.push({ kind: 'single', rest: it.rest, items: [it] }); }
     else for (let k = room; k < n; k++) { const it = its[its.length - 1]; it.sets++; it.plan.push({ ...(it.plan[it.plan.length - 1] || { w: 0, reps: 8 }) }); }
   }
   uids();
