@@ -8,7 +8,7 @@ const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/wolf.webp',
   'fonts/sofia-sans.woff2', 'fonts/sofia-sans-extra-condensed.woff2', 'img/face.webp', 'img/howl.webp', 'img/ice.webp', 'img/rock.webp', 'img/stare.webp', 'img/wait.webp',
-  'css/her.css', 'img/her/face.webp', 'img/her/howl.webp', 'img/her/ice.webp', 'img/her/rock.webp', 'img/her/stare.webp', 'img/her/wait.webp',
+  'img/scar1.webp', 'img/scar2.webp', 'img/scar3.webp', 'img/scar4.webp', 'img/scar5.webp', 'css/her.css', 'img/her/face.webp', 'img/her/howl.webp', 'img/her/ice.webp', 'img/her/rock.webp', 'img/her/stare.webp', 'img/her/wait.webp',
   'js/ble.js', 'js/body.js', 'js/calendar.js', 'js/card.js', 'js/cpsignal.js', 'js/strengthfit.js', 'js/dircon.js', 'js/easy.js', 'js/cycling.js', 'js/effort.js', 'js/engine.js', 'js/fatigue.js', 'js/health.js', 'js/lifter.js', 'js/main.js',
   'js/metrics.js', 'js/native-ble.js', 'js/native-health.js', 'js/native-watch.js', 'js/plan.js', 'js/ahead.js', 'js/fitness.js', 'js/mix.js', 'js/gaps.js', 'js/mix-ui.js', 'js/progress.js', 'js/racepace.js', 'js/progress-ui.js', 'js/history.js', 'js/sim.js', 'js/smooth.js', 'js/stones.js', 'js/store.js', 'js/strain.js', 'js/support.js', 'js/stress.js', 'js/runs.js', 'js/runpush.js', 'js/runcp.js', 'js/strava.js', 'js/sync.js', 'js/today.js', 'js/tri.js',
   'js/tonal.js', 'js/workouts.js', 'js/readiness.js', 'js/guard.js', 'js/howwent.js',

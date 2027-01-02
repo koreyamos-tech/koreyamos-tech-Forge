@@ -1214,3 +1214,60 @@ a.btn { color: inherit; text-decoration: none; }
 .mx-why { margin: 12px 0; } .mx-why summary { font-size: 16px; font-weight: 600; } .mx-why p { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: var(--mute); }
 #own-race .field { min-width: 0; } #own-race input { min-width: 0; max-width: 100%; }
 .tn-len .chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; } .tn-len .chip { min-height: 44px; padding: 8px 0; text-align: center; justify-content: center; font-size: 17px; } .tn-len { margin-bottom: 14px; }
+
+/* ---------------------------------------------------------------- His look, polished (Jan 2 2027, "Use fable and Higgsfield to polish up my
+   design also"). Nothing new and nothing moved: rhythm, words that wrap well, something under the thumb, him clear of every number.
+   EVERY rule here starts with body:not(.own), so someone's own week (.own) never sees it. */
+/* Words: no last line of one word, titles in even lines */
+body:not(.own) :is(.cal-it, .today .kind, .lrow span, .cl-t span, .fine, .help-p, .gb-s, .h-desc, .cal-top, .hw-stats div, .card p, .sheet-body p, .gp-item > summary b, .place > summary span) { text-wrap: pretty; }
+body:not(.own) :is(.today .name, .lrow b, .sheet-body h2, .card h3) { text-wrap: balance; }
+/* Under the thumb: what is tapped answers at once (a dim, no movement) */
+body:not(.own) :is(.lrow, .goal-bar, .climb, .cal-it, .cal-add, .cal-skip, .tabs button, .subnav button, .seg button, .chip, .btn, .linkbtn, .go, .th-ready, .th-week, .pl-row, .slot > summary, .gp-item > summary, .fm) { transition: opacity .14s ease-out, color .16s ease-out, background-color .16s ease-out, border-color .16s ease-out; }
+body:not(.own) :is(.lrow, .goal-bar, .climb, .cal-it, .cal-add, .cal-skip, .tabs button, .subnav button, .seg button, .linkbtn, .th-ready, .th-week, .pl-row, .slot > summary, .gp-item > summary, .fm):active { opacity: .58; }
+body:not(.own) :is(.go, .btn, .chip):active { opacity: .8; }
+/* The tab he is on: the same ice line as the switches inside a screen, on the hairline above the word */
+body:not(.own) .tabs button { position: relative; }
+body:not(.own) .tabs button::before { content: ""; position: absolute; top: -1px; left: 50%; width: 32px; height: 2px; margin-left: -16px; background: var(--ember); transform: scaleX(0); transition: transform .2s ease-out; }
+body:not(.own) .tabs button.on::before { transform: none; }
+/* A screen arrives, it doesn't jump in */
+body:not(.own) .view.active { animation: arrive .22s ease-out both; }
+@keyframes arrive { from { opacity: 0; } }
+/* One hairline, never two: the first block under a switch has none of its own */
+body:not(.own) :is(#history, #progress) > .card:first-child, body:not(.own) .seg + .card { border-top: 0; padding-top: 6px; }
+/* Him clear of every number: small beside Settings' boxes, and under the three titles on a narrow phone */
+body:not(.own):has(#view-settings.active) #wolf { top: calc(30px + var(--safe-t)); width: 176px; }
+body:not(.own) #view-settings .back { margin-bottom: 84px; }
+@media (max-width: 399px) {
+  body:not(.own) #wolf.low { top: calc(118px + var(--safe-t)); width: 136px; }
+  body:not(.own) :is(#view-health, #view-history) .subnav { margin-bottom: 116px; }
+  body:not(.own):has(#view-settings.active) #wolf { width: 136px; top: calc(58px + var(--safe-t)); }
+}
+/* A set in progress: the note under the lift's name ends before him, like the lines above it */
+body:not(.own) .lift .lb.focus .li-note { margin-right: 112px; text-wrap: pretty; }
+/* Lift: the line on how ready the muscles are gets its air before the first lift, like every line above a hairline */
+body:not(.own) .gym-panel > .fine:has(+ .gp-item) { margin: 16px 0 12px; }
+/* Progress: the two lines in his colours (ice leads, stone follows) instead of a chart's blue and orange */
+body:not(.own) #progress :is([stroke="#338ced"]) { stroke: var(--ember); } body:not(.own) #progress :is([fill="#338ced"]) { fill: var(--ember); } body:not(.own) #progress [style*="#338ced"] { background: var(--ember) !important; }
+body:not(.own) #progress :is([stroke="#e76624"]) { stroke: var(--z3); } body:not(.own) #progress :is([fill="#e76624"]) { fill: var(--z3); } body:not(.own) #progress [style*="#e76624"] { background: var(--z3) !important; }
+/* Today: him a little shorter on a tall phone (the stones stay under his chin), so the meter fits and the race, the workout and Start stay on the first screen */
+body:not(.own) .th { --h: clamp(396px, 51.5vh, 450px); }
+/* The fitness meter in his look: one row under him, built like the rows below it. Words on the left, the half dial with the number in it
+   on the right. "Why" and "To raise it" are a tap away (the sheet), so the race bar stays high; once nothing is left to start today, the
+   line on what raises it shows. Same markup as hers, inside <div id="fit-card">, between .th and #focus. */
+body:not(.own) #fit-card { padding: 10px 0; border-top: 1px solid var(--line); }
+body:not(.own) #fit-card .fm { display: grid; grid-template-columns: minmax(0, 1fr) 112px; grid-template-rows: auto auto auto; column-gap: 16px; align-items: center; min-height: 60px; padding: 0; text-align: left; cursor: pointer; }
+body:not(.own) #fit-card .fm-d { display: contents; }
+body:not(.own) #fit-card .fm-d > svg { grid-column: 2; grid-row: 1 / 4; width: 112px; align-self: center; }
+body:not(.own) #fit-card .fm-d > b { position: static; grid-column: 2; grid-row: 1 / 4; align-self: end; justify-self: center; font-size: 42px; line-height: .8; margin-bottom: 1px; }
+body:not(.own) #fit-card .fm-d > span { position: static; grid-column: 1; grid-row: 1; font-size: 18px; font-weight: 600; line-height: 1.25; color: var(--text); }
+body:not(.own) #fit-card .fm-d path { stroke-width: 3.2; }
+body:not(.own) #fit-card .fm-t { grid-column: 1; grid-row: 2; justify-content: flex-start; flex-wrap: wrap; gap: 0 6px; margin-top: 2px; font-size: 16px; }
+body:not(.own) #fit-card .fm-t.up { color: var(--ember); } body:not(.own) #fit-card .fm-t.level { color: var(--soft); }
+body:not(.own) #fit-card .fm-t b { font-weight: 600; white-space: nowrap; } body:not(.own) #fit-card .fm-t span { font-size: 15px; white-space: nowrap; } body:not(.own) #fit-card .fm-t svg { width: 16px; height: 16px; }
+body:not(.own) #fit-card .fm-l { grid-column: 1; grid-row: 3; margin-top: 0; font-size: 15px; line-height: 1.35; color: var(--mute); }
+body:not(.own) #fit-card .fm-w { display: none; }
+body:not(.own) #home:has(#today-go[hidden]) #fit-card .fm-w.do { display: block; margin-top: 10px; }
+body:not(.own) #fit-card .fm-w.do span { display: none; }
+body:not(.own) #fit-card .fm-w.do p { margin: 0; font-size: 15px; font-weight: 400; line-height: 1.35; color: var(--soft); }
+/* a short phone: the number without its dial, one line shorter */
+@media (max-height: 760px) { body:not(.own) #fit-card { padding: 8px 0; } body:not(.own) #fit-card .fm { grid-template-columns: minmax(0, 1fr) auto; min-height: 48px; } body:not(.own) #fit-card .fm-d > svg, body:not(.own) #fit-card .fm-l { display: none; } body:not(.own) #fit-card .fm-d > b { align-self: center; font-size: 44px; line-height: 1; margin: 0; } }

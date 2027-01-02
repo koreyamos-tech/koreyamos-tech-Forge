@@ -4168,7 +4168,7 @@ function checkHTML(c, full) {
 // phases, how ready each leg is and this week's top focus.
 function renderFocus() {
   renderRateCard();
-  const own = EZ.on() ? MX.homeTop() : ''; $('#focus').classList.toggle('race', !!own); $('#focus').innerHTML = own || (EZ.on() ? '' : MX.hisMeter()) + goalBar(); $('#focus').hidden = false;
+  const own = EZ.on() ? MX.homeTop() : ''; $('#focus').classList.toggle('race', !!own); $('#focus').innerHTML = own || goalBar(); { const m = EZ.on() ? '' : MX.hisMeter(); $('#fit-card').innerHTML = m; $('#fit-card').hidden = !m; } $('#focus').hidden = false;
   if ($('#view-race').classList.contains('active')) { const h = $('#race .race-hero'); if (h) { h.outerHTML = raceHero(); drawAhead(); } }
 }
 // The bar toward the race, back on Today (Korey, Dec 28 2026: "I miss the progress bar towards race goal"): how far through
@@ -4279,6 +4279,7 @@ function phaseBar(rc) {
       <u style="width:${pos.toFixed(1)}%"></u><b class="ht-now" style="left:${pos.toFixed(1)}%"></b></div>
     <div class="hero-tl-l">${segs.map(([k, a, b]) => `<span style="width:${(((a - b) / H) * 100).toFixed(2)}%"${k === rc.phase ? ' class="on"' : ''}>${(a - b) / H > 0.09 ? SHORT[k] : ''}</span>`).join('')}</div>`;
 }
+$('#fit-card').addEventListener('click', () => MX.fitSheet());
 $('#focus').addEventListener('click', (e) => { if (e.target.closest('[data-fit]')) { MX.fitSheet(); return; } openTab('race'); });
 $('#focus').addEventListener('keydown', (e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTab('race'); } });
 const raceDays = () => { const ev = cyc().plan.event; return ev ? P.dayNum(ev) - P.dayNum(P.iso()) : null; };   // calendar days, 0 = race day
